@@ -44,7 +44,7 @@ type helmRowOptions struct {
 // stub's files, then calls slotScript and run.
 func newHelmCheckScenario(t *testing.T, o helmRowOptions) *scenario {
 	t.Helper()
-	s := newScenario(t)
+	s := newScenarioWithDocker(t, dockerHelm)
 	s.minor = ""
 	s.installHelmDocker()
 	if o.appVersion == "" {
@@ -644,7 +644,7 @@ func TestHelmCheckKeptPair(t *testing.T) {
 
 	t.Run("a healthy upcoming pair with a drift run", func(t *testing.T) {
 		t.Parallel()
-		s := newScenario(t)
+		s := newScenarioWithDocker(t, dockerHelm)
 		image := s.publishDefaults()
 		oracle := "rancher/rancher:head@" + image.ListDigest
 		s.present = []string{oracle, s.k3sRef}
@@ -673,7 +673,7 @@ func TestHelmCheckKeptPair(t *testing.T) {
 
 	t.Run("a community pair whose state has no boot is reused as a container boot", func(t *testing.T) {
 		t.Parallel()
-		s := newScenario(t)
+		s := newScenarioWithDocker(t, dockerHelm)
 		s.minor = ""
 		s.installHelmDocker()
 		s.slotScript()

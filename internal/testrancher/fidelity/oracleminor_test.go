@@ -331,6 +331,10 @@ type scenario struct {
 	home      string
 	stateHome string
 	stubDir   string
+	// docker is the variant of the docker stub linked at stubDir/docker.
+	docker dockerVariant
+	// replaced lists the stubs a case replaced with replaceStub.
+	replaced  []string
 	logPath   string
 	gitConfig string
 	repoDir   string
@@ -376,12 +380,20 @@ func realScriptPath(t *testing.T) string {
 
 func newScenario(t *testing.T) *scenario {
 	t.Helper()
+	return newScenarioWithDocker(t, dockerPlain)
+}
+
+// newScenarioWithDocker is newScenario with the docker stub of the variant. The
+// stubs are links to files shared by every scenario: see sharedStubFiles.
+func newScenarioWithDocker(t *testing.T, docker dockerVariant) *scenario {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("scripts/e2e-fidelity is a bash script")
 	}
 	root := t.TempDir()
 	s := &scenario{
 		t:         t,
+		docker:    docker,
 		script:    realScriptPath(t),
 		home:      filepath.Join(root, "home"),
 		stateHome: filepath.Join(root, "state"),
@@ -400,13 +412,9 @@ func newScenario(t *testing.T) *scenario {
 	}
 	require.NoError(t, os.WriteFile(s.gitConfig, nil, 0o600))
 	require.NoError(t, os.WriteFile(s.logPath, nil, 0o600))
-	testfs.WriteExecutable(t, filepath.Join(s.stubDir, "docker"), []byte(dockerStubScript))
-	testfs.WriteExecutable(t, filepath.Join(s.stubDir, "xargs"), []byte(xargsStubScript))
-	for name, script := range map[string]string{
-		"curl": curlStubScript, "go": goStubScript, "sleep": sleepStubScript, "openssl": opensslStubScript, "df": dfStubScript,
-		"memory_pressure": memoryPressureStubScript,
-	} {
-		testfs.WriteExecutable(t, filepath.Join(s.stubDir, name), []byte(script))
+	s.linkStub("docker", docker.sharedName())
+	for _, name := range linkedStubTools {
+		s.linkStub(name, name)
 	}
 	for _, name := range []string{"curl.log", "curl.table", "curl.argv", "go.log"} {
 		require.NoError(t, os.WriteFile(filepath.Join(s.stubDir, name), nil, 0o600))
@@ -511,6 +519,7 @@ func (s *scenario) run() runResult {
 	if s.helm != nil {
 		require.NotEmpty(s.t, s.copyRoot, "a helm row runs a copy of the script: call slotScript")
 	}
+	s.requireSharedStubs()
 	env := s.environ()
 	probe := exec.CommandContext(s.t.Context(), "bash", "-c", "command -v "+strings.Join(stubbedTools, " "))
 	probe.Env = env

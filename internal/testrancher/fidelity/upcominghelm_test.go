@@ -129,7 +129,7 @@ type upcomingFixture struct {
 // s.env or the stub's files, then calls slotScript and run.
 func newUpcomingHelmScenario(t *testing.T, o upcomingOptions) (*scenario, *upcomingFixture) {
 	t.Helper()
-	s := newScenario(t)
+	s := newScenarioWithDocker(t, dockerHelm)
 	f := s.installHelmDocker()
 	if o.release {
 		s.addBranch()
@@ -373,7 +373,7 @@ func TestUpcomingBootDefaultsToContainer(t *testing.T) {
 
 	t.Run("a healthy kept pair reaches its drift run and downloads nothing", func(t *testing.T) {
 		t.Parallel()
-		s := newScenario(t)
+		s := newScenarioWithDocker(t, dockerHelm)
 		image := s.publishDefaults()
 		oracle := "rancher/rancher:head@" + image.ListDigest
 		s.present = []string{oracle, s.k3sRef}

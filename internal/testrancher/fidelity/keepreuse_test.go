@@ -295,7 +295,7 @@ func newKeepRunIn(t *testing.T, slot keepSlot, home string) *keepRun {
 		k.state = upcomingHelmKeptState(s, u)
 		k.oldImage = "rancher/rancher-server:head@sha256:" + zeros
 	case "upcoming":
-		s := newScenario(t)
+		s := newScenarioWithDocker(t, dockerHelm)
 		moveHome(s)
 		k.s = s
 		s.minor = slot.minor
@@ -311,7 +311,7 @@ func newKeepRunIn(t *testing.T, slot keepSlot, home string) *keepRun {
 		k.state = keepContainerState(oracle, s.k3sRef)
 		k.oldImage = "rancher/rancher:head@sha256:" + zeros
 	default:
-		s := newScenario(t)
+		s := newScenarioWithDocker(t, dockerHelm)
 		moveHome(s)
 		k.s = s
 		s.minor = ""
@@ -328,7 +328,8 @@ func newKeepRunIn(t *testing.T, slot keepSlot, home string) *keepRun {
 	}
 	realDocker := filepath.Join(k.s.stubDir, "docker-helm")
 	require.NoError(t, os.Rename(filepath.Join(k.s.stubDir, "docker"), realDocker))
-	testfs.WriteExecutable(t, filepath.Join(k.s.stubDir, "docker"), []byte(keepDockerWrapper))
+	k.s.linkStub("docker", dockerKeep.sharedName())
+	k.s.docker = dockerKeep
 	k.s.env["STUB_REAL_DOCKER"] = realDocker
 	k.s.env["STUB_FAIL_RUN"] = "1"
 	return k
@@ -1676,7 +1677,7 @@ func (k *keepRun) moveK3sImage() {
 	k.t.Helper()
 	k.state["k3sImage"] = "rancher/k3s:v0.0.1@sha256:" + strings.Repeat("0", 64)
 	delete(k.s.env, "STUB_FAIL_RUN")
-	testfs.WriteExecutable(k.t, filepath.Join(k.s.stubDir, "openssl"),
+	k.s.replaceStub("openssl",
 		[]byte("#!/bin/sh\nprintf 'IP Address:172.30.%d.2\\n' 1 2 3 4 5 6 7 8 9\n"))
 }
 
@@ -1850,7 +1851,7 @@ func (k *keepRun) recordRequestOptions() string {
 	k.t.Helper()
 	next := filepath.Join(k.s.stubDir, "curl-next")
 	require.NoError(k.t, os.Rename(filepath.Join(k.s.stubDir, "curl"), next))
-	testfs.WriteExecutable(k.t, filepath.Join(k.s.stubDir, "curl"), []byte(keepCurlRecorder))
+	k.s.replaceStub("curl", []byte(keepCurlRecorder))
 	log := filepath.Join(k.s.stubDir, "curl.requests")
 	k.s.env["STUB_NEXT_CURL"] = next
 	k.s.env["STUB_REQUEST_LOG"] = log
@@ -1986,7 +1987,7 @@ func (k *keepRun) watchWait() []string {
 	sleepMarker := k.watchSleep()
 	realCurl := filepath.Join(k.s.stubDir, "curl-stub")
 	require.NoError(k.t, os.Rename(filepath.Join(k.s.stubDir, "curl"), realCurl))
-	testfs.WriteExecutable(k.t, filepath.Join(k.s.stubDir, "curl"), []byte(keepCurlWatchdog))
+	k.s.replaceStub("curl", []byte(keepCurlWatchdog))
 	curlCount := filepath.Join(k.s.stubDir, "curl.count")
 	k.s.env["STUB_CURL_COUNT"] = curlCount
 	k.s.env["STUB_REAL_CURL"] = realCurl
@@ -2017,7 +2018,7 @@ func (k *keepRun) inactiveFirstReads(reads int, state string) {
 	k.t.Helper()
 	realCurl := filepath.Join(k.s.stubDir, "curl-stub")
 	require.NoError(k.t, os.Rename(filepath.Join(k.s.stubDir, "curl"), realCurl))
-	testfs.WriteExecutable(k.t, filepath.Join(k.s.stubDir, "curl"), []byte(keepCurlCounter))
+	k.s.replaceStub("curl", []byte(keepCurlCounter))
 	row := keepClusterRead + "\t200\t" + `{"state":"` + state + `"}` + "\n"
 	require.NoError(k.t, os.WriteFile(filepath.Join(k.s.stubDir, "curl.table.inactive"), []byte(row), 0o600))
 	k.s.env["STUB_REAL_CURL"] = realCurl
@@ -2047,7 +2048,7 @@ func (k *keepRun) activeOnlyOnRead(n int, state string) {
 	k.t.Helper()
 	realCurl := filepath.Join(k.s.stubDir, "curl-stub")
 	require.NoError(k.t, os.Rename(filepath.Join(k.s.stubDir, "curl"), realCurl))
-	testfs.WriteExecutable(k.t, filepath.Join(k.s.stubDir, "curl"), []byte(keepCurlOneActive))
+	k.s.replaceStub("curl", []byte(keepCurlOneActive))
 	row := keepClusterRead + "\t200\t" + `{"state":"` + state + `"}` + "\n"
 	require.NoError(k.t, os.WriteFile(filepath.Join(k.s.stubDir, "curl.table.inactive"), []byte(row), 0o600))
 	k.s.env["STUB_REAL_CURL"] = realCurl

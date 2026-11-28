@@ -525,6 +525,7 @@ var testfsAllowlist = []testfsRow{
 	pending("internal/testrancher/fidelity/driftscript_test.go", callGeteuid, 1),
 	pending("internal/testrancher/fidelity/driftscript_test.go", callGOOSWindows, 2),
 	pending("internal/testrancher/fidelity/oracleminor_test.go", callGOOSWindows, 3),
+	permanent("internal/testrancher/fidelity/sharedstubs_test.go", callChmod, 1, "the shared stub files are made read-only so that a write through a link to one fails; the tests that use them skip on Windows"),
 	pending("internal/token/execstore_fallback_test.go", callGOOSWindows, 1),
 	pending("internal/token/noterminalplugin_test.go", callGOOSWindows, 1),
 	pending("internal/token/remedyca_test.go", callGOOSWindows, 1),

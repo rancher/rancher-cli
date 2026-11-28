@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/stretchr/testify/require"
 )
 
@@ -359,15 +358,17 @@ func imageTag(ref string) string {
 	return name[strings.LastIndex(name, ":")+1:]
 }
 
-// installHelmDocker puts the helm docker stub in place of the plain one and
-// creates the files it returns from with the defaults of a healthy boot of
-// the pinned image: a Rancher pod that runs it, a k3s binary that matches the
-// pin, no ready webhook.
+// installHelmDocker creates the files the helm docker stub reads its output
+// from, with the defaults of a healthy boot of the pinned image: a Rancher pod
+// that runs it, a k3s binary that matches the pin, no ready webhook. Build the
+// scenario with the helm docker stub (newScenarioWithDocker): writing the helm
+// stub over the linked plain stub would change the plain stub for every
+// scenario.
 func (s *scenario) installHelmDocker() *helmFixture {
 	s.t.Helper()
+	require.Equal(s.t, dockerHelm, s.docker, "build the scenario with newScenarioWithDocker(t, dockerHelm)")
 	f := &helmFixture{dir: filepath.Join(s.stubDir, "helm"), files: map[string]string{}}
 	require.NoError(s.t, os.MkdirAll(f.dir, 0o755))
-	testfs.WriteExecutable(s.t, filepath.Join(s.stubDir, "docker"), []byte(helmDockerStubScript))
 	f.files["ids"] = ""
 	f.files["pull_fail"] = ""
 	pinTag := imageTag(scriptLiteral(s.t, "HELMCHECK_LOCAL_K3S_IMAGE"))
