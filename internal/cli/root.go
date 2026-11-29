@@ -576,7 +576,16 @@ func completeCurrentWord(ctx context.Context, cmd *Command, bareWord func(w io.W
 	// sits between the command path and the word being completed: the
 	// command rejects the line whatever is completed next (a command name,
 	// a flag or a flag's value), so offer nothing.
-	if lineRejected(cmd, rawArgv, 0) {
+	checked := rawArgv
+	if eq := strings.Index(rawCurrentWord, "="); eq > 0 && strings.HasPrefix(rawCurrentWord, "-") {
+		// An equals-form word for a flag that may be given once is one more
+		// instance of that flag; the check reads it together with the words
+		// before it.
+		if _, once := onceFlagNames(cmd)[strings.TrimLeft(rawCurrentWord[:eq], "-")]; once {
+			checked = append(slices.Clone(rawArgv), rawCurrentWord)
+		}
+	}
+	if lineRejected(cmd, checked, 0) {
 		return
 	}
 	w := cmd.Root().Writer
@@ -606,7 +615,7 @@ func completeCurrentWord(ctx context.Context, cmd *Command, bareWord func(w io.W
 			return
 		}
 		// Partial flag name (e.g. "--cl"): emit flag-name candidates.
-		for _, cand := range nameLikeCandidates(cmd, rawCurrentWord) {
+		for _, cand := range withoutGivenOnceFlags(nameLikeCandidates(cmd, rawCurrentWord), cmd, rawArgv) {
 			_, _ = fmt.Fprintln(w, cand)
 		}
 		return
@@ -1140,7 +1149,7 @@ func (wr wiredRegistry) root(version string) *Command {
 			// --debug makes a telemetry upload print its lines on stderr; the
 			// upload reads it from the parsed line.
 			{Name: "debug", Kind: boolFlag, Usage: "print telemetry upload details on stderr (development builds)"},
-			{Name: "config", Kind: stringFlag, Aliases: []string{"c"}, Usage: "path to the config directory", EnvVar: config.EnvConfigDir},
+			{Name: "config", Kind: stringFlag, Aliases: []string{"c"}, Once: true, Usage: "path to the config directory", EnvVar: config.EnvConfigDir},
 		}, GlobalFlags()...),
 		// The root reads flags only before its first argument: a known
 		// command parses the rest itself, and an unknown first argument is

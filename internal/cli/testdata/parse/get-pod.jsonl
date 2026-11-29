@@ -224,6 +224,8 @@
 {"line":["-c","v","get","pod"],"kind":"runs","command":"get pod","flags":{"config":"v"},"exit":0}
 {"line":["get","pod","--config"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --config; pass --help for usage","  hint: rancher schema"]}
 {"line":["--config","get","pod"],"kind":"error","command":"","errorClass":"unknown command","exit":2,"stderr":["error (VALIDATION): unknown command \"pod\"","  hint: rancher schema"]}
+{"line":["get","pod","--config","v","--config","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --config may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--config","v","--config","w","get","pod"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --config may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","pod","--dry-run"],"kind":"runs","command":"get pod","flags":{"dry-run":true},"exit":0}
 {"line":["--dry-run","get","pod"],"kind":"runs","command":"get pod","flags":{"dry-run":true},"exit":0}
 {"line":["get","pod","--dry-run="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --dry-run= has an empty value; a bool flag typed with = takes true or false","  hint: write --dry-run or --dry-run=true|false"]}
@@ -273,18 +275,24 @@
 {"line":["--output=v","get","pod"],"kind":"runs","command":"get pod","flags":{"output":"v"},"exit":0}
 {"line":["get","pod","-o","v"],"kind":"runs","command":"get pod","flags":{"output":"v"},"exit":0}
 {"line":["-o","v","get","pod"],"kind":"runs","command":"get pod","flags":{"output":"v"},"exit":0}
+{"line":["get","pod","--output","v","--output","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --output may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--output","v","--output","w","get","pod"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --output may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","pod","--color","v"],"kind":"runs","command":"get pod","flags":{"color":"v"},"exit":0}
 {"line":["--color","v","get","pod"],"kind":"runs","command":"get pod","flags":{"color":"v"},"exit":0}
 {"line":["get","pod","--color=v"],"kind":"runs","command":"get pod","flags":{"color":"v"},"exit":0}
 {"line":["--color=v","get","pod"],"kind":"runs","command":"get pod","flags":{"color":"v"},"exit":0}
 {"line":["get","pod","-color","v"],"kind":"runs","command":"get pod","flags":{"color":"v"},"exit":0}
 {"line":["-color","v","get","pod"],"kind":"runs","command":"get pod","flags":{"color":"v"},"exit":0}
+{"line":["get","pod","--color","v","--color","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --color may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--color","v","--color","w","get","pod"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --color may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","pod","--project","v"],"kind":"runs","command":"get pod","flags":{"project":"v"},"exit":0}
 {"line":["--project","v","get","pod"],"kind":"runs","command":"get pod","flags":{"project":"v"},"exit":0}
 {"line":["get","pod","--project=v"],"kind":"runs","command":"get pod","flags":{"project":"v"},"exit":0}
 {"line":["--project=v","get","pod"],"kind":"runs","command":"get pod","flags":{"project":"v"},"exit":0}
 {"line":["get","pod","-project","v"],"kind":"runs","command":"get pod","flags":{"project":"v"},"exit":0}
 {"line":["-project","v","get","pod"],"kind":"runs","command":"get pod","flags":{"project":"v"},"exit":0}
+{"line":["get","pod","--project","v","--project","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--project","v","--project","w","get","pod"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","pod","--read-only"],"kind":"runs","command":"get pod","flags":{"read-only":true},"exit":0}
 {"line":["--read-only","get","pod"],"kind":"runs","command":"get pod","flags":{"read-only":true},"exit":0}
 {"line":["get","pod","--read-only="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --read-only= has an empty value; a bool flag typed with = takes true or false","  hint: write --read-only or --read-only=true|false"]}
@@ -347,7 +355,7 @@
 {"line":["get","pod","--wait=false","--wait"],"kind":"runs","command":"get pod","flags":{"wait":true},"exit":0}
 {"line":["get","pod","-n","a","-n","b"],"kind":"runs","command":"get pod","flags":{"namespace":"b"},"exit":0}
 {"line":["get","pod","-n","a","--namespace","b"],"kind":"runs","command":"get pod","flags":{"namespace":"b"},"exit":0}
-{"line":["get","pod","-o","json","-o","yaml"],"kind":"runs","command":"get pod","flags":{"output":"yaml"},"exit":0}
-{"line":["get","pod","--output","json","--output=yaml"],"kind":"runs","command":"get pod","flags":{"output":"yaml"},"exit":0}
+{"line":["get","pod","-o","json","-o","yaml"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["apiVersion: cli.rancher.io/v1","data:","  error:","    code: VALIDATION","    hint: rancher schema","    message: -o may be given once; pass --help for usage","    retryable: false","kind: Error"]}
+{"line":["get","pod","--output","json","--output=yaml"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["apiVersion: cli.rancher.io/v1","data:","  error:","    code: VALIDATION","    hint: rancher schema","    message: --output may be given once; pass --help for usage","    retryable: false","kind: Error"]}
 {"line":["get","pod","--no-input","--no-input=false"],"kind":"runs","command":"get pod","flags":{"no-input":false},"exit":0}
-{"line":["-o","json","-o","yaml","get","pod"],"kind":"runs","command":"get pod","flags":{"output":"yaml"},"exit":0}
+{"line":["-o","json","-o","yaml","get","pod"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["apiVersion: cli.rancher.io/v1","data:","  error:","    code: VALIDATION","    hint: rancher schema","    message: -o may be given once; pass --help for usage","    retryable: false","kind: Error"]}

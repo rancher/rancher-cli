@@ -92,7 +92,11 @@ description does not say so. Their tests are added with a repeatable flag type i
 A command refuses a second occurrence of a flag that takes one value, with a usage error that names the flag. Only
 repeatable flags take more than one value.
 
-Not checked yet: a test is added when the flag parser refuses a repeated flag.
+Checked by: `TestEveryOnceFlagHasARepeatedRow` (internal/cli/parseflags_test.go) and
+`TestAGlobalValueFlagTypedTwiceIsRefused` (internal/cli/globalflagsonce_test.go)
+
+Not checked yet: that every flag of a command that takes one value is marked to be given once; one that is not marked
+keeps the last value typed. The test is added with the change that marks them.
 
 ## 6. One duration form
 

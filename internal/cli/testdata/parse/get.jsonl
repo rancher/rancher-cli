@@ -207,6 +207,8 @@
 {"line":["-c","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","--config"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --config; pass --help for usage","  hint: rancher schema"]}
 {"line":["--config","get"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
+{"line":["get","--config","v","--config","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --config may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--config","v","--config","w","get"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --config may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","--dry-run"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["--dry-run","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","--dry-run="],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
@@ -256,18 +258,24 @@
 {"line":["--output=v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","-o","v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["-o","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["get","--output","v","--output","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --output may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--output","v","--output","w","get"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --output may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","--color","v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["--color","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","--color=v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["--color=v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","-color","v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["-color","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["get","--color","v","--color","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --color may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--color","v","--color","w","get"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --color may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","--project","v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["--project","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","--project=v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["--project=v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","-project","v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["-project","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["get","--project","v","--project","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--project","v","--project","w","get"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","--read-only"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["--read-only","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","--read-only="],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}

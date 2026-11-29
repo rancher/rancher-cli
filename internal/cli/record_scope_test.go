@@ -173,7 +173,7 @@ func TestRecordedFlagsAreTheNamesTyped(t *testing.T) {
 		{"alias by long name", []string{"get", "cluster", "-o", "json"}, []string{"output"}},
 		{"global flag after the command word", []string{"get", "cluster", "--no-input"}, []string{"no-input"}},
 		{"global flags either side of the command", []string{"-o", "json", "get", "cluster", "--no-input"}, []string{"no-input", "output"}},
-		{"repeated flag once", []string{"get", "cluster", "-o", "json", "--output", "yaml"}, []string{"output"}},
+		{"repeated flag once", []string{"get", "cluster", "--no-input", "--no-input=false"}, []string{"no-input"}},
 		{"words after the double dash", []string{"get", "cluster", "--", "--yes", "-o", "json"}, nil},
 		{"bool typed with =true", []string{"get", "cluster", "--dry-run=true"}, []string{"dry-run"}},
 		{"own flag and global flag", []string{"config", "path", "-c", "DIR"}, []string{"config"}},

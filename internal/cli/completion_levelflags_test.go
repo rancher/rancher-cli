@@ -120,7 +120,12 @@ func TestCompletionRejectedAndAcceptedLinesAtEveryLevel(t *testing.T) {
 		require.NotEmpty(t, want, "rancher %v --<TAB> lists the flags of the level", path)
 		for _, typed := range [][]string{{"-o", "json"}, {"--help"}} {
 			line := append(slices.Clone(path), typed...)
-			assert.Equal(t, want, flagNames(line), "rancher %v --<TAB>", line)
+			expected := want
+			if typed[0] == "-o" {
+				// A flag that may be given once is not offered again.
+				expected = slices.DeleteFunc(slices.Clone(want), func(name string) bool { return name == "--output" })
+			}
+			assert.Equal(t, expected, flagNames(line), "rancher %v --<TAB>", line)
 		}
 	}
 

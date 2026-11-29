@@ -401,7 +401,9 @@ func TestCompletionOffersNothingOnALineWithAOnceFlagTwice(t *testing.T) {
 // TestOnceFlagNamesFollowTheDescriptors asserts that the names the
 // completion check reads from the built tree as given-once flags are
 // exactly the names and aliases of the flags each command declares
-// runtime.ArgSpec.Once, for every command.
+// runtime.ArgSpec.Once and of the root's flags that may be given once, for
+// every command: a flag of the command with the name of a root flag wins
+// over it.
 func TestOnceFlagNamesFollowTheDescriptors(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Chdir(t.TempDir())
@@ -412,6 +414,21 @@ func TestOnceFlagNamesFollowTheDescriptors(t *testing.T) {
 	for _, cmd := range wr.reg.Commands() {
 		d := cmd.Describe()
 		want := map[string]string{}
+		own := map[string]bool{}
+		for _, f := range d.Flags {
+			if f.Name != runtime.FlagProject {
+				for _, n := range append([]string{f.Name}, f.Aliases...) {
+					own[n] = true
+				}
+			}
+		}
+		for _, f := range nodes[""].Flags {
+			if f.Once && !slices.ContainsFunc(f.Names(), func(n string) bool { return own[n] }) {
+				for _, n := range f.Names() {
+					want[n] = f.Name
+				}
+			}
+		}
 		for _, f := range d.Flags {
 			if !f.Once {
 				continue
@@ -422,10 +439,10 @@ func TestOnceFlagNamesFollowTheDescriptors(t *testing.T) {
 		}
 		node, ok := nodes[d.Name]
 		if !ok {
-			assert.Empty(t, want, "%s declares a Once flag but is not in the tree", d.Name)
+			assert.False(t, slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Once }), "%s declares a Once flag but is not in the tree", d.Name)
 			continue
 		}
-		if len(want) > 0 {
+		if slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Once }) {
 			withOnce++
 		}
 		assert.Equal(t, want, onceFlagNames(node), "%s: %v", d.Name, slices.Sorted(maps.Keys(want)))
@@ -474,6 +491,9 @@ func TestOnceFlagGivenByNameAndAlias(t *testing.T) {
 		"mode": "mode", "m": "mode",
 		"quiet": "quiet", "q": "quiet",
 		"tag": "tag", "t": "tag",
+		"output": "output", "o": "output",
+		"color":   "color",
+		"project": "project",
 	}, onceFlagNames(leaf))
 
 	for _, words := range [][]string{

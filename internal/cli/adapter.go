@@ -32,9 +32,9 @@ func GlobalFlags() []*Flag {
 		{Name: "yes", Kind: boolFlag, Usage: "confirm a destructive change"},
 		{Name: "allow-deprecated", Kind: boolFlag, Usage: "allow writing to a deprecated resource"},
 		{Name: "no-input", Kind: boolFlag, Usage: "never prompt; fail with an error when the input is ambiguous"},
-		{Name: "output", Kind: stringFlag, Aliases: []string{"o"}, Usage: "table|wide|json|yaml|name|template=<go-template>"},
-		{Name: "color", Kind: stringFlag, Usage: "auto|always|never"},
-		{Name: "project", Kind: stringFlag, Usage: "the project, by id or display name, on the cluster given by --cluster (only commands that take --project accept it)"},
+		{Name: "output", Kind: stringFlag, Aliases: []string{"o"}, Once: true, Usage: "table|wide|json|yaml|name|template=<go-template>"},
+		{Name: "color", Kind: stringFlag, Once: true, Usage: "auto|always|never"},
+		{Name: "project", Kind: stringFlag, Once: true, Usage: "the project, by id or display name, on the cluster given by --cluster (only commands that take --project accept it)"},
 		{Name: "read-only", Kind: boolFlag, Usage: "refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it"},
 	}
 }

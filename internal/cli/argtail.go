@@ -268,18 +268,29 @@ func levelFlags(cmd *Command) map[string]bool {
 	return flags
 }
 
-// onceFlagNames maps every name and alias of a flag cmd itself declares
-// with Once to the flag's name. A second instance of such a flag is refused
-// while the line is parsed, before the command runs. The adapter sets Once
-// only on a leaf's own flags (runtime.ArgSpec.Once).
+// onceFlagNames maps every name and alias of a flag cmd accepts with Once to
+// the flag's name: its own, and the ones its ancestors apply to their
+// subcommands (levelFlags reads the same tree the same way). A second instance
+// of such a flag is refused while the line is parsed, before the command runs.
 func onceFlagNames(cmd *Command) map[string]string {
 	names := map[string]string{}
-	for _, f := range cmd.Flags {
-		if !f.Once {
-			continue
-		}
-		for _, name := range f.Names() {
-			names[name] = f.Name
+	seen := map[string]bool{}
+	for i, c := range cmd.Lineage() {
+		for _, f := range c.Flags {
+			if i > 0 && f.Local {
+				continue
+			}
+			// A command's own flag wins: an ancestor's flag does not apply
+			// when the command already has a flag with one of its names.
+			if i > 0 && slices.ContainsFunc(f.Names(), func(name string) bool { return seen[name] }) {
+				continue
+			}
+			for _, name := range f.Names() {
+				seen[name] = true
+				if f.Once {
+					names[name] = f.Name
+				}
+			}
 		}
 	}
 	return names
@@ -614,10 +625,10 @@ var globalArgSpecs = []runtime.ArgSpec{
 	{Name: "yes", Type: "bool"},
 	{Name: "allow-deprecated", Type: "bool"},
 	{Name: "no-input", Type: "bool"},
-	{Name: "output", Type: "enum", Enum: runtime.OutputFormatCompletions, Aliases: []string{"o"}},
-	{Name: "color", Type: "enum", Enum: runtime.ColorModes},
-	{Name: "project", Type: "string"},
+	{Name: "output", Type: "enum", Enum: runtime.OutputFormatCompletions, Aliases: []string{"o"}, Once: true},
+	{Name: "color", Type: "enum", Enum: runtime.ColorModes, Once: true},
+	{Name: "project", Type: "string", Once: true},
 	{Name: "read-only", Type: "bool"},
 	{Name: "debug", Type: "bool"},
-	{Name: "config", Type: "string", Aliases: []string{"c"}},
+	{Name: "config", Type: "string", Aliases: []string{"c"}, Once: true},
 }

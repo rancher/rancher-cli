@@ -225,6 +225,8 @@
 {"line":["-c","v","create","project"],"kind":"runs","command":"create project","flags":{"config":"v"},"exit":0}
 {"line":["create","project","--config"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --config; pass --help for usage","  hint: rancher schema"]}
 {"line":["--config","create","project"],"kind":"help","command":"project","exit":0,"helpPath":"project.txt"}
+{"line":["create","project","--config","v","--config","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --config may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--config","v","--config","w","create","project"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --config may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["create","project","--dry-run"],"kind":"runs","command":"create project","flags":{"dry-run":true},"exit":0}
 {"line":["--dry-run","create","project"],"kind":"runs","command":"create project","flags":{"dry-run":true},"exit":0}
 {"line":["create","project","--dry-run="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --dry-run= has an empty value; a bool flag typed with = takes true or false","  hint: write --dry-run or --dry-run=true|false"]}
@@ -274,18 +276,24 @@
 {"line":["--output=v","create","project"],"kind":"runs","command":"create project","flags":{"output":"v"},"exit":0}
 {"line":["create","project","-o","v"],"kind":"runs","command":"create project","flags":{"output":"v"},"exit":0}
 {"line":["-o","v","create","project"],"kind":"runs","command":"create project","flags":{"output":"v"},"exit":0}
+{"line":["create","project","--output","v","--output","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --output may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--output","v","--output","w","create","project"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --output may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["create","project","--color","v"],"kind":"runs","command":"create project","flags":{"color":"v"},"exit":0}
 {"line":["--color","v","create","project"],"kind":"runs","command":"create project","flags":{"color":"v"},"exit":0}
 {"line":["create","project","--color=v"],"kind":"runs","command":"create project","flags":{"color":"v"},"exit":0}
 {"line":["--color=v","create","project"],"kind":"runs","command":"create project","flags":{"color":"v"},"exit":0}
 {"line":["create","project","-color","v"],"kind":"runs","command":"create project","flags":{"color":"v"},"exit":0}
 {"line":["-color","v","create","project"],"kind":"runs","command":"create project","flags":{"color":"v"},"exit":0}
+{"line":["create","project","--color","v","--color","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --color may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--color","v","--color","w","create","project"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --color may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["create","project","--project","v"],"kind":"runs","command":"create project","flags":{"project":"v"},"exit":0}
 {"line":["--project","v","create","project"],"kind":"runs","command":"create project","flags":{"project":"v"},"exit":0}
 {"line":["create","project","--project=v"],"kind":"runs","command":"create project","flags":{"project":"v"},"exit":0}
 {"line":["--project=v","create","project"],"kind":"runs","command":"create project","flags":{"project":"v"},"exit":0}
 {"line":["create","project","-project","v"],"kind":"runs","command":"create project","flags":{"project":"v"},"exit":0}
 {"line":["-project","v","create","project"],"kind":"runs","command":"create project","flags":{"project":"v"},"exit":0}
+{"line":["create","project","--project","v","--project","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--project","v","--project","w","create","project"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["create","project","--read-only"],"kind":"runs","command":"create project","flags":{"read-only":true},"exit":0}
 {"line":["--read-only","create","project"],"kind":"runs","command":"create project","flags":{"read-only":true},"exit":0}
 {"line":["create","project","--read-only="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --read-only= has an empty value; a bool flag typed with = takes true or false","  hint: write --read-only or --read-only=true|false"]}

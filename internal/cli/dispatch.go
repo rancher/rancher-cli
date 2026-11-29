@@ -59,7 +59,7 @@ func universalShellCompleteFunc(d runtime.Descriptor, sc runtime.ShellCompleter,
 			// rawCurrentWord holds the real current word (stripped from argv by
 			// CaptureArgv).
 			w := c.Root().Writer
-			for _, cand := range withoutGivenOnceFlags(nameLikeCandidates(c, rawCurrentWord), d.Flags, tail) {
+			for _, cand := range withoutGivenOnceFlags(nameLikeCandidates(c, rawCurrentWord), c, rawArgv) {
 				if candidateToken(cand) == "--"+runtime.FlagProject {
 					// The global flag: offered by a command that takes it,
 					// with what it does there, and by no other.
@@ -127,22 +127,31 @@ func flagInstances(tail []string, f runtime.ArgSpec) int {
 	return n
 }
 
-// withoutGivenOnceFlags drops the name candidates of every flag declared
-// runtime.ArgSpec.Once that tail already holds: the command refuses a
-// second instance, so offering the name again would offer a line it
-// rejects. A candidate line is "token" or "token:usage".
-func withoutGivenOnceFlags(cands []string, flags []runtime.ArgSpec, tail []string) []string {
-	drop := map[string]bool{}
-	for _, f := range flags {
-		if !f.Once || flagInstances(tail, f) == 0 {
-			continue
-		}
-		for _, name := range append([]string{f.Name}, f.Aliases...) {
-			drop["-"+name], drop["--"+name] = true, true
+// withoutGivenOnceFlags drops the name candidates of every flag with Once that
+// c accepts and argv, the command line after the program name, already has
+// (before or after the command name). The command refuses a second instance;
+// offering the name again would offer a line it rejects. A candidate line is
+// "token" or "token:usage".
+func withoutGivenOnceFlags(cands []string, c *Command, argv []string) []string {
+	once := onceFlagNames(c)
+	if len(once) == 0 {
+		return cands
+	}
+	head, typed := scanLine(argv, c)
+	given := map[string]bool{}
+	for _, w := range slices.Concat(head, typed) {
+		if name, ok := once[w.name]; ok && w.kind == flagWord {
+			given[name] = true
 		}
 	}
-	if len(drop) == 0 {
+	if len(given) == 0 {
 		return cands
+	}
+	drop := map[string]bool{}
+	for name, flag := range once {
+		if given[flag] {
+			drop["-"+name], drop["--"+name] = true, true
+		}
 	}
 	var out []string
 	for _, cand := range cands {
