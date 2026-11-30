@@ -1,21 +1,11 @@
 {
   "hooks": {
-    "PreToolUse": [
+    "SessionStart": [
       {
-        "matcher": "Bash|Grep",
         "hooks": [
           {
             "type": "command",
-            "command": "command -v graphify >/dev/null 2>&1 && graphify hook-guard search || true"
-          }
-        ]
-      },
-      {
-        "matcher": "Read|Glob",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "command -v graphify >/dev/null 2>&1 && graphify hook-guard read || true"
+            "command": "[ -f \"${CLAUDE_PROJECT_DIR:-.}/graphify-out/graph.json\" ] && command -v graphify >/dev/null 2>&1 && printf '%s\\n' 'graphify-out/graph.json exists. For a question about the code, run graphify query, path or explain before grepping; AGENTS.md (Knowledge graph) says when.' || true"
           }
         ]
       }
