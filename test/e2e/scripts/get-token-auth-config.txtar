@@ -15,7 +15,7 @@ jsonquery stderr data.error.code VALIDATION
 stderr 'is not an auth config name'
 
 stdin token.txt
-exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json --default
 jsonquery stdout data.tokenUserId e2e-admin
 
 # The login recorded no auth config, so the file written from it carries none.

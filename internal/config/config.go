@@ -98,7 +98,11 @@ func (c *Config) ErrNotLoggedIn() *clierr.Error {
 		servers[n] = s.URL
 		withCA[n] = s.CA != ""
 	}
-	return ErrNotLoggedInFor(servers, withCA)
+	dangling := ""
+	if _, ok := c.Servers[c.CurrentServer]; c.CurrentServer != "" && !ok {
+		dangling = c.CurrentServer
+	}
+	return ErrNoServerFor(servers, withCA, dangling)
 }
 
 // InlineCAHolder names where a CA carried inline (a PEM, not a path) comes
@@ -128,55 +132,103 @@ func InlineCAHolder(src CASource) string {
 // message gives for the plugin login entry's server then adds the CA it
 // needs, and drops the hint, which would not run as written.
 func ErrNotLoggedInFor(servers map[string]string, withCA map[string]bool) *clierr.Error {
+	return ErrNoServerFor(servers, withCA, "")
+}
+
+// ErrNoServerFor is ErrNotLoggedInFor for a directory whose default names no
+// entry: dangling is the name the default has, "" for a default that is
+// empty. A directory with at least one entry that is not the exec plugin's
+// own login entry gets NO_DEFAULT_PROFILE (the CLI never picks one, even
+// when one is left); a directory with no entry, or with plugin login entries
+// only, gets NOT_LOGGED_IN.
+func ErrNoServerFor(servers map[string]string, withCA map[string]bool, dangling string) *clierr.Error {
 	if len(servers) == 0 {
 		return clierr.New(clierr.CodeNotLoggedIn,
 			"not logged in and no "+EnvURL+" set; <url> is the address of your Rancher server; add a server with: "+clierr.Rancher+" auth login --url <url>")
 	}
 	names := make([]string, 0, len(servers))
+	profiles := make([]string, 0, len(servers))
 	for n := range servers {
 		names = append(names, n)
+		if !IsExecLoginEntryName(n) {
+			profiles = append(profiles, n)
+		}
 	}
 	sort.Strings(names)
-	if len(names) == 1 {
-		if IsExecLoginEntryName(names[0]) {
-			// auth login refuses the name; a login under the name derived
-			// from the server's host and port reaches the same server. The
-			// name is given, since auth login derives none from an IPv6
-			// address; it is free, the plugin login entry being the only one,
-			// and has no leading dash, which would read as a flag ([::1]).
-			url := servers[names[0]]
-			name := strings.TrimLeft(clierr.HostEntryName("", url), "-")
-			msg := "not logged in - no current server; the only server entry, " +
-				clierr.ShellQuote(names[0]) + ", is the exec plugin's own login entry, which auth login refuses; "
-			if _, err := credhelper.CheckServerURL(url); err != nil {
-				// No command can name an unusable URL: the text says how to
-				// repair the entry instead.
-				return clierr.New(clierr.CodeNotLoggedIn, msg+EntryOrigin(names[0]).Text(err))
-			}
-			if withCA[names[0]] {
-				login := clierr.NewCommand(LoginWords).Arg(name).FlagValue("--url", url).FlagText(CAFileFlag)
-				return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg+InlineCAHolder(CASource{Kind: CASourceEntry, Entry: names[0]})+
-					" and --cacert needs a file; "+CAFileMeaning,
-					clierr.Lead("; log in under a server entry of your own with: "), login))
-			}
-			login := clierr.NewCommand(LoginWords).Arg(name).FlagValue("--url", url)
-			return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg, clierr.Lead("log in under a server entry of your own with: "), login)).
-				WithHintCommand(login)
-		}
-		err := clierr.New(clierr.CodeNotLoggedIn, "not logged in - no current server")
-		if login, ok := LoginHintFor(names[0]); ok {
-			err = err.WithHintCommand(login)
-		}
-		return err
+	sort.Strings(profiles)
+	if len(profiles) > 0 {
+		return errNoDefaultProfile(profiles, dangling)
 	}
-	cands := make([]clierr.Candidate, 0, len(names))
-	for _, n := range names {
+	if len(names) == 1 {
+		// auth login refuses the name; a login under the name derived
+		// from the server's host and port reaches the same server. The
+		// name is given, since auth login derives none from an IPv6
+		// address; it is free, the plugin login entry being the only one,
+		// and has no leading dash, which would read as a flag ([::1]).
+		url := servers[names[0]]
+		name := strings.TrimLeft(clierr.HostEntryName("", url), "-")
+		msg := "not logged in - no current server; the only server entry, " +
+			clierr.ShellQuote(names[0]) + ", is the exec plugin's own login entry, which auth login refuses; "
+		if _, err := credhelper.CheckServerURL(url); err != nil {
+			// No command can name an unusable URL: the text says how to
+			// repair the entry instead.
+			return clierr.New(clierr.CodeNotLoggedIn, msg+EntryOrigin(names[0]).Text(err))
+		}
+		if withCA[names[0]] {
+			login := clierr.NewCommand(LoginWords).Arg(name).FlagValue("--url", url).FlagText(CAFileFlag)
+			return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg+InlineCAHolder(CASource{Kind: CASourceEntry, Entry: names[0]})+
+				" and --cacert needs a file; "+CAFileMeaning,
+				clierr.Lead("; log in under a server entry of your own with: "), login))
+		}
+		login := clierr.NewCommand(LoginWords).Arg(name).FlagValue("--url", url)
+		return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg, clierr.Lead("log in under a server entry of your own with: "), login)).
+			WithHintCommand(login)
+	}
+	newLogin := clierr.NewCommand(LoginWords).Placeholder("<name>").FlagText(" --url <url>")
+	return clierr.New(clierr.CodeNotLoggedIn, clierr.Text("not logged in - every server entry is the exec plugin's own login entry, which auth login refuses; <name> stands for a name of your choice and <url> for the address of your Rancher server",
+		clierr.Lead("; log in under a server entry of your own with: "), newLogin))
+}
+
+// errNoDefaultProfile is the NO_DEFAULT_PROFILE error for a directory whose
+// profiles (server entries that are not the exec plugin's own login entries)
+// are profiles, sorted, and whose default is empty or names no entry. Its
+// remedies come in the order that writes nothing first: --profile, then the
+// two commands that set the default.
+func errNoDefaultProfile(profiles []string, dangling string) *clierr.Error {
+	msg := "no default profile"
+	if dangling != "" {
+		msg = "no default profile: the default is " + clierr.ShellQuote(dangling) + ", and no profile has that name"
+	}
+	shown := profiles[:min(len(profiles), clierr.CandidateLimit)]
+	cands := make([]clierr.Candidate, 0, len(profiles))
+	for _, n := range profiles {
 		cands = append(cands, clierr.Candidate{ID: n, Name: n})
 	}
-	return clierr.New(clierr.CodeNotLoggedIn,
-		"not logged in - no current server; configured servers: "+strings.Join(names, ", ")+
-			"; select one with: "+clierr.Rancher+" config use-server <name>").
-		WithCandidates(cands)
+	list := strings.Join(shown, ", ")
+	if len(profiles) > len(shown) {
+		list += fmt.Sprintf(" and %d more", len(profiles)-len(shown))
+	}
+	var set, login clierr.Command
+	var use string
+	if len(profiles) == 1 {
+		msg += "; the only profile is " + clierr.ShellQuote(profiles[0])
+		use = ""
+		if frag, ok := clierr.ProfileFragment(profiles[0]); ok {
+			use = "; name it with " + frag
+		} else if clierr.ProfileNameIsFlagSpelling(profiles[0]) {
+			use = "; --profile cannot name it, because its name is also a flag of the CLI"
+		}
+		set = clierr.NewCommand("auth set-default-profile").Arg(profiles[0])
+		login = clierr.NewCommand(LoginWords).Arg(profiles[0]).Flag("--default")
+	} else {
+		msg += "; the profiles are the server entries " + list
+		use = "; name one with --profile <name>"
+		set = clierr.NewCommand("auth set-default-profile").Placeholder("<name>")
+		login = clierr.NewCommand(LoginWords).Placeholder("<name>").Flag("--default")
+	}
+	return clierr.New(clierr.CodeNoDefaultProfile, clierr.Text(msg+use,
+		clierr.Lead("; or make it the default with: "), set, clierr.Lead("; or: "), login)).
+		WithCandidatesCut(cands, clierr.CandidateLimit)
 }
 
 // CompletionConfig holds the shell-completion preferences written by
@@ -577,15 +629,14 @@ func (c *Config) SetPath(p string) { c.path = p }
 
 // CurrentServerEntry resolves the server the current-server pointer names.
 // A dangling pointer errors here, at use time - Load stays lenient so repair
-// commands (config use-server, auth logout --all) can load and fix the file.
+// commands (auth set-default-profile, auth logout --all) can load and fix the file.
 func (c *Config) CurrentServerEntry() (string, Server, error) {
 	if c.CurrentServer == "" {
 		return "", Server{}, c.ErrNotLoggedIn()
 	}
 	s, ok := c.Servers[c.CurrentServer]
 	if !ok {
-		return "", Server{}, clierr.New(clierr.CodeNotLoggedIn,
-			fmt.Sprintf("current server %q not found", c.CurrentServer))
+		return "", Server{}, c.ErrNotLoggedIn()
 	}
 	return c.CurrentServer, s, nil
 }

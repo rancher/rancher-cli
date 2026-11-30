@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/rancher/rancher-cli/internal/client/provider"
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/auth"
 	"github.com/rancher/rancher-cli/internal/commands/configcmd"
 	"github.com/rancher/rancher-cli/internal/commands/skill"
@@ -62,14 +63,14 @@ type entry struct {
 // kind).
 func buildEntries() []entry {
 	entries := []entry{
-		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewLogin(d.dir) }},
-		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewLogout(d.dir) }},
-		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewCheck(d.dir, d.store) }},
+		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewLoginFor(d.dir, d.selection) }},
+		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewLogoutFor(d.dir, d.selection) }},
+		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewCheckFor(d.dir, d.store, d.selection) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewTokenCommand(d.dir, d.store, d.anchor) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewListTokensCommand(d.dir, d.store) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewDeleteTokenCommand(d.dir, d.store) }},
 		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewServerLs(d.dir) }},
-		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewServerSwitch(d.dir) }},
+		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewSetDefaultProfileFor(d.dir, d.selection) }},
 		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigAddServer(d.dir) }},
 		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigUpdateServer(d.dir) }},
 		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigDeleteServer(d.dir) }},
@@ -157,7 +158,9 @@ func buildEntries() []entry {
 		{group: "", bare: true, make: func(runDeps) runtime.Command { return token.NewLegacyTokenCommand("", nil, nil) }},
 		{group: "", make: func(d runDeps) runtime.Command { return inspect.NewImages(d.clients, d.roots) }},
 		{group: "", make: func(d runDeps) runtime.Command { return inspect.NewUsage(d.clients, d.roots) }},
-		{group: "", make: func(d runDeps) runtime.Command { return kubeconfig.NewCommand(d.dir, d.store, d.clients, d.roots) }},
+		{group: "", make: func(d runDeps) runtime.Command {
+			return kubeconfig.NewCommandFor(d.dir, d.store, d.clients, d.roots, d.selection)
+		}},
 		{group: "", make: func(d runDeps) runtime.Command { return observe.NewLogs(d.clients, d.roots) }},
 	}
 	ov := kindOverrides()
@@ -1008,6 +1011,10 @@ func buildWiredRegistry(version string) (wiredRegistry, error) {
 	completion := newCompletion()
 	reg.Register(completion)
 
+	fixedFlags := [][]runtime.ArgSpec{schemaCmd.Describe().Flags, completion.Describe().Flags}
+	clierr.SetFlagSpellingCheck(flagSpellingCheck(leaves, fixedFlags...))
+	clierr.SetFlagValueCheck(flagValueCheck(leaves, fixedFlags...))
+
 	// groupDescs carries the operator-facing desc for each named group.
 	// Unnamed ("") sections are positional bookmarks - no desc.
 	groupDescs := map[string]string{
@@ -1173,4 +1180,62 @@ func copyCommands(cmds []*Command) []*Command {
 		out[i] = &cp
 	}
 	return out
+}
+
+// flagSpellingCheck is the check clierr uses to find the profile names that
+// no remedy can write after --profile: a word is a flag when it is the name or
+// an alias of a global flag, of a flag of any adapted command or of the flags
+// in extra (the fixed commands). The set is a superset, chosen on purpose, of
+// what the flag-value check (checkFlagValues) refuses after --profile on any
+// one command: that check knows only the global flags and the flags of the
+// command being run, and a remedy can name any command.
+func flagSpellingCheck(leaves map[string]runtime.Descriptor, extra ...[]runtime.ArgSpec) func(string) bool {
+	known := map[string]bool{}
+	eachFlag(leaves, extra, func(f runtime.ArgSpec) {
+		known[f.Name] = true
+		for _, a := range f.Aliases {
+			known[a] = true
+		}
+	})
+	return func(word string) bool { return known[word] }
+}
+
+// flagValueCheck is the check clierr uses to keep the value word of a flag in a
+// remedy it cuts: a word takes a value when any global flag, flag of an adapted
+// command or flag in extra (the fixed commands) with that name or alias is not
+// boolean. A word kept after a flag that takes no value becomes an argument of
+// the command, and a cut value leaves the flag with none, so the answer must be
+// the same on every command:
+// TestNoFlagNameIsBooleanOnOneCommandAndTakesAValueOnAnother refuses a name
+// that is both.
+func flagValueCheck(leaves map[string]runtime.Descriptor, extra ...[]runtime.ArgSpec) func(string) bool {
+	takes := map[string]bool{}
+	eachFlag(leaves, extra, func(f runtime.ArgSpec) {
+		if f.Type == "bool" {
+			return
+		}
+		takes[f.Name] = true
+		for _, a := range f.Aliases {
+			takes[a] = true
+		}
+	})
+	return func(word string) bool { return takes[word] }
+}
+
+// eachFlag calls f for every global flag, every flag of the commands in leaves
+// and every flag in extra.
+func eachFlag(leaves map[string]runtime.Descriptor, extra [][]runtime.ArgSpec, f func(runtime.ArgSpec)) {
+	for _, flag := range globalArgSpecs {
+		f(flag)
+	}
+	for _, flags := range extra {
+		for _, flag := range flags {
+			f(flag)
+		}
+	}
+	for _, d := range leaves {
+		for _, flag := range d.Flags {
+			f(flag)
+		}
+	}
 }

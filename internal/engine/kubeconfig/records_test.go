@@ -266,17 +266,15 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 		{name: "an entry named <current>-<id> at another URL", setup: recordsSetup{cfg: prodCurrent(map[string]config.Server{"prod-c-1": {URL: "https://other.example.com"}}), loggedIn: []string{"prod"}},
 			want: func(dir string) string {
 				return "kubectl's exec plugin will refuse this kubeconfig: the exec entry names server entry 'prod-c-1', which is registered at https://other.example.com, but this call runs for " + recordsURL +
-					"; to use 'prod-c-1', regenerate the kubeconfig from it: rancher --config '" + dir + "' config use-server 'prod-c-1'; " +
-					"then if it has no login, run: rancher --config '" + dir + "' auth login 'prod-c-1'; then rancher --config '" + dir + "' kubeconfig --cluster 'c-1'; " +
-					"to use " + recordsURL + ", regenerate it from an entry registered there with: rancher --config '" + dir + "' config use-server <entry>; " +
-					"then rancher --config '" + dir + "' kubeconfig --cluster 'c-1'; selecting an entry switches the directory's current server; to switch back, run: rancher --config '" + dir + "' config use-server 'prod'"
+					"; to use 'prod-c-1', regenerate the kubeconfig from it: if it has no login, run: rancher --config '" + dir + "' auth login 'prod-c-1'; " +
+					"then rancher --config '" + dir + "' --profile 'prod-c-1' kubeconfig --cluster 'c-1'; " +
+					"to use " + recordsURL + ", regenerate it from an entry registered there with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
 			}},
 		{name: "a tie in an environment-only session", setup: recordsSetup{envURL: recordsURL, envToken: true,
 			cfg: config.Config{Servers: map[string]config.Server{"a": {URL: recordsURL}, "b": {URL: recordsURL}}}, loggedIn: []string{"a", "b"}},
 			want: func(dir string) string {
 				return "kubectl's exec plugin will refuse this kubeconfig: more than one server entry for " + recordsURL + " has a stored login ('a', 'b') and this exec entry names none of them; " +
-					"give the exec entry --name <entry>-c-1; or regenerate the kubeconfig from the entry you want with: rancher --config '" + dir + "' config use-server <entry>; " +
-					"then rancher --config '" + dir + "' kubeconfig --cluster 'c-1'; selecting an entry sets the directory's current server, which is unset now"
+					"give the exec entry --name <entry>-c-1; or regenerate the kubeconfig from the entry you want with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
 			}},
 		{name: "a store that cannot be read, under RANCHER_CLI_TOKEN", setup: recordsSetup{cfg: prodCurrent(nil), envToken: true, failRead: errors.New("keychain locked")},
 			want: func(string) string {
@@ -379,7 +377,7 @@ func TestKubeconfigInstallHintAndMachineNotice(t *testing.T) {
 		{name: "a bare name", exec: "rancher-dev",
 			hint: func(dir, _ string) string {
 				return "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry 'prod': rancher --config '" + dir +
-					"' config use-server 'prod'; then rancher --config '" + dir + "' kubeconfig --cluster 'c-1'; selecting the entry switches the directory's current server"
+					"' --profile 'prod' kubeconfig --cluster 'c-1'"
 			},
 			notice: func(dir, _ string) string {
 				return "this kubeconfig records this machine's config directory " + dir + "; it works for this user on this machine only"
@@ -387,7 +385,7 @@ func TestKubeconfigInstallHintAndMachineNotice(t *testing.T) {
 		{name: "a path and a store value", exec: "/opt/bin/rancher", envStore: "file",
 			hint: func(dir, cmd string) string {
 				return cmd + " was not found; restore it, or regenerate this kubeconfig from entry 'prod': rancher --config '" + dir +
-					"' config use-server 'prod'; then rancher --config '" + dir + "' kubeconfig --cluster 'c-1'; selecting the entry switches the directory's current server"
+					"' --profile 'prod' kubeconfig --cluster 'c-1'"
 			},
 			notice: func(dir, cmd string) string {
 				return "this kubeconfig records this machine's config directory " + dir + ", credential store file and command " + cmd + "; it works for this user on this machine only"
@@ -457,8 +455,8 @@ func TestKubeconfigEntryNameCannotInjectTheDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, lines, 3)
 	assert.Contains(t, lines[0], "('a', 'brancher auth')")
-	assert.Equal(t, 2, strings.Count(lines[0], "rancher --config '"+dir+"'"))
-	assert.Equal(t, 2, strings.Count(lines[0], "--config"))
+	assert.Equal(t, 1, strings.Count(lines[0], "rancher --config '"+dir+"'"))
+	assert.Equal(t, 1, strings.Count(lines[0], "--config"))
 	assert.Equal(t, "characters a terminal cannot show were left out or replaced", lines[1])
 }
 

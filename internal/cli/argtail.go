@@ -628,6 +628,7 @@ var globalArgSpecs = []runtime.ArgSpec{
 	{Name: "output", Type: "enum", Enum: runtime.OutputFormatCompletions, Aliases: []string{"o"}, Once: true},
 	{Name: "color", Type: "enum", Enum: runtime.ColorModes, Once: true},
 	{Name: "project", Type: "string", Once: true},
+	{Name: "profile", Type: "string", Once: true},
 	{Name: "read-only", Type: "bool"},
 	{Name: "debug", Type: "bool"},
 	{Name: "config", Type: "string", Aliases: []string{"c"}, Once: true},

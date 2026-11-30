@@ -30,9 +30,9 @@ jsonquery stderr data.error.code NOT_FOUND
 jsonquery stderr 'data.error.candidates.#' 1
 jsonquery stderr data.error.candidates.0.id acme
 
-# config use-server: unknown name -> NOT_FOUND with every configured server
-# as a candidate.
-! exec rancher config use-server definitely-not-a-real-server -o json
+# auth set-default-profile: unknown name -> NOT_FOUND with every profile as a
+# candidate.
+! exec rancher auth set-default-profile definitely-not-a-real-server -o json
 jsonquery stderr data.error.code NOT_FOUND
 jsonquery stderr 'data.error.candidates.#' 1
 jsonquery stderr data.error.candidates.0.id acme
@@ -72,12 +72,12 @@ stderr 'error \(VALIDATION\):'
 stderr 'TTY'
 pathmatch stderr $RANCHER_CLI_CONFIG_DIR/config.yaml
 
-# config add-server: establishes trust, records the entry, and bootstraps
-# the current-server pointer (empty here, after the delete-server above).
+# config add-server: establishes trust and records the entry; it never sets
+# the default profile (empty here, after the delete-server above).
 exec rancher config add-server qa1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT -o json
 jsonquery stdout data.name qa1
 jsonquery stdout data.unchanged false
-jsonquery stdout data.currentServer qa1
+jsonquery stdout data.currentServer ''
 
 # idempotent re-run: an identical url+ca is an entry no-op, never a second write.
 exec rancher config add-server qa1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT -o json

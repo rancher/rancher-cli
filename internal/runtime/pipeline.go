@@ -98,6 +98,15 @@ type IO struct {
 	// process-wide value.
 	RemedyDir string
 
+	// RemedyProfile is the profile a run named with --profile or
+	// RANCHER_CLI_PROFILE, "" for a run that named none or named a name no
+	// server entry has. The renderers write --profile and its quoted name
+	// after the --config part of every remedy command that opens with
+	// clierr.Rancher; a remedy that opens with clierr.RancherOwnProfile gets
+	// none. The profile part is independent of RemedyDir: a run against the
+	// default directory still names its profile.
+	RemedyProfile string
+
 	// Projects resolves a typed --project for a command that takes it,
 	// wired by adaptEntry's non-bare branch.
 	Projects ProjectResolver
@@ -1255,7 +1264,7 @@ func renderErr(streams IO, ce *clierr.Error) *clierr.Error {
 // renderErr. A failed write of the error is not reported to the caller: the
 // returned error, and so the exit code, is ce either way.
 func renderErrDrained(streams IO, ce *clierr.Error, errStyle style.Style, notices []string) *clierr.Error {
-	WriteError(streams.Err, streams.Format, ce, errStyle, streams.RemedyDir, notices...)
+	WriteErrorFor(streams.Err, streams.Format, ce, errStyle, streams, notices...)
 	return ce
 }
 
@@ -1297,7 +1306,14 @@ func RenderError(w io.Writer, format string, ce *clierr.Error, notices ...string
 // removed from the message, the hint, each warning and each notice first, for
 // every format: an error says nothing about removed characters.
 func RenderErrorStyled(w io.Writer, format string, ce *clierr.Error, s style.Style, remedyDir string, notices ...string) error {
-	streams := IO{RemedyDir: remedyDir}
+	return RenderErrorFor(w, format, ce, s, IO{RemedyDir: remedyDir}, notices...)
+}
+
+// RenderErrorFor is RenderErrorStyled for an invocation whose remedies name a
+// directory and a profile: only streams.RemedyDir and streams.RemedyProfile
+// are read.
+func RenderErrorFor(w io.Writer, format string, ce *clierr.Error, s style.Style, remedy IO, notices ...string) error {
+	streams := IO{RemedyDir: remedy.RemedyDir, RemedyProfile: remedy.RemedyProfile}
 	ce = ce.WithoutRemovalMark()
 	if len(notices) > 0 {
 		unmarked := make([]string, len(notices))
@@ -1332,11 +1348,17 @@ func RenderErrorStyled(w io.Writer, format string, ce *clierr.Error, s style.Sty
 // text format does; a partial write is never followed by that line, which
 // would tear the document. When that write fails too, it stops.
 func WriteError(w io.Writer, format string, ce *clierr.Error, s style.Style, remedyDir string, notices ...string) {
+	WriteErrorFor(w, format, ce, s, IO{RemedyDir: remedyDir}, notices...)
+}
+
+// WriteErrorFor is WriteError for an invocation whose remedies name a
+// directory and a profile (see RenderErrorFor).
+func WriteErrorFor(w io.Writer, format string, ce *clierr.Error, s style.Style, remedy IO, notices ...string) {
 	cw := &countingWriter{w: w}
-	if RenderErrorStyled(cw, format, ce, s, remedyDir, notices...) == nil || cw.n > 0 {
+	if RenderErrorFor(cw, format, ce, s, remedy, notices...) == nil || cw.n > 0 {
 		return
 	}
-	streams := IO{RemedyDir: remedyDir}
+	streams := IO{RemedyDir: remedy.RemedyDir, RemedyProfile: remedy.RemedyProfile}
 	ce, _ = streams.forErrorText(ce, nil)
 	line := "error (" + ce.Code + "): " + errorLineText(ce, ce.Message, streams.ExpandText) + "\n"
 	_, _ = io.WriteString(w, line)

@@ -494,6 +494,7 @@ func TestOnceFlagGivenByNameAndAlias(t *testing.T) {
 		"output": "output", "o": "output",
 		"color":   "color",
 		"project": "project",
+		"profile": "profile",
 	}, onceFlagNames(leaf))
 
 	for _, words := range [][]string{

@@ -164,12 +164,12 @@ func TestDeleteServerAdvancesTheBindingStamp(t *testing.T) {
 	assert.Equal(t, after.BindingStamp, onDisk, "the file and the config agree")
 }
 
-// TestUseServerAdvancesTheBindingStamp asserts the pointer move advances
+// TestSetDefaultProfileAdvancesTheBindingStamp asserts that setting the default advances
 // the stamp. The current server decides which entry the exec plugin reads
 // for a kubeconfig that names none, so a cached kubectl credential of such
 // a call is judged against it, and a reader whose config load came before
 // the move must see the stamp change and judge the record again.
-func TestUseServerAdvancesTheBindingStamp(t *testing.T) {
+func TestSetDefaultProfileAdvancesTheBindingStamp(t *testing.T) {
 	dir := seedDeclaredServer(t, "file")
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
@@ -179,7 +179,7 @@ func TestUseServerAdvancesTheBindingStamp(t *testing.T) {
 	before, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
 
-	runUseServer(t, dir, "other")
+	runSetDefaultProfile(t, dir, "other")
 
 	after, aerr := config.Load(config.FilePath(dir))
 	require.NoError(t, aerr)

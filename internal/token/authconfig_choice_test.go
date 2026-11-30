@@ -87,7 +87,7 @@ func TestATokenMadeThroughAnotherAuthConfigIsRefusedAndRecorded(t *testing.T) {
 	assert.Equal(t, "the token created from the stored login of server entry 'prod' was made through auth config 'openldap', not 'corp-ldap', which this exec entry names with --auth-provider; "+
 		"the token was revoked; sign in through auth config 'corp-ldap' with: rancher auth login 'prod' --auth-provider 'corp-ldap'; "+
 		"or pipe an API token of 'user-alice' made through auth config 'corp-ldap' to: rancher auth login 'prod' --token-stdin", msg)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod' --auth-provider 'corp-ldap'", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --auth-provider 'corp-ldap'", ce.Hint)
 	assert.GreaterOrEqual(t, x.revoked(), 1, "the token is revoked")
 	assert.False(t, x.cachedWith("c-test", "prod-c-test", "user-alice", "corp-ldap"))
 	assert.Equal(t, "openldap", x.entryNamed("prod").TokenAuthConfig, "the entry records the auth config its token was made through")
@@ -244,7 +244,7 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		assert.Equal(t, "server entry 'prod' holds a login made through auth config 'openldap', and this exec entry names --auth-provider 'corp-ldap'; "+
 			"sign in through auth config 'corp-ldap' with: rancher auth login 'prod' --auth-provider 'corp-ldap'; "+
 			"or pipe an API token of 'user-alice' made through auth config 'corp-ldap' to: rancher auth login 'prod' --token-stdin", msg)
-		assert.Equal(t, clierr.Rancher+" auth login 'prod' --auth-provider 'corp-ldap'", ce.Hint)
+		assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --auth-provider 'corp-ldap'", ce.Hint)
 		assert.Empty(t, x.seen(), "before any request")
 	})
 	t.Run("a plugin login entry that holds a login", func(t *testing.T) {

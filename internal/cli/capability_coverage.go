@@ -66,7 +66,7 @@ var capabilityCoverageAllowlist = map[string]string{
 	"config set-completion":          "local config, no kind row",
 	"config set-token-reuse":         "local config, no kind row",
 	"config status":                  "local config, no kind row",
-	"config use-server":              "local config, no kind row",
+	"auth set-default-profile":       "local config, no kind row",
 	"telemetry status":               "local telemetry store, no kind row",
 	"telemetry on":                   "local telemetry store, no kind row",
 	"telemetry off":                  "local telemetry store, no kind row",

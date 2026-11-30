@@ -30,7 +30,9 @@ func notLoggedInTexts(t *testing.T) []struct{ text, fact string } {
 	add(ErrNotLoggedInFor(nil, nil), "<url> is the address of your Rancher server")
 	add(ErrNotLoggedInFor(map[string]string{entry: url}, nil), "which auth login refuses")
 	add(ErrNotLoggedInFor(map[string]string{entry: url}, map[string]bool{entry: true}), "carries the CA inline in config.yaml and --cacert needs a file")
-	add(ErrNotLoggedInFor(map[string]string{"prod": url, "staging": url}, nil), "configured servers: prod, staging")
+	add(ErrNotLoggedInFor(map[string]string{"prod": url, "staging": url}, nil), "no default profile; the profiles are the server entries prod, staging")
+	add(ErrNotLoggedInFor(map[string]string{"prod": url}, nil), "no default profile; the only profile is 'prod'")
+	add(ErrNotLoggedInFor(map[string]string{entry: url, entry + "-2": url}, nil), "every server entry is the exec plugin's own login entry")
 	return out
 }
 
@@ -50,12 +52,12 @@ func TestTheFactBeforeACommandSurvivesTheCutInTheNotLoggedInRemedies(t *testing.
 
 // TestEveryRemedyBuilderOfConfigHasACutRow asserts every function of
 // config.go that writes a command of the CLI with the Rancher marker is
-// ErrNotLoggedInFor, whose messages the cut table holds; a new builder fails
+// ErrNoServerFor, whose messages the cut table holds; a new builder fails
 // until it is there.
 func TestEveryRemedyBuilderOfConfigHasACutRow(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "config.go", nil, 0)
 	require.NoError(t, err)
-	rows := map[string]bool{"ErrNotLoggedInFor": true}
+	rows := map[string]bool{"ErrNoServerFor": true}
 	var found []string
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
@@ -79,6 +81,6 @@ func TestEveryRemedyBuilderOfConfigHasACutRow(t *testing.T) {
 	for _, name := range found {
 		assert.True(t, rows[name], "%s is in the cut table", name)
 	}
-	assert.Equal(t, []string{"ErrNotLoggedInFor"}, slices.Sorted(slices.Values(found)),
+	assert.Equal(t, []string{"ErrNoServerFor"}, slices.Sorted(slices.Values(found)),
 		"LoginHintFor and LogoutHintFor build a Command and name no Rancher marker themselves")
 }

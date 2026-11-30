@@ -216,6 +216,10 @@
 {"line":["--project=v"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
 {"line":["-project","v"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
 {"line":["--project","v","--project","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--profile","v"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
+{"line":["--profile=v"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
+{"line":["-profile","v"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
+{"line":["--profile","v","--profile","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --profile may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["--read-only"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
 {"line":["--read-only="],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}
 {"line":["--read-only=false"],"kind":"help","command":"","exit":0,"helpPath":"rancher.txt"}

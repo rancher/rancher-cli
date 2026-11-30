@@ -16,7 +16,7 @@ exec rancher config status -o json
 jsonget stdout 'data.servers|@keys|0' entry.txt
 setenvfrom ENTRY entry.txt
 exec rancher config add-server other --url https://127.0.0.1:1
-exec rancher config use-server other
+exec rancher auth set-default-profile other
 exec rancher config delete-server $ENTRY -o json
 exec rancher config list-servers -o json
 jsonquery stdout 'data.#' 1

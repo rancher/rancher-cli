@@ -29,7 +29,7 @@ func TestTheLoginCommandOfTheKubeconfigRefusalParses(t *testing.T) {
 			message := extres.KubeconfigRefusalMessage(t, entry)
 			_, command, found := strings.Cut(message, "pipe id:secret to ")
 			require.True(t, found, message)
-			require.True(t, strings.HasPrefix(command, clierr.Rancher+" auth login "), command)
+			require.True(t, strings.HasPrefix(command, clierr.RancherOwnProfile+" auth login "), command)
 
 			text := clierr.ExpandRemedies(command, " --config "+clierr.ShellQuote(dir))
 			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", `printf '%s\n' `+text)

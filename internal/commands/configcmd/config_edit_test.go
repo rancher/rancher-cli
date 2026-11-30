@@ -486,11 +486,12 @@ func TestConfigEditRejectsRemovingAServer(t *testing.T) {
 	assert.Contains(t, ce.Message, "servers.prod removed")
 	assert.Contains(t, ce.Message, "delete-server")
 	assert.Contains(t, ce.Message, "currentServer changed")
-	assert.Contains(t, ce.Message, "use-server")
+	assert.Contains(t, ce.Message, "auth set-default-profile")
 }
 
-// TestConfigEditRejectsChangingCurrentServer asserts the pointer half: use-server
-// is the only switch verb.
+// TestConfigEditRejectsChangingCurrentServer asserts that config edit refuses
+// a change of the default: auth set-default-profile is the only command that
+// sets it.
 func TestConfigEditRejectsChangingCurrentServer(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
@@ -503,7 +504,7 @@ func TestConfigEditRejectsChangingCurrentServer(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Contains(t, ce.Message, "currentServer changed")
-	assert.Contains(t, ce.Message, "use-server")
+	assert.Contains(t, ce.Message, "auth set-default-profile")
 
 	got, readErr := os.ReadFile(config.FilePath(dir))
 	require.NoError(t, readErr)
@@ -591,9 +592,9 @@ func TestConfigEditRejectsAnyCredentialStoreChange(t *testing.T) {
 		want                string
 	}{
 		{name: "set on an undeclared directory", after: "credentialStore: file\n",
-			want: "credentialStore set; <name> is the entry to log in; log out the other entries first when there are any; use: " + clierr.Rancher + " auth login <name> --credential-store 'file'"},
+			want: "credentialStore set; <name> is the entry to log in; log out the other entries first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'file'"},
 		{name: "changed", before: "credentialStore: keychain\n", after: "credentialStore: exec:vault\n",
-			want: "credentialStore changed; <name> is the entry to log in; log out the other entries first when there are any; use: " + clierr.Rancher + " auth login <name> --credential-store 'exec:vault'"},
+			want: "credentialStore changed; <name> is the entry to log in; log out the other entries first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'exec:vault'"},
 		{name: "removed", before: "credentialStore: keychain\n",
 			want: "credentialStore removed (no command removes a declaration; a different --config starts a fresh directory)"},
 		{name: "left as it was, spelled another way", before: "credentialStore: file\n", after: "credentialStore: \"file\"\n"},

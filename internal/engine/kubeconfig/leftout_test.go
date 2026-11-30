@@ -34,7 +34,7 @@ func TestKubeconfigInstallHintLeavesOutTheStepsForAnEntryThatCannotBePrinted(t *
 			assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry "+clierr.ShellQuote(clierr.IDText(tc.value))+"; "+clierr.LeftOutNote, got)
 		})
 	}
-	assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry 'prod': rancher --config '/d' config use-server 'prod'; then rancher --config '/d' kubeconfig --cluster 'c-1'; selecting the entry switches the directory's current server",
+	assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry 'prod': rancher --config '/d' --profile 'prod' kubeconfig --cluster 'c-1'",
 		installHint("rancher-dev", "prod", "c-1", "/d", recordsURL, false))
 }
 
@@ -110,5 +110,5 @@ func TestKubeconfigReservedNameRefusalLeavesOutTheStepsForAClusterThatCannotBePr
 		})
 	}
 	message := clierr.ExpandRemedies(ReservedNameRefusalForTest(name, "c-1", recordsURL), "")
-	assert.Contains(t, message, "pipe an API token to: rancher auth login <name> --url 'https://r.example.com' --token-stdin; then rancher config use-server <name>; then write this kubeconfig again with: rancher kubeconfig --cluster 'c-1'")
+	assert.Contains(t, message, "pipe an API token to: rancher auth login <name> --url 'https://r.example.com' --token-stdin; then write this kubeconfig again with: rancher --profile <name> kubeconfig --cluster 'c-1'")
 }

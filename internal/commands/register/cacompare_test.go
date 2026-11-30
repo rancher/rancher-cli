@@ -328,10 +328,9 @@ func TestCommitCreateSameURLCompareCertificatesNotSelectors(t *testing.T) {
 	}
 }
 
-// TestCommitCreateKeptSavedCARepairsAnEmptyPointer asserts that keeping the
-// saved CA still bootstraps an empty current-server pointer, as the
-// identical entry does, and leaves the entry as saved.
-func TestCommitCreateKeptSavedCARepairsAnEmptyPointer(t *testing.T) {
+// TestCommitCreateKeptSavedCALeavesAnEmptyDefaultEmpty asserts that keeping
+// the saved CA leaves the default as it was and the entry as saved.
+func TestCommitCreateKeptSavedCALeavesAnEmptyDefaultEmpty(t *testing.T) {
 	f := newCAFixture(t)
 	saved := f.write(t, "a.pem", f.pems[1])
 	given := f.write(t, "b.pem", f.pems[1])
@@ -342,8 +341,7 @@ func TestCommitCreateKeptSavedCARepairsAnEmptyPointer(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, out.KeptSavedCA)
 	assert.False(t, out.Created)
-	assert.True(t, out.PointerRepaired)
-	assert.Equal(t, "qa1", out.CurrentServer)
+	assert.Empty(t, out.CurrentServer)
 	assert.Equal(t, original, cfg.Servers["qa1"])
 }
 

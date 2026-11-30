@@ -204,7 +204,7 @@ func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, 
 		msg += "; or run kubectl once in a terminal and " + signIn + ", which lasts until the cached token expires"
 	default:
 		msg = clierr.Text(msg+"; this exec entry sets no --name, and a sign-in in a terminal would not be kept; give it one, for example by regenerating the kubeconfig",
-			clierr.Lead(" with: "), kubeconfigRemedy(call.clusterID))
+			clierr.Lead(" with: "), kubeconfigRemedy("", call.clusterID))
 	}
 	if (call.userID == "" || call.clusterID != "") && t.currentLoginServes(cfg, call) {
 		msg = clierr.Text(msg, clierr.Lead("; for a kubeconfig that carries its own token, run: "), CreateKubeconfigRemedy(call.clusterID))
@@ -359,13 +359,9 @@ type LoginRemedy struct {
 	// through Text, Instruction and Hint.
 	command clierr.Command
 	// steps is the command, then, for an exec entry whose --name stands for an
-	// entry auth login refuses, the steps that make the exec entry use it: the
-	// new entry made current, then the kubeconfig written again from it.
+	// entry auth login refuses, the step that makes the exec entry use it: the
+	// kubeconfig written again from the new entry, which --profile names.
 	steps clierr.Sequence
-	// selects reports that steps select an entry, so the text ends with what
-	// that does to the directory's current server, current being the one now.
-	selects bool
-	current string
 	// Named reports that the entry name is filled in; otherwise <name>
 	// stands for one the operator chooses.
 	Named bool
@@ -388,20 +384,11 @@ type LoginRemedy struct {
 // Text is the login and the steps that follow it, as commands: the login
 // first, then each step after "; then ".
 func (l LoginRemedy) Text() string {
-	return clierr.NoteOnce(clierr.Text(l.steps) + l.tail())
+	return clierr.NoteOnce(clierr.Text(l.steps))
 }
 
 // Login is the auth login alone.
 func (l LoginRemedy) Login() clierr.Command { return l.command }
-
-// tail is what ends the text of a login that selects an entry: what the
-// selection does to the directory's current server.
-func (l LoginRemedy) tail() string {
-	if !l.selects {
-		return ""
-	}
-	return useServerNote(l.current)
-}
 
 // Facts says what the operator has to know before the login command: that
 // <name> is a name of their choice, and, where an inline CA is carried, that
@@ -436,7 +423,7 @@ func (l LoginRemedy) String() string {
 // asks for the login, then the login and the steps after it. The command
 // comes last in its clause.
 func (l LoginRemedy) Instruction(prose string) string {
-	return clierr.NoteOnce(clierr.Text(l.WithFacts(prose), clierr.Lead(" to: "), l.steps) + l.tail())
+	return clierr.NoteOnce(clierr.Text(l.WithFacts(prose), clierr.Lead(" to: "), l.steps))
 }
 
 // InstructionSignIn is Instruction for a login that can be made by signing in
@@ -444,7 +431,7 @@ func (l LoginRemedy) Instruction(prose string) string {
 // pipedProse, which asks for the piped login, and the login.
 func (l LoginRemedy) InstructionSignIn(signInProse, authConfig, pipedProse string) string {
 	return clierr.NoteOnce(clierr.Text(l.WithFacts(signInProse), clierr.Lead(" with: "), l.signIn(authConfig),
-		"; or "+pipedProse, clierr.Lead(" to: "), l.steps) + l.tail())
+		"; or "+pipedProse, clierr.Lead(" to: "), l.steps))
 }
 
 // signIn is the sign-in through authConfig that logs in the same entry as
@@ -539,13 +526,8 @@ func NoTerminalLogin(cfg *config.Config, name, clusterID, serverURL, caCert stri
 	login.command = login.pipedLogin()
 	login.steps = clierr.NewSequence().Then("", login.command)
 	if config.IsExecLoginEntryName(loginEntry) {
-		if cfg != nil {
-			login.current = cfg.CurrentServer
-		}
-		login.selects = true
 		login.steps = login.steps.
-			Then("then ", clierr.NewCommand("config use-server").Placeholder("<name>")).
-			Then("then ", kubeconfigRemedy(clusterID))
+			Then("then ", kubeconfigRemedyForNewEntry(clusterID))
 	}
 	return login
 }

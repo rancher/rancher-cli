@@ -241,7 +241,7 @@ func TestLogoutNoCurrentServer(t *testing.T) {
 	_, err := NewLogout(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
+	assert.Equal(t, clierr.CodeNoDefaultProfile, ce.Code, "an entry and no default")
 }
 
 func TestLogoutCurrentServerMissing(t *testing.T) {
@@ -249,7 +249,8 @@ func TestLogoutCurrentServerMissing(t *testing.T) {
 	_, err := NewLogout(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
+	assert.Equal(t, clierr.CodeNoDefaultProfile, ce.Code)
+	assert.Contains(t, ce.Message, "the default is 'ghost', and no profile has that name")
 }
 
 func TestLogoutCurrentServerNotInServersMap(t *testing.T) {
@@ -555,7 +556,7 @@ func TestLogoutAllOrphanSweepFailureReportsWhatAlreadySucceeded(t *testing.T) {
 	require.NotEmpty(t, lines)
 	assert.Equal(t, "already logged out: acme", lines[0])
 	assert.Contains(t, lines, "credentials removed: acme: file")
-	assert.Equal(t, "those credentials are gone regardless of this failure; to finish, run: "+clierr.Rancher+" auth logout --all",
+	assert.Equal(t, "those credentials are gone regardless of this failure; to finish, run: "+clierr.RancherOwnProfile+" auth logout --all",
 		lines[len(lines)-1], "--all names --all to finish")
 
 	_, gerr := fileStore.GetToken(config.ServerRef{Name: "acme", URL: "https://acme.ex"})

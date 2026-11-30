@@ -390,7 +390,7 @@ func TestConfigInfoReportsTokenReuseAndCLIOwnedEntries(t *testing.T) {
 	assert.Contains(t, text, "servers:\n  exec-login-r.ex:\n    provenance: execLogin\n")
 	assert.Contains(t, text, "    supersededTokens:\n      ext/token-b:\n        userId: user-b\n")
 	assert.Contains(t, text, "        state: differentOwner\n")
-	assert.Contains(t, text, "        recovery:\n          log in as user 'user-b' (the token's owner), then run:\n          rancher auth login 'recover-r.ex-8443' --url 'https://r.ex:8443'\n          rancher config use-server 'recover-r.ex-8443'\n")
+	assert.Contains(t, text, "        recovery:\n          log in as user 'user-b' (the token's owner), then run:\n          rancher auth login 'recover-r.ex-8443' --url 'https://r.ex:8443'\n          rancher --profile 'recover-r.ex-8443' delete token ")
 	assert.Contains(t, text, "      v3/kubeconfig-u-x:\n        userId: user-a\n")
 	assert.Contains(t, text, "        recovery:\n          an administrator logged in to https://r.ex:8443 can delete it; run: rancher delete management-token 'kubeconfig-u-x' --apply --yes --allow-deprecated\n")
 	assert.Contains(t, text, "  prod:\n")

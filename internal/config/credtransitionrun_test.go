@@ -189,7 +189,7 @@ func TestUnfinishedChangeNoteNamesTheStatusCommand(t *testing.T) {
 	require.NoError(t, os.Remove(TransitionPath(dir)))
 
 	notLoggedIn := func() error {
-		return clierr.New(clierr.CodeNotLoggedIn, `not logged in to "prod"`).WithHint(clierr.Rancher + " auth login 'prod'")
+		return clierr.New(clierr.CodeNotLoggedIn, `not logged in to "prod"`).WithHint(clierr.RancherOwnProfile + " auth login 'prod'")
 	}
 	cfg := activeTransition(t, dir, fileDeleteStep(t, dir, "prod", "https://r.ex", "prod-tok"))
 	note := "a credential store change is unfinished; see it with: " + clierr.Rancher + " config status"
@@ -200,7 +200,7 @@ func TestUnfinishedChangeNoteNamesTheStatusCommand(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
 	assert.Equal(t, `not logged in to "prod"; `+note, ce.Message)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", ce.Hint, "the login still fixes it")
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint, "the login still fixes it")
 	assert.Equal(t, err, active.Apply(err), "a message that carries the note is not given it twice")
 
 	require.NoError(t, os.WriteFile(TransitionPath(dir), []byte("not: [yaml"), 0o600))
@@ -211,7 +211,7 @@ func TestUnfinishedChangeNoteNamesTheStatusCommand(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
 	assert.Equal(t, clierr.Rancher+" config status", ce.Hint)
-	assert.Equal(t, `not logged in to "prod"; the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside; see it with: `+clierr.Rancher+` config status; after that: `+clierr.Rancher+` auth login 'prod'`, ce.Message,
+	assert.Equal(t, `not logged in to "prod"; the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside; see it with: `+clierr.Rancher+` config status; after that: `+clierr.RancherOwnProfile+` auth login 'prod'`, ce.Message,
 		"the login stays in the message, as what to run once the record is restored")
 
 	require.NoError(t, os.Remove(TransitionPath(dir)))

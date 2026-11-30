@@ -324,6 +324,41 @@ exit: 1
 stderr:
 > error (GENERIC): Get "https://127.0.0.1:1/k8s/clusters/local/apis/management.cattle.io/v3/clusters": dial tcp 127.0.0.1:1: <dial error>
 
+$ rancher get cluster
+config.yaml: "servers:\n  a:\n    url: https://127.0.0.1:1\n  b:\n    url: https://127.0.0.1:1\n"
+exit: 2
+stderr:
+> error (NO_DEFAULT_PROFILE): no default profile; the profiles are the server entries a, b; name one with --profile <name>; or make it the default with: rancher --config '<TMP>/cfg' auth set-default-profile <name>; or: rancher --config '<TMP>/cfg' auth login <name> --default
+>   candidates: a (a), b (b)
+
+$ rancher --profile gone get cluster
+config.yaml: "currentServer: a\nservers:\n  a:\n    url: https://127.0.0.1:1\n"
+exit: 4
+stderr:
+> error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are the server entries a; list them with: rancher --config '<TMP>/cfg' config list-servers
+>   hint: rancher --config '<TMP>/cfg' config list-servers
+>   candidates: a (a)
+
+$ rancher auth get-token --profile x
+exit: 2
+stderr:
+> error (VALIDATION): auth get-token: --profile does not apply; the exec plugin uses the server entry its kubeconfig names
+>   hint: rancher auth get-token --help
+
+$ rancher token --profile x
+exit: 2
+stderr:
+> error (VALIDATION): token: --profile does not apply; the exec plugin uses the server entry its kubeconfig names
+>   hint: rancher token --help
+
+$ rancher get cluster
+env: RANCHER_CLI_PROFILE=a
+env: RANCHER_CLI_TOKEN=id:secret
+config.yaml: "currentServer: a\nservers:\n  a:\n    url: https://127.0.0.1:1\n"
+exit: 2
+stderr:
+> error (VALIDATION): RANCHER_CLI_PROFILE='a' conflicts with RANCHER_CLI_TOKEN, which may be another user's; remove RANCHER_CLI_PROFILE or unset RANCHER_CLI_TOKEN, or use RANCHER_CLI_URL with the token
+
 $ rancher support-bundle --output-file bundle.tar.gz --targets webhook --clusters local
 env: RANCHER_CLI_URL=https://127.0.0.1:1
 env: RANCHER_CLI_TOKEN=id:secret

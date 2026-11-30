@@ -231,7 +231,7 @@ func leftoverRows(t *testing.T) []leftoverRow {
 		owner      = "user 'u-abc12' can delete it from a directory signed in as user 'u-abc12'"
 		signedIn   = "the user who signed in can delete it from a directory signed in as that user"
 		admin      = "an administrator can delete it sooner with: "
-		deleteExt  = "rancher delete token 'token-abc' --apply --yes"
+		deleteExt  = "delete token 'token-abc' --apply --yes"
 		deleteV3   = "rancher delete management-token 'token-v3' --apply --yes --allow-deprecated"
 		listV3     = "an administrator can inspect them with: rancher get management-tokens -o json"
 		ownReason  = "the operator's own token; the command runs as that operator"

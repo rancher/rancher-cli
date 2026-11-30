@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // CommandWord is constant command text: command words ("delete token"), a
@@ -28,6 +29,12 @@ type Lead CommandWord
 // LeftOutNote is the sentence that stands in for a command or sequence left
 // out because a value in it cannot be printed.
 const LeftOutNote = "a command is left out because a value in it cannot be printed so that every supported shell reads it as written"
+
+// FlagProfileNote stands in for the commands that need --profile when the
+// profile name is also a flag of the CLI: the name can be printed as written,
+// and --profile does not take a flag as its value. A run's text and a left-out
+// Command.Profile give this sentence, never LeftOutNote.
+const FlagProfileNote = "the profile name is also a flag of the CLI, and --profile does not take a flag as its value; the commands that need --profile are left out"
 
 // NotQuotable reports whether v cannot be one argument of a printed command
 // that POSIX sh, bash, zsh, fish, PowerShell 7 and Windows PowerShell 5.1 all
@@ -61,6 +68,17 @@ type Command struct {
 	list    string // a revoke's list command, kept when the revoke is left out
 	server  string // the server a revoke runs against, named in its fallback
 	leftOut bool
+	// flagProfile is set with leftOut when the cause is a profile name that is
+	// also a flag of the CLI, which has its own note.
+	flagProfile bool
+}
+
+// note is the sentence that stands in for c when it is left out.
+func (c Command) note() string {
+	if c.flagProfile {
+		return FlagProfileNote
+	}
+	return LeftOutNote
 }
 
 // NewCommand starts a remedy command, opened by Rancher.
@@ -138,6 +156,81 @@ func (c Command) FlagText(text CommandWord) Command {
 	return c
 }
 
+// Profile makes the command run with the named profile:
+// "rancher --profile '<name>' <words>". A name NotQuotable reports true
+// leaves the command out. The invocation writes no profile of its own into
+// it. A name that starts with a dash is written the same way, after a space:
+// the command parser reads the word after --profile as its value, unless the
+// name is also a flag of the CLI (ProfileNameIsFlagSpelling), which the CLI
+// refuses as the value of a flag and which leaves the command out, with
+// FlagProfileNote in its place.
+func (c Command) Profile(name string) Command {
+	if NotQuotable(name) {
+		c.leftOut = true
+	}
+	if ProfileNameIsFlagSpelling(name) {
+		c.leftOut, c.flagProfile = true, true
+	}
+	c.start = c.withProfile(" --profile " + quoteExact(name))
+	return c
+}
+
+// ProfilePlaceholder is Profile for a profile the text does not know:
+// "rancher --profile <entry> <words>", written unquoted like Placeholder.
+func (c Command) ProfilePlaceholder(p CommandWord) Command {
+	c.start = c.withProfile(" --profile " + string(p))
+	return c
+}
+
+// ProfileFragment is the text that names a profile for one run, for the
+// invocation that writes it after the word rancher: "--profile '<name>'", with
+// the name after a space also when it starts with a dash. ok is false for a
+// name NotQuotable reports true for and for a name that is also a flag of the
+// CLI.
+func ProfileFragment(name string) (string, bool) {
+	if ProfileNameIsFlagSpelling(name) {
+		return "", false
+	}
+	return FlagFragment("--profile", name)
+}
+
+// flagSpelling is the check the CLI layer sets: whether a word is a flag name
+// or alias of the global flags or of any command.
+var flagSpelling atomic.Pointer[func(string) bool]
+
+// SetFlagSpellingCheck sets the check ProfileNameIsFlagSpelling uses and
+// returns the one it replaced (nil when none was set). The CLI layer sets it
+// from its command tree; until it is set no name is a flag spelling.
+func SetFlagSpellingCheck(f func(string) bool) (previous func(string) bool) {
+	if old := flagSpelling.Swap(&f); old != nil {
+		return *old
+	}
+	return nil
+}
+
+// ProfileNameIsFlagSpelling reports whether a profile name starts with a dash
+// and, with its dashes and any "=value" cut off, is a flag name or alias of
+// the CLI: --profile '-o' is refused as a flag given another flag as its
+// value, whatever the quoting; no command can name such a profile.
+func ProfileNameIsFlagSpelling(name string) bool {
+	check := flagSpelling.Load()
+	if check == nil || !strings.HasPrefix(name, "-") {
+		return false
+	}
+	word, _, _ := strings.Cut(strings.TrimLeft(name, "-"), "=")
+	return word != "" && (*check)(word)
+}
+
+// withProfile is the start of c with the profile text after the word rancher
+// and any --config: a command for a file keeps its plain start, a command an
+// invocation prints opens with RancherOwnProfile.
+func (c Command) withProfile(text string) string {
+	if strings.HasPrefix(c.start, "rancher") {
+		return c.start + text
+	}
+	return RancherOwnProfile + text
+}
+
 // With applies the options in order.
 func (c Command) With(opts ...CommandOption) Command {
 	for _, o := range opts {
@@ -163,7 +256,7 @@ func (c Command) OK() bool { return !c.leftOut }
 // come first and "--" ends them: the command parser reads no flag after it.
 func (c Command) text() string {
 	var b strings.Builder
-	b.WriteString(c.start)
+	b.WriteString(c.opener())
 	for _, w := range c.words {
 		b.WriteString(" ")
 		b.WriteString(string(w))
@@ -181,6 +274,30 @@ func (c Command) text() string {
 		b.WriteString(strings.Join(c.flags, ""))
 	}
 	return b.String()
+}
+
+// profileNameCommands are the commands that take a profile name as their
+// argument, or act on every profile with --all or --clear. A remedy for one
+// of them with a name, --all or --clear opens with RancherOwnProfile: the
+// invocation writes no --profile into it, which the command refuses beside a
+// name of its own.
+var profileNameCommands = map[CommandWord]bool{
+	"auth login": true, "auth logout": true, "auth set-default-profile": true,
+}
+
+// opener is what starts the command text: the plain word, or the marker of a
+// remedy the invocation never gives a profile of its own.
+func (c Command) opener() string {
+	if c.start != Rancher || len(c.words) == 0 || !profileNameCommands[c.words[0]] {
+		return c.start
+	}
+	ownName := len(c.values) > 0 || slices.ContainsFunc(c.flags, func(f string) bool {
+		return strings.HasPrefix(f, " --all") || strings.HasPrefix(f, " --clear")
+	})
+	if ownName {
+		return RancherOwnProfile
+	}
+	return c.start
 }
 
 // fallback is what stands in for a left-out revoke, without the note: the
@@ -201,7 +318,7 @@ func (c Command) String() string {
 	if !c.leftOut {
 		return c.text()
 	}
-	return WithLeftOutNote(c.fallback())
+	return withNote(c.fallback(), c.note())
 }
 
 // Field is the command for a field that holds only a command: the command,
@@ -327,11 +444,21 @@ func (s Sequence) Field() []string {
 	return nil
 }
 
+// note is the sentence of the first step that is left out.
+func (s Sequence) note() string {
+	for _, st := range s.steps {
+		if st.cmd.leftOut {
+			return st.cmd.note()
+		}
+	}
+	return LeftOutNote
+}
+
 // String joins the steps with "; ", each after its lead-in. A left-out
 // sequence gives its fallback and LeftOutNote.
 func (s Sequence) String() string {
 	if !s.OK() {
-		return WithLeftOutNote(s.fallback())
+		return withNote(s.fallback(), s.note())
 	}
 	parts := make([]string, 0, len(s.steps))
 	for _, st := range s.steps {
@@ -348,15 +475,17 @@ func (s Sequence) String() string {
 // panics on a part of any other type.
 func Text(parts ...any) string {
 	var b strings.Builder
-	left := false
+	var notes []string
 	var lead Lead
-	emit := func(ok bool, text, fallback string) {
+	emit := func(ok bool, text, fallback, note string) {
 		switch {
 		case ok:
 			b.WriteString(string(lead))
 			b.WriteString(text)
 		default:
-			left = true
+			if !slices.Contains(notes, note) {
+				notes = append(notes, note)
+			}
 			if fallback != "" {
 				if s := b.String(); s != "" && !strings.HasSuffix(s, "; ") {
 					b.WriteString("; ")
@@ -378,18 +507,18 @@ func Text(parts ...any) string {
 				lead = ""
 				continue
 			}
-			emit(v.OK(), v.text(), v.fallback())
+			emit(v.OK(), v.text(), v.fallback(), v.note())
 		case Sequence:
-			emit(v.OK(), v.String(), v.fallback())
+			emit(v.OK(), v.String(), v.fallback(), v.note())
 		default:
 			panic(fmt.Sprintf("clierr.Text: unsupported part of type %T", p))
 		}
 	}
-	if left {
+	for _, note := range notes {
 		if s := b.String(); s != "" && !strings.HasSuffix(s, "; ") {
 			b.WriteString("; ")
 		}
-		b.WriteString(LeftOutNote)
+		b.WriteString(note)
 	}
 	return NoteOnce(b.String())
 }
@@ -400,19 +529,27 @@ func textAfter(first string, parts []any) string {
 	return Text(append([]any{first}, parts...)...)
 }
 
-// NoteOnce is text with LeftOutNote in it once, at the end, however many of
-// the texts joined into it were written with a command left out. Text that
-// holds no note is returned as it is.
+// NoteOnce is text with LeftOutNote and FlagProfileNote each in it once, at
+// the end, however many of the texts joined into it were written with a
+// command left out. Text that holds no note is returned as it is.
 func NoteOnce(text string) string {
-	if !strings.Contains(text, LeftOutNote) {
+	for _, note := range []string{LeftOutNote, FlagProfileNote} {
+		text = noteOnce(text, note)
+	}
+	return text
+}
+
+// noteOnce is NoteOnce for one note.
+func noteOnce(text, note string) string {
+	if !strings.Contains(text, note) {
 		return text
 	}
-	text = strings.ReplaceAll(text, "; "+LeftOutNote, "")
-	if rest, ok := strings.CutPrefix(text, LeftOutNote); ok {
+	text = strings.ReplaceAll(text, "; "+note, "")
+	if rest, ok := strings.CutPrefix(text, note); ok {
 		// The note led the text: drop the separator that followed it too.
 		text = strings.TrimPrefix(rest, "; ")
 	}
-	return WithLeftOutNote(strings.ReplaceAll(text, LeftOutNote, ""))
+	return withNote(strings.ReplaceAll(text, note, ""), note)
 }
 
 // FlagFragment is "<spelling> '<value>'" for text that asks the reader to add
@@ -495,14 +632,17 @@ func FlagFragmentAfterWord(spelling, prefix CommandWord, value string) (string, 
 // WithLeftOutNote is text with "; " and LeftOutNote added, unless it already
 // holds the note. A site whose fragment function reports false drops the
 // clause that holds the fragment and calls it.
-func WithLeftOutNote(text string) string {
+func WithLeftOutNote(text string) string { return withNote(text, LeftOutNote) }
+
+// withNote is text with "; " and note added, unless it already holds the note.
+func withNote(text, note string) string {
 	switch {
-	case strings.Contains(text, LeftOutNote):
+	case strings.Contains(text, note):
 		return text
 	case text == "":
-		return LeftOutNote
+		return note
 	}
-	return text + "; " + LeftOutNote
+	return text + "; " + note
 }
 
 // WithHintCommand sets the hint to c.Field() and adds LeftOutNote to the
@@ -511,7 +651,7 @@ func WithLeftOutNote(text string) string {
 func (e *Error) WithHintCommand(c Command) *Error {
 	e.Hint = c.Field()
 	if !c.OK() {
-		e.Message = WithLeftOutNote(e.Message)
+		e.Message = withNote(e.Message, c.note())
 	}
 	return e
 }
@@ -520,7 +660,7 @@ func (e *Error) WithHintCommand(c Command) *Error {
 func (p PrimaryFailure) WithHintCommand(c Command) PrimaryFailure {
 	p.Hint = c.Field()
 	if !c.OK() {
-		p.Message = WithLeftOutNote(p.Message)
+		p.Message = withNote(p.Message, c.note())
 	}
 	return p
 }

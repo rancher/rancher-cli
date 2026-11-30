@@ -36,10 +36,11 @@ func HostEntryName(prefix, serverURL string) string {
 	return strings.ReplaceAll(name, ":", "-")
 }
 
-// RecoverySequence is the four commands that revoke one token whose entry is
+// RecoverySequence is the three commands that revoke one token whose entry is
 // not the current server: log in to the recorded URL under the recovery
-// entry, select that entry, run the kind-correct delete, and log the recovery
-// entry out again since its login created a CLI-owned token of its own.
+// entry, run the kind-correct delete with --profile naming that entry for the
+// run, and log the recovery entry out again since its login created a
+// CLI-owned token of its own.
 // Rendered as text, in warnings, and in result data; never as a hint, which
 // holds one command. A value that cannot be printed leaves the whole sequence
 // out; its text then gives the list command of the token. The caller names
@@ -48,7 +49,6 @@ func RecoverySequence(serverURL string, ref TokenRef) Sequence {
 	entry := RecoveryEntryName(serverURL)
 	return NewSequence().
 		Then("", NewCommand("auth login").Arg(entry).FlagValue("--url", serverURL)).
-		Then("", NewCommand("config use-server").Arg(entry)).
-		Then("", Revoke(ref)).
+		Then("", Revoke(ref).Profile(entry)).
 		Then("", NewCommand("auth logout").Arg(entry))
 }

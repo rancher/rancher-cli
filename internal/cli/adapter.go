@@ -35,6 +35,7 @@ func GlobalFlags() []*Flag {
 		{Name: "output", Kind: stringFlag, Aliases: []string{"o"}, Once: true, Usage: "table|wide|json|yaml|name|template=<go-template>"},
 		{Name: "color", Kind: stringFlag, Once: true, Usage: "auto|always|never"},
 		{Name: "project", Kind: stringFlag, Once: true, Usage: "the project, by id or display name, on the cluster given by --cluster (only commands that take --project accept it)"},
+		{Name: "profile", Kind: stringFlag, Once: true, Usage: "the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too"},
 		{Name: "read-only", Kind: boolFlag, Usage: "refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it"},
 	}
 }
@@ -155,6 +156,9 @@ func fileIsTTY(w io.Writer) bool {
 // noteRecording); a config that fails to load turns recording off.
 func resolveReadOnly(in *Input) (bool, []string) {
 	setStoredConfig(nil, "") // clear any prior stored config for this invocation
+	storedConfigMu.Lock()
+	storedProfileFlag.value, storedProfileFlag.typed = in.String("profile"), in.IsSet("profile")
+	storedConfigMu.Unlock()
 	config.SetProcessCacheAnchor(nil)
 	resetRecordingState()
 	var sources []string
@@ -208,6 +212,10 @@ func Adapt(reg *runtime.Registry, rc runtime.Command) *Command {
 		// captured command line is needed here, unlike the unknown-command
 		// and flag error reports.
 		if ce := checkFlagValues(d.Flags, rawArgv, completionActive(), d.SecretInput); ce != nil {
+			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
+			return exit(ce)
+		}
+		if ce := profileUsageError(d, in); ce != nil {
 			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
 			return exit(ce)
 		}
@@ -360,7 +368,7 @@ func remedyDirFor(dir string) string {
 // remedyDir argument of WriteError.
 func renderDepsError(c *Command, io runtime.IO, err error) error {
 	ce := clierr.From(err)
-	runtime.WriteError(c.Root().ErrWriter, io.Format, ce, errStyle(c, io.Color), io.RemedyDir)
+	runtime.WriteErrorFor(c.Root().ErrWriter, io.Format, ce, errStyle(c, io.Color), io)
 	return exit(ce)
 }
 

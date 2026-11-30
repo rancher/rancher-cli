@@ -424,7 +424,7 @@ func TestLoginPlainUnknownAuthorityCompensationFailureIsReported(t *testing.T) {
 	assert.Contains(t, d.Primary.Message, configErr.Error())
 	prodLogin, _ := config.LoginHintFor("prod")
 	assert.Equal(t, prodLogin.Field(), d.Primary.Hint)
-	assert.Equal(t, clierr.Rancher+" auth logout "+clierr.ShellQuote("prod"), d.CredentialRecovery.Command)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth logout "+clierr.ShellQuote("prod"), d.CredentialRecovery.Command)
 
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
@@ -499,7 +499,7 @@ func TestLoginDelegatedKnownEntryRotatedCANeverAutoTrusts(t *testing.T) {
 	assert.Equal(t, clierr.CodeTLSTrust, ce.Code)
 	assert.Equal(t, 0, p.prompts, "a known entry's rotated CA must never auto-trust on the delegated path")
 	assert.Contains(t, ce.Message, "rancher auth login 'prod'", "must point at the plain-login path that can actually re-establish trust")
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint)
 }
 
 // controllableStore wraps a real CredStore and fails a chosen call ordinal

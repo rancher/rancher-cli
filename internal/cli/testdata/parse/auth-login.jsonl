@@ -19,6 +19,11 @@
 {"line":["auth","login","--ttl","v"],"kind":"runs","command":"auth login","flags":{"ttl":"v"},"exit":0}
 {"line":["auth","login","--ttl=v"],"kind":"runs","command":"auth login","flags":{"ttl":"v"},"exit":0}
 {"line":["auth","login","-ttl","v"],"kind":"runs","command":"auth login","flags":{"ttl":"v"},"exit":0}
+{"line":["auth","login","--default"],"kind":"runs","command":"auth login","flags":{"default":true},"exit":0}
+{"line":["auth","login","--default="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --default= has an empty value; a bool flag typed with = takes true or false","  hint: write --default or --default=true|false"]}
+{"line":["auth","login","--default=false"],"kind":"runs","command":"auth login","flags":{"default":false},"exit":0}
+{"line":["auth","login","--default= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --default= has an empty value; a bool flag typed with = takes true or false","  hint: write --default or --default=true|false"]}
+{"line":["auth","login","-default"],"kind":"runs","command":"auth login","flags":{"default":true},"exit":0}
 {"line":["auth","login","--no-verify"],"kind":"runs","command":"auth login","flags":{"no-verify":true},"exit":0}
 {"line":["auth","login","--no-verify="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --no-verify= has an empty value; a bool flag typed with = takes true or false","  hint: write --no-verify or --no-verify=true|false"]}
 {"line":["auth","login","--no-verify=false"],"kind":"runs","command":"auth login","flags":{"no-verify":false},"exit":0}

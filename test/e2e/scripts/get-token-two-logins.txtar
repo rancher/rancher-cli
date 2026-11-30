@@ -1,0 +1,29 @@
+# Two server entries for one server, both logged in with `auth login --url`
+# and no --default: no entry is the default; an `exec` block that names no
+# entry and no user matches both logins and the call is refused as ambiguous,
+# listing both. Making the first login the default (--default)
+# makes the plugin use that login.
+stdin token.txt
+exec rancher auth login one --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
+stdin token.txt
+exec rancher auth login two --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
+
+exec rancher config status -o json
+jsonquery stdout data.currentServer ''
+
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test
+stderr 'AMBIGUOUS_SELECTION'
+stderr 'more than one server entry'
+stderr '''one'', ''two'''
+
+stdin token.txt
+exec rancher auth login one --token-stdin --default
+exec rancher config status -o json
+jsonquery stdout data.currentServer one
+
+exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test
+cp stdout execcred.json
+jsonquery execcred.json kind ExecCredential
+
+-- token.txt --
+e2e:secret

@@ -113,7 +113,7 @@ func TestTheWarningOfTokensThatTheNextLoginRevokesLeavesOutTheCommandsForAnEntry
 func TestTheNextLoginTextOfAnEntryThatCannotBePrintedLeavesOutTheLogin(t *testing.T) {
 	t.Parallel()
 	plain, _ := nextLoginDeletion("prod", nil)
-	assert.Equal(t, "the next login of prod as u-abc12; run it with: "+clierr.Rancher+" auth login 'prod'", plain.nextLoginText("prod", true, clierr.IDText))
+	assert.Equal(t, "the next login of prod as u-abc12; run it with: "+clierr.RancherOwnProfile+" auth login 'prod'", plain.nextLoginText("prod", true, clierr.IDText))
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -168,7 +168,7 @@ func TestTheSignInOfAnAuthConfigRemedyIsLeftOutForAValueThatCannotBePrinted(t *t
 			text, hint := u.authConfigRemedy(&config.Config{}, "prod", false)
 			assert.Empty(t, hint.Field())
 			assertLeftOutClause(t, text,
-				[]string{"sign in through auth config " + clierr.ShellQuote(tc.value), "; or pipe an API token of 'u-abc12' made through auth config " + clierr.ShellQuote(tc.value) + " to: " + clierr.Rancher + " auth login 'prod' --token-stdin"},
+				[]string{"sign in through auth config " + clierr.ShellQuote(tc.value), "; or pipe an API token of 'u-abc12' made through auth config " + clierr.ShellQuote(tc.value) + " to: " + clierr.RancherOwnProfile + " auth login 'prod' --token-stdin"},
 				[]string{"--auth-provider"})
 		})
 	}
@@ -214,14 +214,14 @@ func TestTheSignInOfALoginRemedyIsLeftOutForAnAuthConfigThatCannotBePrinted(t *t
 	t.Parallel()
 	login := NoTerminalLogin(nil, "prod", "c-1", "https://r.example.com", "", config.CASource{}, false)
 	plain := login.InstructionSignIn("to sign in in a terminal", "corp-ldap", "to pipe a token")
-	assert.Equal(t, "to sign in in a terminal with: "+clierr.Rancher+" auth login 'prod' --url 'https://r.example.com' --auth-provider 'corp-ldap'; or to pipe a token to: "+
-		clierr.Rancher+" auth login 'prod' --url 'https://r.example.com' --token-stdin", plain)
+	assert.Equal(t, "to sign in in a terminal with: "+clierr.RancherOwnProfile+" auth login 'prod' --url 'https://r.example.com' --auth-provider 'corp-ldap'; or to pipe a token to: "+
+		clierr.RancherOwnProfile+" auth login 'prod' --url 'https://r.example.com' --token-stdin", plain)
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			text := login.InstructionSignIn("to sign in in a terminal", tc.value, "to pipe a token")
 			assertLeftOutClause(t, text,
-				[]string{"to sign in in a terminal", "; or to pipe a token to: " + clierr.Rancher + " auth login 'prod' --url 'https://r.example.com' --token-stdin"},
+				[]string{"to sign in in a terminal", "; or to pipe a token to: " + clierr.RancherOwnProfile + " auth login 'prod' --url 'https://r.example.com' --token-stdin"},
 				[]string{"--auth-provider", "to sign in in a terminal with"})
 		})
 	}
@@ -256,7 +256,7 @@ func TestTheLoginOfAnEntryNameThatCannotBePrintedIsLeftOutOfTheNoTerminalInstruc
 func TestTheCACommandOfALoginThatCannotBePrintedIsLeftOutOfTheNoTerminalInstruction(t *testing.T) {
 	t.Parallel()
 	plain := NoTerminalLogin(nil, "prod", "c-1", "https://r.example.com", "/etc/ca.pem", config.CASource{}, false)
-	assert.Equal(t, "to log in, pipe an API token to: "+clierr.Rancher+" auth login 'prod' --url 'https://r.example.com' --cacert '/etc/ca.pem' --token-stdin",
+	assert.Equal(t, "to log in, pipe an API token to: "+clierr.RancherOwnProfile+" auth login 'prod' --url 'https://r.example.com' --cacert '/etc/ca.pem' --token-stdin",
 		plain.Instruction("to log in, pipe an API token"))
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
@@ -266,36 +266,6 @@ func TestTheCACommandOfALoginThatCannotBePrintedIsLeftOutOfTheNoTerminalInstruct
 			assertLeftOutClause(t, login.Instruction("to log in, pipe an API token"),
 				[]string{"to log in, pipe an API token"},
 				[]string{"auth login", "--cacert", "pipe an API token to"})
-		})
-	}
-}
-
-// TestTheSwitchBackCommandOfACurrentServerThatCannotBePrintedIsLeftOut asserts
-// the note about selecting an entry keeps its sentence and leaves out the
-// command that switches back, with its lead-in and the note once, when the
-// current server's name cannot be printed, in the note itself and in the
-// refusal of several entries that hold a stored login.
-func TestTheSwitchBackCommandOfACurrentServerThatCannotBePrintedIsLeftOut(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "; selecting an entry switches the directory's current server; to switch back, run: "+clierr.Rancher+" config use-server 'prod'", useServerNote("prod"))
-	for _, tc := range refusedNames {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			note := useServerNote(tc.value)
-			assert.True(t, strings.HasPrefix(note, "; selecting an entry switches the directory's current server"), note)
-			assert.Equal(t, 1, strings.Count(note, clierr.LeftOutNote), note)
-			assert.NotContains(t, note, "to switch back")
-			assert.NotContains(t, note, "use-server")
-			assert.True(t, strings.HasSuffix(note, "; "+clierr.LeftOutNote), note)
-
-			cfg := &config.Config{CurrentServer: tc.value, Servers: map[string]config.Server{
-				"a": {URL: "https://r.example.com"}, "b": {URL: "https://r.example.com"},
-			}}
-			hits := []storedCredential{{name: "a", entry: cfg.Servers["a"]}, {name: "b", entry: cfg.Servers["b"]}}
-			ce := entryNotNamedError(cfg, hits, "c-1", false)
-			assertLeftOutClause(t, ce.Message,
-				[]string{"more than one server entry", "selecting an entry switches the directory's current server", "regenerate the kubeconfig from the entry you want with: rancher config use-server <entry>; then rancher kubeconfig --cluster 'c-1'"},
-				[]string{"to switch back", "use-server " + clierr.ShellQuote(tc.value)})
 		})
 	}
 }
@@ -311,7 +281,7 @@ func TestTheLoginOfTheRouteToANamedEntryThatCannotBePrintedIsLeftOutWhenItIsTheC
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			steps, ok := namedEntryRoute(tc.value, "c-1", tc.value)
+			steps, ok := namedEntryRoute(tc.value, "c-1")
 			require.True(t, ok)
 			assert.False(t, steps.OK())
 			assert.Nil(t, steps.Lines())

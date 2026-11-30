@@ -294,7 +294,7 @@ func siteRows() []siteRow {
 			t.Helper()
 			return drivenResult(t, r, dryRun(safety.Effect{PreviewSource: safety.PreviewServerDryRun, Warnings: []string{r.text}}), func(io *runtime.IO) { io.DryRun = true })
 		}},
-		{site: "internal/runtime.RenderErrorStyled expandAll", channel: "drained notice", jsonOnly: false, drive: func(t *testing.T, r siteRun) (string, string) {
+		{site: "internal/runtime.RenderErrorFor expandAll", channel: "drained notice", jsonOnly: false, drive: func(t *testing.T, r siteRun) (string, string) {
 			t.Helper()
 			cmd := siteRead{err: clierr.New(clierr.CodeGeneric, "failed")}
 			return drivenResult(t, r, cmd, func(io *runtime.IO) { io.Notices = &siteNotices{[]string{r.text}} })
@@ -313,11 +313,11 @@ func siteRows() []siteRow {
 	)
 	for _, row := range errorRows {
 		rows = append(rows,
-			siteRow{site: "internal/runtime.RenderErrorStyled ExpandError", channel: row.channel, jsonOnly: row.jsonOnly, textOnly: row.textOnly, drive: func(t *testing.T, r siteRun) (string, string) {
+			siteRow{site: "internal/runtime.RenderErrorFor ExpandError", channel: row.channel, jsonOnly: row.jsonOnly, textOnly: row.textOnly, drive: func(t *testing.T, r siteRun) (string, string) {
 				t.Helper()
 				return drivenResult(t, r, siteRead{err: withOtherCommand(row.build(r.text), row.channel, r.cli)}, nil)
 			}},
-			siteRow{site: "internal/runtime.RenderErrorStyled ExpandText", channel: row.channel, jsonOnly: row.jsonOnly, textOnly: row.textOnly, drive: func(t *testing.T, r siteRun) (string, string) {
+			siteRow{site: "internal/runtime.RenderErrorFor ExpandText", channel: row.channel, jsonOnly: row.jsonOnly, textOnly: row.textOnly, drive: func(t *testing.T, r siteRun) (string, string) {
 				t.Helper()
 				var out, errBuf bytes.Buffer
 				require.NoError(t, runtime.RenderErrorStyled(&errBuf, r.format, withOtherCommand(row.build(r.text), row.channel, r.cli), style.Style{}, r.dir))
@@ -328,7 +328,7 @@ func siteRows() []siteRow {
 	rows = append(rows, siteRow{
 		// The writer fails its first Write. The one line the fallback writes is
 		// then what reaches the buffer.
-		site: "internal/runtime.WriteError ExpandText", channel: "fallback message", textOnly: true, drive: func(t *testing.T, r siteRun) (string, string) {
+		site: "internal/runtime.WriteErrorFor ExpandText", channel: "fallback message", textOnly: true, drive: func(t *testing.T, r siteRun) (string, string) {
 			t.Helper()
 			var errBuf bytes.Buffer
 			runtime.WriteError(&firstWriteFails{w: &errBuf}, r.format, clierr.New(clierr.CodeGeneric, "failed: "+r.text), style.Style{}, r.dir)
@@ -399,20 +399,20 @@ func textRows() []siteRow {
 // rows: a site with a row added or removed fails until this list matches.
 // The scan in test/conformance holds the sites themselves.
 var siteRowCounts = map[string]int{
-	"internal/runtime.runRead ExpandText":            1,
-	"internal/runtime.renderResult expandAll":        2,
-	"internal/runtime.renderResult ExpandText":       1,
-	"internal/runtime.renderResult ExpandLines":      4,
-	"internal/runtime.renderResult expandData":       1,
-	"internal/runtime.renderEffect expandAll":        2,
-	"internal/runtime.renderEffect ExpandText":       1,
-	"internal/runtime.renderEffect ExpandLines":      1,
-	"internal/runtime.renderEffect expandData":       1,
-	"internal/runtime.RenderErrorStyled ExpandError": 20,
-	"internal/runtime.RenderErrorStyled ExpandText":  20,
-	"internal/runtime.RenderErrorStyled expandAll":   1,
-	"internal/runtime.WriteError ExpandText":         1,
-	"internal/cli.completionDebugf ExpandText":       1,
+	"internal/runtime.runRead ExpandText":         1,
+	"internal/runtime.renderResult expandAll":     2,
+	"internal/runtime.renderResult ExpandText":    1,
+	"internal/runtime.renderResult ExpandLines":   4,
+	"internal/runtime.renderResult expandData":    1,
+	"internal/runtime.renderEffect expandAll":     2,
+	"internal/runtime.renderEffect ExpandText":    1,
+	"internal/runtime.renderEffect ExpandLines":   1,
+	"internal/runtime.renderEffect expandData":    1,
+	"internal/runtime.RenderErrorFor ExpandError": 20,
+	"internal/runtime.RenderErrorFor ExpandText":  20,
+	"internal/runtime.RenderErrorFor expandAll":   1,
+	"internal/runtime.WriteErrorFor ExpandText":   1,
+	"internal/cli.completionDebugf ExpandText":    1,
 }
 
 // visibleText is every string a run wrote, as a reader sees it: a JSON

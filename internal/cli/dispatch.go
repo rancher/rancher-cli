@@ -415,6 +415,12 @@ func completionNetworkEnabled() bool {
 // point every -o/--output completion passes through - rather than offering
 // a value the command would reject.
 func enumCandidates(site CompletionSite, d runtime.Descriptor) []string {
+	if site.FlagName == "profile" {
+		if d.Shape == runtime.ShapeExecJSON {
+			return nil
+		}
+		return profileValueCandidates(site)
+	}
 	all := append(append([]runtime.ArgSpec{}, d.Flags...), globalArgSpecs...)
 	for _, f := range all {
 		if f.Name == site.FlagName && len(f.Enum) > 0 {
@@ -426,6 +432,17 @@ func enumCandidates(site CompletionSite, d runtime.Descriptor) []string {
 		}
 	}
 	return nil
+}
+
+// profileValueCandidates is what --profile <TAB> offers: the names of the
+// server entries of the config the run loaded, without the exec plugin's own
+// login entries, sorted. It makes no request and reads no credential.
+func profileValueCandidates(site CompletionSite) []string {
+	cfg := storedConfigSnapshot()
+	if cfg == nil {
+		return nil
+	}
+	return resolveStaticEnum(sanitizeCandidates(cfg.ProfileNames()), site)
 }
 
 // allowedOutputEnum filters enum down to the values d's OutputPolicy

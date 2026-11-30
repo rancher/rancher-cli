@@ -557,7 +557,7 @@ func TestWarningsAndText(t *testing.T) {
 	w := d.Warnings()
 	require.Len(t, w, 2)
 	assert.Contains(t, w[0], "the superseded token "+bobs.Ref.String()+" was not revoked (otherOwner); the sequence assumes RANCHER_CLI_URL")
-	assert.Contains(t, w[0], "; revoke it as user 'user-bob' with: "+clierr.MarkRemedy("rancher auth login"))
+	assert.Contains(t, w[0], "; revoke it as user 'user-bob' with: "+clierr.RancherOwnProfile+" auth login")
 	assert.Equal(t, "1 token(s) recorded on prod are revoked by the next login of prod as user-alice; run it with: "+clierr.MarkRemedy("rancher auth login 'prod'"), w[1])
 	lines := d.TextLines()
 	assert.Equal(t, "tokens on "+config.CanonicalServerIdentity(x.url)+":", lines[0])

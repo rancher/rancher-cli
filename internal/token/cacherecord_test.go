@@ -444,7 +444,7 @@ func TestCacheRecordAcrossChanges(t *testing.T) {
 		createProd   = change{"a login creating prod at the URL", func(r *recordFixture, _ string) { r.login("prod", "", "bob", false) }}
 		namedHere    = change{"a login creating the entry named like --name at the URL", func(r *recordFixture, call string) { r.login(call, "", "bob", false) }}
 		namedThere   = change{"a login creating the entry named like --name at another URL", func(r *recordFixture, call string) { r.login(call, otherServerURL, "bob", false) }}
-		useStaging   = change{"config use-server staging", func(r *recordFixture, _ string) {
+		useStaging   = change{"auth set-default-profile staging", func(r *recordFixture, _ string) {
 			r.edit(func(cfg *config.Config) { cfg.CurrentServer = "staging" })
 		}}
 		reuseOn = change{"config set-token-reuse on", func(r *recordFixture, _ string) {
@@ -627,12 +627,12 @@ func TestPluginCreatedLoginRecordTakesIDsFromItsOwnLookup(t *testing.T) {
 	assert.Equal(t, "bob", got, "the next call reads prod's own login")
 }
 
-// TestACacheHitJudgedBeforeUseServerJudgesAgain asserts that a cache hit
-// whose config load came before config use-server, and whose confirmation
+// TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain asserts that a cache hit
+// whose config load came before auth set-default-profile, and whose confirmation
 // comes after it, does not serve the record of a call that identifies no
 // entry: the write moves the binding stamp, the hit loads again, and the
 // record is bound to the current server the lookup no longer prefers.
-func TestACacheHitJudgedBeforeUseServerJudgesAgain(t *testing.T) {
+func TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain(t *testing.T) {
 	r := newRecordFixture(t, false)
 	r.login("prod", "", "alice", false)
 	r.login("staging", "", "bob", false)

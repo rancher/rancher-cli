@@ -26,7 +26,7 @@ var evFixtureDirs = []string{
 	"fragmentraw", "fragmentthenraw", "fragmentword",
 	"hintcommand", "kindassign", "kindliteral",
 	"leadalone", "leadconcat", "leadempty", "leadprose", "leadword",
-	"originconcat", "originfield", "originfuncvalue", "originhelper", "originiface", "originlocal", "originparam", "origintrim",
+	"originconcat", "originfield", "originfuncvalue", "originhelper", "originiface", "originlocal", "originparam", "originreceiver", "origintrim",
 	"quoteaddassign", "quoteappend", "quotecommand", "quoteloop", "quoteparam", "quotereturn", "quotevar",
 	"rawoperand", "recoverystring", "rendererunescaped", "revokebuilder", "stringhelper", "textpart", "textthen", "twocommands", "typedline",
 	"unsafeunlisted", "wordconversion", "worddecl", "wordgeneric", "wordjson", "wordjsonstruct", "wordreflect", "wordsscan", "wordunsafe",
@@ -41,7 +41,10 @@ var evFixtureAt = regexp.MustCompile(`^` + regexp.QuoteMeta(evFixturePkg) + `([^
 var evFixtureAllow = evAllow{
 	originCallees: map[string]string{evFixturePkg + "acceptedorigins.canonical": "a fixture canonicalization"},
 	originThrough: map[string]string{"cmp.Or": "returns one of its arguments unchanged"},
-	originParams:  map[string]string{evFixturePkg + "acceptedorigins.listed": "a fixture function used as a value"},
+	originParams: map[string]string{
+		evFixturePkg + "acceptedorigins.listed":             "a fixture function used as a value",
+		evFixturePkg + "originreceiver.holder.Build h.name": "a fixture receiver field a call through an interface reaches",
+	},
 }
 
 var evFixtureOriginSites = map[evOriginSite]string{

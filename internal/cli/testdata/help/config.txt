@@ -14,7 +14,6 @@ COMMANDS:
    set-token-reuse:  Let the kubectl exec plugin reuse one login credential per server (on|off)
    status:           Print config diagnostics: file path and effective credential store
    update-server:    Change a configured server's URL or CA
-   use-server:       Switch the current server
 
 FLAGS:
    --help, -h  show help
@@ -25,3 +24,4 @@ GLOBAL FLAGS:
    --debug                     print telemetry upload details on stderr (development builds)
    --no-input                  never prompt; fail with an error when the input is ambiguous
    --output string, -o string  table|wide|json|yaml|name|template=<go-template>
+   --profile string            the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too

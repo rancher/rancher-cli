@@ -115,7 +115,7 @@ func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
 		{"engine command with the variable set", "get cluster", "{A}", "A"},
 		{"engine command with a schemeless variable", "get cluster", "{a}", ""},
 		{"command with no server access", "config path", "", ""},
-		{"use-server", "config use-server named", "", ""},
+		{"set-default-profile", "auth set-default-profile named", "", ""},
 	}
 	f := newServerFixture(t)
 	for _, row := range rows {
@@ -136,6 +136,44 @@ func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
 				return
 			}
 			assert.Equal(t, f.versions[row.want], fields["io.rancher.manager.version"])
+		})
+	}
+}
+
+// TestTheRecordedServerIsTheProfileTheRunNames asserts that the usage fact of
+// a run that names a profile, with --profile before or after the command name
+// or with RANCHER_CLI_PROFILE, carries the version of the server of that
+// profile and not the default's, that --profile replaces the variable, and
+// that the exec plugin records its own server whatever the variable says: the
+// config has B as the default and C as the entry named.
+func TestTheRecordedServerIsTheProfileTheRunNames(t *testing.T) {
+	const config3 = "currentServer: cur\nservers:\n  cur:\n    url: {B}\n  named:\n    url: {C}\n"
+	rows := []struct {
+		name    string
+		args    string
+		profile string
+		want    string
+	}{
+		{"flag before the command name", "--profile named get cluster", "", "C"},
+		{"flag after the command name", "get cluster --profile named", "", "C"},
+		{"variable", "get cluster", "named", "C"},
+		{"flag replaces the variable", "get cluster --profile cur", "named", "B"},
+		{"auth status", "auth status --profile named", "", "C"},
+		{"kubeconfig", "kubeconfig --profile named", "", "C"},
+		{"the default when none is named", "get cluster", "", "B"},
+		{"the exec plugin ignores the variable", "auth get-token --cluster c-1", "named", "B"},
+	}
+	f := newServerFixture(t)
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			dir := recordingEnv(t)
+			writeConfig(t, dir, f.expand(config3))
+			f.writeFacts(t, dir)
+			t.Setenv(config.EnvProfile, row.profile)
+			runRecorded(t, newRoot(t), strings.Fields(f.expand(row.args))...)
+			evs := storedRuns(t, dir)
+			require.Len(t, evs, 1)
+			assert.Equal(t, f.versions[row.want], evs[0].Fields["io.rancher.manager.version"])
 		})
 	}
 }
@@ -185,7 +223,7 @@ func serverMapViolations(ds []runtime.Descriptor, current []string) []string {
 
 // entryArgumentCommands take a server entry as a positional argument.
 var entryArgumentCommands = []string{
-	"auth login", "auth logout", "config delete-server", "config update-server", "config use-server",
+	"auth login", "auth logout", "config delete-server", "config update-server", "auth set-default-profile",
 }
 
 // TestTheServerMapCoversItsClass asserts every local command with server

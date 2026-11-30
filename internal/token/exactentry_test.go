@@ -224,8 +224,8 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 	seed := rowEntry{name: "exec-login-seed", user: "svc", plugin: true}
 	seedTwo := rowEntry{name: "exec-login-seed-2", user: "svc", plugin: true}
 	var (
-		useServerUnset = clierr.Rancher + " config use-server <entry>; then " + clierr.Rancher + " kubeconfig --cluster 'c-test'; selecting an entry sets the directory's current server, which is unset now"
-		useServerBack  = clierr.Rancher + " config use-server <entry>; then " + clierr.Rancher + " kubeconfig --cluster 'c-test'; selecting an entry switches the directory's current server; to switch back, run: " + clierr.Rancher + " config use-server 'staging'"
+		useServerUnset = clierr.RancherOwnProfile + " --profile <entry> kubeconfig --cluster 'c-test'"
+		useServerBack  = useServerUnset
 	)
 
 	rows := []entryRow{
@@ -269,7 +269,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:  []rowEntry{prod, prodEUNoCred},
 			flagName: "prod-eu-c-test",
 			wantCode: clierr.CodeAuth,
-			wantMsg:  []string{"interactive login required", clierr.Rancher + " auth login 'prod-eu' --url", "--token-stdin"},
+			wantMsg:  []string{"interactive login required", clierr.RancherOwnProfile + " auth login 'prod-eu' --url", "--token-stdin"},
 			// prod is not the current server, and its login is not the one
 			// the exec entry names, so create kubeconfig is not offered.
 			wantNotMsg: []string{"create kubeconfig"},
@@ -318,7 +318,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			name:     "a bare install with no terminal names the remedies",
 			flagName: "prod-eu-c-test",
 			wantCode: clierr.CodeAuth,
-			wantMsg:  []string{"interactive login required", clierr.Rancher + " auth login", "--token-stdin"},
+			wantMsg:  []string{"interactive login required", clierr.RancherOwnProfile + " auth login", "--token-stdin"},
 			// No login anywhere, so create kubeconfig could not run.
 			wantNotMsg: []string{"create kubeconfig"},
 			noNetwork:  true,
@@ -337,7 +337,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			reuse:     true,
 			flagName:  "prod-eu-c-test",
 			wantCode:  clierr.CodeAmbiguousSelection,
-			wantMsg:   []string{"'exec-login-seed'", "'exec-login-seed-2'", clierr.Rancher + " auth logout"},
+			wantMsg:   []string{"'exec-login-seed'", "'exec-login-seed-2'", clierr.RancherOwnProfile + " auth logout"},
 			noNetwork: true,
 			mutation:  "use the first plugin login entry",
 		},
@@ -346,7 +346,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:   []rowEntry{prod, {name: "prod-eu", url: otherServerURL, user: "bob"}},
 			flagName:  "prod-eu",
 			wantCode:  clierr.CodeConflict,
-			wantMsg:   []string{"'prod-eu'", otherServerURL, "runs for %URL%", clierr.Rancher + " kubeconfig --cluster 'c-test'"},
+			wantMsg:   []string{"'prod-eu'", otherServerURL, "runs for %URL%", " kubeconfig --cluster 'c-test'"},
 			noNetwork: true,
 			mutation:  "treat an identified entry on another URL as identifying nothing",
 		},
@@ -416,7 +416,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:   []rowEntry{seed, seedTwo},
 			reuse:     true,
 			wantCode:  clierr.CodeAmbiguousSelection,
-			wantMsg:   []string{"'exec-login-seed', 'exec-login-seed-2'", clierr.Rancher + " auth logout <entry>", clierr.Rancher + " config delete-server <entry>"},
+			wantMsg:   []string{"'exec-login-seed', 'exec-login-seed-2'", clierr.RancherOwnProfile + " auth logout <entry>", clierr.Rancher + " config delete-server <entry>"},
 			noNetwork: true,
 			mutation:  "refuse only when several plugin login entries have a credential; give the regenerate remedy for several plugin login entries",
 		},
@@ -584,17 +584,17 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:    []rowEntry{{name: "prod-eu", url: otherServerURL, user: "bob", current: true}},
 			flagName:   "prod-eu-c-test",
 			wantCode:   clierr.CodeConflict,
-			wantMsg:    []string{"no entry is registered there", "regenerate the kubeconfig from 'prod-eu': if it has no login, run: " + clierr.Rancher + " auth login 'prod-eu'; then " + clierr.Rancher + " kubeconfig --cluster 'c-test'"},
+			wantMsg:    []string{"no entry is registered there", "regenerate the kubeconfig from 'prod-eu': if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'; then " + clierr.RancherOwnProfile + " --profile 'prod-eu' kubeconfig --cluster 'c-test'"},
 			wantNotMsg: []string{"use-server", "switch back"},
 			noNetwork:  true,
 			mutation:   "offer the switch to the entry that is already the current server; leave out the login step",
 		},
 		{
-			name:      "an entry moved to another URL, not the current server: switch, login, then the kubeconfig",
+			name:      "an entry moved to another URL, not the current server: login, then the kubeconfig",
 			entries:   []rowEntry{{name: "prod-eu", url: otherServerURL, user: "bob"}, {name: "staging", url: "https://third.example", current: true}},
 			flagName:  "prod-eu-c-test",
 			wantCode:  clierr.CodeConflict,
-			wantMsg:   []string{"no entry is registered there", clierr.Rancher + " config use-server 'prod-eu'; then if it has no login, run: " + clierr.Rancher + " auth login 'prod-eu'; then " + clierr.Rancher + " kubeconfig --cluster 'c-test'; selecting an entry switches the directory's current server; to switch back, run: " + clierr.Rancher + " config use-server 'staging'"},
+			wantMsg:   []string{"no entry is registered there", "if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'; then " + clierr.RancherOwnProfile + " --profile 'prod-eu' kubeconfig --cluster 'c-test'"},
 			noNetwork: true,
 			mutation:  "leave out the switch for an entry that is not the current server",
 		},
@@ -603,7 +603,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:   []rowEntry{prod, {name: "prod-eu", url: otherServerURL, user: "bob"}},
 			flagName:  "prod-eu-c-test",
 			wantCode:  clierr.CodeConflict,
-			wantMsg:   []string{"to use 'prod-eu', regenerate the kubeconfig from it: " + clierr.Rancher + " config use-server 'prod-eu'", "regenerate it from an entry registered there with: " + clierr.Rancher + " config use-server <entry>"},
+			wantMsg:   []string{"to use 'prod-eu', regenerate the kubeconfig from it: if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'", "regenerate it from an entry registered there with: " + clierr.RancherOwnProfile + " --profile <entry> kubeconfig --cluster 'c-test'"},
 			noNetwork: true,
 			mutation:  "offer only the route through an entry at the call's URL",
 		},
@@ -875,7 +875,7 @@ func TestNotNamedRemedyQuotesTheClusterInTheNameSuffix(t *testing.T) {
 	hits := []storedCredential{{name: "prod", entry: config.Server{URL: "https://r.ex"}}, {name: "prod-eu", entry: config.Server{URL: "https://r.ex"}}}
 	msg := entryNotNamedError(&config.Config{}, hits, "my cluster", false).Message
 	assert.Contains(t, msg, "--name <entry>-'my cluster'")
-	assert.Contains(t, msg, clierr.Rancher+" kubeconfig --cluster 'my cluster'")
+	assert.Contains(t, msg, clierr.RancherOwnProfile+" --profile <entry> kubeconfig --cluster 'my cluster'")
 	plain := entryNotNamedError(&config.Config{}, hits, "c-1", false).Message
 	assert.Contains(t, plain, "--name <entry>-c-1")
 }

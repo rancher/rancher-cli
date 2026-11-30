@@ -70,14 +70,14 @@ func TestKubeconfigWritesTheAnsweringLoginsOwner(t *testing.T) {
 		{name: "the session's own login records no owner", setup: recordsSetup{cfg: prodCurrent(nil), loggedIn: []string{"prod"}, unowned: true}, lines: 2,
 			notice: func(dir string) string {
 				return "this kubeconfig names no Rancher user: the stored login of 'prod' records no owner; the exec plugin does not check the user; " +
-					"pipe an API token to: rancher --config '" + dir + "' auth login 'prod' --token-stdin; then write this kubeconfig again with: rancher --config '" + dir + "' kubeconfig --cluster 'c-1'"
+					"pipe an API token to: rancher --config '" + dir + "' auth login 'prod' --token-stdin; then write this kubeconfig again with: rancher --config '" + dir + "' --profile 'prod' kubeconfig --cluster 'c-1'"
 			}},
 		{name: "the plugin login entry an entry fell back to records no owner",
 			setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod-c-1": {URL: recordsURL}, "exec-login-r": plugin})), loggedIn: []string{"prod", "exec-login-r"}, unowned: true},
 			lines: 3,
 			notice: func(dir string) string {
 				return "this kubeconfig names no Rancher user: the stored login of the exec plugin's own login entry 'exec-login-r' records no owner; the exec plugin does not check the user; " +
-					"pipe an API token to: rancher --config '" + dir + "' auth login 'prod-c-1' --token-stdin; then write this kubeconfig again with: rancher --config '" + dir + "' kubeconfig --cluster 'c-1'"
+					"pipe an API token to: rancher --config '" + dir + "' auth login 'prod-c-1' --token-stdin; then write this kubeconfig again with: rancher --config '" + dir + "' --profile 'prod-c-1' kubeconfig --cluster 'c-1'"
 			}},
 		{name: "a plugin login entry no entry is named for records no owner",
 			setup: recordsSetup{envURL: recordsURL, envToken: true, cfg: withReuse(config.Config{Servers: map[string]config.Server{"exec-login-r": plugin}}), loggedIn: []string{"exec-login-r"}, unowned: true},
@@ -180,7 +180,7 @@ func TestKubeconfigRefusesANameAuthGetTokenRefuses(t *testing.T) {
 			host := tc.url[len("https://"):]
 			assert.Equal(t, "the kubeconfig's --name '"+host+"-c-1' would start with '"+tc.prefix+"', which auth get-token refuses; "+
 				"<name> stands for a name of your choice; "+tc.caClause+"to log in under a server entry of another name, pipe an API token to: rancher --config '"+dir+"' auth login <name> --url '"+tc.url+"'"+tc.caFlag+" --token-stdin; "+
-				"then rancher --config '"+dir+"' config use-server <name>; then write this kubeconfig again with: rancher --config '"+dir+"' kubeconfig --cluster 'c-1'",
+				"then write this kubeconfig again with: rancher --config '"+dir+"' --profile <name> kubeconfig --cluster 'c-1'",
 				runtime.IO{RemedyDir: dir}.ExpandText(ce.Message))
 		})
 	}

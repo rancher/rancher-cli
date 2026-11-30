@@ -285,9 +285,6 @@ func (c configUpdateServerCmd) Execute(ctx context.Context, in runtime.Input, _ 
 	if len(deletedCache) > 0 {
 		lines = append(lines, cachedCredsRemovedLine(len(deletedCache)))
 	}
-	if out.PointerRepaired {
-		lines = append(lines, "current server set to "+out.Name)
-	}
 	lines = append(lines, revocationLines...)
 	tr := runtime.TextLines("server "+out.Name+" updated", lines...)
 	if credentialsClearedLine != "" {
@@ -313,7 +310,7 @@ func execLoginURLChangeRefused(name string) error {
 
 // CompleteArgs implements runtime.ShellCompleter: `config update-server
 // <TAB>` completes server names, the same candidate set as
-// use-server/delete-server.
+// set-default-profile/delete-server.
 func (configUpdateServerCmd) CompleteArgs(_ context.Context, view runtime.ConfigView, _ []string) []string {
 	return view.ServerNames()
 }

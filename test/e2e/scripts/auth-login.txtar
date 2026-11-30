@@ -2,7 +2,7 @@
 # the STORED token, not an env override, drives auth.
 
 stdin token.txt
-exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin --default
 exists $RANCHER_CLI_CONFIG_DIR/config.yaml
 
 exec rancher auth status -o json

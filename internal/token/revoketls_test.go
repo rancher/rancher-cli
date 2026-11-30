@@ -832,7 +832,7 @@ func TestTheNextLoginWarningSaysToSaveTheCAFirstForAnUnknownAuthority(t *testing
 	}
 	t.Run("one token, an unknown authority", func(t *testing.T) {
 		w := oneToken(t, unknown, false)
-		assert.Contains(t, w, "1 token(s) recorded on prod are revoked by the next login of prod as user-alice; run it with: "+clierr.Rancher+" auth login 'prod'")
+		assert.Contains(t, w, "1 token(s) recorded on prod are revoked by the next login of prod as user-alice; run it with: "+clierr.RancherOwnProfile+" auth login 'prod'")
 		assert.True(t, strings.HasSuffix(w, "; its revoke failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+clierr.Rancher+" config update-server 'prod' --cacert <file>"), w)
 		assertCAFileMeaningOnce(t, clierr.ExpandRemedies(w, ""), "--cacert", true)
 	})

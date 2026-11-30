@@ -66,7 +66,7 @@ func TestNoTokenPermissionTextLeavesTheCommandOutForAnIdThatIsNotAUserID(t *test
 			assert.Equal(t, lead+findGrant, noTokenPermissionText(tc.id, true))
 			assert.Equal(t, lead+"the exact id is the tokenUserId of server entry 'prod' in: "+clierr.Rancher+" config status -o json; "+findGrant,
 				noTokenPermissionTextOf(tc.id, "prod", true))
-			shown := strings.ReplaceAll(noTokenPermissionText(tc.id, true), clierr.Rancher, "rancher")
+			shown := clierr.RemedyOpenersToWord(noTokenPermissionText(tc.id, true))
 			assert.Equal(t, shown, clierr.WithoutUnsafeToDisplay(shown), "no hidden rune but the remedy marker")
 			assert.NotContains(t, shown, "grant "+clierr.ShellQuote(tc.id), "no grant command names the id")
 		})

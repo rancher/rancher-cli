@@ -45,7 +45,7 @@ func TestAStoreChangeRefusesWhileAnotherEntryHoldsAFileCredential(t *testing.T) 
 	require.ErrorContains(t, err, "a login changes the store of its own credential only")
 	require.ErrorContains(t, err, "the credential of staging is still in the plaintext file "+CredentialsFilePath(dir))
 	require.ErrorContains(t, err, "log that entry out first")
-	assert.Equal(t, clierr.Rancher+" auth logout 'staging'", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 
 	require.NoError(t, store.SetToken(ServerRef{Name: "qa", URL: "https://q.ex"}, "qa-tok"))
 	err = CheckTransitionSources(dir, cfg, "prod", backendFile, backendKeychain)
@@ -110,7 +110,7 @@ func TestAStoreChangeRefusesWhileAnotherEntryHoldsAKeychainCredential(t *testing
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeValidation, ce.Code)
 			require.ErrorContains(t, err, tc.want)
-			assert.Equal(t, clierr.Rancher+" auth logout 'staging'", ce.Hint)
+			assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 		})
 	}
 
@@ -221,7 +221,7 @@ func TestAStoreChangeRefusesWhileAnotherEntryHasACredentialLeftInTheDestination(
 			assert.Equal(t, clierr.CodeValidation, ce.Code)
 			require.ErrorContains(t, err, "a login changes the store of its own credential only")
 			require.ErrorContains(t, err, tc.want)
-			assert.Equal(t, clierr.Rancher+" auth logout 'staging'", ce.Hint)
+			assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 		})
 	}
 }

@@ -13,6 +13,8 @@ import (
 func Uses(cfg *config.Config, store config.CredStore) {
 	_, _ = cfg.Effective(store)
 	_ = cfg.EffectiveConnection()
+	_, _ = cfg.EffectiveFor(store, config.Selection{})
+	_ = cfg.EffectiveConnectionFor(config.Selection{})
 	_, _ = kube.RESTConfig(config.Effective{}, "c-1")
 	_, _ = credhelper.CanonicalServerURL("https://example.com")
 	_, _ = credhelper.CheckServerURL("https://example.com")

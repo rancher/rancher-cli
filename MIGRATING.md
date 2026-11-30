@@ -22,7 +22,7 @@ conformance test (`internal/cli/migrating_test.go` +
 | Legacy | Disposition |
 |---|---|
 | `login` (alias `l`) | → `rancher auth login` |
-| `context switch` | REMOVED - scope is per-invocation; set the active server pointer with `rancher config use-server` |
+| `context switch` | REMOVED - scope is per-invocation; set the default profile with `rancher auth set-default-profile <name>`, or pick a server entry for one run with `rancher --profile <name>` |
 | `context current` | REMOVED - scope is per-invocation; `rancher config status` shows the current server; `rancher config list-servers` lists all (active marked with *) |
 | `help` (alias `h`) | REMOVED - there is no `help` command; add `--help` or `-h` to any command (`rancher get pod --help`), or run `rancher schema` for every command and flag |
 | `clusters ls` | → `rancher get clusters` |
@@ -56,7 +56,7 @@ conformance test (`internal/cli/migrating_test.go` +
 | `server current` | → `rancher config status` / `rancher config list-servers` (active marked with *) |
 | `server delete` | → `rancher config delete-server <name>` |
 | `server ls` | → `rancher config list-servers` |
-| `server switch` | → `rancher config use-server` |
+| `server switch` | → `rancher auth set-default-profile <name>` |
 | `settings ls` | → `rancher get settings` |
 | `settings get` | → `rancher get setting <name>` |
 | `settings set` | → `rancher patch setting <name> --patch '<RFC 6902 JSON patch>' --apply --yes` |

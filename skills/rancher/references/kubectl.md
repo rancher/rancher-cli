@@ -22,10 +22,9 @@ else the plugin's own login entry while token reuse is on. When several entries
 tie for first it fails and lists them, and when the store cannot read an entry
 that would come first or tie for it, it fails with that error. Fix
 a tie by adding `--name <entry>-<cluster>` to the exec entry (changes nothing
-else), or by regenerating the kubeconfig: `rancher config use-server <entry>`
-switches the directory's current server for every process using it (switch
-back with `rancher config use-server <previous>`), then
-`rancher kubeconfig --cluster <id>`.
+else), or by regenerating the kubeconfig with
+`rancher --profile <entry> kubeconfig --cluster <id>` (`--profile` picks the
+entry for that one run and changes nothing for other processes).
 The exec entry also carries `--user-id <id>` when that login records its
 owner: the plugin then hands kubectl only that user's tokens. Rancher writes
 the form `auth get-token --server <url> [--cluster <id>] --user-id <id>

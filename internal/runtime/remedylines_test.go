@@ -148,3 +148,58 @@ func BenchmarkExpandLinesWithNoRemedy(b *testing.B) {
 		_ = streams.ExpandLines(text)
 	}
 }
+
+// withFlagCheck makes the word zzflag a flag of the CLI for the rest of the
+// test and restores the check that was set.
+func withFlagCheck(t *testing.T) {
+	t.Helper()
+	previous := clierr.SetFlagSpellingCheck(func(word string) bool { return word == "zzflag" })
+	t.Cleanup(func() {
+		if previous == nil {
+			previous = func(string) bool { return false }
+		}
+		clierr.SetFlagSpellingCheck(previous)
+	})
+}
+
+// TestExpandLinesForAProfileThatIsAlsoAFlagLeavesOutTheCommandsThatNeedIt
+// asserts that, for a profile that is also a flag of the CLI, a line with a
+// command that needs --profile becomes the note and keeps its reset code and
+// line ending, a line with a command that takes a name is written with the
+// directory and no --profile, and every other line is unchanged; ExpandText
+// writes the same for one text. The test is not parallel: it sets the check of
+// flags for the process.
+func TestExpandLinesForAProfileThatIsAlsoAFlagLeavesOutTheCommandsThatNeedIt(t *testing.T) {
+	withFlagCheck(t)
+	streams := IO{RemedyDir: "/d", RemedyProfile: "-zzflag"}
+	plain := clierr.NewCommand("access clusters").String()
+	own := clierr.NewCommand("auth login").Arg("e").String()
+	note := UnprintableFlagProfileNote
+	for _, tc := range []struct{ name, in, want string }{
+		{"a command that needs --profile", "first\nrun " + plain + "\nthird\n", "first\n" + note + "\nthird\n"},
+		{"a command that takes a name", "first\nrun " + own + "\nthird\n", "first\nrun rancher --config '/d' auth login 'e'\nthird\n"},
+		{"a clause before the command", "see the list; then run " + plain + "\n", "see the list; " + note + "\n"},
+		{"a styled line", "first\n" + styled("run "+plain) + "\nlast\n", "first\n" + note + "\x1b[0m\nlast\n"},
+		{"carriage returns", "first\r\nrun " + plain + "\r\nlast\r\n", "first\r\n" + note + "\r\nlast\r\n"},
+		{"no command", "one\ntwo; three (four)\n", "one\ntwo; three (four)\n"},
+	} {
+		assert.Equal(t, tc.want, streams.ExpandLines(tc.in), tc.name)
+	}
+	one := "run " + own + "; or run " + plain
+	assert.Equal(t, "run rancher --config '/d' auth login 'e'; "+note, streams.ExpandText(one))
+}
+
+// TestTheTextFormOfAnErrorForAProfileThatIsAlsoAFlagIsTheJSONForm asserts that
+// forErrorText gives, for a profile that is also a flag of the CLI, what
+// ExpandError gives: the hint that needs --profile is dropped and the note is
+// at the end of the message, so the text form has no hint line that holds only
+// the note. The test is not parallel: it sets the check of flags.
+func TestTheTextFormOfAnErrorForAProfileThatIsAlsoAFlagIsTheJSONForm(t *testing.T) {
+	withFlagCheck(t)
+	streams := IO{RemedyDir: "/d", RemedyProfile: "--zzflag"}
+	ce := clierr.New(clierr.CodeValidation, "bad").WithHintCommand(clierr.NewCommand("access clusters"))
+	forText, _ := streams.forErrorText(ce, nil)
+	assert.Equal(t, streams.ExpandError(ce), forText)
+	assert.Empty(t, forText.Hint)
+	assert.Equal(t, "bad; "+UnprintableFlagProfileNote, forText.Message)
+}

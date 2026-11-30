@@ -52,7 +52,7 @@ func TestOwnerRefusalForAUserEntryJoinsTheRegenerateChoiceAfterTheLogin(t *testi
 	for _, entry := range []string{"prod", "exec-login-r.ex"} {
 		ce := u.entryOwnerRefused(cfg, entry, "u-other", entry != "prod", true)
 		got := clierr.ExpandRemedies(ce.Message, "")
-		assert.Regexp(t, `; or regenerate the kubeconfig from an entry that holds the login of 'u-abc12' with: rancher config use-server <entry>; then rancher kubeconfig --cluster 'c-1'`, got, entry)
+		assert.Regexp(t, `; or regenerate the kubeconfig from an entry that holds the login of 'u-abc12' with: rancher --profile <entry> kubeconfig --cluster 'c-1'`, got, entry)
 		assert.NotContains(t, got, ", or regenerate", entry)
 	}
 	user := u.entryOwnerRefused(cfg, "prod", "u-other", false, true)
@@ -65,9 +65,10 @@ func TestOwnerRefusalForAUserEntryJoinsTheRegenerateChoiceAfterTheLogin(t *testi
 // quoted value.
 func TestKubeconfigRemedyNamesAPlaceholderForAnEmptyCluster(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "rancher kubeconfig --cluster 'c-1'", clierr.ExpandRemedies(kubeconfigRemedy("c-1").String(), ""))
-	assert.Equal(t, "rancher kubeconfig --cluster '-c'", clierr.ExpandRemedies(kubeconfigRemedy("-c").String(), ""))
-	assert.Equal(t, "rancher kubeconfig --cluster <id>", clierr.ExpandRemedies(kubeconfigRemedy("").String(), ""))
+	assert.Equal(t, "rancher --profile 'prod' kubeconfig --cluster 'c-1'", clierr.RemedyOpenersToWord(kubeconfigRemedy("prod", "c-1").String()))
+	assert.Equal(t, "rancher --profile 'prod' kubeconfig --cluster '-c'", clierr.RemedyOpenersToWord(kubeconfigRemedy("prod", "-c").String()))
+	assert.Equal(t, "rancher --profile <entry> kubeconfig --cluster <id>", clierr.RemedyOpenersToWord(kubeconfigRemedy("", "").String()))
+	assert.Equal(t, "rancher --profile <name> kubeconfig --cluster 'c-1'", clierr.RemedyOpenersToWord(kubeconfigRemedyForNewEntry("c-1").String()))
 	assert.Equal(t, "rancher create kubeconfig --clusters <id> --apply --yes", clierr.ExpandRemedies(CreateKubeconfigRemedy("").String(), ""))
 	assert.Equal(t, "rancher create kubeconfig --clusters 'c-1' --apply --yes", clierr.ExpandRemedies(CreateKubeconfigRemedy("c-1").String(), ""))
 }
@@ -111,27 +112,14 @@ func TestLoginRemedyKeepsTheDashedNameAfterTheDoubleDash(t *testing.T) {
 	assert.Equal(t, "rancher auth login --url 'https://r.example.com' --auth-provider 'corp-ldap' -- '-x'", clierr.ExpandRemedies(login.signIn("corp-ldap").String(), ""))
 }
 
-// TestUseServerNoteSaysWhatTheSelectionChanges asserts the note after a
-// command that selects an entry names the current server and the command that
-// switches back, or says the directory has none.
-func TestUseServerNoteSaysWhatTheSelectionChanges(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "; selecting an entry sets the directory's current server, which is unset now", useServerNote(""))
-	assert.Equal(t, "; selecting an entry switches the directory's current server; to switch back, run: rancher config use-server 'prod'",
-		clierr.ExpandRemedies(useServerNote("prod"), ""))
-	assert.Equal(t, "rancher config use-server -- '-x'", clierr.ExpandRemedies(useServerCommand("-x").String(), ""))
-	assert.Equal(t, "rancher config use-server <entry>", clierr.ExpandRemedies(useServerCommand("").String(), ""))
-}
-
-// TestTheRegenerateStepsRunTheSelectionThenTheKubeconfig asserts the steps
-// kept in a kubeconfig file select the entry, write the kubeconfig and say
-// what the selection does, with the opener the caller gives.
-func TestTheRegenerateStepsRunTheSelectionThenTheKubeconfig(t *testing.T) {
+// TestTheRegenerateStepIsTheKubeconfigWithTheProfile asserts the command kept
+// in a kubeconfig file runs kubeconfig with --profile naming the entry, and
+// starts with the word the caller gives.
+func TestTheRegenerateStepIsTheKubeconfigWithTheProfile(t *testing.T) {
 	t.Parallel()
 	got := RegenerateSteps(func(words clierr.CommandWord) clierr.Command { return clierr.FileCommandIn("/d", words) }, "prod", "c-1")
-	assert.Equal(t, "rancher --config '/d' config use-server 'prod'; then rancher --config '/d' kubeconfig --cluster 'c-1'", got.String())
-	assert.Equal(t, "rancher config use-server <entry>; then rancher kubeconfig --cluster <id>", RegenerateSteps(clierr.FileCommand, "", "").String())
-	assert.Equal(t, "; selecting the entry switches the directory's current server", RegenerateNote)
+	assert.Equal(t, "rancher --config '/d' --profile 'prod' kubeconfig --cluster 'c-1'", got.String())
+	assert.Equal(t, "rancher --profile <entry> kubeconfig --cluster <id>", RegenerateSteps(clierr.FileCommand, "", "").String())
 }
 
 // TestRevocationWarningNamesTheOwnerTheSequenceLogsInAs asserts the warning
@@ -150,7 +138,7 @@ func TestRevocationWarningNamesTheOwnerTheSequenceLogsInAs(t *testing.T) {
 	assert.Contains(t, warning, "; the sequence "+clierr.RecoverySequenceAssumption+"; revoke it as user 'u-abc12' with: rancher auth login ")
 	commands, loginAs := d.recovery(it)
 	assert.Equal(t, "u-abc12", loginAs)
-	assert.Len(t, commands, 4)
+	assert.Len(t, commands, 3)
 
 	noOwner := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), entry: "prod", reason: reasonFailed}
 	_, loginAs = d.recovery(noOwner)

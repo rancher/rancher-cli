@@ -21,6 +21,8 @@ import (
 type authCheckCmd struct {
 	dir   string
 	store config.CredStore
+	// selection is the profile the run named; zero for the default.
+	selection config.Selection
 	// preflight is the server probe, injectable for tests; defaults to
 	// provider.Preflight in NewAuthCheck.
 	preflight func(ctx context.Context, eff config.Effective) (string, error)
@@ -44,8 +46,14 @@ type authCheckCmd struct {
 
 // NewAuthCheck builds the `auth status` command (local; makes a server preflight call).
 func NewCheck(dir string, store config.CredStore) runtime.Command {
+	return NewCheckFor(dir, store, config.Selection{})
+}
+
+// NewCheckFor is NewCheck for a run that may name a profile: the status is of
+// that entry in place of the default.
+func NewCheckFor(dir string, store config.CredStore, sel config.Selection) runtime.Command {
 	return &authCheckCmd{
-		dir: dir, store: store,
+		dir: dir, store: store, selection: sel,
 		preflight:      provider.Preflight,
 		rancherVersion: provider.RancherVersion,
 		identity:       provider.Identity,
@@ -104,7 +112,7 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 			inUse = u.Backend()
 		}
 	}
-	eff, err := cfg.Effective(a.store)
+	eff, err := cfg.EffectiveFor(a.store, a.selection)
 	if err != nil {
 		return runtime.Result{}, change.Pending().Apply(err)
 	}

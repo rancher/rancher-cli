@@ -39,7 +39,7 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	const name = "-x"
 	var rows []DashedNameRemedy
 	add := func(site, text, command string) {
-		rows = append(rows, DashedNameRemedy{Site: site, Text: text, Command: clierr.Rancher + command})
+		rows = append(rows, DashedNameRemedy{Site: site, Text: text, Command: clierr.MarkRemedy("rancher" + command)})
 	}
 
 	saveCA := " config update-server --cacert <file> -- '-x'"
@@ -56,14 +56,12 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	ce := asClierr(t, err)
 	add("--cacert without --url", ce.Hint, " config update-server --cacert '/etc/ca.pem' -- '-x'")
 
-	add("switch hint", configUseServerHint(name).String(), " config use-server -- '-x'")
-
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, name, "https://r.ex", "", false)
 	res, err := newPlainLoginCmd(dir, store).Execute(t.Context(),
 		cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{name}}, cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
-	add("the current server is not set", lineHolding(t, res.Text, "the current server is not set"), " config use-server -- '-x'")
+	add("there is no default profile", lineHolding(t, res.Text, "there is no default profile"), " auth set-default-profile -- '-x'")
 
 	dir, store = cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", "https://prod.ex", "", true)
@@ -71,7 +69,7 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	res, err = newPlainLoginCmd(dir, store).Execute(t.Context(),
 		cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{name}}, cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
-	add("the current server remains another", lineHolding(t, res.Text, "the current server remains"), " config use-server -- '-x'")
+	add("the default profile is another", lineHolding(t, res.Text, "the default profile is"), " auth set-default-profile -- '-x'")
 
 	dir, store = cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, name, "https://r.ex", filepath.Join(t.TempDir(), "missing.pem"), false)
@@ -140,7 +138,7 @@ func FixedCommandRemedies(t *testing.T) []FixedCommandRemedy {
 	add := func(site, text string, commands ...ExpectedCommand) {
 		marked := make([]ExpectedCommand, 0, len(commands))
 		for _, c := range commands {
-			marked = append(marked, ExpectedCommand{Command: clierr.Rancher + c.Command, Args: c.Args})
+			marked = append(marked, ExpectedCommand{Command: clierr.MarkRemedy("rancher" + c.Command), Args: c.Args})
 		}
 		rows = append(rows, FixedCommandRemedy{Site: site, Text: text, Commands: marked})
 	}
@@ -239,7 +237,7 @@ func TestADelegatedVerifyFailureEndsWithItsCommand(t *testing.T) {
 			assert.Equal(t, tc.wantUndone, got.Message)
 			cut := runtime.IO{RemedyDir: "/d\x01"}.ExpandText(got.Message)
 			assert.Equal(t, tc.wantCut, cut, "a cut for an unprintable directory keeps the facts and the bypass")
-			assert.Equal(t, clierr.Rancher+" auth login 'prod'", got.Hint)
+			assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", got.Hint)
 
 			changed := register.AuthSnapshot{Name: "prod", CanonicalURL: "https://other.ex"}
 			got = asClierr(t, decorateDelegatedVerifyFailure(t.Context(), dir, tc.err, changed))
@@ -272,7 +270,7 @@ func TestALoginHintIsWrittenOnlyForAnEntryAuthLoginAccepts(t *testing.T) {
 	assert.False(t, ok)
 	prod, ok := config.LoginHintFor("prod")
 	assert.True(t, ok)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", prod.String())
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", prod.String())
 }
 
 // TestTheFactBeforeACommandSurvivesTheCutOfAnUnprintableDirectory asserts that
@@ -285,8 +283,8 @@ func TestTheFactBeforeACommandSurvivesTheCutOfAnUnprintableDirectory(t *testing.
 		"the CA from the variable, plain login":    "the CA came from RANCHER_CLI_CACERT",
 		"no saved CA notice":                       "has no saved CA",
 		"different saved CA notice":                "keeps its saved CA",
-		"the current server is not set":            "the current server is not set",
-		"the current server remains another":       "the current server remains",
+		"there is no default profile":              "there is no default profile",
+		"the default profile is another":           "the default profile is",
 		"the stored CA file is missing":            "reading stored CA for server entry",
 		"a known entry with a rotated CA":          "is already registered",
 		"undo the registration":                    "verify failed",

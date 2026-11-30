@@ -31,13 +31,41 @@ func RemedyPrefix(dir string) (prefix string, printable bool) {
 	return " " + fragment, true
 }
 
-// remedyPrefix is this invocation's RemedyPrefix: none when its remedies
-// name no directory.
-func (streams IO) remedyPrefix() (string, bool) {
-	if streams.RemedyDir == "" {
-		return "", true
+// UnprintableProfileNote is what a text says in place of its commands when
+// the profile the run was given cannot be printed (clierr.NotQuotable): a
+// shell would read another name; no command can name it and none is offered.
+const UnprintableProfileNote = "the profile name cannot be printed so that every supported shell reads it as written; the commands that would name it are left out"
+
+// UnprintableFlagProfileNote is what a text says in place of the commands that
+// need --profile when the profile the run was given is also a flag of the CLI:
+// the CLI refuses a flag as the value of --profile, whatever the quoting.
+const UnprintableFlagProfileNote = clierr.FlagProfileNote
+
+// remedyParts is this invocation's RemedyPrefix and the profile part its
+// remedies carry: none when its remedies name no directory or no profile.
+// printable is false when a command cannot be written (the path or the
+// profile name cannot be quoted); note then says why. leaving is true when the
+// profile is also a flag of the CLI: every command is printed, those that
+// need --profile excepted (clierr.ExpandRemediesLeavingProfile), and note says
+// why.
+func (streams IO) remedyParts() (dir, profile, note string, printable, leaving bool) {
+	if streams.RemedyDir != "" {
+		var ok bool
+		if dir, ok = RemedyPrefix(streams.RemedyDir); !ok {
+			return "", "", UnprintableConfigDirNote, false, false
+		}
 	}
-	return RemedyPrefix(streams.RemedyDir)
+	if streams.RemedyProfile != "" {
+		if clierr.ProfileNameIsFlagSpelling(streams.RemedyProfile) && !clierr.NotQuotable(streams.RemedyProfile) {
+			return dir, "", UnprintableFlagProfileNote, true, true
+		}
+		fragment, ok := clierr.ProfileFragment(streams.RemedyProfile)
+		if !ok {
+			return "", "", UnprintableProfileNote, false, false
+		}
+		profile = " " + fragment
+	}
+	return dir, profile, "", true, false
 }
 
 // keptBeforeCommand is the text kept from s when its remedy commands are left
@@ -45,7 +73,8 @@ func (streams IO) remedyPrefix() (string, bool) {
 // after "; " or " ("), empty when the first clause holds it. found is false
 // for a text with no command.
 func keptBeforeCommand(s string) (kept string, found bool) {
-	before, _, found := strings.Cut(s, clierr.Rancher)
+	pieces, _ := clierr.SplitRemedies(s)
+	before, found := pieces[0], len(pieces) > 1
 	if !found {
 		return s, false
 	}
@@ -60,15 +89,19 @@ func keptBeforeCommand(s string) (kept string, found bool) {
 // no command can name: the text up to the clause that holds the first one,
 // then UnprintableConfigDirNote. A text whose first clause holds a command
 // becomes the note alone.
-func withoutCommands(s string) string {
+func withoutCommands(s string) string { return withoutCommandsNote(s, UnprintableConfigDirNote) }
+
+// withoutCommandsNote is withoutCommands with the note for the value that
+// cannot be printed.
+func withoutCommandsNote(s, note string) string {
 	kept, found := keptBeforeCommand(s)
 	switch {
 	case !found:
 		return s
 	case kept == "":
-		return UnprintableConfigDirNote
+		return note
 	}
-	return kept + "; " + UnprintableConfigDirNote
+	return kept + "; " + note
 }
 
 // ExpandText is s with every remedy command it holds written for this
@@ -78,22 +111,45 @@ func (streams IO) ExpandText(s string) string {
 	if !clierr.HasRemedy(s) {
 		return s
 	}
-	prefix, printable := streams.remedyPrefix()
-	if !printable {
-		return withoutCommands(s)
+	dir, profile, note, printable, leaving := streams.remedyParts()
+	if leaving {
+		return clierr.ExpandRemediesLeavingProfile(s, dir, note)
 	}
-	return clierr.ExpandRemedies(s, prefix)
+	if !printable {
+		return withoutCommandsNote(s, note)
+	}
+	return clierr.ExpandRemediesProfile(s, dir, profile)
 }
 
 // ExpandError is ce with every remedy command in its message, hint,
 // warnings and details written for this invocation. When the directory
 // cannot be printed no command is offered (withoutErrorCommands).
 func (streams IO) ExpandError(ce *clierr.Error) *clierr.Error {
-	prefix, printable := streams.remedyPrefix()
-	if printable {
-		return ce.MapText(func(s string) string { return clierr.ExpandRemedies(s, prefix) })
+	dir, profile, note, printable, leaving := streams.remedyParts()
+	if leaving {
+		return leavingError(ce, dir, note)
 	}
-	return withoutErrorCommands(ce)
+	if printable {
+		return ce.MapText(func(s string) string { return clierr.ExpandRemediesProfile(s, dir, profile) })
+	}
+	return withoutErrorCommands(ce, note)
+}
+
+// leavingError is ce with every remedy command written for a profile that is
+// also a flag of the CLI (clierr.ExpandRemediesLeavingProfile): the commands
+// that need --profile are left out, a hint that is one is dropped, and the
+// note is in the message once.
+func leavingError(ce *clierr.Error, dir, note string) *clierr.Error {
+	removed := false
+	out := withoutErrorCommandsBy(ce, note, func(s string) string {
+		s = clierr.ExpandRemediesLeavingProfile(s, dir, note)
+		removed = removed || strings.Contains(s, note)
+		return s
+	})
+	if !removed {
+		return ce.MapText(func(s string) string { return clierr.ExpandRemediesLeavingProfile(s, dir, note) })
+	}
+	return out
 }
 
 // withoutErrorCommands is ce for a directory no command can name: the hint,
@@ -101,45 +157,58 @@ func (streams IO) ExpandError(ce *clierr.Error) *clierr.Error {
 // command fields are emptied; every other text keeps its words up to the
 // piece that has its first command and says why; and the message says it when
 // no message or warning already does.
-func withoutErrorCommands(ce *clierr.Error) *clierr.Error {
-	out := ce.MapText(withoutCommands)
+func withoutErrorCommands(ce *clierr.Error, note string) *clierr.Error {
+	return withoutErrorCommandsBy(ce, note, func(s string) string { return withoutCommandsNote(s, note) })
+}
+
+// withoutErrorCommandsBy is withoutErrorCommands with the function that maps
+// each text; a hint the function leaves with the note in it is dropped.
+func withoutErrorCommandsBy(ce *clierr.Error, note string, cut func(string) string) *clierr.Error {
+	out := ce.MapText(cut)
 	if out == ce {
 		return out
 	}
-	if clierr.HasRemedy(ce.Hint) {
+	if clierr.HasRemedy(ce.Hint) && strings.Contains(out.Hint, note) {
 		out.Hint = ""
 	}
 	if rc, ok := out.Details.(clierr.RemedyCommands); ok {
 		out.Details = rc.MapCommands(func(s string) string {
-			if s == UnprintableConfigDirNote {
+			if s == note {
 				return ""
 			}
 			return s
 		})
 	}
-	said := strings.Contains(out.Message, UnprintableConfigDirNote)
+	said := strings.Contains(out.Message, note)
 	for _, w := range out.Warnings() {
-		said = said || strings.Contains(w, UnprintableConfigDirNote)
+		said = said || strings.Contains(w, note)
 	}
 	if !said {
-		out.Message += "; " + UnprintableConfigDirNote
+		out.Message += "; " + note
 	}
 	return out
 }
 
 // forErrorText is ce and notices ready for the text of an error, before the
 // text is escaped. For a directory no command can name, every command is left
-// out, as ExpandError leaves it out. For any other directory, ce and notices
-// are unchanged and their commands stay unexpanded.
+// out, as ExpandError leaves it out. For a profile that is also a flag of the
+// CLI, ce is what ExpandError gives, so the text form and the json form carry
+// the note the same way (no hint that holds only the note); the notices are
+// expanded later. For any other directory, ce and notices are unchanged and
+// their commands stay unexpanded.
 func (streams IO) forErrorText(ce *clierr.Error, notices []string) (*clierr.Error, []string) {
-	if _, printable := streams.remedyPrefix(); printable {
+	dir, _, note, printable, leaving := streams.remedyParts()
+	if leaving {
+		return leavingError(ce, dir, note), notices
+	}
+	if printable {
 		return ce, notices
 	}
 	kept := make([]string, len(notices))
 	for i, n := range notices {
-		kept[i] = withoutCommands(n)
+		kept[i] = withoutCommandsNote(n, note)
 	}
-	return withoutErrorCommands(ce), kept
+	return withoutErrorCommands(ce, note), kept
 }
 
 // resetCode is the escape sequence style.Style writes after the text of
@@ -161,9 +230,18 @@ func (streams IO) ExpandLines(s string) string {
 	if !clierr.HasRemedy(s) {
 		return s
 	}
-	prefix, printable := streams.remedyPrefix()
+	dir, profile, note, printable, leaving := streams.remedyParts()
+	if leaving {
+		return strings.Join(mapLines(s, func(body string) string {
+			out := clierr.ExpandRemediesLeavingProfile(body, dir, note)
+			if strings.Contains(out, note) && strings.Count(out, resetCode) < strings.Count(body, resetCode) {
+				out += resetCode
+			}
+			return out
+		}), "")
+	}
 	if printable {
-		return clierr.ExpandRemedies(s, prefix)
+		return clierr.ExpandRemediesProfile(s, dir, profile)
 	}
 	lines := strings.SplitAfter(s, "\n")
 	for i, line := range lines {
@@ -173,7 +251,7 @@ func (streams IO) ExpandLines(s string) string {
 		body, newline := strings.CutSuffix(line, "\n")
 		body, carriageReturn := strings.CutSuffix(body, "\r")
 		kept, _ := keptBeforeCommand(body)
-		out := withoutCommands(body)
+		out := withoutCommandsNote(body, note)
 		if strings.Contains(body[len(kept):], resetCode) {
 			out += resetCode
 		}
@@ -186,6 +264,28 @@ func (streams IO) ExpandLines(s string) string {
 		lines[i] = out
 	}
 	return strings.Join(lines, "")
+}
+
+// mapLines is the lines of s, each with f applied to its body (without the
+// line ending) when it has a remedy command and kept as it is otherwise.
+func mapLines(s string, f func(string) string) []string {
+	lines := strings.SplitAfter(s, "\n")
+	for i, line := range lines {
+		if !clierr.HasRemedy(line) {
+			continue
+		}
+		body, newline := strings.CutSuffix(line, "\n")
+		body, carriageReturn := strings.CutSuffix(body, "\r")
+		out := f(body)
+		if carriageReturn {
+			out += "\r"
+		}
+		if newline {
+			out += "\n"
+		}
+		lines[i] = out
+	}
+	return lines
 }
 
 // expandData is the JSON document b with every remedy command in it written
@@ -210,7 +310,7 @@ func (streams IO) ExpandLines(s string) string {
 // decode or encode leaves b as it is (the bytes come from encoding/json, so a
 // string always decodes), and plainRemedyWriter then drops the marker.
 func (streams IO) expandData(b []byte) []byte {
-	if !bytes.Contains(b, markedRancher) {
+	if !bytes.Contains(b, markedRancher) && !bytes.Contains(b, markedOwnProfile) {
 		return b
 	}
 	var out bytes.Buffer
@@ -229,7 +329,7 @@ func (streams IO) expandData(b []byte) []byte {
 			break
 		}
 		literal := b[start : i+1]
-		if !bytes.Contains(literal, markedRancher) {
+		if !bytes.Contains(literal, markedRancher) && !bytes.Contains(literal, markedOwnProfile) {
 			continue
 		}
 		var s string
@@ -286,15 +386,16 @@ func plainRemedies(s string) string { return clierr.ExpandRemedies(s, "") }
 type plainRemedyWriter struct{ w io.Writer }
 
 var (
-	markedRancher = []byte(clierr.Rancher)
-	removalMark   = []byte(clierr.RemovalMark)
+	markedRancher    = []byte(clierr.Rancher)
+	markedOwnProfile = []byte(clierr.RancherOwnProfile)
+	removalMark      = []byte(clierr.RemovalMark)
 )
 
 func (p plainRemedyWriter) Write(b []byte) (int, error) {
-	if !bytes.Contains(b, markedRancher) && !bytes.Contains(b, removalMark) {
+	if !bytes.Contains(b, markedRancher) && !bytes.Contains(b, markedOwnProfile) && !bytes.Contains(b, removalMark) {
 		return p.w.Write(b)
 	}
-	out := bytes.ReplaceAll(bytes.ReplaceAll(b, removalMark, nil), markedRancher, []byte("rancher"))
+	out := bytes.ReplaceAll(bytes.ReplaceAll(bytes.ReplaceAll(b, removalMark, nil), markedRancher, []byte("rancher")), markedOwnProfile, []byte("rancher"))
 	if _, err := p.w.Write(out); err != nil {
 		return 0, err
 	}

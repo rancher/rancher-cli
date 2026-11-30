@@ -51,6 +51,7 @@ type pasteCmd struct {
 	flags       map[string]pasteFlag
 	mutating    bool
 	server      bool
+	plugin      bool
 	gates       []string
 }
 
@@ -85,6 +86,7 @@ func loadPasteSchema(golden string) (*pasteSchema, error) {
 			Aliases      []string   `json:"aliases"`
 			CommandType  string     `json:"commandType"`
 			ServerAccess string     `json:"serverAccess"`
+			Shape        string     `json:"shape"`
 			Gates        []string   `json:"gates"`
 			Flags        []flagJSON `json:"flags"`
 			Args         []struct {
@@ -113,7 +115,7 @@ func loadPasteSchema(golden string) (*pasteSchema, error) {
 	}
 	for _, c := range m.Commands {
 		cmd := &pasteCmd{name: c.Name, args: len(c.Args), flags: map[string]pasteFlag{},
-			mutating: c.CommandType == "mutating", server: c.ServerAccess != "none", gates: c.Gates}
+			mutating: c.CommandType == "mutating", server: c.ServerAccess != "none", plugin: c.Shape == "execJSON", gates: c.Gates}
 		for _, a := range c.Args {
 			if a.Required {
 				cmd.requiredArg++
@@ -784,7 +786,7 @@ func (sc *pasteSchema) parse(s string, start int, opener byte, hint bool) pasteP
 			name, _, hasValue := strings.Cut(strings.TrimLeft(text, "-"), "=")
 			f, ok := cmd.flags[name]
 			if !ok {
-				if g, gok := sc.global[name]; gok && (g.appliesTo == "all" || (g.appliesTo == "mutating" && cmd.mutating) || (g.appliesTo == "server" && cmd.server)) {
+				if g, gok := sc.global[name]; gok && (g.appliesTo == "all" || (g.appliesTo == "mutating" && cmd.mutating) || (g.appliesTo == "server" && cmd.server) || (g.appliesTo == "notPlugin" && !cmd.plugin)) {
 					f, ok = g.flag, true
 				}
 			}
@@ -1325,8 +1327,8 @@ func pasteChecked(t *testing.T, check string) ([]pasteSite, []pasteTextException
 // format of fmt.Sprintf with its arguments read, a call of a builder.
 //
 // Limits: the golden's required bit differs from the command in places
-// (config use-server with no name fails though name is optional in the
-// golden; revoke needs a scope; a bare group name needs --type group, which
+// (auth set-default-profile with no name and no --clear fails though name is
+// optional in the golden; revoke needs a scope; a bare group name needs --type group, which
 // the golden marks optional); a site that names such a command has a hand
 // test. A text a variable carries to another expression is read where it is
 // written. A command built in steps in a local variable reads where a chain
@@ -1524,8 +1526,8 @@ var pasteUnresolvedList = []pasteUnresolved{
 // that a check reports and that stay.
 var pasteLocalTextExceptions = []pasteTextException{
 	{"internal/cli/argtail.go", pasteCheckEnd, "The rancher completion script in this shell is out of date. To regenerate it, see: rancher completion --help", "the product name followed by the name of a command in a sentence; it names the completion script and no command to run"},
-	{"internal/commands/configcmd/config_edit.go", pasteCheckSchema, "# No rancher CLI config file exists yet at this path.\n# Save this file as-is (or empty) to leave nothing configured.\n# config edit cannot add or change servers or the current server - use\n# rancher config add-server / update-server / delete-server / use-server.\n", "the comment of the file the editor opens; it names commands as examples"},
-	{"internal/commands/configcmd/config_edit.go", pasteCheckEnd, "# No rancher CLI config file exists yet at this path.\n# Save this file as-is (or empty) to leave nothing configured.\n# config edit cannot add or change servers or the current server - use\n# rancher config add-server / update-server / delete-server / use-server.\n", "the comment of the file the editor opens; it names commands as examples"},
+	{"internal/commands/configcmd/config_edit.go", pasteCheckSchema, "# No rancher CLI config file exists yet at this path.\n# Save this file as-is (or empty) to leave nothing configured.\n# config edit cannot add or change servers or the current server - use\n# rancher config add-server / update-server / delete-server, and\n# rancher auth set-default-profile for the default.\n", "the comment of the file the editor opens; it names commands as examples"},
+	{"internal/commands/configcmd/config_edit.go", pasteCheckEnd, "# No rancher CLI config file exists yet at this path.\n# Save this file as-is (or empty) to leave nothing configured.\n# config edit cannot add or change servers or the current server - use\n# rancher config add-server / update-server / delete-server, and\n# rancher auth set-default-profile for the default.\n", "the comment of the file the editor opens; it names commands as examples"},
 	{"internal/engine/observe/bundle.go", pasteCheckSchema, "This is a rancher-cli support bundle.\n\nContents:\n  manifest.json            what was collected, skipped, or failed, and why\n                            (a target whose container logs could not all be\n                            read is an error item naming the first failure)\n  logs/<cluster>/<target>/ logs of Rancher components (see \"rancher logs\")\n  clusters/<cluster>/      cluster/node state and per-namespace events\n  rancher/                 CLI version, a snapshot of a fixed list of\n                            settings, feature flags, and this CLI's own\n                            schema manifest\n\nThis bundle may contain sensitive log content (application output,\nidentifiers, timestamps) from the collected components. Review before\nsharing outside your organization.\n\nThis bundle covers only what Rancher's Kubernetes API can reach. For\nnode-level diagnostics (journald, the rancher-system-agent unit, OS state)\nsee rancherlabs/support-tools' node collector; the two bundles complement\neach other.\n", "README text inside the support bundle, read later from any shell; it names a command in quotes"},
 	{"internal/runtime/schema_cmd.go", pasteCheckEnd, "rancher schema -o json lists every kind name", "the refusal of the schema command's own selection names commands in running text"},
 	{"internal/runtime/schema_cmd.go", pasteCheckEnd, "see the full command list (rancher schema -o name) or the kind names (rancher schema -o json)", "the refusal of the schema command's own selection names commands in running text"},

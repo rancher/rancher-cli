@@ -1,6 +1,7 @@
 package configcmd
 
 import (
+	"github.com/rancher/rancher-cli/internal/commands/auth"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,8 +15,8 @@ import (
 
 // TestRankingWritesMoveTheBindingStamp asserts that config set-token-reuse
 // writes a fresh binding stamp when it changes the setting, and that it
-// and config use-server leave the stamp alone when they write the value
-// the config already has (TestUseServerAdvancesTheBindingStamp is the
+// and auth set-default-profile leave the stamp alone when they write the value
+// the config already has (TestSetDefaultProfileAdvancesTheBindingStamp is the
 // pointer move). The
 // current server and the setting decide which entry the exec plugin reads,
 // so a cache hit whose config load came before such a write must see the
@@ -27,7 +28,7 @@ func TestRankingWritesMoveTheBindingStamp(t *testing.T) {
 		arg     string
 		stamped bool
 	}{
-		{name: "use-server names the current server", cmd: NewServerSwitch, arg: "prod"},
+		{name: "set-default-profile names the default", cmd: auth.NewSetDefaultProfile, arg: "prod"},
 		{name: "set-token-reuse turns the setting on", cmd: NewSetTokenReuse, arg: "on", stamped: true},
 		{name: "set-token-reuse writes the value it has", cmd: NewSetTokenReuse, arg: "off"},
 	}

@@ -2,9 +2,7 @@ package auth
 
 import (
 	"fmt"
-	"maps"
 	neturl "net/url"
-	"slices"
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -76,26 +74,14 @@ func resolveLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarg
 		return entryLoginTarget(cur, srv)
 	}
 
-	names := slices.Sorted(maps.Keys(cfg.Servers))
-	switch len(names) {
-	case 0:
+	if len(cfg.Servers) == 0 {
 		return loginTarget{}, clierr.New(clierr.CodeNotLoggedIn,
 			"no servers configured; add one with: "+clierr.Rancher+" auth login --url <url>")
-	case 1:
-		// Login never selects implicitly: a success here would authenticate
-		// an entry the pointer still doesn't name, so the next command
-		// would fail NOT_LOGGED_IN anyway. Point at the switch verb
-		// instead.
-		return loginTarget{}, clierr.New(clierr.CodeNotLoggedIn, "no current server").
-			WithHintCommand(configUseServerHint(names[0]))
-	default:
-		cands := make([]clierr.Candidate, 0, len(names))
-		for _, n := range names {
-			cands = append(cands, clierr.Candidate{ID: n, Name: n})
-		}
-		return loginTarget{}, clierr.New(clierr.CodeAmbiguousSelection,
-			"multiple servers configured; specify a name").WithCandidates(cands)
 	}
+	// Login never selects implicitly: with entries and no default it is the
+	// error every command that acts with a profile gives, and the CLI never
+	// picks the one entry left.
+	return loginTarget{}, cerr
 }
 
 // entryLoginTarget is the target of a login to an entry already registered:
@@ -137,7 +123,8 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 		// derivation refuses it instead of coining one.
 		if strings.Contains(name, ":") {
 			return loginTarget{}, clierr.New(clierr.CodeValidation,
-				"a server name cannot be derived from an IPv6 address; pass an explicit name: "+clierr.Rancher+" auth login <name> --url <url>")
+				clierr.Text("a server name cannot be derived from an IPv6 address; pass an explicit name",
+					clierr.Lead(": "), clierr.NewCommand("auth login").Placeholder("<name>").FlagText(" --url <url>")))
 		}
 		// With colons refused above, a derived name cannot land in the
 		// legacy: or user-id: namespace, but a host can begin with

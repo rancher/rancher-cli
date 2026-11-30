@@ -228,12 +228,13 @@ func TestLoginDelegatedAddCreatesEntryAndAuthenticates(t *testing.T) {
 	data := res.Data.(map[string]any)
 	assert.Equal(t, "acme", data["server"])
 	assert.Equal(t, "https://rancher.example.com", data["url"])
-	assert.Equal(t, "acme", data["currentServer"])
+	assert.Equal(t, "", data["currentServer"], "a login without --default sets none")
+	assert.Equal(t, false, data["default"])
 	assert.Equal(t, true, data["added"])
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "acme", cfg.CurrentServer)
+	assert.Empty(t, cfg.CurrentServer)
 	assert.Equal(t, "https://rancher.example.com", cfg.Servers["acme"].URL)
 
 	tok, err := store.GetToken(config.ServerRef{Name: "acme"})
@@ -400,26 +401,27 @@ func TestLoginNoNameNoURLZeroEntriesIsNotLoggedIn(t *testing.T) {
 	assert.Contains(t, ce.Message, "--url")
 }
 
-// TestLoginNoNameNoURLOneEntryNoPointerNeverSelectsImplicitly asserts that
+// TestLoginNoNameNoURLOneEntryNoDefaultNeverSelectsImplicitly asserts that
 // login never auto-selects the sole entry - a success there would
-// authenticate a target the pointer still doesn't name, so the very next
-// command would fail NOT_LOGGED_IN anyway. It fails with a paste-valid
-// use-server hint instead.
-func TestLoginNoNameNoURLOneEntryNoPointerNeverSelectsImplicitly(t *testing.T) {
+// authenticate a target the default still does not name; the very next
+// command would fail anyway. It fails NO_DEFAULT_PROFILE, naming the entry
+// in its three remedies and giving no hint.
+func TestLoginNoNameNoURLOneEntryNoDefaultNeverSelectsImplicitly(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", "https://r.ex", "", false)
 	_, err := newPlainLoginCmd(dir, store).Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
-	assert.Equal(t, clierr.Rancher+" config use-server 'prod'", ce.Hint)
+	assert.Equal(t, clierr.CodeNoDefaultProfile, ce.Code)
+	assert.Empty(t, ce.Hint)
+	assert.Equal(t, "prod", ce.Candidates[0].ID)
 
 	_, tokErr := store.GetToken(config.ServerRef{Name: "prod"})
 	assert.Error(t, tokErr, "no auth flow ran")
 }
 
-func TestLoginNoNameNoURLManyEntriesNoPointerIsAmbiguous(t *testing.T) {
+func TestLoginNoNameNoURLManyEntriesNoDefaultIsNoDefaultProfile(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", "https://prod.ex", "", false)
@@ -427,7 +429,7 @@ func TestLoginNoNameNoURLManyEntriesNoPointerIsAmbiguous(t *testing.T) {
 	_, err := newPlainLoginCmd(dir, store).Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
+	assert.Equal(t, clierr.CodeNoDefaultProfile, ce.Code)
 	assert.Empty(t, ce.Hint)
 	require.Len(t, ce.Candidates, 2)
 }
@@ -445,7 +447,8 @@ func TestLoginExplicitNameWithUnsetPointerSucceedsWithAdvisory(t *testing.T) {
 	require.NoError(t, err)
 	data := res.Data.(map[string]any)
 	assert.Equal(t, "", data["currentServer"], "currentServer is always present, even empty")
-	assert.Contains(t, res.Text, "rancher config use-server 'prod'")
+	assert.Contains(t, res.Text, "there is no default profile; to use 'prod', pass --profile 'prod' or set RANCHER_CLI_PROFILE")
+	assert.Contains(t, res.Text, "rancher auth set-default-profile 'prod'")
 
 	tok, err := store.GetToken(config.ServerRef{Name: "prod"})
 	require.NoError(t, err)
@@ -468,8 +471,8 @@ func TestLoginExplicitNameNeverSwitchesValidPointer(t *testing.T) {
 	// look like a bare, unremarkable success: the pointer still names a
 	// DIFFERENT server, so every next command keeps operating against
 	// "prod" unless the operator switches - advise it plainly.
-	assert.Contains(t, res.Text, "the current server remains 'prod'")
-	assert.Contains(t, res.Text, "rancher config use-server 'qa'")
+	assert.Contains(t, res.Text, "the default profile is 'prod'; to use 'qa'")
+	assert.Contains(t, res.Text, "rancher auth set-default-profile 'qa'")
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
@@ -877,14 +880,43 @@ func TestLoginDelegatedRejectsLegacyPrefixedName(t *testing.T) {
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 }
 
-func TestLoginDelegatedBootstrapsPointerWhenEmpty(t *testing.T) {
+func TestLoginDelegatedLeavesAnEmptyDefaultEmptyWithoutDefault(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
 	res, err := newPlainLoginCmd(dir, store).Execute(t.Context(),
 		cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}},
 		cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
-	assert.Equal(t, "prod", res.Data.(map[string]any)["currentServer"])
+	assert.Equal(t, "", res.Data.(map[string]any)["currentServer"])
+}
+
+// TestLoginDefaultMakesTheEntryTheDefaultAfterTheCredentialIsStored asserts
+// that --default on a login that creates its entry, and on one that renews
+// another entry, makes it the default, reports "default": true, and that a
+// login without it never does.
+func TestLoginDefaultMakesTheEntryTheDefaultAfterTheCredentialIsStored(t *testing.T) {
+	t.Parallel()
+	dir, store := cmdtest.FilePolicyDir(t)
+	seedServer(t, dir, "existing", "https://existing.ex", "", true)
+	res, err := newPlainLoginCmd(dir, store).Execute(t.Context(),
+		cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true, "default": true}, Pos: []string{"new"}},
+		cmdtest.StdinPrompter("id:sec\n"))
+	require.NoError(t, err)
+	data := res.Data.(map[string]any)
+	assert.Equal(t, "new", data["currentServer"])
+	assert.Equal(t, true, data["default"])
+	assert.Contains(t, res.Text, "default profile set to new")
+	cfg, err := config.Load(config.FilePath(dir))
+	require.NoError(t, err)
+	assert.Equal(t, "new", cfg.CurrentServer)
+
+	res, err = newPlainLoginCmd(dir, store).Execute(t.Context(),
+		cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"existing"}}, cmdtest.StdinPrompter("id:sec2\n"))
+	require.NoError(t, err)
+	assert.Equal(t, false, res.Data.(map[string]any)["default"])
+	cfg, err = config.Load(config.FilePath(dir))
+	require.NoError(t, err)
+	assert.Equal(t, "new", cfg.CurrentServer, "a login without --default never touches it")
 }
 
 func TestLoginDelegatedPreservesValidPointer(t *testing.T) {
@@ -914,7 +946,7 @@ func TestLoginDelegatedFailedAuthExactMatchGetsRetryHintAndUndo(t *testing.T) {
 	_, err := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter(""))
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint)
 	assert.Contains(t, ce.Message, "delete-server")
 
 	cfg, lerr := config.Load(config.FilePath(dir))
@@ -1860,7 +1892,7 @@ func TestLoginConflictAfterDerivedTokenRevokesAndReports(t *testing.T) {
 	ce, d := decodeLoginFailure(t, err)
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
 	assert.Equal(t, clierr.CodeConflict, d.Primary.Code)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint)
 	assert.Equal(t, clierr.StageCommit, d.Stage)
 	assert.Equal(t, clierr.ConfigNotWritten, d.ConfigState)
 	assert.Equal(t, clierr.CredentialNotWritten, d.CredentialState)
@@ -2709,7 +2741,7 @@ func TestLoginKeyringPossiblyCommittedFailsWithKeychainRecovery(t *testing.T) {
 	assert.Equal(t, clierr.CredentialPossiblyCommitted, d.CredentialState)
 	require.NotNil(t, d.CredentialRecovery)
 	assert.Equal(t, clierr.BackendKeyring, d.CredentialRecovery.Backend)
-	assert.Equal(t, clierr.Rancher+" auth logout "+clierr.ShellQuote("prod"), d.CredentialRecovery.Command)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth logout "+clierr.ShellQuote("prod"), d.CredentialRecovery.Command)
 	assert.Contains(t, d.Recovery, "may be this login's token, the earlier value, or another value")
 	require.NotNil(t, d.DerivedToken)
 	assert.Equal(t, clierr.ResultRevoked, d.DerivedToken.Cleanup.Result)

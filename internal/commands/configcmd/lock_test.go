@@ -1,6 +1,8 @@
 package configcmd
 
 import (
+	"github.com/rancher/rancher-cli/internal/commands/auth"
+	"github.com/rancher/rancher-cli/internal/runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,10 +22,11 @@ func runDeleteServer(t *testing.T, dir, name string) {
 	assert.NoError(t, err)
 }
 
-// runUseServer runs `config use-server <name>`. Errors are reported via assert.
-func runUseServer(t *testing.T, dir, name string) {
+// runSetDefaultProfile runs `auth set-default-profile <name>`. Errors are
+// reported via assert.
+func runSetDefaultProfile(t *testing.T, dir, name string) {
 	t.Helper()
-	cmd := &serverSwitchCmd{dir: dir}
+	cmd := auth.NewSetDefaultProfile(dir).(runtime.ReadCommand)
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{Pos: []string{name}}, ui.Discard())
 	assert.NoError(t, err)
 }
@@ -61,14 +64,14 @@ func TestDeleteServerSerializedUnderConfigLock(t *testing.T) {
 	assert.False(t, ok, "acme2 must be absent after delete-server")
 }
 
-func TestUseServerSerializedUnderConfigLock(t *testing.T) {
+func TestSetDefaultProfileSerializedUnderConfigLock(t *testing.T) {
 	dir := cmdtest.SeedTwoServerConfig(t)
 	// first switches to acme, second switches to acme2; final current server
 	// must be acme2 (order proof: the second's write always wins).
 	cmdtest.AssertSerializedWithLoadUnderLock(t, dir,
-		func() { runUseServer(t, dir, "acme") },
+		func() { runSetDefaultProfile(t, dir, "acme") },
 		func() { cmdtest.WriteSentinelServer(t, dir) },
-		func() { runUseServer(t, dir, "acme2") },
+		func() { runSetDefaultProfile(t, dir, "acme2") },
 	)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)

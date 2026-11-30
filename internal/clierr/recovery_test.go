@@ -64,28 +64,27 @@ func expandedSequence(serverURL string, ref TokenRef) []string {
 	return out
 }
 
-// TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL asserts the four
+// TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL asserts the three
 // commands, in order, every dynamic value shell-quoted, the kind-aware delete
-// from RecoveryCommands, and the closing logout; each opens with the marker,
-// and no command holds a comment.
+// from RecoveryCommands run with --profile naming the recovery entry, and the
+// closing logout; each opens with a marker, and no command has a comment.
 func TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL(t *testing.T) {
 	t.Parallel()
 	got := RecoverySequence("https://r.ex:8443", TokenRef{Kind: TokenKindV3, Name: "kubeconfig-u-x"}).Lines()
-	require.Len(t, got, 4)
+	require.Len(t, got, 3)
 	for _, c := range got {
-		assert.True(t, strings.HasPrefix(c, Rancher+" "), "%q opens with the marker", c)
+		assert.True(t, strings.HasPrefix(c, Rancher+" ") || strings.HasPrefix(c, RancherOwnProfile+" "), "%q opens with a marker", c)
 		assert.NotContains(t, c, "#")
 	}
 	assert.Equal(t, []string{
 		"rancher auth login 'recover-r.ex-8443' --url 'https://r.ex:8443'",
-		"rancher config use-server 'recover-r.ex-8443'",
-		"rancher delete management-token 'kubeconfig-u-x' --apply --yes --allow-deprecated",
+		"rancher --profile 'recover-r.ex-8443' delete management-token 'kubeconfig-u-x' --apply --yes --allow-deprecated",
 		"rancher auth logout 'recover-r.ex-8443'",
 	}, expandedSequence("https://r.ex:8443", TokenRef{Kind: TokenKindV3, Name: "kubeconfig-u-x"}))
 
 	ext := expandedSequence("https://r.ex", TokenRef{Kind: TokenKindExt, Name: "token-1"})
 	assert.Equal(t, "rancher auth login 'recover-r.ex' --url 'https://r.ex'", ext[0])
-	assert.Equal(t, "rancher delete token 'token-1' --apply --yes", ext[2])
+	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-1' --apply --yes", ext[1])
 	assert.Contains(t, RecoverySequenceAssumption, "RANCHER_CLI_URL")
 	assert.Contains(t, RecoverySequenceAssumption, "RANCHER_CLI_TOKEN")
 }
@@ -101,13 +100,13 @@ func TestRecoverySequenceQuotesHostileValues(t *testing.T) {
 	// is the input string unchanged.
 	got := expandedSequence("https://[fe80::1%25eth0]:8443/;rm", TokenRef{Kind: TokenKindExt, Name: "token-1"})
 	assert.Equal(t, "rancher auth login 'recover-fe80--1%eth0-8443' --url 'https://[fe80::1%25eth0]:8443/;rm'", got[0])
-	assert.Equal(t, "rancher config use-server 'recover-fe80--1%eth0-8443'", got[1])
+	assert.Equal(t, "rancher --profile 'recover-fe80--1%eth0-8443' delete token 'token-1' --apply --yes", got[1])
 	for _, line := range got {
 		assert.Equal(t, 1, strings.Count(line, "rancher "), "one rancher invocation per line: %s", line)
 	}
 	// Round trip: a POSIX shell splits each quoted value back to itself.
 	assert.Equal(t, []string{"rancher", "auth", "login", "recover-fe80--1%eth0-8443", "--url", "https://[fe80::1%25eth0]:8443/;rm"}, shellFields(t, got[0]))
-	assert.Equal(t, []string{"rancher", "config", "use-server", "recover-fe80--1%eth0-8443"}, shellFields(t, got[1]))
+	assert.Equal(t, []string{"rancher", "--profile", "recover-fe80--1%eth0-8443", "delete", "token", "token-1", "--apply", "--yes"}, shellFields(t, got[1]))
 }
 
 // TestRecoverySequenceQuotesADashedName asserts a token name that starts
@@ -117,8 +116,7 @@ func TestRecoverySequenceQuotesADashedName(t *testing.T) {
 	t.Parallel()
 	got := expandedSequence("https://-x.example.com", TokenRef{Kind: TokenKindExt, Name: "-t"})
 	assert.Equal(t, "rancher auth login 'recover--x.example.com' --url 'https://-x.example.com'", got[0])
-	assert.Equal(t, "rancher config use-server 'recover--x.example.com'", got[1])
-	assert.Equal(t, "rancher delete token --apply --yes -- '-t'", got[2])
+	assert.Equal(t, "rancher --profile 'recover--x.example.com' delete token --apply --yes -- '-t'", got[1])
 }
 
 // TestRecoverySequenceIsLeftOutForAValueThatCannotBePrinted asserts a server

@@ -28,7 +28,7 @@ stdout '(?m)^v3tokens:'
 mkdir $RANCHER_CLI_CONFIG_DIR
 cp seed-config.yaml $RANCHER_CLI_CONFIG_DIR/config.yaml
 
-exec rancher --rancher-completion-proto=2 config use-server --rancher-completion-cur= --generate-shell-completion
+exec rancher --rancher-completion-proto=2 auth set-default-profile --rancher-completion-cur= --generate-shell-completion
 stdout '(?m)^acme$'
 
 # config set-completion appears in completion output.
@@ -165,7 +165,7 @@ env RANCHER_CLI_TOKEN=
 # offered as a shell candidate).
 cp garbage-config.yaml $RANCHER_CLI_CONFIG_DIR/config.yaml
 
-exec rancher --rancher-completion-proto=2 config use-server --rancher-completion-cur= --generate-shell-completion
+exec rancher --rancher-completion-proto=2 auth set-default-profile --rancher-completion-cur= --generate-shell-completion
 ! stdout .
 
 -- seed-config.yaml --

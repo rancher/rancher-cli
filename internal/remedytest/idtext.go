@@ -24,7 +24,7 @@ func AssertIDShownWithEscapes(tb testing.TB, text, id string, msgAndArgs ...any)
 		return
 	}
 	assert.Contains(tb, text, clierr.IDText(id), msgAndArgs...)
-	shown := strings.ReplaceAll(text, clierr.Rancher, "rancher")
+	shown := clierr.RemedyOpenersToWord(text)
 	for line := range strings.SplitSeq(shown, "\n") {
 		assert.Equal(tb, line, clierr.WithoutUnsafeToDisplay(line), "no rune the terminal hides")
 	}

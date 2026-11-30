@@ -99,6 +99,7 @@
     "LOGIN_INCOMPLETE": 3,
     "NOT_FOUND": 4,
     "NOT_LOGGED_IN": 2,
+    "NO_DEFAULT_PROFILE": 2,
     "PRIME_REQUIRED": 9,
     "RBAC": 6,
     "TLS_TRUST": 10,
@@ -118,12 +119,12 @@
       ]
     },
     {
-      "commandCount": 6,
+      "commandCount": 7,
       "desc": "Authenticate with a Rancher server, manage API tokens, and inspect the session.",
       "name": "auth"
     },
     {
-      "commandCount": 10,
+      "commandCount": 9,
       "desc": "Manage local CLI configuration: server list, active context, credential store, editor, and shell completion.",
       "name": "config"
     },

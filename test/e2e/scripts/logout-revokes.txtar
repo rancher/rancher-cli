@@ -26,8 +26,7 @@ jsonquery stdout 'data.deletedCache.#' 1
 # nothing to delete.
 stdin token.txt
 exec rancher auth login admin --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
-exec rancher config use-server admin
-! exec rancher delete token $CACHED --apply --yes -o json
+! exec rancher --profile admin delete token $CACHED --apply --yes -o json
 jsonquery stderr data.error.code NOT_FOUND
 
 # A rerun finds nothing left to revoke.

@@ -21,5 +21,6 @@ GLOBAL FLAGS:
    --dry-run                   preview the changes without applying them
    --no-input                  never prompt; fail with an error when the input is ambiguous
    --output string, -o string  table|wide|json|yaml|name|template=<go-template>
+   --profile string            the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too
    --read-only                 refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it
    --yes                       confirm a destructive change

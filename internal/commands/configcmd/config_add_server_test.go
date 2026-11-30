@@ -25,7 +25,7 @@ func newAddServerCmd(dir string) *configAddServerCmd {
 	return &configAddServerCmd{dir: dir} // nil tlsPreflight: no network in tests
 }
 
-func TestAddServerCreatesEntryAndBootstrapsPointer(t *testing.T) {
+func TestAddServerCreatesEntryAndLeavesTheDefaultAlone(t *testing.T) {
 	dir, _ := cmdtest.FilePolicyDir(t)
 	c := newAddServerCmd(dir)
 
@@ -33,13 +33,13 @@ func TestAddServerCreatesEntryAndBootstrapsPointer(t *testing.T) {
 	require.NoError(t, err)
 	data := res.Data.(map[string]any)
 	assert.Equal(t, "qa1", data["name"])
-	assert.Equal(t, "qa1", data["currentServer"])
+	assert.Equal(t, "", data["currentServer"], "add-server reports the default as it stands and never sets it")
 	assert.Equal(t, false, data["unchanged"])
-	assert.Equal(t, "server qa1 added\n  url: https://qa1.example.com\n  current server set to qa1\n", res.Text)
+	assert.Equal(t, "server qa1 added\n  url: https://qa1.example.com\n", res.Text)
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "qa1", cfg.CurrentServer)
+	assert.Empty(t, cfg.CurrentServer)
 	assert.Equal(t, "https://qa1.example.com", cfg.Servers["qa1"].URL)
 }
 

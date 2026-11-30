@@ -45,7 +45,7 @@ func (u unsupportedConfig) values() map[string]string {
 // pipedLoginHint is the login of an API token piped to it, for the entry
 // name at the server a test serves.
 func pipedLoginHint(name, serverURL string) string {
-	return clierr.Rancher + " auth login '" + name + "' --url '" + config.CanonicalServerIdentity(serverURL) + "' --token-stdin"
+	return clierr.RancherOwnProfile + " auth login '" + name + "' --url '" + config.CanonicalServerIdentity(serverURL) + "' --token-stdin"
 }
 
 // TestEveryUnsupportedProviderTypeIsRefusedWithAPipedLoginByAuthLogin asserts

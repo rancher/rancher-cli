@@ -1072,6 +1072,8 @@ var remedyExceptions = []remedyException{
 	{"internal/clierr/command.go", remedyCheckMarker, "rancher --config ", false, "FileCommandIn writes file text that no invocation expands", ""},
 	{"internal/clierr/command.go", remedyCheckMarker, "rancher", false, "FileCommand and TypedLine write file text that no invocation expands", ""},
 	{"internal/clierr/remedy.go", remedyCheckMarker, "rancher", false, "ExpandRemedies writes the expanded word", ""},
+	{"internal/clierr/remedy.go", remedyCheckMarker, "rancher", false, "ExpandRemediesProfile writes the expanded word for the second marker", ""},
+	{"internal/clierr/remedy.go", remedyCheckMarker, "rancher", false, "ExpandRemediesProfile writes the expanded word for the first marker", ""},
 	{"internal/clierr/remedy.go", remedyCheckMarker, "rancher ", false, "DirectoryFree returns a command checked against the closed set", ""},
 	{"internal/clierr/remedy.go", remedyCheckMarker, "rancher ", false, "DirectoryFree returns a command checked against the closed set", ""},
 	{"internal/remedytest/textfields.go", remedyCheckMarker, "rancher", false, "a test helper's expected value", ""},
@@ -1112,7 +1114,6 @@ var remedyExceptions = []remedyException{
 	{"internal/engine/provisioning/autoscaling.go", remedyCheckWord, "cluster clear-autoscaling", false, "the name of the running autoscaling command, passed as the verb parameter of planClusterFamilyMutation", "cluster clear-autoscaling"},
 	{"internal/engine/extres/kubeconfigrefusal.go", remedyCheckWord, "create kubeconfig", false, "the Feature of the capability details: the command the server cannot serve, named as data; nothing to run", "create kubeconfig"},
 	{"internal/engine/provisioning/upgrade.go", remedyCheckWord, "cluster upgrade", false, "the Feature of the capability details: a command name used as the feature name of a CAPABILITY_UNSUPPORTED detail, not a remedy; nothing to run", "cluster upgrade"},
-	{"internal/token/regenerate.go", remedyCheckWord, "config use-server", false, "the words of a command, passed to the constructor the caller names, which opens the command with the word rancher", "config use-server"},
 }
 
 // remedyScanOfTree is the checks over every production file of the

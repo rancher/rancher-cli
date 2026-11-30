@@ -276,6 +276,14 @@
 {"line":["-project","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","--project","v","--project","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["--project","v","--project","w","get"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["get","--profile","v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["--profile","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["get","--profile=v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["--profile=v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["get","-profile","v"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["-profile","v","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
+{"line":["get","--profile","v","--profile","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --profile may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--profile","v","--profile","w","get"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --profile may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","--read-only"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["--read-only","get"],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}
 {"line":["get","--read-only="],"kind":"help","command":"get","exit":0,"helpPath":"get.txt"}

@@ -41,7 +41,7 @@ func TestTheNoticesOfTheKubeconfigCommandRunInTheCommandTree(t *testing.T) {
 		}, []string{"auth login", "create kubeconfig"}},
 		{"a name auth get-token refuses", func() string {
 			return kubeconfig.ReservedNameRefusalForTest(config.LegacyCachePrefix+"x", "c-1", "https://r.example.com")
-		}, []string{"auth login", "config use-server", "kubeconfig"}},
+		}, []string{"auth login", "kubeconfig"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

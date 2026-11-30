@@ -51,8 +51,8 @@ func TestRefusedStoredTokenNamesTheLoginCommand(t *testing.T) {
 		authConfig string
 		want       string
 	}{
-		{"a pasted token", clierr.ProvenanceUserSupplied, "", clierr.Rancher + " auth login 'prod' --token-stdin"},
-		{"a login through an auth config", clierr.ProvenanceDerived, "corp-ldap", clierr.Rancher + " auth login 'prod' --auth-provider 'corp-ldap'"},
+		{"a pasted token", clierr.ProvenanceUserSupplied, "", clierr.RancherOwnProfile + " auth login 'prod' --token-stdin"},
+		{"a login through an auth config", clierr.ProvenanceDerived, "corp-ldap", clierr.RancherOwnProfile + " auth login 'prod' --auth-provider 'corp-ldap'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -54,10 +54,10 @@ func TestLogoutRerunIsLeftOutForATargetThatCannotBePrinted(t *testing.T) {
 		})
 	}
 	all := detailsOf(t, logoutRerun([]string{"a'b"}, true))
-	assert.Equal(t, clierr.Rancher+" auth logout --all", all.Rerun)
-	assert.Contains(t, closing(all), "to finish, run: "+clierr.Rancher+" auth logout --all")
+	assert.Equal(t, clierr.RancherOwnProfile+" auth logout --all", all.Rerun)
+	assert.Contains(t, closing(all), "to finish, run: "+clierr.RancherOwnProfile+" auth logout --all")
 	one := detailsOf(t, logoutRerun([]string{"prod"}, false))
-	assert.Contains(t, closing(one), "to finish, run: "+clierr.Rancher+" auth logout 'prod'")
+	assert.Contains(t, closing(one), "to finish, run: "+clierr.RancherOwnProfile+" auth logout 'prod'")
 }
 
 // TestLoginRemediesLeaveOutTheCommandForAnEntryNameThatCannotBePrinted asserts

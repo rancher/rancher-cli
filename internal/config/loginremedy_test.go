@@ -99,9 +99,18 @@ func TestNoLoginRemedyNamesAPluginLoginEntry(t *testing.T) {
 		"withLoginHint": func(*testing.T) []string {
 			return textOf(withLoginHint(clierr.New(clierr.CodeGeneric, "failed"), name))
 		},
-		"ErrNotLoggedInFor": func(*testing.T) []string {
+		"ErrNoServerFor": func(*testing.T) []string {
 			return append(textOf(ErrNotLoggedInFor(map[string]string{name: "https://r.ex"}, nil)),
 				textOf(ErrNotLoggedInFor(map[string]string{name: "https://r.ex", "prod": "https://r.ex"}, nil))...)
+		},
+		"errNoDefaultProfile": func(*testing.T) []string {
+			return append(textOf(errNoDefaultProfile([]string{"prod"}, "")), textOf(errNoDefaultProfile([]string{"prod", "staging"}, name))...)
+		},
+		"ErrUnknownProfile": func(*testing.T) []string {
+			// A name typed with --profile that matches no entry gets the login
+			// command for a plugin login entry's name.
+			sel := Selection{Name: name, Source: SelectedByFlag}
+			return textOf((&Config{}).ErrUnknownProfile(sel))
 		},
 		"credentialReplacedError": func(*testing.T) []string { return textOf(credentialReplacedError(name)) },
 		"loginIncompleteError":    func(*testing.T) []string { return textOf(loginIncompleteError(name)) },
@@ -181,5 +190,7 @@ func TestNotLoggedInWithOnlyAPluginLoginEntryNamesALoginOfANewEntry(t *testing.T
 	prod, ok := LoginHintFor("prod")
 	assert.True(t, ok)
 	assert.Equal(t, "rancher auth login 'prod'", clierr.ExpandRemedies(prod.String(), ""))
-	assert.Equal(t, "rancher auth login 'prod'", clierr.ExpandRemedies(ErrNotLoggedInFor(map[string]string{"prod": "https://r.ex"}, nil).Hint, ""))
+	noDefault := ErrNotLoggedInFor(map[string]string{"prod": "https://r.ex"}, nil)
+	assert.Equal(t, clierr.CodeNoDefaultProfile, noDefault.Code)
+	assert.Empty(t, noDefault.Hint, "a hint would contain auth set-default-profile, which agents never run")
 }

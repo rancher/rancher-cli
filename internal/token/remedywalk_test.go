@@ -209,7 +209,7 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 	}
 	text, hint = reLogin("prod")
 	texts["a sign-in again"], texts["a sign-in again, hint"] = text, hint.String()
-	texts["the regenerate steps"] = RegenerateSteps(clierr.NewCommand, "prod", "c-1").String() + RegenerateNote
+	texts["the regenerate steps"] = RegenerateSteps(clierr.NewCommand, "prod", "c-1").String()
 	texts["a login with no entry named"] = clierr.NewCommand(config.LoginWords).String()
 	texts["a logout"] = config.LogoutHintFor("prod").String()
 	texts["a server entry's removal"] = clierr.NewCommand(config.DeleteServerWords).Arg("prod").String()
@@ -276,12 +276,12 @@ func TestEveryExecPluginRemedyIsWrittenForTheInvocation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			require.True(t, clierr.HasRemedy(s), "%q names no command", s)
-			left := strings.ReplaceAll(s, clierr.Rancher, "")
+			left := strings.ReplaceAll(strings.ReplaceAll(s, clierr.Rancher, ""), clierr.RancherOwnProfile, "")
 			assert.NotRegexp(t, plainCommandRE, left, "a command written without the marker")
 			for _, dir := range []string{"/home/u/.config/rancher", "/tmp/acct dir", `C:\Users\u\AppData\Roaming\rancher`} {
 				got := runtime.IO{RemedyDir: dir}.ExpandText(s)
 				want := "rancher --config " + clierr.ShellQuote(dir) + " "
-				assert.Equal(t, strings.Count(s, clierr.Rancher), strings.Count(got, want), got)
+				assert.Equal(t, strings.Count(s, clierr.Rancher)+strings.Count(s, clierr.RancherOwnProfile), strings.Count(got, want), got)
 				assert.NotContains(t, got, clierr.RemedyMarker)
 			}
 		})
@@ -327,7 +327,6 @@ func DashedNameRemediesForTest(t *testing.T) map[string][]string {
 	return map[string][]string{
 		dashedLogin.String():                  {"auth login"},
 		config.LogoutHintFor(dashed).String(): {"auth logout"},
-		useServerCommand(dashed).String():     {"config use-server"},
 		d.revokeTLSRemedy(item).CA:            {"config update-server"},
 		warnings[0]:                           {"auth login", "config update-server"},
 		relogin:                               {"auth logout", "config delete-server", "auth login"},

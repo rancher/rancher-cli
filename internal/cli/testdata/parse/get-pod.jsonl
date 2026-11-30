@@ -293,6 +293,14 @@
 {"line":["-project","v","get","pod"],"kind":"runs","command":"get pod","flags":{"project":"v"},"exit":0}
 {"line":["get","pod","--project","v","--project","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["--project","v","--project","w","get","pod"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["get","pod","--profile","v"],"kind":"runs","command":"get pod","flags":{"profile":"v"},"exit":0}
+{"line":["--profile","v","get","pod"],"kind":"runs","command":"get pod","flags":{"profile":"v"},"exit":0}
+{"line":["get","pod","--profile=v"],"kind":"runs","command":"get pod","flags":{"profile":"v"},"exit":0}
+{"line":["--profile=v","get","pod"],"kind":"runs","command":"get pod","flags":{"profile":"v"},"exit":0}
+{"line":["get","pod","-profile","v"],"kind":"runs","command":"get pod","flags":{"profile":"v"},"exit":0}
+{"line":["-profile","v","get","pod"],"kind":"runs","command":"get pod","flags":{"profile":"v"},"exit":0}
+{"line":["get","pod","--profile","v","--profile","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --profile may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--profile","v","--profile","w","get","pod"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --profile may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["get","pod","--read-only"],"kind":"runs","command":"get pod","flags":{"read-only":true},"exit":0}
 {"line":["--read-only","get","pod"],"kind":"runs","command":"get pod","flags":{"read-only":true},"exit":0}
 {"line":["get","pod","--read-only="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --read-only= has an empty value; a bool flag typed with = takes true or false","  hint: write --read-only or --read-only=true|false"]}

@@ -874,11 +874,11 @@ func TestAuthCheckNotLoggedInNamesKnownServers(t *testing.T) {
 	_, err = cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
-	assert.Contains(t, ce.Message, "not logged in")
-	// The hinted command must be complete and valid verbatim: a concrete,
-	// shell-quoted name, executable with no substitution.
-	assert.Equal(t, clierr.Rancher+" auth login 'default'", ce.Hint)
+	assert.Equal(t, clierr.CodeNoDefaultProfile, ce.Code)
+	assert.Contains(t, ce.Message, "no default profile; the only profile is 'default'; name it with --profile 'default'")
+	assert.Contains(t, ce.Message, clierr.RancherOwnProfile+" auth set-default-profile 'default'")
+	assert.Contains(t, ce.Message, clierr.RancherOwnProfile+" auth login 'default' --default")
+	assert.Empty(t, ce.Hint, "a hint would contain auth set-default-profile, which agents never run")
 }
 
 // TestAuthCheckReportsCredentialProvenance asserts auth status names the

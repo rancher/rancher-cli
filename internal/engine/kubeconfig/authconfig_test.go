@@ -60,6 +60,7 @@ func TestKubeconfigWritesTheAnsweringLoginsAuthConfig(t *testing.T) {
 			for _, l := range lines {
 				assert.NotContains(t, l, "auth config")
 				assert.NotContains(t, l, clierr.Rancher+" auth login", "no remedy is offered for it")
+				assert.NotContains(t, l, clierr.RancherOwnProfile+" auth login", "no remedy is offered for it")
 			}
 		})
 	}

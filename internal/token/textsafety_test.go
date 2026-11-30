@@ -353,7 +353,7 @@ func TestSignInMessagesKeepServerValuesOnTheirLines(t *testing.T) {
 		require.ErrorIs(t, got, errStoredCredentialRejected)
 		msg := noticeWith(t, p, "was rejected")
 		assertNotice(t, msg, written.String(), "rejection")
-		assert.Contains(t, msg, clierr.Rancher+" auth login", "the refresh command keeps this process's remedy marker")
+		assert.Contains(t, msg, clierr.RancherOwnProfile+" auth login", "the refresh command keeps this process's remedy marker")
 	})
 
 	t.Run("one auth config and an unsupported provider", func(t *testing.T) {

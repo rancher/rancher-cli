@@ -12,7 +12,7 @@
 [!kubectl] skip 'kubectl not on PATH'
 
 stdin token.txt
-exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin --default
 
 seedexeccache -token e2e-std:secret e2e-c-test c-test
 seedexeccache e2e-c-test c-test e2e-admin

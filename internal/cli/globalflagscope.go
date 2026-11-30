@@ -39,16 +39,17 @@ func commandAcceptsAppliesTo(cmd *Command, appliesTo string) bool {
 	if !ok {
 		return true
 	}
-	return appliesToAccepts(appliesTo, d.CommandType, runtime.TakesProject(d))
+	return appliesToAccepts(appliesTo, d.CommandType, runtime.TakesProject(d), d.Shape)
 }
 
 // appliesToAccepts reports whether a command of type t accepts a global flag
 // with the manifest's appliesTo value: "mutating" is the mutating commands,
 // "server" the commands that read or change server resources (the pipeline
 // refuses the flag on local commands), "declared" the commands that take the
-// flag themselves and "all" every command. A value it does not know is
-// accepted.
-func appliesToAccepts(appliesTo string, t runtime.CommandType, takesProject bool) bool {
+// flag themselves, "notPlugin" every command but the exec plugin commands
+// (the ones of shape ShapeExecJSON) and "all" every command. A value it does
+// not know is accepted.
+func appliesToAccepts(appliesTo string, t runtime.CommandType, takesProject bool, shape runtime.OutputShape) bool {
 	switch appliesTo {
 	case "mutating":
 		return t == runtime.Mutating
@@ -56,6 +57,8 @@ func appliesToAccepts(appliesTo string, t runtime.CommandType, takesProject bool
 		return t == runtime.ReadOnly || t == runtime.Mutating
 	case "declared":
 		return takesProject
+	case "notPlugin":
+		return shape != runtime.ShapeExecJSON
 	}
 	return true
 }

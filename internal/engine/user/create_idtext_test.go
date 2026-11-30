@@ -80,7 +80,7 @@ func TestTheGrantPreviewOfAUserNameWithHiddenRunesIsLeftOut(t *testing.T) {
 	}
 	assert.True(t, found, "a warning says no grant command is printed: %v", eff.Warnings)
 	for _, w := range eff.Warnings {
-		assert.NotContains(t, strings.ReplaceAll(w, clierr.Rancher, "rancher"), "rancher grant", "no grant command for the name")
+		assert.NotContains(t, clierr.RemedyOpenersToWord(w), "rancher grant", "no grant command for the name")
 	}
 }
 
@@ -119,7 +119,7 @@ func TestACreatedUserNameInTheRecoveryIsEscapedOnce(t *testing.T) {
 			}
 			require.NotEmpty(t, line, "%q", text.String())
 			assert.Contains(t, line, strconv.Quote(hiddenRunesName))
-			assert.Equal(t, strings.ReplaceAll(recovery, clierr.Rancher, "rancher"), line, "the renderer leaves the recovery text as the command builds it")
+			assert.Equal(t, clierr.RemedyOpenersToWord(recovery), line, "the renderer leaves the recovery text as the command builds it")
 
 			var out bytes.Buffer
 			require.NoError(t, runtime.RenderError(&out, "json", ce))
@@ -146,7 +146,7 @@ func TestAGrantCommandIsLeftOutForAValueAShellMisreads(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"o'brien", "o\u2019brien", "o\u200bbrien", `o\\brien`} {
 		clause := grantUserClause(value)
-		assert.NotContains(t, strings.ReplaceAll(clause, clierr.Rancher, "rancher"), "rancher grant", "username %q", value)
+		assert.NotContains(t, clierr.RemedyOpenersToWord(clause), "rancher grant", "username %q", value)
 		if clierr.IDText(value) == value {
 			assert.Contains(t, clause, clierr.LeftOutNote, "username %q", value)
 		}

@@ -97,9 +97,6 @@ func (c configAddServerCmd) Execute(ctx context.Context, in runtime.Input, _ run
 	if register.CAPresence(out.CASelector) != "none" {
 		lines = append(lines, "ca: pinned")
 	}
-	if out.PointerRepaired {
-		lines = append(lines, "current server set to "+out.Name)
-	}
 	tr := runtime.TextLines("server "+out.Name+" added", lines...)
 	res.Text, res.StyledText = tr.Text, tr.StyledText
 	return res, nil

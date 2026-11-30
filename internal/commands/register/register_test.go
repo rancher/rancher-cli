@@ -195,8 +195,8 @@ func TestCommitCreateAbsentNameCreatesEntry(t *testing.T) {
 	out, err := commitCreate(cfg, "qa1", probe)
 	require.NoError(t, err)
 	assert.True(t, out.Created)
-	assert.Equal(t, "qa1", out.CurrentServer)
-	assert.True(t, out.PointerRepaired, "bootstrap: pointer was empty")
+	assert.Empty(t, out.CurrentServer, "a create never sets the default")
+	assert.Empty(t, cfg.CurrentServer)
 	got := cfg.Servers["qa1"]
 	assert.Len(t, got.CacheBindingID, 32, "a new entry starts with a cache binding id of its own")
 	got.CacheBindingID = ""
@@ -251,31 +251,28 @@ func TestCommitCreateExistingIdenticalIsEntryNoOpPointerValid(t *testing.T) {
 	out, err := commitCreate(cfg, "qa1", probe)
 	require.NoError(t, err)
 	assert.False(t, out.Created)
-	assert.False(t, out.PointerRepaired)
 	assert.Equal(t, "prod", out.CurrentServer)
 	assert.Equal(t, before, readBytes(t, cfg.Path()), "no config write on a full no-op")
 }
 
-func TestCommitCreateExistingIdenticalPointerEmptyRepairsPointerOnly(t *testing.T) {
+func TestCommitCreateExistingIdenticalEmptyDefaultLeavesItEmpty(t *testing.T) {
 	servers := map[string]config.Server{"qa1": {URL: "https://qa1.example.com"}}
 	cfg := writableCfg(t, servers, "")
 
 	out, err := commitCreate(cfg, "qa1", Probe{CanonicalURL: "https://qa1.example.com"})
 	require.NoError(t, err)
 	assert.False(t, out.Created)
-	assert.True(t, out.PointerRepaired)
-	assert.Equal(t, "qa1", out.CurrentServer)
+	assert.Empty(t, out.CurrentServer)
 	assert.Equal(t, config.Server{URL: "https://qa1.example.com"}, cfg.Servers["qa1"], "entry not rewritten")
 }
 
-func TestCommitCreateExistingIdenticalPointerDanglingRepairsPointer(t *testing.T) {
+func TestCommitCreateExistingIdenticalDefaultNamingNoEntryLeavesItAlone(t *testing.T) {
 	servers := map[string]config.Server{"qa1": {URL: "https://qa1.example.com"}}
 	cfg := writableCfg(t, servers, "ghost")
 
 	out, err := commitCreate(cfg, "qa1", Probe{CanonicalURL: "https://qa1.example.com"})
 	require.NoError(t, err)
-	assert.True(t, out.PointerRepaired)
-	assert.Equal(t, "qa1", out.CurrentServer)
+	assert.Equal(t, "ghost", out.CurrentServer, "a create never repairs the default")
 }
 
 func TestCommitCreateExistingIdenticalPathRotationConflicts(t *testing.T) {
@@ -477,7 +474,7 @@ func TestCommitUpdateCAOnlyChangeKeepsCredentials(t *testing.T) {
 	assert.False(t, out.CredentialsCleared)
 }
 
-func TestCommitUpdateSameValueIsNoOpButRepairsPointer(t *testing.T) {
+func TestCommitUpdateSameValueIsNoOpAndLeavesTheDefault(t *testing.T) {
 	existing := config.Server{URL: "https://qa1.example.com"}
 	cfg := writableCfg(t, map[string]config.Server{"qa1": existing}, "")
 	probe := Probe{CanonicalURL: "https://qa1.example.com"}
@@ -487,8 +484,7 @@ func TestCommitUpdateSameValueIsNoOpButRepairsPointer(t *testing.T) {
 	assert.True(t, out.Unchanged)
 	assert.Empty(t, out.ChangedFields)
 	assert.False(t, out.CredentialsCleared)
-	assert.True(t, out.PointerRepaired)
-	assert.Equal(t, "qa1", out.CurrentServer)
+	assert.Empty(t, out.CurrentServer, "an update never sets the default")
 }
 
 func TestCommitUpdateEntryDeletedConflicts(t *testing.T) {

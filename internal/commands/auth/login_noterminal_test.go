@@ -40,7 +40,7 @@ func TestLoginProviderFlowWithoutATerminalPipesAnAPIToken(t *testing.T) {
 	}))
 	t.Cleanup(fake.Close)
 	piped := func(name string) string {
-		return clierr.Rancher + " auth login '" + name + "' --url '" + config.CanonicalServerIdentity(fake.URL) + "' --token-stdin"
+		return clierr.RancherOwnProfile + " auth login '" + name + "' --url '" + config.CanonicalServerIdentity(fake.URL) + "' --token-stdin"
 	}
 	const (
 		inTerminal  = "; run in a terminal, or to log in with an API token, pipe it to: "

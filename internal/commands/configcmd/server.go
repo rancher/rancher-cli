@@ -6,8 +6,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/rancher/rancher-cli/internal/clierr"
-	"github.com/rancher/rancher-cli/internal/commands/register"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
 )
@@ -55,55 +53,6 @@ func (s serverLsCmd) Execute(_ context.Context, _ runtime.Input, _ runtime.Promp
 		list = append(list, serverEntry{Current: n == cfg.CurrentServer, Name: n, URL: config.DisplayServerURL(cfg.Servers[n].URL)})
 	}
 	return runtime.Result{Kind: "ServerList", Data: list}, nil
-}
-
-type serverSwitchCmd struct{ dir string }
-
-// NewServerSwitch builds `config use-server <name>` (local).
-func NewServerSwitch(dir string) runtime.Command { return &serverSwitchCmd{dir: dir} }
-
-func (serverSwitchCmd) Describe() runtime.Descriptor {
-	return runtime.Descriptor{
-		Name:        "config use-server",
-		Usage:       "Switch the current server",
-		CommandType: runtime.Local,
-		// Required:false - a missing name is handled here with an AMBIGUOUS_SELECTION
-		// candidate list (server names), richer than the generic validateInput error.
-		Args:     []runtime.ArgSpec{{Name: "name", Type: "string"}},
-		Examples: []string{"rancher config use-server prod"},
-		Shape:    runtime.ShapeText,
-	}
-}
-func (s serverSwitchCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
-	var name string
-	if err := config.WithLock(cmdCtx, s.dir, func() error {
-		cfg, err := config.Load(config.FilePath(s.dir))
-		if err != nil {
-			return err
-		}
-		if len(in.Args()) == 0 {
-			return clierr.New(clierr.CodeAmbiguousSelection, "server name required").
-				WithCandidates(register.ServerCandidates(cfg))
-		}
-		name = in.Args()[0]
-		if _, ok := cfg.Servers[name]; !ok {
-			return register.ServerNotFound(cfg, name)
-		}
-		cfg.CurrentServer = name
-		return cfg.Write()
-	}); err != nil {
-		return runtime.Result{}, err
-	}
-	return runtime.Result{Kind: "ServerSwitch",
-		Data: map[string]string{"current": name},
-		Text: "current server set to " + name + "\n",
-	}, nil
-}
-
-// CompleteArgs implements runtime.ShellCompleter: `config use-server <TAB>`
-// completes server names from the already-loaded config snapshot.
-func (serverSwitchCmd) CompleteArgs(_ context.Context, view runtime.ConfigView, _ []string) []string {
-	return view.ServerNames()
 }
 
 // cachedCredsRemovedLine renders the "<n> cached kubectl credentials

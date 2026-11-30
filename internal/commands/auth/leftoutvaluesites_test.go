@@ -21,12 +21,12 @@ import (
 )
 
 // TestTheSwitchHintOfALoginIsLeftOutForAnEntryNameThatCannotBePrinted asserts
-// the lines and the error of a login that point at config use-server keep their
-// facts and leave out the command and its lead-in, with the note once, when
-// the entry name cannot be printed: the line of a login that leaves no current
-// server, the line of a login that leaves another one current, and the
+// the lines and the error of a login that point at auth set-default-profile
+// keep their facts and leave out the command and its lead-in, with the note
+// once, when the entry name cannot be printed: the line of a login that leaves
+// no default, the line of a login that leaves another one the default, and the
 // refusal of a login that names no entry when one entry exists and none is
-// current, which gives no hint either.
+// the default, which gives no hint either.
 func TestTheSwitchHintOfALoginIsLeftOutForAnEntryNameThatCannotBePrinted(t *testing.T) {
 	t.Parallel()
 	for name, value := range unprintableValues {
@@ -42,20 +42,20 @@ func TestTheSwitchHintOfALoginIsLeftOutForAnEntryNameThatCannotBePrinted(t *test
 
 			dir, store := cmdtest.FilePolicyDir(t)
 			seedServer(t, dir, value, "https://r.ex", "", false)
-			line := strings.TrimSpace(lineHolding(t, login(t, dir, store), "the current server is not set"))
-			assert.Equal(t, "the current server is not set; "+clierr.LeftOutNote, line)
+			line := strings.TrimSpace(lineHolding(t, login(t, dir, store), "there is no default profile"))
+			assert.Equal(t, "there is no default profile; to use "+clierr.ShellQuote(value)+"; "+clierr.LeftOutNote, line)
 
 			dir, store = cmdtest.FilePolicyDir(t)
 			seedServer(t, dir, "prod", "https://prod.ex", "", true)
 			seedServer(t, dir, value, "https://x.ex", "", false)
-			line = strings.TrimSpace(lineHolding(t, login(t, dir, store), "the current server remains"))
-			assert.Equal(t, "the current server remains 'prod'; switch to "+clierr.ShellQuote(value)+"; "+clierr.LeftOutNote, line)
+			line = strings.TrimSpace(lineHolding(t, login(t, dir, store), "the default profile is"))
+			assert.Equal(t, "the default profile is 'prod'; to use "+clierr.ShellQuote(value)+"; "+clierr.LeftOutNote, line)
 
 			cfg := &config.Config{Servers: map[string]config.Server{value: {URL: "https://r.example.com"}}}
 			_, err := resolveLoginTarget(cfg, "", "", "")
 			ce := asClierr(t, err)
-			assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
-			assert.Equal(t, "no current server; "+clierr.LeftOutNote, ce.Message)
+			assert.Equal(t, clierr.CodeNoDefaultProfile, ce.Code)
+			assert.Equal(t, "no default profile; the only profile is "+clierr.ShellQuote(value)+"; "+clierr.LeftOutNote, ce.Message)
 			assert.Empty(t, ce.Hint)
 		})
 	}

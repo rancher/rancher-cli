@@ -87,6 +87,10 @@ type clientFactory struct {
 	cloudCredential     engine.CloudCredentialClient
 	cloudCredentialErr  error
 
+	// selection is the profile the run named with --profile or
+	// RANCHER_CLI_PROFILE; zero for none.
+	selection config.Selection
+
 	// serverInfoOnce memoizes the /rancherversion version+edition read
 	// exactly once per invocation (f is itself the per-invocation instance):
 	// the capability detector and any future consumer sharing this factory
@@ -106,6 +110,13 @@ func newClientFactory(dir string, store config.CredStore) *clientFactory {
 	}
 }
 
+// withSelection makes the factory resolve the server entry the selection
+// names, in place of the default.
+func (f *clientFactory) withSelection(sel config.Selection) *clientFactory {
+	f.selection = sel
+	return f
+}
+
 func (f *clientFactory) resolve() (config.Effective, error) {
 	f.once.Do(func() {
 		cfg, err := config.Load(config.FilePath(f.dir))
@@ -113,7 +124,7 @@ func (f *clientFactory) resolve() (config.Effective, error) {
 			f.resolveErr = err
 			return
 		}
-		f.eff, f.resolveErr = cfg.Effective(f.store)
+		f.eff, f.resolveErr = cfg.EffectiveFor(f.store, f.selection)
 	})
 	return f.eff, f.resolveErr
 }
@@ -611,6 +622,9 @@ type runDeps struct {
 	// upload runs the attempt of `telemetry upload`; nil for a bare command and
 	// for the registry probe.
 	upload telemetry.UploadFunc
+	// selection is the profile the run named with --profile or
+	// RANCHER_CLI_PROFILE; zero for a bare command and for the exec plugin.
+	selection config.Selection
 }
 
 // adaptEntry wires one declarative entry through the single run path: it
@@ -639,6 +653,10 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 		// Flags have already parsed successfully at this point, so the
 		// invocation's own --output value is trusted directly.
 		if ce := checkFlagValues(d.Flags, rawArgv, completionActive(), d.SecretInput); ce != nil {
+			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
+			return exit(ce)
+		}
+		if ce := profileUsageError(d, in); ce != nil {
 			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
 			return exit(ce)
 		}
@@ -675,13 +693,26 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			if err != nil {
 				return renderDepsError(c, io, err)
 			}
+			// The exec plugin builds no profile run: the variable is never
+			// read and no remedy it prints carries --profile.
+			var run profileRun
+			if profileClassOf(d) != profileRefused {
+				run = buildProfileRun(d, in, storedConfigOf(dir))
+			}
+			io.RemedyProfile = run.remedyProfile
+			if run.err != nil {
+				return renderDepsError(c, io, run.err)
+			}
 			// The factory (a cluster lookup's warning) and the store (a
 			// loose-permission finding, a keychain degrade) are the drain
 			// handles for every notice recorded outside a Result, in that
 			// order - wired here so renderErr/renderResult can drain them
 			// ahead of rendering.
-			f := newClientFactory(dir, store)
+			f := newClientFactory(dir, store).withSelection(run.sel)
 			sources := noticeSources{f}
+			if run.notices != nil {
+				sources = append(sources, run.notices)
+			}
 			if ns, ok := store.(runtime.NoticeSource); ok {
 				sources = append(sources, ns)
 			}
@@ -690,7 +721,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			io.Capability = newCapabilityChecker(f)
 			io.Projects = projectResolver{f}
 			view := experimentView()
-			cmd = make(runDeps{clients: f, roots: f, actions: f, nodeActions: f, cloudCreds: f, serverBase: f, src: newFileSource(io.In), dir: dir, store: store, anchor: anchor, version: version, sessionNamer: f, experiments: view, upload: commandUpload(c, dir, version, view)})
+			cmd = make(runDeps{clients: f, roots: f, actions: f, nodeActions: f, cloudCreds: f, serverBase: f, src: newFileSource(io.In), dir: dir, store: store, anchor: anchor, version: version, sessionNamer: f, experiments: view, upload: commandUpload(c, dir, version, view), selection: run.sel})
 		}
 		addExperimentNotices(&io, d.Name)
 		status, ce := runtime.Run(ctx, cmd, in, io, b)

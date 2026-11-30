@@ -9,6 +9,7 @@ import (
 
 const (
 	CodeNotLoggedIn                    = "NOT_LOGGED_IN"
+	CodeNoDefaultProfile               = "NO_DEFAULT_PROFILE"
 	CodeConfirmationRequired           = "CONFIRMATION_REQUIRED"
 	CodeDryRunNotApplicable            = "DRY_RUN_NOT_APPLICABLE"
 	CodeAmbiguousSelection             = "AMBIGUOUS_SELECTION"
@@ -127,6 +128,7 @@ var exitCodes = map[string]int{
 	CodeDryRunNotApplicable:  2,
 	CodeAmbiguousSelection:   2,
 	CodeNotLoggedIn:          2,
+	CodeNoDefaultProfile:     2,
 	CodeAuth:                 3,
 	// The stored credential is unusable for the same reason an AUTH failure
 	// is: the command cannot authenticate as who it was asked to be.
@@ -419,7 +421,7 @@ func Retryable(code, message string) *Error { return New(code, message).WithRetr
 // AllCodes lists every stable error code (for the schema manifest).
 func AllCodes() []string {
 	return []string{
-		CodeNotLoggedIn, CodeConfirmationRequired, CodeDryRunNotApplicable,
+		CodeNotLoggedIn, CodeNoDefaultProfile, CodeConfirmationRequired, CodeDryRunNotApplicable,
 		CodeAmbiguousSelection, CodeConflict, CodeLockTimeout,
 		CodeAuth, CodeCredentialReplaced, CodeLoginIncomplete,
 		CodeCredentialTransitionIncomplete, CodeCredentialStoreUnavailable,
@@ -441,7 +443,8 @@ type CodeInfo struct {
 // exactly the codes AllCodes lists, which a test asserts, so the schema
 // manifest and the reference can never carry a code without a meaning.
 var codeDescs = map[string]string{
-	CodeNotLoggedIn:                    "no server is selected, the selected server entry does not exist, or it has no stored credential and RANCHER_CLI_TOKEN is not set",
+	CodeNotLoggedIn:                    "the config directory has no server entry other than the exec plugin's own login entries, or the selected server entry has no stored credential and RANCHER_CLI_TOKEN is not set",
+	CodeNoDefaultProfile:               "the config directory has server entries (profiles) but no default, or its default names no entry, and the run named none with --profile or RANCHER_CLI_PROFILE",
 	CodeConfirmationRequired:           "the mutation was not applied because a required gate flag (--apply, --yes, --allow-deprecated) was missing; the message names the flags",
 	CodeDryRunNotApplicable:            "--dry-run was given to a command that does not mutate",
 	CodeAmbiguousSelection:             "more than one value matched and none was selected; the error lists the candidates the command holds",

@@ -174,6 +174,18 @@ type CachedCredEntry struct {
 	record cachedCred
 }
 
+// BelongsToProfile reports whether the cached token is the named profile's
+// own: the record was made from that entry's own credential by a call whose
+// --name identified it (such a record is bound to that entry alone), or the
+// exec plugin created the token for the user the entry records. A profile with
+// no recorded user (profileUserID empty) gets only the first kind.
+func (e CachedCredEntry) BelongsToProfile(profile, profileUserID string) bool {
+	if e.record.Kind == recordOwnCredential && e.record.Identified == profile {
+		return true
+	}
+	return profileUserID != "" && e.TokenUserID == profileUserID
+}
+
 // ReadOnlyCachedCredsForClusterWithTokens returns unexpired entries matching
 // serverHost and cluster, each including its bearer token. This allows a single
 // token-cache.yaml read to supply both entry metadata and the token.

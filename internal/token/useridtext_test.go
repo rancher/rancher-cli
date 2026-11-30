@@ -70,7 +70,7 @@ func walkStrings(v any, path string, out, all *[]string, exact *[]exactValue) {
 			*exact = append(*exact, exactValue{path, x})
 			return
 		}
-		text := strings.ReplaceAll(x, clierr.Rancher, "rancher")
+		text := clierr.RemedyOpenersToWord(x)
 		*all = append(*all, text)
 		if strings.IndexFunc(text, clierr.IsUnsafeToDisplay) >= 0 {
 			*out = append(*out, path)
@@ -427,7 +427,7 @@ func TestAnEmailStyleUserNameKeepsItsTextAndGetsNoUserIDCommand(t *testing.T) {
 	assert.Equal(t, id, clierr.IDText(id))
 	text := noTokenPermissionTextOf(id, "prod", true)
 	assert.Contains(t, text, "the user id 'alice@example.com' is not a Rancher user id")
-	assert.NotContains(t, strings.ReplaceAll(text, clierr.Rancher, "rancher"), "grant 'alice@example.com'")
+	assert.NotContains(t, clierr.RemedyOpenersToWord(text), "grant 'alice@example.com'")
 	assert.Contains(t, text, "grant <user-id>")
 	ce := userCheck{userID: "u-abc12"}.entryOwnerRefused(&config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}, "prod", id, false, true)
 	assert.Contains(t, ce.Message, "Rancher user 'alice@example.com'")

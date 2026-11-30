@@ -36,10 +36,10 @@ func (n noticingRead) Execute(_ context.Context, _ Input, p Prompter) (Result, e
 }
 
 func remedyError() *clierr.Error {
-	return clierr.New(clierr.CodeNotLoggedIn, "not logged in; run "+clierr.Rancher+" auth login 'prod'").
-		WithHint(clierr.Rancher + " auth login 'prod'").
+	return clierr.New(clierr.CodeNotLoggedIn, "not logged in; run "+clierr.RancherOwnProfile+" auth login 'prod'").
+		WithHint(clierr.RancherOwnProfile + " auth login 'prod'").
 		WithWarnings("see " + clierr.Rancher + " config status").
-		WithDetails(clierr.LoginFailureDetails{Recovery: "log in again with: " + clierr.Rancher + " auth login 'prod'"})
+		WithDetails(clierr.LoginFailureDetails{Recovery: "log in again with: " + clierr.RancherOwnProfile + " auth login 'prod'"})
 }
 
 // TestRemedyCommandsNameTheInvocationsDirectory asserts every remedy
@@ -320,10 +320,10 @@ func TestDrainedNoticesNameTheInvocationsDirectory(t *testing.T) {
 func TestWithoutCommandsKeepsTheWordsBeforeTheFirstCommand(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"interactive login required for local, and this call has no terminal to answer it; to log in without one, pipe an API token to " + clierr.Rancher + " auth login 'prod' --url 'https://r' --token-stdin; or use " + clierr.Rancher + " create kubeconfig": "interactive login required for local, and this call has no terminal to answer it; " + UnprintableConfigDirNote,
-		"not caching: a credential change for prod has not finished (see `" + clierr.Rancher + " config status`)":                                                                                                                                                 "not caching: a credential change for prod has not finished; " + UnprintableConfigDirNote,
-		clierr.Rancher + " auth login 'prod'":                         UnprintableConfigDirNote,
-		"log in again with: " + clierr.Rancher + " auth login 'prod'": UnprintableConfigDirNote,
+		"interactive login required for local, and this call has no terminal to answer it; to log in without one, pipe an API token to " + clierr.RancherOwnProfile + " auth login 'prod' --url 'https://r' --token-stdin; or use " + clierr.Rancher + " create kubeconfig": "interactive login required for local, and this call has no terminal to answer it; " + UnprintableConfigDirNote,
+		"not caching: a credential change for prod has not finished (see `" + clierr.Rancher + " config status`)":                                                                                                                                                           "not caching: a credential change for prod has not finished; " + UnprintableConfigDirNote,
+		clierr.RancherOwnProfile + " auth login 'prod'":                         UnprintableConfigDirNote,
+		"log in again with: " + clierr.RancherOwnProfile + " auth login 'prod'": UnprintableConfigDirNote,
 		"no command here": "no command here",
 	} {
 		assert.Equal(t, want, withoutCommands(in))
@@ -371,7 +371,7 @@ func TestAnUnprintableDirectorySaysWhyOnce(t *testing.T) {
 	t.Parallel()
 	io := IO{RemedyDir: "/home/u/a\nb"}
 
-	hintOnly := io.ExpandError(clierr.New(clierr.CodeNotLoggedIn, `not logged in to "prod"`).WithHint(clierr.Rancher + " auth login 'prod'"))
+	hintOnly := io.ExpandError(clierr.New(clierr.CodeNotLoggedIn, `not logged in to "prod"`).WithHint(clierr.RancherOwnProfile + " auth login 'prod'"))
 	assert.Equal(t, `not logged in to "prod"; `+UnprintableConfigDirNote, hintOnly.Message)
 	assert.Empty(t, hintOnly.Hint)
 
@@ -380,7 +380,7 @@ func TestAnUnprintableDirectorySaysWhyOnce(t *testing.T) {
 	assert.Equal(t, []string{"records not updated; " + UnprintableConfigDirNote}, warned.Warnings())
 
 	details := io.ExpandError(clierr.New(clierr.CodeGeneric, "the login failed").WithDetails(clierr.LoginFailureDetails{
-		CredentialRecovery: &clierr.CredentialRecovery{Command: clierr.Rancher + " auth logout 'p'"},
+		CredentialRecovery: &clierr.CredentialRecovery{Command: clierr.RancherOwnProfile + " auth logout 'p'"},
 		ConfigRecovery:     &clierr.ConfigRecovery{Entry: "p", Command: clierr.Rancher + " config delete-server 'p'"},
 	}))
 	d, ok := details.Details.(clierr.LoginFailureDetails)
@@ -396,7 +396,7 @@ func TestAnUnprintableDirectorySaysWhyOnce(t *testing.T) {
 	// A hint with words beside its command is dropped whole, and the note
 	// is said once, in the message.
 	for _, hint := range []string{
-		clierr.Rancher + " config use-server 'p' (this switches the directory's current server; switch back with " + clierr.Rancher + " config use-server 'q')",
+		clierr.Rancher + " config update-server 'p' (this changes the URL of the entry; change it back with " + clierr.Rancher + " config update-server 'q')",
 		"unset X; then " + clierr.Rancher + " config status",
 	} {
 		got := io.ExpandError(clierr.New(clierr.CodeGeneric, "failed").WithHint(hint))
@@ -406,7 +406,7 @@ func TestAnUnprintableDirectorySaysWhyOnce(t *testing.T) {
 
 	// A warning or a message that is only a command keeps the note, never
 	// an empty line or a leading separator.
-	onlyCommands := io.ExpandError(clierr.New(clierr.CodeGeneric, clierr.Rancher+" auth login 'p'").WithWarnings(clierr.Rancher + " config status"))
+	onlyCommands := io.ExpandError(clierr.New(clierr.CodeGeneric, clierr.RancherOwnProfile+" auth login 'p'").WithWarnings(clierr.Rancher + " config status"))
 	assert.Equal(t, UnprintableConfigDirNote, onlyCommands.Message)
 	assert.Equal(t, []string{UnprintableConfigDirNote}, onlyCommands.Warnings())
 }

@@ -119,7 +119,7 @@ func TestRESTConfigDefaultsAndAuth(t *testing.T) {
 		var ce *clierr.Error
 		require.ErrorAs(t, err, &ce)
 		assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
-		assert.Equal(t, clierr.Rancher+" auth login 'qa1'", ce.Hint)
+		assert.Equal(t, clierr.RancherOwnProfile+" auth login 'qa1'", ce.Hint)
 		assert.Equal(t, `not logged in to "qa1"`, ce.Message, "nothing more while no change is unfinished")
 	})
 	for _, tc := range []struct {
@@ -129,11 +129,11 @@ func TestRESTConfigDefaultsAndAuth(t *testing.T) {
 		note   string
 	}{
 		{"a tokenless server while a store change is unfinished keeps the login hint and names the change",
-			"version: 1\nid: " + changeID + "\nsteps:\n- kind: pin\n  target: file\n", clierr.Rancher + " auth login 'qa1'",
+			"version: 1\nid: " + changeID + "\nsteps:\n- kind: pin\n  target: file\n", clierr.RancherOwnProfile + " auth login 'qa1'",
 			"; a credential store change is unfinished; see it with: " + clierr.Rancher + " config status"},
 		{"a tokenless server while the change record cannot be read names the report as the hint",
 			"not: [yaml", clierr.Rancher + " config status",
-			"; the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status; after that: " + clierr.Rancher + " auth login 'qa1'"},
+			"; the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status; after that: " + clierr.RancherOwnProfile + " auth login 'qa1'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := RESTConfig(tokenlessWithChange(t, tc.record), "local")
@@ -261,5 +261,5 @@ func TestRequireLoginForAKeychainEntryWithNoToken(t *testing.T) {
 	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
 	assert.Equal(t, 2, ce.ExitCode())
 	assert.Equal(t, `not logged in to "prod"`, ce.Message)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint)
 }

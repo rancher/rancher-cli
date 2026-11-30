@@ -3,6 +3,7 @@ package configcmd
 import (
 	"encoding/json"
 	"errors"
+	"github.com/rancher/rancher-cli/internal/commands/auth"
 	"os"
 	"testing"
 
@@ -51,9 +52,9 @@ func TestAConfigWriteThatChangesNoCredentialKeepsThePause(t *testing.T) {
 		// want is prod as the writer leaves it.
 		want func(prod config.Server) config.Server
 	}{
-		{name: "config use-server", run: func(t *testing.T, dir string) {
+		{name: "auth set-default-profile", run: func(t *testing.T, dir string) {
 			t.Helper()
-			_, err := NewServerSwitch(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"staging"}}, ui.Discard())
+			_, err := auth.NewSetDefaultProfile(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"staging"}}, ui.Discard())
 			require.NoError(t, err)
 		}},
 		{name: "config set-token-reuse", run: func(t *testing.T, dir string) {
@@ -245,7 +246,7 @@ func TestConfigStatusListsEveryPausedEntryWithItsReason(t *testing.T) {
 		{name: "nothing holds it", pause: config.PauseLocked, reason: config.PauseReasonNone,
 			text: "prod: none - the next exec-credential cache miss or credential change resumes it"},
 		{name: "made without the lock", pause: config.PauseNoLock, reason: config.PauseReasonNoLock,
-			text: "prod: noLock - the change ran with RANCHER_CLI_CONFIG_NO_LOCK; a login or logout of the entry clears it: " + clierr.Rancher + " auth login 'prod'"},
+			text: "prod: noLock - the change ran with RANCHER_CLI_CONFIG_NO_LOCK; a login or logout of the entry clears it: " + clierr.RancherOwnProfile + " auth login 'prod'"},
 		{name: "a pin step left", pause: config.PauseLocked, reason: config.PauseReasonPinStep,
 			text: "prod: pinStep - a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout, config delete-server or config update-server --url finishes it",
 			setup: func(t *testing.T, dir string) {

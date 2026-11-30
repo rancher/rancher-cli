@@ -1,7 +1,6 @@
 package token
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,7 +25,7 @@ func TestTheWarningWritesTheOwnerOfTheNextLoginAsEscapes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var lines []string
 			for _, w := range ownerDeletion(tc.id).Warnings() {
-				lines = append(lines, strings.ReplaceAll(w, clierr.Rancher, "rancher"))
+				lines = append(lines, clierr.RemedyOpenersToWord(w))
 			}
 			assert.Equal(t,
 				"1 token(s) recorded on prod are revoked by the next login of prod as "+tc.want+"; run it with: rancher auth login 'prod'",

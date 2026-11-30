@@ -20,10 +20,10 @@ func TestLoginAndLogoutHintsPutDoubleDashBeforeADashedName(t *testing.T) {
 		require.True(t, ok)
 		return c.String()
 	}
-	assert.Equal(t, clierr.Rancher+" auth login -- '-x'", login("-x"))
-	assert.Equal(t, clierr.Rancher+" auth logout -- '-x'", LogoutHintFor("-x").String())
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", login("prod"))
-	assert.Equal(t, clierr.Rancher+" auth logout 'prod'", LogoutHintFor("prod").String())
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login -- '-x'", login("-x"))
+	assert.Equal(t, clierr.RancherOwnProfile+" auth logout -- '-x'", LogoutHintFor("-x").String())
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", login("prod"))
+	assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'prod'", LogoutHintFor("prod").String())
 }
 
 // TestRemedyTextsPutDoubleDashBeforeADashedName asserts every command with
@@ -38,7 +38,7 @@ func TestRemedyTextsPutDoubleDashBeforeADashedName(t *testing.T) {
 		clierr.Rancher+" delete token --apply --yes -- '-x'")
 	assert.Contains(t, EntryOrigin("-x").Text(ErrServerURLScheme), "change the entry's URL with "+
 		clierr.Rancher+" config update-server --url <url> -- '-x'")
-	assert.Equal(t, ", or keep its credential in a plaintext file on purpose with: "+clierr.Rancher+" auth login --credential-store file -- '-x'",
+	assert.Equal(t, ", or keep its credential in a plaintext file on purpose with: "+clierr.RancherOwnProfile+" auth login --credential-store file -- '-x'",
 		fileStoreAlternative(&Config{Servers: map[string]Server{"-x": {URL: "https://x.example.com"}}}, "-x"))
 	cfg := &Config{CurrentServer: "-x", Servers: map[string]Server{"-x": {URL: "https://x.example.com"}}}
 	assert.Equal(t, "; <file> is a file that holds the server's CA certificate; save it for this entry with: "+

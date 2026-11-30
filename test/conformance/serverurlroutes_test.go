@@ -58,7 +58,7 @@ func serverURLRouteKind(info *types.Info, n ast.Node) string {
 			if v := info.Types[n.Args[0]].Value; v != nil && v.Kind() == constant.String && constant.StringVal(v) == envURLValue {
 				return "os." + fn.Name() + " of " + envURLValue
 			}
-		case pkg == configPackage && receiverName(fn) == "Config" && (fn.Name() == "Effective" || fn.Name() == "EffectiveConnection"):
+		case pkg == configPackage && receiverName(fn) == "Config" && (fn.Name() == "Effective" || fn.Name() == "EffectiveConnection" || fn.Name() == "EffectiveFor" || fn.Name() == "EffectiveConnectionFor"):
 			return "config.Config." + fn.Name()
 		case pkg == configPackage && receiverName(fn) == "" && fn.Name() == "CheckServerURL":
 			return "config.CheckServerURL"
@@ -148,12 +148,14 @@ var serverURLRouteAllowed = map[string]requestAllowance{
 	"internal/commands/register/register.go:CanonicalizeServerURL": {1, "registration's check of a typed or stored URL; rows config add-server, config update-server, auth login --url"},
 	"internal/commands/register/register.go:TLSPreflight":          {1, "the registration preflight's connection, from the canonical URL registration checked"},
 	"internal/commands/register/register.go:commitCreateWith":      {1, "the check of the stored URL of the entry a name conflicts with, so the refusal names the entry and never shows the URL; row config add-server with another URL"},
-	"internal/config/config.go:ErrNotLoggedInFor":                  {2, "leaves an unusable URL out of the login command and the hint; TestErrNotLoggedInForLeavesAnUnusableURLOut"},
+	"internal/config/config.go:ErrNoServerFor":                     {2, "leaves an unusable URL out of the login command and the hint; TestErrNotLoggedInForLeavesAnUnusableURLOut"},
 	"internal/config/credstore.go:CanonicalServerIdentity":         {1, "the identity of a URL; the fallback holds no user information; TestCanonicalServerIdentity"},
 	"internal/config/credstore.go:DeleteLoginToken":                {1, "the exec helper's delete request; its error holds no part of the URL"},
 	"internal/config/credstore.go:canonicalServerHost":             {1, "the host of a URL for legacy records; never shown"},
 	"internal/config/credstore_exec.go:wireRequest":                {1, "the exec helper's request; its error holds no part of the URL"},
-	"internal/config/resolve.go:Effective":                         {2, "the Effective literals of the store-error and success returns"},
+	"internal/config/resolve.go:Effective":                         {1, "the exec plugin form resolves with no selection"},
+	"internal/config/resolve.go:EffectiveFor":                      {3, "the Effective literals of the selection, store-error and success returns"},
+	"internal/config/selection.go:SelectionError":                  {4, "the URL variable compared with the selected entry and named in the refusal"},
 	"internal/config/resolve.go:EnvCACertFor":                      {1, "reads whether the variable names the server the CA applies to"},
 	"internal/config/resolve.go:IsSupportedSchemeURL":              {1, "a scheme check before a credential read; its error is discarded"},
 	"internal/config/resolve.go:SameServerURL":                     {2, "a comparison; its errors are discarded"},
@@ -222,7 +224,7 @@ func TestServerURLRouteScanFixtures(t *testing.T) {
 		kinds = append(kinds, kind)
 	}
 	assert.ElementsMatch(t, []string{
-		"config.Config.Effective", "config.Config.EffectiveConnection", "kube.RESTConfig", "credhelper.CanonicalServerURL",
+		"config.Config.Effective", "config.Config.EffectiveConnection", "config.Config.EffectiveFor", "config.Config.EffectiveConnectionFor", "kube.RESTConfig", "credhelper.CanonicalServerURL",
 		"credhelper.CheckServerURL", "config.CheckServerURL", "config.EnvURL", "config.Effective literal",
 		"os.Getenv of RANCHER_CLI_URL", "os.LookupEnv of RANCHER_CLI_URL", "clierr.RecoverySequence", "clierr.RecoverySequence",
 	}, kinds)

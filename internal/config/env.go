@@ -6,6 +6,7 @@ const (
 	EnvConfigDir         = "RANCHER_CLI_CONFIG_DIR"
 	EnvURL               = "RANCHER_CLI_URL"
 	EnvToken             = "RANCHER_CLI_TOKEN"
+	EnvProfile           = "RANCHER_CLI_PROFILE"
 	EnvCACert            = "RANCHER_CLI_CACERT"
 	EnvCredentialStore   = "RANCHER_CLI_CREDENTIAL_STORE"
 	EnvReadOnly          = "RANCHER_CLI_READONLY"

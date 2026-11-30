@@ -44,11 +44,33 @@ func resolveCompletionConnection() completionConnection {
 	cfg := storedConfigSnapshot()
 	var conn completionConnection
 
-	// Base from config file.
+	// Base from config file: the profile the line names, else the current
+	// server. A line the run would refuse (a name that no server entry has, the token
+	// variable or another server's URL beside it) completes nothing that needs
+	// a server.
+	sel, ok := completionSelection()
+	if !ok {
+		return conn
+	}
+	if cfg == nil && sel.Selected() {
+		completionDebugf("stop: the line names a profile and the config cannot be read")
+		return conn
+	}
 	if cfg != nil {
-		if _, srv, err := cfg.CurrentServerEntry(); err == nil {
+		switch {
+		case sel.Selected():
+			if err := cfg.SelectionError(sel); err != nil {
+				completionDebugf("stop: the line names a profile the run would refuse: %v", err)
+				return conn
+			}
+			srv := cfg.Servers[sel.Name]
 			conn.ServerURL = srv.URL
 			conn.CACert = srv.CA
+		default:
+			if _, srv, err := cfg.CurrentServerEntry(); err == nil {
+				conn.ServerURL = srv.URL
+				conn.CACert = srv.CA
+			}
 		}
 	}
 
@@ -126,6 +148,8 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 		dir = v.ConfigDir()
 	}
 
+	sel, _ := completionSelection()
+
 	// Env token - full management capability.
 	if tok := os.Getenv(config.EnvToken); tok != "" {
 		completionDebugf("token: %s (full capability)", config.EnvToken)
@@ -138,7 +162,7 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 	// the server whose URL MATCHES the effective URL, not the stored current server
 	// name (RANCHER_CLI_URL pointing at server B while config
 	// current server is A must not send A's token to B).
-	if tok := fileStoreTokenSilent(dir, conn.ServerURL); tok != "" {
+	if tok := fileStoreTokenSilentFor(dir, conn.ServerURL, sel); tok != "" {
 		completionDebugf("token: file credential store (full capability)")
 		return TokenCapability{Token: tok, IDOnly: false, ServerURL: conn.ServerURL, CACert: conn.CACert}
 	}
@@ -190,9 +214,19 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 	// future prefix rename compiles instead of silently diverging.
 	var native []config.CachedCredEntry
 	for _, e := range entries {
-		if !config.IsLegacyCacheSlot(e.Name) {
-			native = append(native, e)
+		if config.IsLegacyCacheSlot(e.Name) {
+			continue
 		}
+		// Under a profile the record must be the profile's own; a TAB
+		// under --profile bob then never asks as another user whose kubectl token
+		// is cached for the same server and cluster.
+		if sel.Selected() {
+			cfg := storedConfigSnapshot()
+			if cfg == nil || !e.BelongsToProfile(sel.Name, cfg.Servers[sel.Name].TokenUserID) {
+				continue
+			}
+		}
+		native = append(native, e)
 	}
 	if len(native) != 1 {
 		// Missing, error, or ambiguous (multiple principals: skip).
@@ -227,6 +261,12 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 // ambiguity guard apply only when the effective URL points somewhere other
 // than the current server.
 func fileStoreTokenSilent(dir, effectiveURL string) string {
+	return fileStoreTokenSilentFor(dir, effectiveURL, config.Selection{})
+}
+
+// fileStoreTokenSilentFor is fileStoreTokenSilent for a line that may name a
+// profile: the profile's entry takes the place of the current server.
+func fileStoreTokenSilentFor(dir, effectiveURL string, sel config.Selection) string {
 	cfg := storedConfigSnapshot()
 	if cfg == nil || dir == "" || effectiveURL == "" {
 		return ""
@@ -266,7 +306,11 @@ func fileStoreTokenSilent(dir, effectiveURL string) string {
 	// because completion runs silently and an unexpected identity could not
 	// be noticed or corrected the way an interactive command's output
 	// allows. A change to candidateRanker needs a matching decision here.
-	if name, cur, err := cfg.CurrentServerEntry(); err == nil && config.SameServerURL(cur.URL, effectiveURL) {
+	name, cur, err := cfg.CurrentServerEntry()
+	if sel.Selected() {
+		name, cur, err = sel.Name, cfg.Servers[sel.Name], nil
+	}
+	if err == nil && config.SameServerURL(cur.URL, effectiveURL) {
 		tok := config.ReadFileTokenSilent(dir, name)
 		if tok == "" {
 			completionDebugf("file store skipped: no login token stored for current server %q", name)

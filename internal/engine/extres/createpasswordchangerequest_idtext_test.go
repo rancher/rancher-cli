@@ -73,7 +73,7 @@ func TestUnconfirmedPasswordChangeShowsAnIdWithHiddenRunesAsEscapes(t *testing.T
 	e := got.Data.Error
 	assert.Equal(t, id, e.Details.ResourceName, "the data field keeps the exact id")
 	assert.Equal(t, "the server did not confirm the password change for user "+strconv.Quote(id), e.Message)
-	recovery := strings.ReplaceAll(e.Details.Recovery, clierr.Rancher, "rancher")
+	recovery := clierr.RemedyOpenersToWord(e.Details.Recovery)
 	remedytest.AssertIDShownWithEscapes(t, recovery, id)
 	remedytest.AssertIDShownWithEscapes(t, e.Message, id)
 	assert.Contains(t, recovery, clierr.ShellQuote(strconv.Quote(id)))

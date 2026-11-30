@@ -1,0 +1,9 @@
+{"line":["auth","set-default-profile","--clear"],"kind":"runs","command":"auth set-default-profile","flags":{"clear":true},"exit":0}
+{"line":["auth","set-default-profile","--clear="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --clear= has an empty value; a bool flag typed with = takes true or false","  hint: write --clear or --clear=true|false"]}
+{"line":["auth","set-default-profile","--clear=false"],"kind":"runs","command":"auth set-default-profile","flags":{"clear":false},"exit":0}
+{"line":["auth","set-default-profile","--clear= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --clear= has an empty value; a bool flag typed with = takes true or false","  hint: write --clear or --clear=true|false"]}
+{"line":["auth","set-default-profile","-clear"],"kind":"runs","command":"auth set-default-profile","flags":{"clear":true},"exit":0}
+{"line":["auth","set-default-profile"],"kind":"runs","command":"auth set-default-profile","exit":0}
+{"line":["auth","set-default-profile","--help"],"kind":"help","command":"auth set-default-profile","exit":0,"helpPath":"auth-set-default-profile.txt"}
+{"line":["auth","set-default-profile","x"],"kind":"runs","command":"auth set-default-profile","args":["x"],"exit":0}
+{"line":["auth","set-default-profile","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}

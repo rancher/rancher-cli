@@ -124,7 +124,7 @@ func goldenFlags(t *testing.T, command string) map[string]bool {
 	return flags
 }
 
-var pastedCommandRE = regexp.MustCompile(regexp.QuoteMeta(clierr.Rancher) + `[^;]*`)
+var pastedCommandRE = regexp.MustCompile(`(?:` + regexp.QuoteMeta(clierr.Rancher) + `|` + regexp.QuoteMeta(clierr.RancherOwnProfile) + `)[^;]*`)
 var flagInProseRE = regexp.MustCompile(`--[a-z][a-z0-9-]*`)
 
 // assertFlagsExist asserts every flag the prose of text names is a flag of

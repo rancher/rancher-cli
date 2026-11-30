@@ -677,5 +677,5 @@ func TestDynamicClientBodylessRefusalsNameTheRequest(t *testing.T) {
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
 	assert.Equal(t, "the server rejected the credential (401) for list clusters.management.cattle.io", ce.Message)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod' --token-stdin", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --token-stdin", ce.Hint)
 }

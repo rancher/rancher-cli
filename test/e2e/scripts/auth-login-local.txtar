@@ -8,7 +8,7 @@
 [!unix] skip 'ttyin (real pty) is unix-only'
 
 ttyin -stdin creds.txt
-exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider --default
 exists $RANCHER_CLI_CONFIG_DIR/config.yaml
 
 # Membership, not count: scripts run concurrently against one shared

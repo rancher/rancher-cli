@@ -17,7 +17,7 @@ import (
 func TestEntryOnOtherServerErrorNamesTheRefusalOfAnUnusableURL(t *testing.T) {
 	t.Parallel()
 	const rawAt = "it holds an @ after the host, which usually means a password with a /, ? or # in it"
-	const route = "; to use https://r.example.com, regenerate it from an entry registered there with: rancher config use-server <entry>; then rancher kubeconfig --cluster 'c-1'"
+	const route = "; to use https://r.example.com, regenerate it from an entry registered there with: rancher --profile <entry> kubeconfig --cluster 'c-1'"
 	for _, tc := range []struct {
 		name, entryName, url, reason string
 		here, plugin                 bool
@@ -50,7 +50,7 @@ func TestEntryOnOtherServerErrorNamesTheRefusalOfAnUnusableURL(t *testing.T) {
 				assert.Contains(t, msg, "change the entry's URL with rancher config update-server '"+tc.entryName+"' --url <url>")
 			}
 			if tc.here {
-				assert.Contains(t, msg, clierr.ExpandRemedies(route+useServerNote(tc.entryName), ""))
+				assert.Contains(t, msg, clierr.ExpandRemedies(route, ""))
 			} else {
 				assert.NotContains(t, msg, "regenerate it from an entry")
 			}

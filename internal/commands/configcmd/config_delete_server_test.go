@@ -344,7 +344,7 @@ func TestConfigDeleteServerReportsTheTokensItLeavesThenRemoves(t *testing.T) {
 		assert.Empty(t, n.Entry, "the entry the tokens were recorded on is gone")
 		assert.Equal(t, "manual", n.Retry)
 	}
-	assert.Equal(t, "rancher delete token 'token-live' --apply --yes", clierr.ExpandRemedies(byName["token-live"].Recovery[2], ""))
+	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-live' --apply --yes", clierr.ExpandRemedies(byName["token-live"].Recovery[1], ""))
 	assert.Equal(t, "rancher auth login 'recover-r.ex' --url 'https://r.ex'", clierr.ExpandRemedies(byName["token-old"].Recovery[0], ""))
 	assert.Equal(t, "user-b", byName["token-old"].LoginAs)
 	assert.Equal(t, "user-a", byName["token-live"].LoginAs)

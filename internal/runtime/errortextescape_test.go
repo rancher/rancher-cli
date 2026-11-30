@@ -91,7 +91,7 @@ func TestTLSTrustMessageAndHintKeepTheirHiddenCharactersRemoved(t *testing.T) {
 func TestTLSTrustMessageAndHintForAnInvocationNameTheDirectoryAndHaveHiddenCharactersRemoved(t *testing.T) {
 	t.Parallel()
 	const dir = "/h/o brien"
-	ce := clierr.New(clierr.CodeTLSTrust, "x\u200b run "+clierr.Rancher+" auth status").WithHint("y\u202e " + clierr.Rancher + " auth login 'p'")
+	ce := clierr.New(clierr.CodeTLSTrust, "x\u200b run "+clierr.Rancher+" auth status").WithHint("y\u202e " + clierr.RancherOwnProfile + " auth login 'p'")
 	got := renderForInvocation(t, "", ce, dir)
 	assert.Equal(t, "error (TLS_TRUST): x run rancher --config '/h/o brien' auth status\n  hint: y rancher --config '/h/o brien' auth login 'p'\n", got)
 
@@ -129,10 +129,10 @@ func TestAnEntryNameWithQuotesPrintsAsItIs(t *testing.T) {
 // its commands naming the invocation's directory.
 func TestOrdinaryErrorTextPrintsTheSameForAnInvocation(t *testing.T) {
 	t.Parallel()
-	ce := clierr.New(clierr.CodeNotLoggedIn, "not logged in; run "+clierr.Rancher+" auth login 'prod'").
-		WithHint(clierr.Rancher + " auth login 'prod'").
+	ce := clierr.New(clierr.CodeNotLoggedIn, "not logged in; run "+clierr.RancherOwnProfile+" auth login 'prod'").
+		WithHint(clierr.RancherOwnProfile + " auth login 'prod'").
 		WithWarnings("see " + clierr.Rancher + " config status").
-		WithDetails(clierr.CommittedContextDetails{Committed: true, ResourceKind: "token", ResourceName: "t", Recovery: "log in again with: " + clierr.Rancher + " auth login 'prod'"})
+		WithDetails(clierr.CommittedContextDetails{Committed: true, ResourceKind: "token", ResourceName: "t", Recovery: "log in again with: " + clierr.RancherOwnProfile + " auth login 'prod'"})
 	got := renderForInvocation(t, "", ce, "/h/o brien", "note: "+clierr.Rancher+" auth status")
 	assert.Equal(t, `# warning: note: rancher --config '/h/o brien' auth status
 # warning: see rancher --config '/h/o brien' config status

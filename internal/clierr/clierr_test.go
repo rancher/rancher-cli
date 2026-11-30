@@ -26,6 +26,7 @@ func TestExitCodeMapping(t *testing.T) {
 		CodeRBAC:                 6,
 		CodeGeneric:              1,
 		CodeNotLoggedIn:          2,
+		CodeNoDefaultProfile:     2,
 		CodePrimeRequired:        9,
 		CodeTLSTrust:             10,
 	}
@@ -89,7 +90,7 @@ func TestCodesDescribeEveryCode(t *testing.T) {
 // CREDENTIAL_TRANSITION_INCOMPLETE and CREDENTIAL_STORE_UNAVAILABLE.
 func TestAllCodesDropsNotImplemented(t *testing.T) {
 	codes := AllCodes()
-	assert.Len(t, codes, 19)
+	assert.Len(t, codes, 20)
 	assert.NotContains(t, codes, "NOT_IMPLEMENTED")
 	assert.Contains(t, codes, CodeLockTimeout)
 	assert.Contains(t, codes, CodePrimeRequired)
@@ -135,6 +136,7 @@ func TestExitCodeTableUnaffectedByTextRendering(t *testing.T) {
 		CodeDryRunNotApplicable:            2,
 		CodeAmbiguousSelection:             2,
 		CodeNotLoggedIn:                    2,
+		CodeNoDefaultProfile:               2,
 		CodeAuth:                           3,
 		CodeCredentialReplaced:             3,
 		CodeLoginIncomplete:                3,

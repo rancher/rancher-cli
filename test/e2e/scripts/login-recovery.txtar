@@ -12,7 +12,7 @@ jsonget stderr data.error.details.operationMarker marker.txt
 setenvfrom MARKER marker.txt
 
 ttyin -stdin creds.txt
-exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider --default
 
 exec rancher get tokens -o json
 jsonget stdout 'data.#(spec.description%"*[op:'$MARKER']*").metadata.name' leftover.txt

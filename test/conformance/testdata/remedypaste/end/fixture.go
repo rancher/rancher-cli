@@ -16,7 +16,7 @@ func texts() []string {
 		"use 'rancher get users' now",
 		"run:\nrancher get users\nthen check it",
 		"run: rancher get users, then check it",                                             // hit
-		"(use: rancher config use-server x)",                                                // hit
+		"(use: rancher auth set-default-profile x)",                                         // hit
 		"run rancher config delete-server x again",                                          // hit
 		"run: rancher get users # note",                                                     // hit
 		"run: rancher get users rancher get pods",                                           // hit

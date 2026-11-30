@@ -56,7 +56,7 @@ var outputShapeInventory = map[string]runtime.OutputShape{
 	"telemetry upload":                  runtime.ShapeText,
 	"config status":                     runtime.ShapeText,
 	"config update-server":              runtime.ShapeText,
-	"config use-server":                 runtime.ShapeText,
+	"auth set-default-profile":          runtime.ShapeText,
 	"create cloud-credential":           runtime.ShapeTabular,
 	"patch cloud-credential":            runtime.ShapeTabular,
 	"delete cloud-credential":           runtime.ShapeTabular,

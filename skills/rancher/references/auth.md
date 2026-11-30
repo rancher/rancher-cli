@@ -131,8 +131,15 @@ with the keychain reachable, then run the command again.
   token).
 
 - Added ≠ logged in: a server can be added without a stored credential
-  (`NOT_LOGGED_IN` until you log in). `auth login` never switches the current
-  server - `rancher config use-server <name>` is the only switch verb.
+  (`NOT_LOGGED_IN` until you log in). `auth login` never sets the default
+  profile unless `--default` is typed; agents never pass `--default` and never
+  run `auth set-default-profile`: pass `--profile <name>` instead.
+- To use another server entry for one command, type `--profile <name>` right
+  after `rancher` (or set `RANCHER_CLI_PROFILE` for a script): it writes nothing
+  and changes nothing for other terminals or agents. Use it in place of
+  changing the default profile (for now, the default profile is the current
+  server). A name that no server entry has fails with NOT_FOUND and lists the
+  entries; the exec plugin commands refuse the flag.
 
 **Three kinds of token** - three distinct things called "token", each created by a
 different actor for a different purpose:
@@ -170,7 +177,7 @@ different actor for a different purpose:
   `$VISUAL`/`$EDITOR` on a temp copy and validates it before writing back;
   it refuses any change to server entries, `currentServer` and
   `credentialStore` - use `config add-server`, `update-server`,
-  `delete-server`, `use-server` and `auth login --credential-store` for
+  `delete-server`, `auth set-default-profile` and `auth login --credential-store` for
   those - so it is for settings such as `readOnly` and `completion`; needs
   a TTY and `$VISUAL`/`$EDITOR` set.
 

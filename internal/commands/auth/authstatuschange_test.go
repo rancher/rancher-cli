@@ -77,8 +77,8 @@ func TestAuthStatusReportsTheCredentialStoreChange(t *testing.T) {
 		hint string
 	}{
 		{name: "not logged in, found by the connection", preflight: provider.Preflight,
-			code: clierr.CodeNotLoggedIn, hint: clierr.Rancher + " auth login 'default'"},
-		{name: "no current server", code: clierr.CodeNotLoggedIn, hint: clierr.Rancher + " auth login 'default'",
+			code: clierr.CodeNotLoggedIn, hint: clierr.RancherOwnProfile + " auth login 'default'"},
+		{name: "no default", code: clierr.CodeNoDefaultProfile, hint: "",
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
 				cfg, err := config.Load(config.FilePath(dir))
@@ -91,9 +91,9 @@ func TestAuthStatusReportsTheCredentialStoreChange(t *testing.T) {
 				t.Helper()
 				require.NoError(t, os.WriteFile(config.CredentialsFilePath(dir), []byte("not: [yaml"), 0o600))
 			}},
-		{name: "the server refuses", code: clierr.CodeAuth, hint: clierr.Rancher + " auth login 'default'",
+		{name: "the server refuses", code: clierr.CodeAuth, hint: clierr.RancherOwnProfile + " auth login 'default'",
 			preflight: func(context.Context, config.Effective) (string, error) {
-				return "", clierr.New(clierr.CodeAuth, "login rejected").WithHint(clierr.Rancher + " auth login 'default'")
+				return "", clierr.New(clierr.CodeAuth, "login rejected").WithHint(clierr.RancherOwnProfile + " auth login 'default'")
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

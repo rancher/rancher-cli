@@ -13,7 +13,7 @@ import (
 // left alone, and the empty prefix gives the plain command.
 func TestExpandRemediesWritesThePrefixAfterRancher(t *testing.T) {
 	t.Parallel()
-	s := "run " + Rancher + " config status, then " + Rancher + " auth login 'prod'; the legacy rancher token command" + RemedyMarker
+	s := "run " + Rancher + " config status, then " + RancherOwnProfile + " auth login 'prod'; the legacy rancher token command" + RemedyMarker
 	assert.Equal(t,
 		"run rancher --config '/d' config status, then rancher --config '/d' auth login 'prod'; the legacy rancher token command"+RemedyMarker,
 		ExpandRemedies(s, " --config '/d'"))
@@ -30,14 +30,15 @@ func TestShellQuoteDropsTheMarker(t *testing.T) {
 	q := ShellQuote("prod" + Rancher + "x")
 	assert.NotContains(t, q, "\u2063")
 	assert.NotContains(t, q, Rancher)
-	assert.Equal(t, "rancher --config '/d' auth login "+q, ExpandRemedies(Rancher+" auth login "+q, " --config '/d'"))
+	assert.Equal(t, "rancher --config '/d' auth login "+q, ExpandRemedies(RancherOwnProfile+" auth login "+q, " --config '/d'"))
 }
 
 // TestMarkRemedy asserts a plain rancher command becomes a remedy command
 // and anything else is returned unchanged.
 func TestMarkRemedy(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, Rancher+" config use-server 'x'", MarkRemedy("rancher config use-server 'x'"))
+	assert.Equal(t, Rancher+" get users 'x'", MarkRemedy("rancher get users 'x'"))
+	assert.Equal(t, Rancher+" config update-server 'x'", MarkRemedy("rancher config update-server 'x'"))
 	assert.Equal(t, "kubectl get pods", MarkRemedy("kubectl get pods"))
 	assert.Equal(t, Rancher+" auth login", MarkRemedy(Rancher+" auth login"))
 }
@@ -64,11 +65,11 @@ func TestErrorMapTextCoversEveryRenderedString(t *testing.T) {
 	cause := errors.New("root")
 	d := LoginFailureDetails{
 		Primary:            PrimaryFailure{Code: CodeAuth, Message: "see " + Rancher + " auth status", Hint: Rancher + " auth status"},
-		CredentialRecovery: &CredentialRecovery{Command: Rancher + " auth logout 'p'"},
+		CredentialRecovery: &CredentialRecovery{Command: RancherOwnProfile + " auth logout 'p'"},
 		ConfigRecovery:     &ConfigRecovery{Entry: "p", Command: Rancher + " config delete-server 'p'"},
-		Recovery:           "log in again with: " + Rancher + " auth login 'p'",
+		Recovery:           "log in again with: " + RancherOwnProfile + " auth login 'p'",
 	}
-	e := New(CodeAuth, "try "+Rancher+" auth login 'p'").WithHint(Rancher + " auth login 'p'").
+	e := New(CodeAuth, "try "+RancherOwnProfile+" auth login 'p'").WithHint(RancherOwnProfile + " auth login 'p'").
 		WithCause(cause).WithWarnings("see " + Rancher + " config status").WithDetails(d)
 	expand := func(s string) string { return ExpandRemedies(s, " -c '/d'") }
 	got := e.MapText(expand)
@@ -86,8 +87,8 @@ func TestErrorMapTextCoversEveryRenderedString(t *testing.T) {
 	require.ErrorIs(t, got, cause)
 	assert.Equal(t, CodeAuth, got.Code)
 	// The original is untouched.
-	assert.Equal(t, Rancher+" auth logout 'p'", d.CredentialRecovery.Command)
-	assert.Equal(t, "try "+Rancher+" auth login 'p'", e.Message)
+	assert.Equal(t, RancherOwnProfile+" auth logout 'p'", d.CredentialRecovery.Command)
+	assert.Equal(t, "try "+RancherOwnProfile+" auth login 'p'", e.Message)
 
 	plain := New(CodeAuth, "no command")
 	assert.Same(t, plain, plain.MapText(expand))
@@ -101,6 +102,6 @@ func TestErrorMapTextCoversEveryRenderedString(t *testing.T) {
 	assert.Contains(t, detailTexts(emptied.TextDetails()), "config entry p could not be restored", "no dangling remove-it-with when there is no command")
 
 	// A marker only in the details is still found.
-	onlyDetails := New(CodeAuth, "failed").WithDetails(LoginFailureDetails{Recovery: Rancher + " auth login 'p'"})
+	onlyDetails := New(CodeAuth, "failed").WithDetails(LoginFailureDetails{Recovery: RancherOwnProfile + " auth login 'p'"})
 	assert.NotSame(t, onlyDetails, onlyDetails.MapText(expand))
 }

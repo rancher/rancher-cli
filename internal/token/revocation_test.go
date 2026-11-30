@@ -159,7 +159,7 @@ func TestSupersededRecordRows(t *testing.T) {
 		assert.Equal(t, tc.entry, n.Entry, tc.name)
 		assert.NotEmpty(t, n.Recovery, tc.name)
 	}
-	assert.Equal(t, clierr.Rancher+" auth login 'recover-old.ex' --url 'https://old.ex'", notRevoked(t, rep, other.Ref.Name).Recovery[0])
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'recover-old.ex' --url 'https://old.ex'", notRevoked(t, rep, other.Ref.Name).Recovery[0])
 	assert.Equal(t, "user-alice", notRevoked(t, rep, other.Ref.Name).LoginAs)
 	var noCli []NotRevokedToken
 	for _, n := range rep.NotRevoked {

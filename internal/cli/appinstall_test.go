@@ -698,7 +698,7 @@ func TestAppInstallRefusalHidesValuesBeforeTheCut(t *testing.T) {
 		"403": {status: http.StatusForbidden, code: "RBAC", contains: "refused " + strings.Repeat("a", 185) + "<hidden"},
 		"409": {status: http.StatusConflict, code: "CONFLICT", contains: "the server reported a conflict"},
 		"503": {status: http.StatusServiceUnavailable, code: "GENERIC", retryable: true, contains: "503"},
-		"401": {status: http.StatusUnauthorized, code: "AUTH", hint: clierr.Rancher + " auth login 'acme' --token-stdin"},
+		"401": {status: http.StatusUnauthorized, code: "AUTH", hint: clierr.RancherOwnProfile + " auth login 'acme' --token-stdin"},
 		"422 Kubernetes Status": {status: http.StatusUnprocessableEntity, code: "VALIDATION", kubeStatus: true,
 			contains: "admission webhook denied the request: " + strings.Repeat("b", 180) + " value <hidden> " + strings.Repeat("c", 60)},
 	}
@@ -723,7 +723,7 @@ func TestAppInstallRefusalHidesValuesBeforeTheCut(t *testing.T) {
 				assert.Contains(t, ce.Message, tc.contains)
 			}
 			if tc.hint != "" {
-				assert.True(t, strings.HasSuffix(ce.Hint, strings.TrimPrefix(tc.hint, clierr.Rancher)), ce.Hint)
+				assert.True(t, strings.HasSuffix(ce.Hint, strings.TrimPrefix(strings.TrimPrefix(tc.hint, clierr.Rancher), clierr.RancherOwnProfile)), ce.Hint)
 			}
 			assert.NotContains(t, stdout+stderr, appCanary[:minPrefix])
 		})

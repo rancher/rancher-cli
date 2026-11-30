@@ -446,7 +446,7 @@ func TestWhenTheOldCopyAndThePinBothFailTheLoginStopsPaused(t *testing.T) {
 	assert.Equal(t, clierr.ConfigStoreChangeNotApplied, out.ConfigState)
 	ce, ok := errorsAsClierr(err)
 	require.True(t, ok)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod'", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint)
 
 	cfg, lerr := Load(FilePath(dir))
 	require.NoError(t, lerr)
@@ -643,7 +643,7 @@ func TestALoginThatNamesAStoreChangesOnlyItsOwnCredential(t *testing.T) {
 		assert.Equal(t, clierr.CodeValidation, ce.Code)
 		require.ErrorContains(t, err, "a login changes the store of its own credential only")
 		require.ErrorContains(t, err, "the credential of staging is still in the plaintext file")
-		assert.Equal(t, clierr.Rancher+" auth logout 'staging'", ce.Hint)
+		assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 	}
 	refused(t, loginRefusal(dir, cfg, "prod", in.Policy, in.Declaration))
 	_, err := PersistLoginCredential(t.Context(), dir, in)
@@ -703,7 +703,7 @@ func TestAChangeIntoTheFileStoreMovesNoOtherEntry(t *testing.T) {
 		assert.Equal(t, clierr.CodeValidation, ce.Code)
 		require.ErrorContains(t, err, "a login changes the store of its own credential only")
 		require.ErrorContains(t, err, "the credential of staging is still in the keychain")
-		assert.Equal(t, clierr.Rancher+" auth logout 'staging'", ce.Hint)
+		assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 	}
 
 	refused(t, loginRefusal(dir, cfg, "prod", in.Policy, in.Declaration))
@@ -778,7 +778,7 @@ func TestAnEntryInBothStoresRefusesTheChange(t *testing.T) {
 		require.True(t, ok, from)
 		assert.Equal(t, clierr.CodeValidation, ce.Code)
 		require.ErrorContains(t, err, want)
-		assert.Equal(t, clierr.Rancher+" auth logout "+clierr.ShellQuote("other"), ce.Hint, "one entry gets the one command that settles it")
+		assert.Equal(t, clierr.RancherOwnProfile+" auth logout "+clierr.ShellQuote("other"), ce.Hint, "one entry gets the one command that settles it")
 	}
 }
 

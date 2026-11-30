@@ -202,7 +202,7 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 				assert.NotContains(t, ce.Message, "run the kubectl command again")
 				assert.Equal(t, tc.candidates, candidateIDsOrNil(ce.Candidates))
 				require.True(t, strings.HasPrefix(strings.Replace(ce.Message, "<name> stands for a name of your choice; ", "", 1), tc.head), "message %q", ce.Message)
-				require.ErrorContains(t, err, clierr.Rancher+" auth login ")
+				require.ErrorContains(t, err, clierr.RancherOwnProfile+" auth login ")
 				require.ErrorContains(t, err, "--token-stdin")
 				if tc.choice == "" {
 					assert.NotContains(t, ce.Message, "--auth-provider")
@@ -243,13 +243,13 @@ func TestAProviderChoiceRemediesMatchTheLane(t *testing.T) {
 	require.ErrorContains(t, err, "or run kubectl once in a terminal and sign in")
 	assert.NotContains(t, err.Error(), "until the cached token expires")
 	ce, _ := errors.AsType[*clierr.Error](err)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod' --url "+clierr.ShellQuote(url)+" --token-stdin", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --url "+clierr.ShellQuote(url)+" --token-stdin", ce.Hint)
 
 	err = runProviderChoice(t, srv, "no plugin login", noTerminal(), nil, false)
 	require.ErrorContains(t, err, "or run kubectl once in a terminal and sign in, which lasts until the cached token expires")
 
 	err = runProviderChoice(t, srv, "legacy shim", noTerminal(), nil, false)
-	require.ErrorContains(t, err, "<name> stands for a name of your choice; to log in without a terminal, pipe an API token to: "+clierr.Rancher+" auth login <name> --url "+clierr.ShellQuote(url)+" --token-stdin")
+	require.ErrorContains(t, err, "<name> stands for a name of your choice; to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <name> --url "+clierr.ShellQuote(url)+" --token-stdin")
 	ce, _ = errors.AsType[*clierr.Error](err)
 	assert.Empty(t, ce.Hint, "the shim's slot is no name auth login accepts")
 }

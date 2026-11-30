@@ -29,7 +29,7 @@ var directoryCommandRE = sync.OnceValue(func() *regexp.Regexp {
 	if err != nil {
 		panic(err)
 	}
-	return regexp.MustCompile(`\brancher( --config '[^']*')? (?:` + words + `)(?:[^A-Za-z0-9_-]|$)`)
+	return regexp.MustCompile(`\brancher( --config '[^']*')?(?: --profile (?:'[^']*'|<[a-z]+>))? (?:` + words + `)(?:[^A-Za-z0-9_-]|$)`)
 })
 
 // remedyGolden is the manifest golden, found before any test changes the

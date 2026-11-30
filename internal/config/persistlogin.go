@@ -64,6 +64,10 @@ type PersistLoginInput struct {
 	Bearer, ExpiresAt string
 	// OwnsEntry allows creating an absent entry; auth login never does.
 	OwnsEntry bool
+	// MakeDefault makes the entry the default in the change's last write,
+	// after the credential committed: a login that stores nothing or fails
+	// leaves the default as it was.
+	MakeDefault bool
 	// Decision, when non-nil, is revalidated under the lock first.
 	Decision *StoreDecision
 	// ReadOnlyStoreIsFailure makes ErrTokenStoreUnsupported a failure with
@@ -148,6 +152,9 @@ type PersistLoginOutcome struct {
 	Warnings           []string
 	CurrentServer      string
 	CurrentServerValid bool
+	// DefaultSet is true when the login was asked to make its entry the
+	// default and the last write that carries it succeeded.
+	DefaultSet bool
 }
 
 // CacheBindingOver is the binding of the cache record for the credential
@@ -491,6 +498,10 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 			} else {
 				out.ConfigState = clierr.ConfigNotWritten
 			}
+			out.CurrentServer = cfg.CurrentServer
+			if out.CurrentServer != "" {
+				_, out.CurrentServerValid = cfg.Servers[out.CurrentServer]
+			}
 			return cerr
 		case commit.State == CommitPossiblyCommitted && snap == nil:
 			// The store may hold the credential and the caller will
@@ -632,7 +643,17 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 	// resumer may clear - this one's unless a pin step it left would move
 	// readers - and forgets the name of a change whose last step
 	// completed. A failure leaves the pause for the next miss or change.
+	previousDefault := cfg.CurrentServer
+	if in.MakeDefault {
+		cfg.CurrentServer = name
+	}
 	notice := resumeLast(dir, cfg, name)
+	if in.MakeDefault {
+		out.DefaultSet = notice == ""
+		if !out.DefaultSet {
+			cfg.CurrentServer = previousDefault
+		}
+	}
 	out.Warnings = appendNotice(out.Warnings, notice)
 	entry = cfg.Servers[name]
 	out.SupersededTokens = entry.SupersededTokens

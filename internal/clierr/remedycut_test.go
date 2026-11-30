@@ -29,7 +29,7 @@ func cutTexts(t *testing.T) map[string][]string {
 	}
 	var credentialLines []string
 	for _, line := range (clierr.LoginFailureDetails{CredentialRecovery: &clierr.CredentialRecovery{
-		Command: clierr.Rancher + " auth logout 'prod'", DataLossRisk: "deletes the stored login",
+		Command: clierr.RancherOwnProfile + " auth logout 'prod'", DataLossRisk: "deletes the stored login",
 	}}).TextDetails() {
 		if text := line.String(); clierr.HasRemedy(text) {
 			credentialLines = append(credentialLines, text)

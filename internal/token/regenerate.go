@@ -7,30 +7,25 @@ import (
 	"github.com/rancher/rancher-cli/internal/config"
 )
 
-// RegenerateNote is what the text after RegenerateSteps says of the first
-// step: the selection is always named, since the text is read later, when
-// another server may be current.
-const RegenerateNote = "; selecting the entry switches the directory's current server"
-
-// RegenerateSteps are the commands that write the kubeconfig for cluster
-// again from entry, the server entry it was written from: select that
-// entry, then write the kubeconfig. start opens each command: clierr.NewCommand
+// RegenerateSteps is the command that writes the kubeconfig for cluster
+// again from entry, the server entry it was written from, with --profile
+// naming the entry for that one run. start opens the command: clierr.NewCommand
 // for text an invocation prints, or a closure over clierr.FileCommandIn for
 // text kept in a file. An empty entry or cluster names the placeholder. The
-// steps are left out whole when a value in them cannot be printed.
+// command is left out when a value in it cannot be printed.
 func RegenerateSteps(start func(clierr.CommandWord) clierr.Command, entry, cluster string) clierr.Sequence {
-	use, kubeconfig := start("config use-server"), start("kubeconfig")
+	kubeconfig := start("kubeconfig")
 	if entry == "" {
-		use = use.Placeholder("<entry>")
+		kubeconfig = kubeconfig.ProfilePlaceholder("<entry>")
 	} else {
-		use = use.Arg(entry)
+		kubeconfig = kubeconfig.Profile(entry)
 	}
 	if cluster == "" {
 		kubeconfig = kubeconfig.FlagText(" --cluster <id>")
 	} else {
 		kubeconfig = kubeconfig.FlagValue("--cluster", cluster)
 	}
-	return clierr.NewSequence().Then("", use).Then("then ", kubeconfig)
+	return clierr.NewSequence().Then("", kubeconfig)
 }
 
 // withStoreConflictSteps adds to the refusal of a directory whose declared
@@ -49,5 +44,5 @@ func (t tokenCmd) withStoreConflictSteps(err error, server, name, clusterID stri
 	}
 	steps := RegenerateSteps(clierr.NewCommand, entryOfName(cfg, ApplyDefaultScheme(server), name, clusterID, false), clusterID)
 	return ce.WithMessage(clierr.Text(ce.Message+"; if a kubeconfig's exec entry sets it, regenerate the kubeconfig with "+config.EnvCredentialStore+" unset",
-		clierr.Lead(": "), steps, RegenerateNote))
+		clierr.Lead(": "), steps))
 }

@@ -26,13 +26,21 @@ type kubeconfigCmd struct {
 	store   config.CredStore
 	clients engine.ClusterClientFactory
 	roots   engine.RootClientFactory
+	// selection is the profile the run named; zero for the default.
+	selection config.Selection
 }
 
 // NewKubeconfig builds the top-level `kubeconfig` command (local): it emits an
 // exec-credential kubeconfig on stdout, delegating token creation to `auth
 // get-token` rather than embedding a long-lived credential.
 func NewCommand(dir string, store config.CredStore, clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
-	return &kubeconfigCmd{dir: dir, store: store, clients: clients, roots: roots}
+	return NewCommandFor(dir, store, clients, roots, config.Selection{})
+}
+
+// NewCommandFor is NewCommand for a run that may name a profile: the
+// kubeconfig is written for that entry in place of the default.
+func NewCommandFor(dir string, store config.CredStore, clients engine.ClusterClientFactory, roots engine.RootClientFactory, sel config.Selection) runtime.Command {
+	return &kubeconfigCmd{dir: dir, store: store, clients: clients, roots: roots, selection: sel}
 }
 
 func (kubeconfigCmd) Describe() runtime.Descriptor {
@@ -85,7 +93,7 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 	// Effective (not CurrentServerEntry) so an env-only session (RANCHER_CLI_URL/
 	// RANCHER_CLI_TOKEN, no stored server) works exactly like every other
 	// command.
-	eff, err := cfg.Effective(c.store)
+	eff, err := cfg.EffectiveFor(c.store, c.selection)
 	if err != nil {
 		return runtime.Result{}, err
 	}

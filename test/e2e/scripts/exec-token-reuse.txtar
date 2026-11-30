@@ -61,7 +61,7 @@ exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CA
 # fail loudly. The first sign-in's token, cached before any entry existed,
 # has no entry to be recorded on: reported noEntry, never sent.
 exec rancher config add-server other --url https://127.0.0.1:1
-exec rancher config use-server other
+exec rancher auth set-default-profile other
 exec rancher config delete-server $ENTRY -o json
 cp stdout deleted.json
 jsonquery deleted.json 'data.revoked.#(source=="login").source' login
@@ -87,11 +87,10 @@ jsonquery logout.json data.notRevoked.0.retry manual
 jsonget logout.json data.notRevoked.0.ref.name leftover.txt
 setenvfrom LEFTOVER leftover.txt
 jsonget logout.json data.notRevoked.0.recovery.1 useserver.txt
-grep 'rancher --config '''$WORK${/}rancher-config''' config use-server ''recover-127\.0\.0\.1-' useserver.txt
+grep 'rancher --config '''$WORK${/}rancher-config''' --profile ''recover-127\.0\.0\.1-' useserver.txt
 ttyin -stdin creds.txt
 exec rancher auth login recover-e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
-exec rancher config use-server recover-e2e
-exec rancher delete token $LEFTOVER --apply --yes -o json
+exec rancher --profile recover-e2e delete token $LEFTOVER --apply --yes -o json
 jsonquery stdout data.deleted $LEFTOVER
 jsonquery stdout data.waited true
 exec rancher auth logout recover-e2e -o json

@@ -195,6 +195,7 @@
           "type": "string",
           "enum": [
             "NOT_LOGGED_IN",
+            "NO_DEFAULT_PROFILE",
             "CONFIRMATION_REQUIRED",
             "DRY_RUN_NOT_APPLICABLE",
             "AMBIGUOUS_SELECTION",

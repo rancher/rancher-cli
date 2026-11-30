@@ -919,6 +919,11 @@
           "type": "string"
         },
         {
+          "desc": "make this entry (profile) the default for runs that name none with --profile or RANCHER_CLI_PROFILE",
+          "name": "default",
+          "type": "bool"
+        },
+        {
           "desc": "store the token without an authenticated round-trip against the server",
           "name": "no-verify",
           "type": "bool"
@@ -964,6 +969,35 @@
       "shape": "text",
       "toolset": "core",
       "usage": "Clear stored login credentials for a server"
+    },
+    {
+      "args": [
+        {
+          "desc": "profile `name`",
+          "name": "name",
+          "type": "string"
+        }
+      ],
+      "auth": false,
+      "commandType": "local",
+      "desc": "Makes the profile the default for every run that names none with --profile or RANCHER_CLI_PROFILE. For now a profile is a server entry of the config directory. --clear removes the default. --profile and RANCHER_CLI_PROFILE override it for one run. It changes the default for every process on the config directory.",
+      "examples": [
+        "rancher auth set-default-profile prod",
+        "rancher auth set-default-profile --clear"
+      ],
+      "flags": [
+        {
+          "desc": "remove the default profile",
+          "name": "clear",
+          "type": "bool"
+        }
+      ],
+      "group": "auth",
+      "name": "auth set-default-profile",
+      "serverAccess": "none",
+      "shape": "text",
+      "toolset": "core",
+      "usage": "Set the default profile (the server entry used when a run names none)"
     },
     {
       "auth": true,
@@ -1756,25 +1790,6 @@
       "shape": "text",
       "toolset": "core",
       "usage": "Change a configured server's URL or CA"
-    },
-    {
-      "args": [
-        {
-          "name": "name",
-          "type": "string"
-        }
-      ],
-      "auth": false,
-      "commandType": "local",
-      "examples": [
-        "rancher config use-server prod"
-      ],
-      "group": "config",
-      "name": "config use-server",
-      "serverAccess": "none",
-      "shape": "text",
-      "toolset": "core",
-      "usage": "Switch the current server"
     },
     {
       "args": [
@@ -15063,9 +15078,13 @@
       "name": "RANCHER_CLI_CONFIG_DIR"
     },
     {
-      "desc": "Rancher server URL, used when --server is not given",
-      "flag": "--server",
+      "desc": "Rancher server URL; for normal commands it replaces the server of the profile the run uses (a profile named by --profile or RANCHER_CLI_PROFILE at another URL is refused); for auth get-token, used when --server is not given",
       "name": "RANCHER_CLI_URL"
+    },
+    {
+      "desc": "the profile (a server entry of the config directory) a run uses when --profile is not given; empty counts as unset; never read by auth get-token and token",
+      "flag": "--profile",
+      "name": "RANCHER_CLI_PROFILE"
     },
     {
       "desc": "Rancher API token (access-key:secret-key) to authenticate without a prompt",
@@ -15151,7 +15170,12 @@
   "errorCodes": [
     {
       "code": "NOT_LOGGED_IN",
-      "desc": "no server is selected, the selected server entry does not exist, or it has no stored credential and RANCHER_CLI_TOKEN is not set",
+      "desc": "the config directory has no server entry other than the exec plugin's own login entries, or the selected server entry has no stored credential and RANCHER_CLI_TOKEN is not set",
+      "exit": 2
+    },
+    {
+      "code": "NO_DEFAULT_PROFILE",
+      "desc": "the config directory has server entries (profiles) but no default, or its default names no entry, and the run named none with --profile or RANCHER_CLI_PROFILE",
       "exit": 2
     },
     {
@@ -15261,6 +15285,7 @@
     "LOGIN_INCOMPLETE": 3,
     "NOT_FOUND": 4,
     "NOT_LOGGED_IN": 2,
+    "NO_DEFAULT_PROFILE": 2,
     "PRIME_REQUIRED": 9,
     "RBAC": 6,
     "TLS_TRUST": 10,
@@ -15356,6 +15381,15 @@
       "type": "string"
     },
     {
+      "appliesTo": "notPlugin",
+      "desc": "the profile this run uses: a server entry of the config directory, by name; overrides RANCHER_CLI_PROFILE and the default (`rancher auth set-default-profile`); never written; refused by the exec plugin commands, which never read RANCHER_CLI_PROFILE",
+      "env": [
+        "RANCHER_CLI_PROFILE"
+      ],
+      "name": "--profile",
+      "type": "string"
+    },
+    {
       "appliesTo": "server",
       "desc": "refuse commands that make changes, for this run; once set it cannot be turned off; applies to commands that read or change server resources and is refused on local commands (the config setting readOnly and a non-empty RANCHER_CLI_READONLY apply to every run and leave local commands usable)",
       "env": [
@@ -15380,7 +15414,8 @@
         "auth status",
         "auth get-token",
         "auth list-tokens",
-        "auth delete-token"
+        "auth delete-token",
+        "auth set-default-profile"
       ],
       "desc": "Authenticate with a Rancher server, manage API tokens, and inspect the session.",
       "name": "auth"
@@ -15388,7 +15423,6 @@
     {
       "commands": [
         "config list-servers",
-        "config use-server",
         "config add-server",
         "config update-server",
         "config delete-server",

@@ -79,6 +79,10 @@
   server URL, or the server's administrator), or tell the user; never retry the
   same call. It is not retryable.
 
+- `NO_DEFAULT_PROFILE` (exit `2`): the directory has profiles and no default and
+  the run named none; pass `--profile <name>` (never run
+  `auth set-default-profile` or `auth login --default` for the user).
+
 - `CREDENTIAL_STORE_UNAVAILABLE` (exit `14`, retryable) means the keychain
   or credential helper this directory uses cannot be read or written right
   now: a locked keychain, a cancelled keychain prompt, no D-Bus session bus

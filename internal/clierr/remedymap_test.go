@@ -159,7 +159,7 @@ func TestDirectoryFreeWritesTheCommandsThatReadNoDirectory(t *testing.T) {
 	t.Parallel()
 	for _, rest := range []string{
 		"--help", "--version",
-		"get --help", "get pod --help", "auth get-token --help", "config use-server --help", "oidc-client rotate-secret --help",
+		"get --help", "get pod --help", "auth get-token --help", "config update-server --help", "oidc-client rotate-secret --help",
 		"schema", "schema get pod", "completion", "completion bash", "skill", "skill install --force",
 	} {
 		assert.Equal(t, "rancher "+rest, DirectoryFree(rest), rest)

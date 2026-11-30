@@ -22,8 +22,8 @@ func TestConfigTokenRecoveryTextsNameTheTokenTheCommandAndWhoRunsIt(t *testing.T
 	t.Parallel()
 	const (
 		server    = "https://hostzq7"
-		deleteExt = "rancher delete token 'token-abc12' --apply --yes"
-		deleteV3  = "rancher delete management-token 'kubeconfig-u-x' --apply --yes --allow-deprecated"
+		deleteExt = "delete token 'token-abc12' --apply --yes"
+		deleteV3  = "delete management-token 'kubeconfig-u-x' --apply --yes --allow-deprecated"
 	)
 	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12"}
 	v3 := clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-x"}

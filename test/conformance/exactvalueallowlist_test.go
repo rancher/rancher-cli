@@ -44,7 +44,9 @@ var evOriginThrough = map[string]string{
 
 // evOriginParams are the functions whose parameters reach the builder
 // through a function value or an interface method, which the walk does not
-// follow, each with what its callers pass.
+// follow, each with what its callers pass. A key is a function, or a function
+// and the path of one receiver field or parameter ("pkg.T.Method t.field"),
+// which lets the row cover that value alone.
 var evOriginParams = map[string]string{
 	"internal/client/provider.dynamicClient.Get":               "a method of the provider client, called through the engine.ClusterClient interface: its receiver's cluster id is the id the engine resolved from the server or the typed --cluster, and the namespace and name come from the typed line or the server unchanged",
 	"internal/client/provider.dynamicClient.List":              "a method of the provider client, called through the engine.ClusterClient interface: its receiver's cluster id is the id the engine resolved from the server or the typed --cluster, and the namespace and name come from the typed line or the server unchanged",
@@ -85,6 +87,7 @@ var evOriginParams = map[string]string{
 	"internal/engine/resources.refusePatchCmd.Plan":            "the Plan of a command, called through the runtime.MutatingCommand interface: its receiver's kind is the kinds table row the command was built from, whose Name the table has",
 	"internal/runtime.IO.ExpandText":                           "a method of the invocation's streams, called through an interface: RemedyDir is the config directory the invocation opens, set by the CLI layer",
 	"internal/runtime.IO.ExpandLines":                          "a method of the invocation's streams, called through an interface: RemedyDir is the config directory the invocation opens, set by the CLI layer",
+	"internal/commands/auth.loginCmd.Execute l.selection.Name": "the command's Execute, called through the runtime.Command interface: the receiver's selection has the profile name as typed, and the remedies name it through the builder, which quotes it",
 	"internal/token.tokenCmd.Execute":                          "the command's Execute, called through the runtime.Command interface: the receiver's user check holds the server, cluster, auth config and CA source the command resolved from the config and the typed line",
 }
 
@@ -94,7 +97,7 @@ var evOriginSites = map[evOriginSite]string{
 	{"internal/token.legacyTokenCmd.Execute", "strings.TrimSpace"}:                                             "the CLI acts on the trimmed --cluster value, so the command names what it acted on",
 	{"internal/cli.boolValueRefusal", "strings.TrimSpace"}:                                                     "the CLI acts on the trimmed joined bool value, so the hint names what it read",
 	{"internal/cli.typedWord", "strings.Cut"}:                                                                  "splits a typed --flag=value word into the flag and the value the parser read",
-	{"internal/config.ErrNotLoggedInFor", "strings.TrimLeft"}:                                                  "the entry name a login of the host gets: auth login creates it under the name without a leading dash, which would read as a flag",
+	{"internal/config.ErrNoServerFor", "strings.TrimLeft"}:                                                     "the entry name a login of the host gets: auth login creates it under the name without a leading dash, which would read as a flag",
 	{"internal/engine/provisioning.resolveCredentialObj", "internal/engine/provisioning.credentialSecretName"}: "the namespaced id form names the same Secret; the command names the Secret by the name the lookup used",
 	{"internal/engine/provisioning.createCloudCredentialCmd.execute", "strings.TrimPrefix"}:                    "the namespaced id Rancher responds with names the Secret; the command reads and names the Secret by the name without the namespace",
 	{"internal/engine/kubeconfig.kubeconfigCmd.Execute", "canonicalDir"}:                                       "config.CanonicalDir held in a variable: the absolute config directory the exec entry names, so kubectl's working directory never chooses another one",
@@ -201,8 +204,8 @@ var evFilterRows = []evFilterRow{
 	{"internal/remedytest.AssertIDShownWithEscapes", evWithoutUnsafe, false, "", "a test helper that compares an id with its filtered form"},
 	{"internal/runtime.FilterRemedies", evPrintableRemedies, true, "", "the builder filter for a text that may have remedy commands: the definition itself"},
 	{"internal/runtime.ObjectLines", evPrintable, false, "", "the lines of an object's details"},
-	{"internal/runtime.RenderErrorStyled", evErrorWithoutMark, true, "", "an error says nothing about removed characters: its message, hint and warnings print and encode without the mark"},
-	{"internal/runtime.RenderErrorStyled", evWithoutMark, true, "", "the notices put on an error print and encode without the mark"},
+	{"internal/runtime.RenderErrorFor", evErrorWithoutMark, true, "", "an error says nothing about removed characters: its message, hint and warnings print and encode without the mark"},
+	{"internal/runtime.RenderErrorFor", evWithoutMark, true, "", "the notices put on an error print and encode without the mark"},
 	{"internal/runtime.OnceOnlyLine", evPrintable, false, "", "compares a value with its filtered form; no text is printed from it"},
 	{"internal/runtime.PrintableRemedies", evPrintableLines, true, "", "the filter itself"},
 	{"internal/runtime.detailLineText", evPrintable, false, "", "a details line, each value shown with its hidden characters as escapes"},
@@ -253,8 +256,6 @@ var evCommandRows = []evCommandRow{
 	{"4.3", "internal/engine/user.notBoundClauses", "a list of commands joined in a loop; every element appended is a string, a Lead or a Command, and the site's test asserts the text"},
 	{"4.5", evTypedLineUse, "the line refusal hint: every word it prints passed ShellWord or NotQuotable, and the hint is file text with a plain rancher"},
 	{"4.6", "internal/cli.hintLine", "returns the TypedLine's Field, the hint of the line refusal, which passes through BoolValueError's line unchanged"},
-	{"4.5", "internal/commands/auth.logoutCmd.Execute", "two independent alternatives (log out of one server, or of all), constant commands with no value"},
-	{"4.5", "internal/commands/auth.logoutTargets", "two independent alternatives (log out of one server, or of all), constant commands with no value"},
 	{"4.5", "internal/clierr.MarkRemedy", "writes the marker before a command built elsewhere; its argument is the whole command"},
 	{"4.6", "internal/clierr.MarkRemedy", "writes the marker before a command built elsewhere; its argument is the whole command"},
 	{"4.6", "internal/engine/extres.kubeconfigHeader", "the header of a kubeconfig file: the revoke goes through clierr.Text, and the header of a left-out revoke names only its list command, which takes no value"},
@@ -314,7 +315,7 @@ var evRemovalMarkPlaces = map[string]string{
 	"internal/clierr.Filtered.TrimSuffix":      "a method of clierr.Filtered: trims the text without the mark and writes one mark again",
 	"internal/clierr.Filtered.TrimRight":       "a method of clierr.Filtered: trims the text without the mark and writes one mark again",
 	"internal/clierr.Filtered.WithoutMark":     "a method of clierr.Filtered: the text without the mark, for the outputs that are not the printed text",
-	"internal/runtime.RenderErrorStyled":       "removes the mark from an error and its notices before they print or encode",
+	"internal/runtime.RenderErrorFor":          "removes the mark from an error and its notices before they print or encode",
 	"internal/runtime.renderResult":            "removes the mark from the text of a PlainText result, the output of another program, before it prints",
 	"internal/runtime.filterNoteDue":           "the note condition reads the mark",
 	"internal/ui.Prompter.Notice":              "the notice renderer reads the mark",

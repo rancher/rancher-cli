@@ -21,6 +21,12 @@ import (
 
 type loginCmd struct {
 	dir string
+	// selection is the profile the run named with --profile or
+	// RANCHER_CLI_PROFILE; zero for none.
+	selection config.Selection
+	// byProfile is set for a login whose entry came from the selection with no
+	// name typed: it may renew the entry as the same user only.
+	byProfile bool
 	// newStore opens the store the credential commits to, from the BACKEND
 	// RESOLVED UNDER THE LOCK - a physical value, never a policy.
 	// Production wiring uses config.OpenResolvedStore; tests inject a
@@ -72,7 +78,12 @@ func (l loginCmd) idpClient() *http.Client {
 // from the dependency-resolution snapshot, which can predate a concurrent
 // policy change.
 func NewLogin(dir string) runtime.Command {
-	return &loginCmd{dir: dir, newStore: config.OpenResolvedStore, tlsPreflight: register.TLSPreflight, verify: provider.Owner}
+	return NewLoginFor(dir, config.Selection{})
+}
+
+// NewLoginFor is NewLogin for a run that may name a profile.
+func NewLoginFor(dir string, sel config.Selection) runtime.Command {
+	return &loginCmd{dir: dir, selection: sel, newStore: config.OpenResolvedStore, tlsPreflight: register.TLSPreflight, verify: provider.Owner}
 }
 
 // loginVerifyFunc matches provider.Owner's shape: an authenticated
@@ -192,6 +203,25 @@ func variableNotice(name, savedSelector string) string {
 	return clierr.Text(lead+config.CAFileMeaning, action, save)
 }
 
+// selectedLoginUserError is the refusal of a login whose entry came from
+// --profile or RANCHER_CLI_PROFILE, with no name typed, onto an entry that
+// records a user: another user's login, or one whose user is not known, would
+// replace it. It is nil for an entry with no recorded user and for the same
+// user.
+func selectedLoginUserError(sel config.Selection, name, serverURL, was, now string) error {
+	if was == "" || was == now {
+		return nil
+	}
+	who := "the user of this login is not known, but"
+	if now != "" {
+		who = "this login is for Rancher user " + clierr.IDText(now) + ", but"
+	}
+	login := clierr.NewCommand("auth login").Placeholder("<new-name>").FlagValue("--url", serverURL)
+	return clierr.New(clierr.CodeAuth, clierr.Text(who+" profile "+clierr.ShellQuote(name)+" (given with "+sel.Where()+
+		") is logged in as user "+clierr.IDText(was)+" and a login cannot change a profile's user; nothing was stored; <new-name> stands for a name of your choice",
+		clierr.Lead("; to keep both, log in under another name with: "), login))
+}
+
 // replacedUserWarning is the warning of a login that leaves a server entry
 // logged in as another user than the one its stored login recorded: the
 // two user ids, in a list of one. Nothing is said for an entry that had no
@@ -230,6 +260,7 @@ func (loginCmd) Describe() runtime.Descriptor {
 			{Name: "auth-provider", Type: "string", Desc: "auth config `name` to sign in with (for example corp-ldap); a provider name or type such as openldap also works; with several matches the CLI asks, or lists them in the error"},
 			{Name: "auth-flow", Type: "string", Enum: token.AuthFlowValues(), Desc: "identity-provider `flow`", Env: []string{config.EnvOAuthAuthFlow, config.EnvLegacyOAuthAuthFlow}},
 			{Name: "ttl", Type: "string", Desc: "session-token lifetime `duration`, e.g. 90d"},
+			{Name: "default", Type: "bool", Desc: "make this entry (profile) the default for runs that name none with --profile or RANCHER_CLI_PROFILE"},
 			{Name: "no-verify", Type: "bool", Desc: "store the token without an authenticated round-trip against the server"},
 			{Name: "credential-store", Type: "string", Desc: "credential `store` this directory keeps its credentials in: auto, keychain, file or exec:<name>; a change of store takes only this entry's credential and needs the other entries logged out of the store being left first"},
 		},
@@ -261,6 +292,13 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 				"the server name must not be empty; pass a real name, or omit the argument to derive it from --url's host")
 		}
 	}
+	if name != "" && l.selection.Source == config.SelectedByFlag && l.selection.Name != name {
+		return runtime.Result{}, clierr.New(clierr.CodeValidation,
+			"--profile "+clierr.ShellQuote(l.selection.Name)+" conflicts with the name argument "+clierr.ShellQuote(name)+"; remove one of them")
+	}
+	if name == "" && l.selection.Selected() {
+		name, l.byProfile = l.selection.Name, true
+	}
 	url := in.String("url")
 	cacert := in.String("cacert")
 
@@ -269,7 +307,7 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 	// --user-id (user-id:) and its own login entries (exec-login-) - are
 	// refused unconditionally: none can be a real entry, and add-server
 	// refuses them the same way at creation.
-	if name != "" {
+	if name != "" && (!l.byProfile || url != "") {
 		if ce := config.ValidateEntryName(name); ce != nil {
 			return runtime.Result{}, ce
 		}
@@ -290,6 +328,9 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 		return runtime.Result{}, perr
 	}
 
+	if l.byProfile && url == "" && !cfg0.HasProfile(name) {
+		return runtime.Result{}, cfg0.ErrUnknownProfile(l.selection)
+	}
 	target, err := resolveLoginTarget(cfg0, name, url, cacert)
 	if err != nil {
 		return runtime.Result{}, err
@@ -325,13 +366,6 @@ func nameCollisionError(name, existingURL, canonical string, derived bool) *clie
 	return clierr.New(clierr.CodeValidation,
 		fmt.Sprintf("server %s is registered at %s", name, config.DisplayServerURL(existingURL))).
 		WithHintCommand(update)
-}
-
-// configUseServerHint returns the `rancher config use-server <name>`
-// command - the pointer-switch hint every no-pointer login outcome below
-// emits for a concrete name.
-func configUseServerHint(name string) clierr.Command {
-	return clierr.NewCommand("config use-server").Arg(name)
 }
 
 // loginUnknownNameError builds NOT_FOUND for an explicit name absent from
@@ -640,7 +674,7 @@ func (l loginCmd) authenticateAndStore(
 		pendingCA = &config.PendingTrust{CA: pendingTrust.pem, Fingerprint: pendingTrust.fingerprint}
 	}
 	out, perr := config.PersistLoginCredential(ctx, l.dir, config.PersistLoginInput{
-		Name: name, CanonicalURL: serverURL, CAFromEnvironment: viaVariable,
+		Name: name, CanonicalURL: serverURL, CAFromEnvironment: viaVariable, MakeDefault: in.Bool("default"),
 		Provenance: cred.Provenance, TokenRef: cred.Ref, TokenUserID: cred.UserID, TokenAuthConfig: cred.AuthConfig,
 		Bearer: bearer, ExpiresAt: cred.ExpiresAt,
 		Policy: policy, ObservedDeclaration: observedDeclaration,
@@ -665,6 +699,9 @@ func (l loginCmd) authenticateAndStore(
 					ce = ce.WithHintCommand(login)
 				}
 				return ce
+			}
+			if l.byProfile {
+				return selectedLoginUserError(l.selection, name, serverURL, cfg.Servers[name].TokenUserID, cred.UserID)
 			}
 			return nil
 		},
@@ -713,6 +750,14 @@ func (l loginCmd) authenticateAndStore(
 		}
 	}
 	currentServer, currentValid := out.CurrentServer, out.CurrentServerValid
+	if in.Bool("default") && !out.DefaultSet {
+		if perr != nil {
+			st.Warnings = append(st.Warnings, "--default was not applied because nothing was stored")
+		} else {
+			st.Warnings = append(st.Warnings, clierr.Text("--default was not applied because the config file could not be written",
+				clierr.Lead("; make it the default with: "), clierr.NewCommand("auth set-default-profile").Arg(name)))
+		}
+	}
 
 	// verified mirrors the headline choice below exactly: false only when
 	// the round-trip was explicitly skipped via --no-verify for a
@@ -741,7 +786,7 @@ func (l loginCmd) authenticateAndStore(
 	}
 
 	res := runtime.Result{Kind: "LoginResult", Data: map[string]any{
-		"server": name, "url": config.DisplayServerURL(serverURL), "currentServer": currentServer, "added": added, "verified": verified,
+		"server": name, "url": config.DisplayServerURL(serverURL), "currentServer": currentServer, "default": out.DefaultSet, "added": added, "verified": verified,
 		"residualTokens": residual, "provenance": string(cred.Provenance), "tokenUserId": cred.UserID,
 		"tokenAuthConfig": cred.AuthConfig, "retiredTokens": retired,
 	}}
@@ -750,18 +795,24 @@ func (l loginCmd) authenticateAndStore(
 	if added {
 		lines = append(lines, "server "+name+" added")
 	}
-	// Login never switches the pointer - only registration's
-	// bootstrap/repair rule does, and that never reaches THIS path (an
-	// already-registered entry). Advise whenever the pointer doesn't name
-	// what was just logged into, empty/dangling or a DIFFERENT valid
-	// entry alike - don't silently leave the operator wondering why the
-	// next command still operates against a different server.
+	// Login makes its entry the default only with --default. Say what the
+	// default is after the login, or that there is none, and the ways to use
+	// this profile when it is not the default.
+	use := func(prefix string) string {
+		pass := ""
+		if frag, ok := clierr.FlagFragment("--profile", name); ok && !strings.HasPrefix(name, "-") {
+			pass = ", pass " + frag + " or set RANCHER_CLI_PROFILE"
+		}
+		return clierr.Text(prefix+" to use "+clierr.ShellQuote(name)+pass,
+			clierr.Lead(", or make it the default with: "), clierr.NewCommand("auth set-default-profile").Arg(name))
+	}
 	switch {
+	case out.DefaultSet:
+		lines = append(lines, "default profile set to "+name)
 	case !currentValid:
-		lines = append(lines, clierr.Text("the current server is not set", clierr.Lead("; switch to it with: "), configUseServerHint(name)))
+		lines = append(lines, use("there is no default profile;"))
 	case currentServer != name:
-		lines = append(lines, clierr.Text(fmt.Sprintf("the current server remains %s; switch to %s",
-			clierr.ShellQuote(currentServer), clierr.ShellQuote(name)), clierr.Lead(" with: "), configUseServerHint(name)))
+		lines = append(lines, use("the default profile is "+clierr.ShellQuote(currentServer)+";"))
 	}
 	shownURL := config.DisplayServerURL(serverURL)
 	headline := fmt.Sprintf("logged in to %s (%s)", name, shownURL)

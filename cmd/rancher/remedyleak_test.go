@@ -192,7 +192,7 @@ func (textCommand) Describe() rt.Descriptor {
 }
 
 func (textCommand) Execute(context.Context, rt.Input, rt.Prompter) (rt.Result, error) {
-	return rt.Result{Text: "next: " + clierr.Rancher + " auth login\n"}, nil
+	return rt.Result{Text: "next: " + clierr.RancherOwnProfile + " auth login\n"}, nil
 }
 
 // TestTextAndErrorsWrittenWithoutAnInvocationLeakNoMarker asserts the two
@@ -204,8 +204,8 @@ func (textCommand) Execute(context.Context, rt.Input, rt.Prompter) (rt.Result, e
 // for them: leaving the marker in, or adding a directory, fails it.
 func TestTextAndErrorsWrittenWithoutAnInvocationLeakNoMarker(t *testing.T) {
 	t.Parallel()
-	ce := clierr.New(clierr.CodeNotLoggedIn, "not logged in; run "+clierr.Rancher+" auth login 'prod'").
-		WithHint(clierr.Rancher + " auth login 'prod'").WithWarnings("see " + clierr.Rancher + " config status")
+	ce := clierr.New(clierr.CodeNotLoggedIn, "not logged in; run "+clierr.RancherOwnProfile+" auth login 'prod'").
+		WithHint(clierr.RancherOwnProfile + " auth login 'prod'").WithWarnings("see " + clierr.Rancher + " config status")
 	for _, format := range []string{"", "json", "yaml"} {
 		var b bytes.Buffer
 		require.NoError(t, rt.RenderErrorStyled(&b, format, ce, style.Style{}, ""))

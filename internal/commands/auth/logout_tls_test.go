@@ -51,7 +51,7 @@ func TestANotRevokedCertificateFailurePrintsItsCommandsUnquoted(t *testing.T) {
 		Certificate: &tlstrust.Details{Kind: tlstrust.KindUnknownAuthority, Subject: "CN=private-ca", Fingerprint: "ab:cd"},
 		Retry:       "nextLogin",
 	}}
-	rerun := clierr.Rancher + " auth logout --all"
+	rerun := clierr.RancherOwnProfile + " auth logout --all"
 	payloads := map[string]clierr.TextDetails{
 		"logout --all":      LogoutAllPartialFailure{LoggedOut: []string{"prod"}, NotRevoked: notRevoked, Rerun: rerun},
 		"auth delete-token": token.DeleteTokenFailure{Deleted: []string{"k"}, NotRevoked: notRevoked},

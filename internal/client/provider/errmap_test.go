@@ -71,7 +71,7 @@ func TestMapRequestErrNamesTheRefusedRequest(t *testing.T) {
 		&clierr.Request{Verb: "list", Group: "management.cattle.io", Resource: "clusters", Cluster: "local", Login: login}))
 	require.True(t, ok)
 	assert.Equal(t, "the server rejected the credential (401) for list clusters.management.cattle.io", ce.Message)
-	assert.Equal(t, clierr.Rancher+" auth login 'prod' --token-stdin", ce.Hint)
+	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --token-stdin", ce.Hint)
 	ce, ok = errors.AsType[*clierr.Error](mapRequestErr(t.Context(), http.MethodGet, unauthorized,
 		&clierr.Request{Verb: "list", Group: "management.cattle.io", Resource: "clusters", Cluster: "local"}))
 	require.True(t, ok)

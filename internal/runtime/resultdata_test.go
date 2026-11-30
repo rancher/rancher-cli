@@ -529,7 +529,7 @@ func TestEveryOutputFormatIsRewrittenOrWrittenAsToday(t *testing.T) {
 			assert.Contains(t, out.String(), "rancher get pods")
 			var render bytes.Buffer
 			require.NoError(t, output.Render(&render, run, output.NewEnvelope("Report", newMarkedRow("a value"))))
-			assert.Equal(t, strings.ReplaceAll(render.String(), clierr.Rancher, "rancher"), out.String(), "the render with no rewrite")
+			assert.Equal(t, clierr.RemedyOpenersToWord(render.String()), out.String(), "the render with no rewrite")
 		})
 	}
 }

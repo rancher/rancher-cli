@@ -51,9 +51,9 @@ func TestRefusedStoredTokenNamesTheLoginCommandOnEveryClient(t *testing.T) {
 		entry string
 		want  string
 	}{
-		{"a pasted token", "    provenance: userSupplied\n", clierr.Rancher + " auth login 'acme' --token-stdin"},
-		{"a login through an auth config", "    provenance: derived\n    tokenAuthConfig: corp-ldap\n", clierr.Rancher + " auth login 'acme' --auth-provider 'corp-ldap'"},
-		{"a login with no recorded auth config", "    provenance: derived\n", clierr.Rancher + " auth login 'acme' --token-stdin"},
+		{"a pasted token", "    provenance: userSupplied\n", clierr.RancherOwnProfile + " auth login 'acme' --token-stdin"},
+		{"a login through an auth config", "    provenance: derived\n    tokenAuthConfig: corp-ldap\n", clierr.RancherOwnProfile + " auth login 'acme' --auth-provider 'corp-ldap'"},
+		{"a login with no recorded auth config", "    provenance: derived\n", clierr.RancherOwnProfile + " auth login 'acme' --token-stdin"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := seedStoredLogin(t, srv, tc.entry)

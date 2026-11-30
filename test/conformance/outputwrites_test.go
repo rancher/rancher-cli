@@ -688,7 +688,7 @@ var ioErrReferences = map[string][]string{
 		"filtered: the warnings of a dry-run preview text, written with escapes for a hidden character (rows: warnings preview text)",
 		"filtered: the warnings of a dry-run preview envelope that is not json or yaml, written with escapes for a hidden character (rows: warnings preview envelope)",
 	},
-	"internal/runtime.renderErrDrained -> internal/runtime.WriteError": {
+	"internal/runtime.renderErrDrained -> internal/runtime.WriteErrorFor": {
 		"filtered: the error block and the warnings of a failed run (rows: warnings failed run, error block)",
 	},
 	"internal/runtime.writeFilterNote -> internal/runtime.mirrorWarnings": {
@@ -785,6 +785,7 @@ var rootErrWriterReferences = map[string][]string{
 	},
 	"internal/cli.Adapt": {
 		"filtered: the error block of a refused flag value, written by WriteError (rows: error block)",
+		"filtered: the error block of a refused --profile, written by WriteError (rows: error block)",
 	},
 	"internal/cli.renderDepsError": {
 		"filtered: the error block of a failure to open the directory, written by WriteError (rows: error block)",
@@ -794,6 +795,7 @@ var rootErrWriterReferences = map[string][]string{
 	},
 	"internal/cli.adaptEntry": {
 		"filtered: the error block of a refused flag value, written by WriteError (rows: error block)",
+		"filtered: the error block of a refused --profile, written by WriteError (rows: error block)",
 		"filtered: the error block of an empty --config value, written by WriteError (rows: error block)",
 	},
 	"internal/cli.errStyle": {
@@ -1069,7 +1071,7 @@ var renderStyledUses = map[string][]string{
 // renderUses is every reference to the package function Render of
 // internal/output outside its definition, one reason for each occurrence.
 var renderUses = map[string][]string{
-	"internal/runtime.RenderErrorStyled": {
+	"internal/runtime.RenderErrorFor": {
 		"the error envelope, whose remedy commands the function writes with ExpandError first",
 	},
 }

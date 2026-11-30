@@ -257,8 +257,8 @@ func TestCompletionAfterDoubleDashOffersTheArgumentSlot(t *testing.T) {
 	}{
 		{"empty word", completionLine{typed: []string{"completion", "--"}}, shells},
 		{"a slot past the declared arguments", completionLine{typed: []string{"completion", "--", "bash"}}, nil},
-		{"a config-local slot", completionLine{typed: []string{"config", "use-server", "--"}}, []string{"prod", "qa"}},
-		{"a config-local slot past the declared arguments", completionLine{typed: []string{"config", "use-server", "--", "qa"}}, nil},
+		{"a config-local slot", completionLine{typed: []string{"auth", "set-default-profile", "--"}}, []string{"prod", "qa"}},
+		{"a config-local slot past the declared arguments", completionLine{typed: []string{"auth", "set-default-profile", "--", "qa"}}, nil},
 		{"too many words after the dashes", completionLine{typed: []string{"completion", "--", "bash", "zsh"}}, nil},
 		{"the dashes are a flag value before the command name", completionLine{typed: []string{"-c", "--", "completion"}}, nil},
 		{"the dashes are a flag value and a flag name follows", completionLine{typed: []string{"config", "add-server", "--url", "--", "name"}, current: "--no-i"}, []string{"--no-input"}},

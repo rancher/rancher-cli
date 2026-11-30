@@ -166,40 +166,28 @@ func pluginEntriesError(server string, names []string, cfg *config.Config, ident
 	return clierr.New(clierr.CodeAmbiguousSelection, clierr.NoteOnce(msg)).WithCandidates(cands).WithCause(errLookupRefused).WithHintCommand(hint)
 }
 
-// useServerCommand is the command that selects the entry name; an empty name
-// gives the placeholder <entry>.
-func useServerCommand(name string) clierr.Command {
-	use := clierr.NewCommand("config use-server")
-	if name == "" {
-		return use.Placeholder("<entry>")
-	}
-	return use.Arg(name)
-}
-
-// The note that ends a sentence whose commands select an entry: what that
-// does to the directory's current server, and, when there is one, the
-// command that switches back.
-const (
-	switchUnsetNote             = "; selecting an entry sets the directory's current server, which is unset now"
-	switchNote                  = "; selecting an entry switches the directory's current server"
-	switchBackLead  clierr.Lead = "; to switch back, run: "
-)
-
-// useServerNote is the side effect of selecting an entry on the directory
-// and how to undo it, for the end of a sentence that holds the command:
-// current is the directory's current server, empty when it has none. The
-// command that switches back is its own, left out alone.
-func useServerNote(current string) string {
-	if current == "" {
-		return switchUnsetNote
-	}
-	return clierr.Text(switchNote, switchBackLead, useServerCommand(current))
-}
-
-// kubeconfigRemedy is the command that writes the kubeconfig for a cluster;
-// an empty clusterID gives the placeholder <id>.
-func kubeconfigRemedy(clusterID string) clierr.Command {
+// kubeconfigRemedy is the command that writes the kubeconfig for a cluster
+// from the server entry entry, which --profile names for that one run; an
+// empty entry gives the placeholder <entry> and an empty clusterID the
+// placeholder <id>.
+func kubeconfigRemedy(entry, clusterID string) clierr.Command {
 	kubeconfig := clierr.NewCommand("kubeconfig")
+	if entry == "" {
+		kubeconfig = kubeconfig.ProfilePlaceholder("<entry>")
+	} else {
+		kubeconfig = kubeconfig.Profile(entry)
+	}
+	if clusterID == "" {
+		return kubeconfig.FlagText(" --cluster <id>")
+	}
+	return kubeconfig.FlagValue("--cluster", clusterID)
+}
+
+// kubeconfigRemedyForNewEntry is kubeconfigRemedy for an entry a login the
+// text gives creates under a name of the reader's choice: --profile <name>.
+func kubeconfigRemedyForNewEntry(clusterID string) clierr.Command {
+	kubeconfig := clierr.NewCommand("kubeconfig")
+	kubeconfig = kubeconfig.ProfilePlaceholder("<name>")
 	if clusterID == "" {
 		return kubeconfig.FlagText(" --cluster <id>")
 	}
@@ -224,9 +212,7 @@ func entryNotNamedError(cfg *config.Config, hits []storedCredential, clusterID s
 	if clusterID != "" {
 		idNote = ""
 	}
-	regenerate := clierr.NewSequence().
-		Then("", useServerCommand("")).
-		Then("then ", kubeconfigRemedy(clusterID))
+	regenerate := kubeconfigRemedy("", clusterID)
 	var msg string
 	if ignoreCurrentContext {
 		msg = clierr.Text(fmt.Sprintf(
@@ -245,7 +231,7 @@ func entryNotNamedError(cfg *config.Config, hits []storedCredential, clusterID s
 			msg = clierr.WithLeftOutNote(msg)
 		}
 	}
-	msg = clierr.NoteOnce(msg + useServerNote(cfg.CurrentServer))
+	msg = clierr.NoteOnce(msg)
 	return clierr.New(clierr.CodeAmbiguousSelection, msg).WithCandidates(cands).WithCause(errLookupRefused)
 }
 
@@ -269,7 +255,7 @@ func entryOnOtherServerError(cfg *config.Config, name, server, clusterID string)
 	if err := unusableEntryError(cfg, name, server, clusterID, true); err != nil {
 		return err
 	}
-	entryURL, current := config.DisplayServerURL(cfg.Servers[name].URL), cfg.CurrentServer
+	entryURL := config.DisplayServerURL(cfg.Servers[name].URL)
 	// auth login refuses a plugin login entry's name, so its route logs in
 	// a new entry at its URL, with its CA, and regenerates from that one.
 	plugin := config.IsExecLoginEntryName(name)
@@ -284,11 +270,11 @@ func entryOnOtherServerError(cfg *config.Config, name, server, clusterID string)
 		ownEntry = "log in there under a server entry of your own, since auth login refuses the exec plugin's own login entries; " +
 			userCheck{clusterID: clusterID, serverID: serverID, caSource: s.CA, caFrom: config.CASource{Kind: config.CASourceEntry, Entry: name}}.loginOfNewEntry(cfg)
 	}
-	steps, _ := namedEntryRoute(name, clusterID, current)
+	steps, _ := namedEntryRoute(name, clusterID)
 	if len(cfg.MatchingServerNames(server)) == 0 {
-		route := ownEntry + useServerNote(current)
+		route := ownEntry
 		if !plugin {
-			route = clierr.Text("regenerate the kubeconfig from "+entry, clierr.Lead(": "), steps) + namedEntryNote(name, current)
+			route = clierr.Text("regenerate the kubeconfig from "+entry, clierr.Lead(": "), steps)
 		}
 		return clierr.New(clierr.CodeConflict, clierr.NoteOnce(fmt.Sprintf(
 			"the exec entry names server entry %s, which is registered at %s, but this call runs for %s and no entry is registered there; %s",
@@ -298,13 +284,11 @@ func entryOnOtherServerError(cfg *config.Config, name, server, clusterID string)
 	if !plugin {
 		route = clierr.Text("regenerate the kubeconfig from it", clierr.Lead(": "), steps)
 	}
-	regenerate := clierr.NewSequence().
-		Then("", useServerCommand("")).
-		Then("then ", kubeconfigRemedy(clusterID))
+	regenerate := kubeconfigRemedy("", clusterID)
 	msg := clierr.Text(fmt.Sprintf(
 		"the exec entry names server entry %s, which is registered at %s, but this call runs for %s; to use %s, %s; to use %s, regenerate it from an entry registered there",
 		entry, entryURL, server, entry, route, server), clierr.Lead(" with: "), regenerate)
-	return clierr.New(clierr.CodeConflict, clierr.NoteOnce(msg+useServerNote(current)))
+	return clierr.New(clierr.CodeConflict, clierr.NoteOnce(msg))
 }
 
 // unusableEntryError is the refusal when the entry a call names holds a URL
@@ -337,11 +321,8 @@ func unusableEntryError(cfg *config.Config, name, server, clusterID string, name
 		msg = fmt.Sprintf("the call runs for %s, where server entry %s is registered; %s", shown, clierr.ShellQuote(name), text)
 	}
 	if vouched {
-		regenerate := clierr.NewSequence().
-			Then("", useServerCommand("")).
-			Then("then ", kubeconfigRemedy(clusterID))
-		msg = clierr.NoteOnce(clierr.Text(msg+"; to use "+server+", regenerate it from an entry registered there", clierr.Lead(" with: "), regenerate) +
-			useServerNote(cfg.CurrentServer))
+		regenerate := kubeconfigRemedy("", clusterID)
+		msg = clierr.NoteOnce(clierr.Text(msg+"; to use "+server+", regenerate it from an entry registered there", clierr.Lead(" with: "), regenerate))
 	}
 	return clierr.New(clierr.CodeConflict, msg)
 }
@@ -367,32 +348,16 @@ func unusableEntryAtServer(cfg *config.Config, server string) string {
 }
 
 // namedEntryRoute is the steps that regenerate the kubeconfig from the named
-// user entry where it is registered now: select it unless it is already the
-// current server, log in to it if a URL change cleared its login, then write
-// the kubeconfig. A plugin login entry's name gets none (ok is false): auth
-// login refuses it, and the route for one is a login of a new entry. A route
-// that selects an entry ends with namedEntryNote.
-func namedEntryRoute(name, clusterID, current string) (steps clierr.Sequence, ok bool) {
+// user entry where it is registered now: log in to it if a URL change cleared
+// its login, then write the kubeconfig, with --profile naming the entry for
+// that one run. A plugin login entry's name gets none (ok is false): auth
+// login refuses it, and the route for one is a login of a new entry.
+func namedEntryRoute(name, clusterID string) (steps clierr.Sequence, ok bool) {
 	if config.IsExecLoginEntryName(name) {
 		return clierr.Sequence{}, false
 	}
 	login := clierr.NewCommand(config.LoginWords).Arg(name)
-	steps = clierr.NewSequence()
-	if name == current {
-		steps = steps.Then("if it has no login, run: ", login)
-	} else {
-		steps = steps.Then("", useServerCommand(name)).Then("then if it has no login, run: ", login)
-	}
-	return steps.Then("then ", kubeconfigRemedy(clusterID)), true
-}
-
-// namedEntryNote is the note that ends a route of namedEntryRoute that
-// selects an entry, empty for a route that does not.
-func namedEntryNote(name, current string) string {
-	if config.IsExecLoginEntryName(name) || name == current {
-		return ""
-	}
-	return useServerNote(current)
+	return clierr.NewSequence().Then("if it has no login, run: ", login).Then("then ", kubeconfigRemedy(name, clusterID)), true
 }
 
 // quotedList renders entry names as shell-quoted words for a message.

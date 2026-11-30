@@ -118,11 +118,11 @@ func TestRegenerateStepsAndTheNamedEntryRouteAreLeftOutForAnEntryThatCannotBePri
 			steps := RegenerateSteps(clierr.NewCommand, tc.value, "c-1")
 			assert.False(t, steps.OK())
 			assert.Nil(t, steps.Lines())
-			text := clierr.Text("regenerate the kubeconfig", clierr.Lead(": "), steps, RegenerateNote)
+			text := clierr.Text("regenerate the kubeconfig", clierr.Lead(": "), steps)
 			assert.NotContains(t, text, "kubeconfig --cluster")
 			assert.Equal(t, 1, strings.Count(text, clierr.LeftOutNote), text)
 
-			route, ok := namedEntryRoute(tc.value, "c-1", "prod")
+			route, ok := namedEntryRoute(tc.value, "c-1")
 			require.True(t, ok)
 			assert.False(t, route.OK())
 
@@ -160,7 +160,7 @@ func TestTheKubeconfigStepsOfAnAmbiguousChoiceAreLeftOutForAClusterThatCannotBeP
 		})
 	}
 	plain := clierr.ExpandRemedies(entryNotNamedError(cfg, hits, "c-1", false).Message, "")
-	assert.Contains(t, plain, "give the exec entry --name <entry>-c-1; or regenerate the kubeconfig from the entry you want with: rancher config use-server <entry>; then rancher kubeconfig --cluster 'c-1'")
+	assert.Contains(t, plain, "give the exec entry --name <entry>-c-1; or regenerate the kubeconfig from the entry you want with: rancher --profile <entry> kubeconfig --cluster 'c-1'")
 	spaced := clierr.ExpandRemedies(entryNotNamedError(cfg, hits, "c 1", false).Message, "")
 	assert.Contains(t, spaced, "give the exec entry --name <entry>-'c 1'; or regenerate")
 }

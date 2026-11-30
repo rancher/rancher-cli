@@ -113,8 +113,7 @@ func (u userCheck) loginOfNewEntry(cfg *config.Config) string {
 	login := NoTerminalLogin(cfg, "", u.clusterID, u.serverID, u.caSource, u.caFrom, false)
 	steps := clierr.NewSequence().
 		Then("", login.Login()).
-		Then("then ", clierr.NewCommand("config use-server").Placeholder("<name>")).
-		Then("then ", kubeconfigRemedy(u.clusterID))
+		Then("then ", kubeconfigRemedyForNewEntry(u.clusterID))
 	return clierr.Text(login.WithFacts("pipe an API token"), clierr.Lead(" to: "), steps)
 }
 
@@ -135,15 +134,8 @@ func (u userCheck) entryOwnerRefused(cfg *config.Config, entry, owner string, pl
 	text, hint := u.relogin(cfg, entry, plugin)
 	msg := subject + state + ", and this exec entry names user " + clierr.ShellQuote(u.userID) + " with --user-id; " + text
 	if u.clusterID != "" {
-		current := ""
-		if cfg != nil {
-			current = cfg.CurrentServer
-		}
-		regenerate := clierr.NewSequence().
-			Then("", useServerCommand("")).
-			Then("then ", kubeconfigRemedy(u.clusterID))
-		msg += clierr.Text("; or regenerate the kubeconfig from an entry that holds the login of "+clierr.ShellQuote(u.userID), clierr.Lead(" with: "), regenerate) +
-			useServerNote(current)
+		regenerate := kubeconfigRemedy("", u.clusterID)
+		msg += clierr.Text("; or regenerate the kubeconfig from an entry that holds the login of "+clierr.ShellQuote(u.userID), clierr.Lead(" with: "), regenerate)
 	}
 	return clierr.New(clierr.CodeAuth, clierr.NoteOnce(msg)).WithHintCommand(hint)
 }

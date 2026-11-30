@@ -40,7 +40,6 @@ var cutFacts = []cutRule{
 	{"entryOnOtherServerError", "", "the exec entry names server entry"},
 	{"keptWarning", "", "was not retired"},
 	{"maskedKeyConflict", "", "the key matches"},
-	{"namedEntryRoute", "; selecting an entry", "selecting an entry switches the directory's current server"},
 	{"pluginEntriesError", "", "more than one login entry"},
 	{"revokedClause", "", "could not be revoked"},
 	{"signInLeftover", "may have been created through", "may have been created through"},
@@ -48,7 +47,6 @@ var cutFacts = []cutRule{
 	{"signInLeftover", "expires at", "expires at"},
 	{"tokenCmd.noTerminalError", "", "no terminal to"},
 	{"tokenCmd.withStoreConflictSteps", "", "conflict"},
-	{"useServerNote", "", "selecting an entry"},
 	{"userCheck.checkCreatedOwner", "belongs to Rancher user", "belongs to Rancher user"},
 	{"userCheck.entryNameTooLong", "", "would have a name of"},
 	{"userCheck.entryOwnerRefused", "", "this exec entry names user"},
@@ -99,7 +97,7 @@ func TestTheFactBeforeACommandSurvivesTheCutInTheTokenRemedies(t *testing.T) {
 			}
 			cut := io.ExpandText(text)
 			assert.NotContains(t, cut, "rancher ", "%s: no command is left: %q", name, cut)
-			if strings.HasPrefix(text, clierr.Rancher) {
+			if strings.HasPrefix(text, clierr.Rancher) || strings.HasPrefix(text, clierr.RancherOwnProfile) {
 				assert.Equal(t, runtime.UnprintableConfigDirNote, cut, "%s: a command alone is the note: %q", name, text)
 				continue
 			}

@@ -7,7 +7,7 @@ jsonquery toc.json 'data.kinds.#' 73
 # a named group is its description and command count, with no command list;
 # generated get/patch/delete <kind> commands are COLLAPSED on the bare TOC
 # (verify the actual values when writing this, like every count assertion)
-jsonquery toc.json 'data.groups.#(name="auth").commandCount' 6
+jsonquery toc.json 'data.groups.#(name="auth").commandCount' 7
 jsonquery toc.json 'data.groups.#(name="auth").commands' ''
 jsonquery toc.json 'data.groups.#(name="access").commandCount' 6
 jsonquery toc.json 'data.groups.#(name="oidc-client").prime' true
@@ -28,9 +28,10 @@ jsonquery schema.json 'data.commands.#' 276
 jsonquery schema.json data.effectSchema.actions.0 create
 jsonquery schema.json 'data.commands.#(name="delete project").destructive' true
 jsonquery schema.json 'data.commands.#(name="get pod").aliases.0' pods
-jsonquery schema.json 'data.errorCodes.#' 19
+jsonquery schema.json 'data.errorCodes.#' 20
 jsonquery schema.json 'data.errorCodes.#(code="AUTH").exit' 3
 jsonquery schema.json 'data.errorCodes.#(code="CREDENTIAL_STORE_UNAVAILABLE").exit' 14
+jsonquery schema.json 'data.errorCodes.#(code="NO_DEFAULT_PROFILE").exit' 2
 
 # --all conflicts with narrowing
 ! exec rancher schema get pod --all -o json

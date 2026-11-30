@@ -349,9 +349,11 @@ func (w *evOriginWalk) param(f *evFile, fd *ast.FuncDecl, fnKey string, v *types
 	}
 	fn, _ := f.info.Defs[fd.Name].(*types.Func)
 	if w.cannotFollow(fn, fnKey) {
-		if _, ok := w.allow.originParams[fnKey]; ok {
-			w.r.used["param:"+fnKey] = true
-			return true
+		for _, key := range []string{fnKey, fnKey + " " + evPathOf(v.Name(), path)} {
+			if _, ok := w.allow.originParams[key]; ok {
+				w.r.used["param:"+key] = true
+				return true
+			}
 		}
 		w.report(f, fd.Name, "param", "the parameter "+evPathOf(v.Name(), path)+" of "+fd.Name.Name+" reaches the command builder, and "+fd.Name.Name+" is called through a function value or an interface method, which the walk cannot follow")
 		return true
@@ -523,7 +525,9 @@ func evApplyOriginRows(r *evResults, sites map[evOriginSite]string, allow evAllo
 // arguments unchanged (evOriginThrough), or the site has a row
 // (evOriginSites). A parameter of a function used as a value, of a method
 // an interface method call can reach, or of a function literal needs a row
-// in evOriginParams. Every row matches something.
+// in evOriginParams, keyed by the function (every parameter of it) or by the
+// function, a space and the path of one parameter or receiver field
+// ("pkg.T.Method t.field"). Every row matches something.
 //
 // Limits: a value written through a pointer by another function (fill(&v)),
 // a field set by another function on a struct the value is read from, and a

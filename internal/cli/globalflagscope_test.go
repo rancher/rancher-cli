@@ -57,6 +57,8 @@ func globalFlagIsOfferedBy(t *testing.T, row globalFlagScopeRow, gf runtime.Glob
 			return d.CommandType == runtime.ReadOnly || d.CommandType == runtime.Mutating
 		case "declared":
 			return runtime.TakesProject(d)
+		case "notPlugin":
+			return d.Shape != runtime.ShapeExecJSON
 		}
 		require.Failf(t, "unknown appliesTo", "%s: %q", gf.Name, gf.AppliesTo)
 		return false
@@ -158,7 +160,7 @@ func TestEveryCommandAndGroupOffersOnlyTheGlobalFlagsItAccepts(t *testing.T) {
 
 	flags := runtime.GlobalFlags()
 	for _, gf := range flags {
-		require.Contains(t, []string{"all", "mutating", "server", "declared"}, gf.AppliesTo, "%s: appliesTo", gf.Name)
+		require.Contains(t, []string{"all", "mutating", "server", "declared", "notPlugin"}, gf.AppliesTo, "%s: appliesTo", gf.Name)
 	}
 
 	wr, err := buildWiredRegistry("v-test")
@@ -281,7 +283,7 @@ func TestAppliesToAcceptsByCommandType(t *testing.T) {
 		{"sometimes", runtime.Local, false, true},
 		{"sometimes", runtime.ReadOnly, true, true},
 	} {
-		assert.Equal(t, row.want, appliesToAccepts(row.appliesTo, row.commandType, row.takes),
+		assert.Equal(t, row.want, appliesToAccepts(row.appliesTo, row.commandType, row.takes, runtime.ShapeText),
 			"%s on %s, takes project %v", row.appliesTo, row.commandType, row.takes)
 	}
 }

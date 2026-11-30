@@ -31,6 +31,36 @@ func storedConfigSnapshot() *config.Config {
 	return storedConfig
 }
 
+// storedProfileFlag is --profile as the completion line typed it, set with
+// the stored config: the flag's value and whether it was typed. The
+// variable is read only when a completion builds its selection.
+var storedProfileFlag struct {
+	value string
+	typed bool
+}
+
+// completionSelection is the profile the line being completed names, as the
+// run would: --profile, else RANCHER_CLI_PROFILE. ok is false for a line
+// the run would refuse (--profile typed empty).
+func completionSelection() (sel config.Selection, ok bool) {
+	storedConfigMu.RLock()
+	value, typed := storedProfileFlag.value, storedProfileFlag.typed
+	storedConfigMu.RUnlock()
+	sel, empty := config.NewSelection(value, typed)
+	return sel, !empty
+}
+
+// storedConfigOf returns the config the run loaded for dir, or nil when the
+// run has none for dir: the profile check reads no file of its own.
+func storedConfigOf(dir string) *config.Config {
+	storedConfigMu.RLock()
+	defer storedConfigMu.RUnlock()
+	if storedConfig == nil || storedConfigDir != dir {
+		return nil
+	}
+	return storedConfig
+}
+
 // loadedConfigView returns the stored ConfigView and true when the config has
 // been loaded, or a zero view and false when no config is loaded yet.
 // Callers that only need a ConfigView regardless of loaded state can ignore the bool.

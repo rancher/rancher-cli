@@ -229,6 +229,9 @@ type Effective struct {
 	// ServersWithCA holds the names of the entries in KnownServers that
 	// save a CA, for the "not logged in" wording of a plugin login entry.
 	ServersWithCA map[string]bool
+	// DanglingDefault is the name the default has when it names no entry,
+	// for the NO_DEFAULT_PROFILE message; empty otherwise.
+	DanglingDefault string
 	// noTokenFrom is the config whose current server's entry has no stored
 	// credential, kept for UnfinishedChange; nil otherwise. The change
 	// record is read only when a caller builds the "not logged in" error,
@@ -278,13 +281,22 @@ func IsSupportedScheme(canonicalURL string) bool {
 // connect and whom to trust uses it, so it never reads, and cannot fail
 // on, a credential it will not use.
 func (c *Config) EffectiveConnection() Effective {
-	eff, _, _, _ := c.connection()
+	eff, _, _, _ := c.connection(Selection{})
+	return eff
+}
+
+// EffectiveConnectionFor is EffectiveConnection for a run with a selection:
+// the entry it names takes the place of the default. A name that no server entry has
+// leaves the server empty; Effective reports the error.
+func (c *Config) EffectiveConnectionFor(sel Selection) Effective {
+	eff, _, _, _ := c.connection(sel)
 	return eff
 }
 
 // connection resolves everything Effective resolves before the credential,
-// and returns the current server's entry beside it for the credential read.
-func (c *Config) connection() (eff Effective, name string, s Server, serverErr error) {
+// and returns the entry it chose beside it for the credential read: the
+// entry sel names, else the current server's.
+func (c *Config) connection(sel Selection) (eff Effective, name string, s Server, serverErr error) {
 	if len(c.Servers) > 0 {
 		eff.KnownServers = make(map[string]string, len(c.Servers))
 		for n, srv := range c.Servers {
@@ -297,7 +309,14 @@ func (c *Config) connection() (eff Effective, name string, s Server, serverErr e
 			}
 		}
 	}
-	name, s, serverErr = c.CurrentServerEntry()
+	if sel.Selected() {
+		name, s, serverErr = c.selectedEntry(sel)
+	} else {
+		name, s, serverErr = c.CurrentServerEntry()
+		if _, ok := c.Servers[c.CurrentServer]; serverErr != nil && c.CurrentServer != "" && !ok {
+			eff.DanglingDefault = c.CurrentServer
+		}
+	}
 	if serverErr == nil {
 		// Field assignments, not a struct literal: a literal would zero the
 		// KnownServers inventory built above.
@@ -377,7 +396,18 @@ func tlsRemedyFor(eff Effective) tlstrust.Remedy {
 // read only when the effective URL still addresses the server it belongs to -
 // a divergent RANCHER_CLI_URL never receives another server's credential.
 func (c *Config) Effective(store CredStore) (Effective, error) {
-	eff, name, s, serverErr := c.connection()
+	return c.EffectiveFor(store, Selection{})
+}
+
+// EffectiveFor is Effective for a run with a selection: the entry it names
+// takes the place of the default, a refusal of the selection (SelectionError)
+// comes before the URL and the token are read, and the stored token is read
+// for that entry only.
+func (c *Config) EffectiveFor(store CredStore, sel Selection) (Effective, error) {
+	if err := c.SelectionError(sel); err != nil {
+		return Effective{}, err
+	}
+	eff, name, s, serverErr := c.connection(sel)
 	// A refused URL ends the call before the token variable and before any
 	// credential store read: a refused entry never reaches a store or an
 	// exec helper.

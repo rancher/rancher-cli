@@ -315,7 +315,7 @@ func TestTheFirstLoginWritesOnlyTheFactsFile(t *testing.T) {
 	assert.Empty(t, storedRuns(t, dir))
 
 	statusRoute(srv)
-	status := runRecorded(t, newRoot(t), "auth", "status")
+	status := runRecorded(t, newRoot(t), "--profile", "prod", "auth", "status")
 	require.Zero(t, status.res.code, status.stderr)
 	runs := storedRuns(t, dir)
 	require.Len(t, runs, 1)

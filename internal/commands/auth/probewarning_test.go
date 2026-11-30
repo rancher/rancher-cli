@@ -20,6 +20,7 @@ import (
 // reason the warning words a refusal of that code its own way.
 var probeWarningRows = map[string]string{
 	clierr.CodeNotLoggedIn:                    "",
+	clierr.CodeNoDefaultProfile:               "",
 	clierr.CodeConfirmationRequired:           "",
 	clierr.CodeDryRunNotApplicable:            "",
 	clierr.CodeAmbiguousSelection:             "",

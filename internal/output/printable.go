@@ -51,10 +51,10 @@ func Printable(s string) string {
 // markers hold no format character after the filter, and a marker begins
 // with U+2063.
 func PrintableLines(s string) string {
-	if !strings.Contains(s, clierr.Rancher) {
+	if !clierr.HasRemedy(s) {
 		return printableKeepingNewlines(s)
 	}
-	parts := strings.Split(s, clierr.Rancher)
+	parts, openers := clierr.SplitRemedies(s)
 	changed := false
 	for i, p := range parts {
 		if q := printableKeepingNewlines(p); q != p {
@@ -65,7 +65,14 @@ func PrintableLines(s string) string {
 	if !changed {
 		return s
 	}
-	return strings.Join(parts, clierr.Rancher)
+	var b strings.Builder
+	for i, p := range parts {
+		b.WriteString(p)
+		if i < len(openers) {
+			b.WriteString(openers[i])
+		}
+	}
+	return b.String()
 }
 
 // printableKeepingNewlines is Printable for a text whose "\n" separate its
@@ -87,5 +94,5 @@ func printableKeepingNewlines(s string) string {
 // Printable, and that alone adds no mark.
 func FilterValue(x string) clierr.Filtered {
 	p := Printable(x)
-	return clierr.NewFiltered(p, p != strings.ReplaceAll(x, clierr.Rancher, "rancher"))
+	return clierr.NewFiltered(p, p != clierr.RemedyOpenersToWord(x))
 }

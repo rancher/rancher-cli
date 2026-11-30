@@ -516,7 +516,7 @@ func secretOKRows() []secretOKRow {
 					assert.Contains(t, stdout, unusableEntry)
 					assert.NotContains(t, stdout, "no revoke commands are shown")
 				}},
-			secretOKRow{name: "config use-server, " + form.name, argv: []string{"config", "use-server", "x"}, stored: st},
+			secretOKRow{name: "auth set-default-profile, " + form.name, argv: []string{"auth", "set-default-profile", "x"}, stored: st},
 			secretOKRow{name: "config set-token-reuse on, a recorded token, " + form.name, argv: []string{"-o", "json", "config", "set-token-reuse", "on"}, stored: withToken},
 			secretOKRow{name: "auth list-tokens, " + form.name, argv: []string{"auth", "list-tokens"}, stored: withToken},
 			secretOKRow{name: "auth logout x, " + form.name, argv: []string{"auth", "logout", "x"}, stored: st},

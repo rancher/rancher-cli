@@ -294,6 +294,14 @@
 {"line":["-project","v","create","user"],"kind":"runs","command":"create user","flags":{"project":"v"},"exit":0}
 {"line":["create","user","--project","v","--project","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["--project","v","--project","w","create","user"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --project may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["create","user","--profile","v"],"kind":"runs","command":"create user","flags":{"profile":"v"},"exit":0}
+{"line":["--profile","v","create","user"],"kind":"runs","command":"create user","flags":{"profile":"v"},"exit":0}
+{"line":["create","user","--profile=v"],"kind":"runs","command":"create user","flags":{"profile":"v"},"exit":0}
+{"line":["--profile=v","create","user"],"kind":"runs","command":"create user","flags":{"profile":"v"},"exit":0}
+{"line":["create","user","-profile","v"],"kind":"runs","command":"create user","flags":{"profile":"v"},"exit":0}
+{"line":["-profile","v","create","user"],"kind":"runs","command":"create user","flags":{"profile":"v"},"exit":0}
+{"line":["create","user","--profile","v","--profile","w"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --profile may be given once; pass --help for usage","  hint: rancher schema"]}
+{"line":["--profile","v","--profile","w","create","user"],"kind":"error","command":"","errorClass":"repeated flag","exit":2,"stderr":["error (VALIDATION): --profile may be given once; pass --help for usage","  hint: rancher schema"]}
 {"line":["create","user","--read-only"],"kind":"runs","command":"create user","flags":{"read-only":true},"exit":0}
 {"line":["--read-only","create","user"],"kind":"runs","command":"create user","flags":{"read-only":true},"exit":0}
 {"line":["create","user","--read-only="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --read-only= has an empty value; a bool flag typed with = takes true or false","  hint: write --read-only or --read-only=true|false"]}

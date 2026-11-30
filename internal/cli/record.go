@@ -268,6 +268,9 @@ func (lv *lineLevel) typedOn(name string) bool {
 type serverInput struct {
 	leaf *lineLevel
 	cfg  *config.Config
+	// sel is the profile the run named; zero for the default and for an exec
+	// plugin command.
+	sel config.Selection
 }
 
 // positional returns the first positional word, or "".
@@ -286,10 +289,14 @@ func (in serverInput) entryURL(name string) string {
 	return in.cfg.Servers[name].URL
 }
 
-// currentURL returns the URL of the current server entry, or "".
+// currentURL returns the URL of the entry the run uses when no entry is
+// named: the profile of the selection, else the current server entry; or "".
 func (in serverInput) currentURL() string {
 	if in.cfg == nil {
 		return ""
+	}
+	if in.sel.Selected() {
+		return in.entryURL(in.sel.Name)
 	}
 	_, s, err := in.cfg.CurrentServerEntry()
 	if err != nil {
@@ -319,7 +326,7 @@ var serverRows = map[string]func(serverInput) string{
 			v = os.Getenv(config.EnvURL)
 		}
 		if v == "" && in.cfg != nil {
-			v = effectiveConnectionURL(in.cfg)
+			v = effectiveConnectionURL(in.cfg, config.Selection{})
 		}
 		return token.ApplyDefaultScheme(v)
 	},
@@ -357,8 +364,8 @@ var serverRows = map[string]func(serverInput) string{
 
 // effectiveConnectionURL is the URL the current server and the environment
 // give, or "" when it is refused: a refused URL records no server.
-func effectiveConnectionURL(cfg *config.Config) string {
-	eff := cfg.EffectiveConnection()
+func effectiveConnectionURL(cfg *config.Config, sel config.Selection) string {
+	eff := cfg.EffectiveConnectionFor(sel)
 	if eff.URLErr != nil {
 		return ""
 	}
@@ -374,11 +381,16 @@ func recordedServer(d runtime.Descriptor, p parsedLine, cfg *config.Config) stri
 	if d.EffectiveServerAccess() == runtime.ServerAccessNone {
 		return ""
 	}
+	var sel config.Selection
+	if d.Shape != runtime.ShapeExecJSON {
+		text, typed := p.levels[0].typed("profile")
+		sel, _ = config.NewSelection(text, typed)
+	}
 	var raw string
 	if row, ok := serverRows[d.Name]; ok {
-		raw = row(serverInput{leaf: p.levels[p.end.level], cfg: cfg})
+		raw = row(serverInput{leaf: p.levels[p.end.level], cfg: cfg, sel: sel})
 	} else if cfg != nil {
-		raw = effectiveConnectionURL(cfg)
+		raw = effectiveConnectionURL(cfg, sel)
 	}
 	if raw == "" {
 		return ""

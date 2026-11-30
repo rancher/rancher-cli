@@ -118,8 +118,9 @@ The login token is a Rancher
 in its `access-key:secret-key` form.
 
     # Log in (the token is a Rancher API key in access-key:secret-key form)
-    rancher auth login prod --url https://rancher.example.com
-    # (prompts for token, or pass via --token-stdin)
+    rancher auth login prod --url https://rancher.example.com --default
+    # (prompts for token, or pass via --token-stdin; --default makes prod the
+    # default profile, which a login never does without it)
 
     # Verify connectivity + credentials
     rancher auth status

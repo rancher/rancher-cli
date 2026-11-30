@@ -9,7 +9,7 @@
 [!kubectl] skip 'kubectl not on PATH'
 
 stdin token.txt
-exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json --default
 jsonquery stdout data.tokenUserId e2e-admin
 
 exec rancher kubeconfig --cluster testcluster

@@ -211,15 +211,13 @@ func recheckBytes(canonicalURL, selector, want string) (bool, error) {
 // delegated add), threaded into the caller's Result envelope. Created is
 // entry-scoped: true only when this call wrote servers[name] for the first
 // time, false for an existing entry that is kept as it is. CurrentServer is the
-// pointer's POST-COMMIT value, and PointerRepaired reports whether this
-// call bootstrapped or repaired it.
+// default's value as the config has it: a create never changes it.
 type CreateOutcome struct {
-	Name            string
-	CanonicalURL    string
-	CASelector      string
-	Created         bool
-	CurrentServer   string
-	PointerRepaired bool
+	Name          string
+	CanonicalURL  string
+	CASelector    string
+	Created       bool
+	CurrentServer string
 	// KeptSavedCA is true when the entry already had a CA, the caller named
 	// another one, and both hold the same certificates: the entry stays as
 	// saved, CASelector and CABytes are the saved CA's, and the caller says
@@ -233,20 +231,6 @@ type CreateOutcome struct {
 	// Notices are the removals a login's registration made of credentials
 	// left under the name it created; empty for add-server.
 	Notices []string
-}
-
-// bootstrapPointer sets cfg.CurrentServer to name when the pointer is empty
-// or dangling (names no configured server), and reports whether it did.
-// Shared by commitCreate and commitUpdate - pointer bootstrap/repair is a
-// registration-only privilege; plain login and use-server never call this.
-func bootstrapPointer(cfg *config.Config, name string) bool {
-	if cfg.CurrentServer != "" {
-		if _, ok := cfg.Servers[cfg.CurrentServer]; ok {
-			return false
-		}
-	}
-	cfg.CurrentServer = name
-	return true
 }
 
 // certificateFingerprints returns the SHA-256 fingerprints of the
@@ -437,15 +421,14 @@ func commitCreateWith(cfg *config.Config, name string, probe Probe, beforeCreate
 			WithHintCommand(hint)
 	}
 
-	repaired := bootstrapPointer(cfg, name)
-	if created || repaired {
+	if created {
 		if err := cfg.Write(); err != nil {
 			return CreateOutcome{}, err
 		}
 	}
 	return CreateOutcome{
 		Name: name, CanonicalURL: probe.CanonicalURL, CASelector: caSelector, CABytes: caBytes,
-		Created: created, CurrentServer: cfg.CurrentServer, PointerRepaired: repaired, KeptSavedCA: keptSavedCA,
+		Created: created, CurrentServer: cfg.CurrentServer, KeptSavedCA: keptSavedCA,
 	}, nil
 }
 
@@ -526,7 +509,6 @@ type UpdateOutcome struct {
 	// caller's envelope does).
 	UserinfoRemoved bool
 	CurrentServer   string
-	PointerRepaired bool
 }
 
 // UpdatePlan is the update commit's validated, not-yet-applied result: the
@@ -613,8 +595,7 @@ func ApplyUpdate(cfg *config.Config, plan UpdatePlan) (UpdateOutcome, error) {
 	if len(plan.ChangedFields) > 0 || plan.RewriteURL {
 		cfg.Servers[plan.Name] = PlannedEntry(cfg.Servers[plan.Name], plan)
 	}
-	repaired := bootstrapPointer(cfg, plan.Name)
-	if len(plan.ChangedFields) > 0 || plan.RewriteURL || repaired {
+	if len(plan.ChangedFields) > 0 || plan.RewriteURL {
 		if err := config.WriteStep("update", cfg); err != nil {
 			return UpdateOutcome{}, err
 		}
@@ -623,7 +604,7 @@ func ApplyUpdate(cfg *config.Config, plan UpdatePlan) (UpdateOutcome, error) {
 		Name: plan.Name, CanonicalURL: plan.CanonicalURL, CASelector: plan.CASelector,
 		Unchanged: len(plan.ChangedFields) == 0 && !plan.RewriteURL, ChangedFields: plan.ChangedFields,
 		CredentialsCleared: plan.CredentialsCleared, UserinfoRemoved: plan.RewriteURL,
-		CurrentServer: cfg.CurrentServer, PointerRepaired: repaired,
+		CurrentServer: cfg.CurrentServer,
 	}, nil
 }
 
@@ -698,7 +679,7 @@ func ServerCandidates(cfg *config.Config) []clierr.Candidate {
 }
 
 // ServerNotFound builds the NOT_FOUND error that `config delete-server`,
-// `config update-server`, `config use-server`, `auth logout <name>` and
+// `config update-server`, `auth set-default-profile`, `auth logout <name>` and
 // `auth login <name>` return for an unknown server name: every currently
 // configured server offered back as a selectable candidate, from one
 // implementation.

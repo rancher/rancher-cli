@@ -171,11 +171,11 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 			}
 		},
 		"namedEntryRoute": func() []string {
-			route := func(name, cluster, current string) string {
-				steps, _ := namedEntryRoute(name, cluster, current)
+			route := func(name, cluster string) string {
+				steps, _ := namedEntryRoute(name, cluster)
 				return steps.String()
 			}
-			return []string{route(name, "c-1", "prod"), route("prod", "c-1", "staging"), route("prod", "", "prod"), namedEntryNote("prod", "staging")}
+			return []string{route(name, "c-1"), route("prod", "c-1"), route("prod", "")}
 		},
 		"Deletion.manualWarning": func() []string {
 			d := &Deletion{cfg: cfg, view: cfg, req: LocalDelete{Rerun: clierr.NewCommand("auth logout").Arg(name)}}
@@ -258,10 +258,8 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 			return []string{noTokenPermissionText("u-abc12", true), noTokenPermissionText("", true), noTokenPermissionText("u-abc12", false), noTokenPermissionText("", false),
 				noTokenPermissionTextOf("alice@example.com", name, true), noTokenPermissionTextOf("u-a\u202eb", "", false)}
 		},
-		"reLogin":          func() []string { a, b := reLogin(name); return []string{a, b.String()} },
-		"revokedClause":    func() []string { return []string{revokedClause("the token", ref, RevokeOutcome{Result: ResultFailed})} },
-		"useServerCommand": func() []string { return []string{useServerCommand(name).String(), useServerCommand("").String()} },
-		"useServerNote":    func() []string { return []string{useServerNote("prod"), useServerNote("")} },
+		"reLogin":       func() []string { a, b := reLogin(name); return []string{a, b.String()} },
+		"revokedClause": func() []string { return []string{revokedClause("the token", ref, RevokeOutcome{Result: ResultFailed})} },
 		"LoginRemedy.signIn": func() []string {
 			var out []string
 			for _, login := range []LoginRemedy{
@@ -287,7 +285,12 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 			}
 			return out
 		},
-		"kubeconfigRemedy": func() []string { return []string{kubeconfigRemedy("c-1").String(), kubeconfigRemedy("").String()} },
+		"kubeconfigRemedy": func() []string {
+			return []string{kubeconfigRemedy("prod", "c-1").String(), kubeconfigRemedy("", "").String(), kubeconfigRemedy(name, "c-1").String()}
+		},
+		"kubeconfigRemedyForNewEntry": func() []string {
+			return []string{kubeconfigRemedyForNewEntry("c-1").String(), kubeconfigRemedyForNewEntry("").String()}
+		},
 		"deleteFailureText": func() []string {
 			return []string{deleteFailureText(`"prod"`, errors.New("the lock timed out"), clierr.NewCommand("auth delete-token").Arg("prod"))}
 		},
@@ -444,9 +447,9 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 				"pipe an API token to: rancher auth login <name> --url '" + other + "' --cacert <file> --token-stdin"
 		}
 		return "log in there under a server entry of your own, since auth login refuses the exec plugin's own login entries; " + login +
-			"; then rancher config use-server <name>; then rancher kubeconfig --cluster 'c-1'"
+			"; then rancher --profile <name> kubeconfig --cluster 'c-1'"
 	}
-	const switchNote = "; selecting an entry switches the directory's current server; to switch back, run: rancher config use-server 'prod'"
+	const switchNote = ""
 	for _, tc := range []struct {
 		name string
 		here bool
@@ -459,7 +462,7 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 			", but this call runs for https://r.example.com and no entry is registered there; " + newEntry(pemCA) + switchNote},
 		{"an entry at the call's URL", true, "/etc/rancher/other-ca.pem", "the exec entry names server entry 'exec-login-o', which is registered at " + other +
 			", but this call runs for https://r.example.com; to use 'exec-login-o', " + newEntry("/etc/rancher/other-ca.pem") +
-			"; to use https://r.example.com, regenerate it from an entry registered there with: rancher config use-server <entry>; then rancher kubeconfig --cluster 'c-1'" + switchNote},
+			"; to use https://r.example.com, regenerate it from an entry registered there with: rancher --profile <entry> kubeconfig --cluster 'c-1'" + switchNote},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

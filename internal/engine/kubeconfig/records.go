@@ -74,7 +74,7 @@ func installHint(command, entry, clusterID, dir, serverURL string, carriesCA boo
 			shown += clierr.WithLeftOutNote("regenerate this kubeconfig from entry " + clierr.ShellQuote(clierr.IDText(entry)))
 			break
 		}
-		shown += clierr.Text("regenerate this kubeconfig from entry "+clierr.ShellQuote(entry), clierr.Lead(": "), steps, token.RegenerateNote)
+		shown += clierr.Text("regenerate this kubeconfig from entry "+clierr.ShellQuote(entry), clierr.Lead(": "), steps)
 	}
 	return output.Printable(shown)
 }
@@ -213,7 +213,7 @@ func (l lookupCall) recordedOwner(lk token.StoredLogin) (owner string, notice cl
 func pipeThenWrite(entry, clusterID string) clierr.Sequence {
 	return clierr.NewSequence().
 		Then("", clierr.NewCommand(config.LoginWords).Arg(entry).Flag("--token-stdin")).
-		Then(kubeconfigAgainLead, kubeconfigAgain(clusterID))
+		Then(kubeconfigAgainLead, kubeconfigAgain(clusterID).Profile(entry))
 }
 
 // lookupNotice is what the kubeconfig says about the login kubectl's exec
@@ -278,8 +278,7 @@ func reservedName(name, clusterID, serverURL, ca string, from config.CASource) e
 	login := token.NoTerminalLogin(nil, "", clusterID, serverURL, ca, from, false)
 	steps := clierr.NewSequence().
 		Then("", login.Login()).
-		Then("then ", clierr.NewCommand("config use-server").Placeholder("<name>")).
-		Then(kubeconfigAgainLead, kubeconfigAgain(clusterID))
+		Then(kubeconfigAgainLead, kubeconfigAgain(clusterID).ProfilePlaceholder("<name>"))
 	return clierr.New(clierr.CodeValidation, clierr.Text("the kubeconfig's --name "+clierr.ShellQuote(name)+" would start with "+clierr.ShellQuote(prefix)+
 		", which auth get-token refuses; "+login.WithFacts("to log in under a server entry of another name, pipe an API token"), clierr.Lead(" to: "), steps))
 }

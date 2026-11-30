@@ -8,7 +8,7 @@ env RANCHER_CLI_TELEMETRY=true
 exec rancher config path -c $RANCHER_CLI_CONFIG_DIR
 cp stdout on-success.out
 cp stderr on-success.err
-! exec rancher config use-server nope -o json
+! exec rancher auth set-default-profile nope -o json
 cp stdout on-failure.out
 cp stderr on-failure.err
 jsonquery on-failure.err data.error.code NOT_FOUND
@@ -19,7 +19,7 @@ env RANCHER_CLI_TELEMETRY=false
 exec rancher config path -c $RANCHER_CLI_CONFIG_DIR
 cmp stdout on-success.out
 cmp stderr on-success.err
-! exec rancher config use-server nope -o json
+! exec rancher auth set-default-profile nope -o json
 cmp stdout on-failure.out
 cmp stderr on-failure.err
 jsonquery stderr data.error.code NOT_FOUND

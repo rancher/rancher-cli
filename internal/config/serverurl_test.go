@@ -163,7 +163,7 @@ func TestServerURLOriginTexts(t *testing.T) {
 				rancher + " config update-server 'prod' --url <url>"},
 		{"an exec plugin entry", EntryOrigin(ExecLoginPrefix + "abc"), userinfo,
 			form + "server entry '" + ExecLoginPrefix + "abc' cannot be used: it holds a user name or password; " +
-				"if the entry holds a login, run: " + rancher + " auth logout '" + ExecLoginPrefix + "abc'; then remove the entry with: " + rancher + " config delete-server '" + ExecLoginPrefix + "abc'"},
+				"if the entry holds a login, run: " + clierr.RancherOwnProfile + " auth logout '" + ExecLoginPrefix + "abc'; then remove the entry with: " + rancher + " config delete-server '" + ExecLoginPrefix + "abc'"},
 		{"a typed flag and an at sign after the host", ServerURLOrigin{Source: "--url"}, rawAt,
 			form + "--url cannot be used: " + rawAtText + "; give a URL like https://host, without a user name or password"},
 		{"the variable and an at sign after the host", ServerURLOrigin{Source: EnvURL}, rawAt,
@@ -176,7 +176,7 @@ func TestServerURLOriginTexts(t *testing.T) {
 				rancher + " config update-server 'prod' --url <url>"},
 		{"an exec plugin entry and an at sign after the host", EntryOrigin(ExecLoginPrefix + "abc"), rawAt,
 			form + "server entry '" + ExecLoginPrefix + "abc' cannot be used: " + rawAtText + "; " +
-				"if the entry holds a login, run: " + rancher + " auth logout '" + ExecLoginPrefix + "abc'; then remove the entry with: " + rancher + " config delete-server '" + ExecLoginPrefix + "abc'"},
+				"if the entry holds a login, run: " + clierr.RancherOwnProfile + " auth logout '" + ExecLoginPrefix + "abc'; then remove the entry with: " + rancher + " config delete-server '" + ExecLoginPrefix + "abc'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -406,7 +406,7 @@ func TestAdviseRecordKeepsTheOwnerExactAndEscapesItInText(t *testing.T) {
 		assert.Equal(t, owner, AdviseRecord(site, "https://hostzq7", owner, ref).LoginAs)
 		text := AdviseRecord(site, "", owner, ref).Text
 		assert.Contains(t, text, "delete it as user '"+strconv.Quote(owner)+"', signed in")
-		shown := strings.ReplaceAll(text, clierr.Rancher, "rancher")
+		shown := clierr.RemedyOpenersToWord(text)
 		assert.Equal(t, shown, clierr.WithoutUnsafeToDisplay(shown), "the text holds no rune the printer removes")
 	}
 	assert.Empty(t, AdviseRecord(site, "https://hostzq7", "", ref).LoginAs)
@@ -488,7 +488,7 @@ func TestErrNotLoggedInForLeavesAnUnusableURLOut(t *testing.T) {
 		assert.Empty(t, err.Hint, raw)
 		assert.NotContains(t, err.Message, "config update-server", "the entry's URL cannot change")
 		assert.Contains(t, err.Message, "the server URL in server entry '"+name+"' cannot be used: ", raw)
-		assert.Contains(t, err.Message, "if the entry holds a login, run: "+clierr.Rancher+" auth logout '"+name+"'; then remove the entry with: "+
+		assert.Contains(t, err.Message, "if the entry holds a login, run: "+clierr.RancherOwnProfile+" auth logout '"+name+"'; then remove the entry with: "+
 			clierr.Rancher+" config delete-server '"+name+"'", raw)
 	}
 }

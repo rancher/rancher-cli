@@ -261,6 +261,8 @@ take it; `-` means no flag. A variable and its flag relate in different ways:
 - Config directory: `--config` > `RANCHER_CLI_CONFIG_DIR` >
   `$XDG_CONFIG_HOME/rancher` > the platform's default, see
   [Platforms & credential stores](#platforms--credential-stores).
+- `--profile` > `RANCHER_CLI_PROFILE` > the default (`auth set-default-profile`).
+  See [The profile of a run](#the-profile-of-a-run---profile).
 - `--server`, `--cacert` and `--auth-flow` take precedence over their
   variables on the commands that read both. `config add-server` and
   `config update-server` take `--cacert` and never read `RANCHER_CLI_CACERT`;
@@ -284,7 +286,8 @@ take it; `-` means no flag. A variable and its flag relate in different ways:
 
 | Var | Flag | Effect |
 |---|---|---|
-| `RANCHER_CLI_URL` | `--server` | server URL |
+| `RANCHER_CLI_URL` | - | Rancher server URL; for normal commands it replaces the server of the profile the run uses (a profile named by `--profile` or `RANCHER_CLI_PROFILE` at another URL is refused); for `auth get-token`, used when `--server` is not given |
+| `RANCHER_CLI_PROFILE` | `--profile` | the profile (a server entry of the config directory) a run uses when `--profile` is not given; empty counts as unset; never read by `auth get-token` and `rancher token`; see [The profile of a run](#the-profile-of-a-run---profile) |
 | `RANCHER_CLI_TOKEN` | - | token, used directly and never persisted |
 | `RANCHER_CLI_CACERT` | `--cacert` | CA bundle (PEM), a path or the PEM text; which commands apply it is in [Which CA a command trusts](#which-ca-a-command-trusts) |
 | `RANCHER_CLI_CREDENTIAL_STORE` | `--credential-store` | `keychain` \| `file` \| `auto` \| `exec:<name>`; chooses the store for a directory that has not declared one, and must not disagree with one that has (a different value is a VALIDATION error, not an override); a keychain directory reads the keychain only, so set `file` where no keychain is reachable. `rancher kubeconfig` sets it in the exec entry: empty for a directory that declares its store, else the value set when it ran |
@@ -308,6 +311,56 @@ take it; `-` means no flag. A variable and its flag relate in different ways:
 Scope is per-invocation: `--cluster` routes to a downstream cluster; `--project`
 names a project on it, for the commands that take it. No scope is persisted
 or implied - see [Project scope](#project-scope---project).
+
+### The profile of a run (`--profile`)
+
+For now, a profile is a server entry of the config directory
+(`rancher config list-servers`). `--profile <name>` or `RANCHER_CLI_PROFILE`
+makes one run use that entry in place of the default. The default profile is
+the entry `config status` and `config list-servers` show as the current server.
+The profile a run uses is never written: no other terminal, script or agent on
+the directory sees it, and it takes no lock.
+
+- Order: `--profile`, then `RANCHER_CLI_PROFILE`, then the default. A name that
+  no server entry has is a NOT_FOUND error listing the entries (at most 10),
+  never a fallback to the default. The exec plugin's own login entries (`exec-login-*`)
+  are not profiles.
+- `--profile` is accepted before or after the command name on every command
+  except `auth get-token` and `rancher token`, where it is a usage error and the
+  variable is never read: a stale `RANCHER_CLI_PROFILE` cannot break kubectl.
+  `--profile ""` is refused.
+- Commands that connect to a server or read a credential (and `kubeconfig`,
+  `auth login`, `auth logout`, `auth status`) fail for a name that no server entry has.
+  Commands that only read the config directory (`config`, `telemetry`,
+  `auth list-tokens`, `auth delete-token`) run and add one warning. Commands that
+  read no directory (`schema`, `completion`, `skill`) ignore it.
+- `RANCHER_CLI_TOKEN` with a profile from the flag or the variable is a
+  VALIDATION error (the token may belong to another user). `RANCHER_CLI_URL`
+  for another server than the profile's is a VALIDATION error too.
+- `auth login` and `auth logout` take a name argument (or `--all`), which takes
+  precedence over the variable with no warning; a `--profile` that differs from the
+  argument, or `--profile` with `--all`, is a VALIDATION error. With no
+  argument they act on the profile. `auth login --url <url>` with `--profile
+  <name>` creates the entry `<name>` when none has it.
+- A login that takes its entry from `--profile` or the variable, with no name
+  typed, is refused (AUTH) when the entry records a user and the new login is
+  another user or its user is not known; nothing is stored. Log in under
+  another name to keep both.
+- Remedies in messages carry ` --profile '<name>'` right after `rancher` when
+  the run named a profile, except a remedy of `auth login`, `auth logout`, `auth
+  set-default-profile`, `config add-server`, `config update-server` or `config
+  delete-server` that names a server entry, and the remedies `auth logout
+  --all` and `auth set-default-profile --clear`: those carry none, since the
+  command refuses `--profile` beside its own name. A profile name that is also a
+  flag of the CLI (`-o`, `--read-only`) cannot follow `--profile`, which does
+  not take a flag as its value. The remedies that carry `--profile` are then
+  left out, with the text after them, and the message says why; the remedies
+  listed above that come before them stay.
+- `rancher kubeconfig` writes the kubeconfig for the run's profile: `rancher
+  --profile bob kubeconfig --cluster <id>`.
+- Shell completion: `--profile <TAB>` offers the entry names; a line that names
+  no entry, or sets `RANCHER_CLI_TOKEN`, or sets `RANCHER_CLI_URL` for another
+  server, offers nothing that needs the server.
 
 ### Which CA a command trusts
 
@@ -631,7 +684,7 @@ version it needs in its header comment.
 
 Completion works offline by default: every command, group and flag name
 completes; `get`/`patch`/`delete` also complete each kind's plural, singular and
-short names (`po<TAB>` → `po`/`pod`/`pods`); `config use-server` and
+short names (`po<TAB>` → `po`/`pod`/`pods`); `auth set-default-profile` and
 `config delete-server` complete from the local config file. It never uses the
 network, never prompts and never writes anything; a missing or unreadable config
 gives no candidates and no error.
@@ -1567,8 +1620,8 @@ PATH, or a path, made absolute from the working directory (a leading `~` or `~/`
 is the home directory; `~user` is refused). `installHint`, which kubectl prints
 when it cannot run the command, gives the install URL for the default command.
 For another command it gives the steps that write the kubeconfig again from the
-entry it was written from (`rancher --config <dir> config use-server <entry>`,
-then `rancher --config <dir> kubeconfig --cluster <id>`). A file written in a
+entry it was written from (`rancher --config <dir> --profile <entry> kubeconfig
+--cluster <id>`). A file written in a
 session that used only environment variables, which has no entry, tells you
 which variables to set (`RANCHER_CLI_URL`, `RANCHER_CLI_CACERT` when the file
 carries a CA, and `RANCHER_CLI_TOKEN`) before `rancher --config <dir> kubeconfig
@@ -3744,7 +3797,8 @@ envelope's `retryable` field; the `hint`, when present, is the remedy.
 <!-- conformance:error-codes -->
 | Code | Exit | Meaning |
 |---|---|---|
-| `NOT_LOGGED_IN` | 2 | no server is selected, the selected server entry does not exist, or it has no stored credential and RANCHER_CLI_TOKEN is not set |
+| `NOT_LOGGED_IN` | 2 | the config directory has no server entry other than the exec plugin's own login entries, or the selected server entry has no stored credential and RANCHER_CLI_TOKEN is not set |
+| `NO_DEFAULT_PROFILE` | 2 | the config directory has server entries (profiles) but no default, or its default names no entry, and the run named none with --profile or RANCHER_CLI_PROFILE |
 | `CONFIRMATION_REQUIRED` | 2 | the mutation was not applied because a required gate flag (--apply, --yes, --allow-deprecated) was missing; the message names the flags |
 | `DRY_RUN_NOT_APPLICABLE` | 2 | --dry-run was given to a command that does not mutate |
 | `AMBIGUOUS_SELECTION` | 2 | more than one value matched and none was selected; the error lists the candidates the command holds |
@@ -4413,15 +4467,17 @@ the same URL never stands in - and, with token reuse on, the plugin's own login
 entry for the server is the one fallback. An entry registered at another server
 is an error. When `--name` picks no entry, the plugin considers the entries for
 the URL you logged in to that have a credential, the current server's entry
-first. It uses the entry that comes first; if several tie for first, it fails
+first (a directory with no default profile ranks them alike). It uses the entry that comes first; if several tie for first, it fails
 and names them, and if the store cannot read an entry that would come first or
 tie for it, it fails with that error. With token reuse on and no such entry, it
 uses the plugin's own login entry for the server, and fails when there is more
 than one (see below). To
-choose, add `--name <entry>-<cluster>` to the exec entry, or run `rancher config
-use-server <entry>` (this switches the directory's current server for every
-process using it; switch back with `rancher config use-server <previous>`) and
-regenerate the kubeconfig with `rancher kubeconfig --cluster <id>`. The legacy
+choose, add `--name <entry>-<cluster>` to the exec entry, or regenerate the
+kubeconfig with `rancher --profile <entry> kubeconfig --cluster <id>`. Two
+`rancher auth login --url` logins for one server with no `--default` leave
+no default; a call that names no entry and no user then fails with
+`AMBIGUOUS_SELECTION` listing both; `--default` on the first login makes
+that login the one the plugin uses. The legacy
 `rancher token` shim picks no entry by name and ignores the current server, so
 it fails when several user entries have a credential, and, with token reuse
 on, when no user entry has one and the server has more than one plugin login
@@ -4436,7 +4492,7 @@ logout, removal or URL change. One made any other way - through the
 plugin's own login entry, by an interactive sign-in, or for a `--name` that
 picks no entry - is also a miss after a login, logout, removal or URL
 change of any entry the choice reads, or a new entry it would read. With no
-entry picked it is a miss after `rancher config use-server` too, when the
+entry picked it is a miss after `rancher auth set-default-profile` too, when the
 current server moves to or from one of the entries for the URL (not for the
 legacy `rancher token` shim, which ignores the current server). Each one
 whose choice depends on token reuse is a miss after `rancher config

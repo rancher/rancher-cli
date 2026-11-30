@@ -27,7 +27,8 @@ import (
 const configEditSkeleton = `# No rancher CLI config file exists yet at this path.
 # Save this file as-is (or empty) to leave nothing configured.
 # config edit cannot add or change servers or the current server - use
-# rancher config add-server / update-server / delete-server / use-server.
+# rancher config add-server / update-server / delete-server, and
+# rancher auth set-default-profile for the default.
 `
 
 type configEditCmd struct {
@@ -352,7 +353,8 @@ func checkEditRestrictions(baseline []byte, baselineExisted bool, edited *config
 		}
 	}
 	if before.CurrentServer != edited.CurrentServer {
-		offenses = append(offenses, "currentServer changed; <name> is the entry to make current; use: "+clierr.Rancher+" config use-server <name>")
+		offenses = append(offenses, clierr.Text("currentServer changed; <name> is the entry to make the default",
+			clierr.Lead("; use: "), clierr.NewCommand("auth set-default-profile").Placeholder("<name>")))
 	}
 	// The setting decides whether the exec plugin reads its own login
 	// entries, so a cached kubectl credential is judged against it, and

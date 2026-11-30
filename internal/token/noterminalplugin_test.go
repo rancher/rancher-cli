@@ -112,28 +112,26 @@ func TestNoTerminalRemedyForAPluginLoginEntryNameWorks(t *testing.T) {
 			require.Error(t, err)
 			msg := errorMessage(t, stderr)
 			commands := remedyCommands(msg)
-			var login, useServer, kubeconfig string
+			var login, kubeconfig string
 			for _, c := range commands {
 				switch {
 				case strings.Contains(c, " auth login "):
 					login = c
-				case strings.Contains(c, " config use-server "):
-					useServer = c
 				case strings.Contains(c, " kubeconfig --cluster "):
 					kubeconfig = c
 				}
 			}
 			require.NotEmpty(t, login, msg)
-			require.NotEmpty(t, useServer, "the new entry is made current: %s", msg)
 			require.NotEmpty(t, kubeconfig, "the kubeconfig is written again from it: %s", msg)
+			assert.Contains(t, kubeconfig, " --profile <name> kubeconfig ", "the remedy names the new entry with --profile for that one run")
 			assert.NotContains(t, msg, "auth login '"+config.ExecLoginPrefix)
 
-			for _, c := range []string{login, useServer} {
+			for _, c := range []string{login} {
 				words := shellWords(t, strings.ReplaceAll(c, "<name>", "mine"))
 				_, stderr, err := runCLI(t, seed+"\n", words[1:]...)
 				require.NoError(t, err, "%s: %s", c, stderr)
 			}
-			out, stderr, err := runCLI(t, "", shellWords(t, kubeconfig)[1:]...)
+			out, stderr, err := runCLI(t, "", shellWords(t, strings.ReplaceAll(kubeconfig, "<name>", "mine"))[1:]...)
 			require.NoError(t, err, stderr)
 			kc, err := clientcmd.Load([]byte(out))
 			require.NoError(t, err)

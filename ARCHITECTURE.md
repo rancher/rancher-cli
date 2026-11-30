@@ -78,7 +78,7 @@ what drifted the previous revision of this doc).
 | `skills` | The agent skills this repository maintains, embedded as a tree (`go:embed` cannot climb out of its package directory) and read by `cmd/rancher`. |
 | `internal/cli` | The CLI's command tree, command-line parser and dispatcher: declarative entry table, per-invocation cluster-client factory, adapts commands into the runtime pipeline; owns the `completion` command and its embedded shell scripts (`internal/cli/completions`). `Run` records one usage event per command run through `internal/telemetry`, after the command has ended and its output is written; recording never changes the output or the exit code. After the event, within one 2 second deadline, it asks the server the command reached for each record that is due: the version and edition, and the install id when the command built the root client, when `auth login` or `auth status` registered the request (after `auth status` passed its check, or after `auth login` checked its token or an auth provider issued it), or when the exec plugin's cache miss registered it. `Run` registers the function a plugin sign-in calls for its facts requests, holds the answers that call got, and writes them in the same refresh. It writes the server's facts file once. After the refresh, a development build with the `telemetryupload` experiment may send stored events once an hour inside the same deadline, through `internal/telemetrysend`; the kubectl exec plugin never does. The first `auth login`, `auth get-token` or `token` run on a fresh install, which creates the config directory, writes the server's facts file and records no event. |
 | `internal/commands/auth` | `auth login/logout/check`: the login flows (supplied token, SAML relay, guided TLS trust), logout, and the credential check, as local commands. `auth status` registers the install id request after its connectivity check passes; `auth login` registers it after it stores a token it checked or an auth provider issued. |
-| `internal/commands/configcmd` | The `config` group: server entries (`add-server`, `update-server`, `delete-server`, `use-server`, `ls`), `path`, `info`, `edit`, `set-completion`, `set-token-reuse`. |
+| `internal/commands/configcmd` | The `config` group: server entries (`add-server`, `update-server`, `delete-server`, `ls`), `path`, `info`, `edit`, `set-completion`, `set-token-reuse`. |
 | `internal/commands/register` | Server registration shared by `auth login` and `config add-server/update-server`: URL canonicalization, TLS preflight, CA selection, create and update under the config lock. |
 | `internal/commands/skill` | `skill install/uninstall/status` over `internal/skillinstall`. |
 | `internal/commands/telemetrycmd` | The `telemetry` group: `status`, `on`, `off`, `reset`, `show` and `upload`, as local commands over `internal/telemetry` and the config file's `telemetry` key. They read no credential and import no client; `upload` sends through a function `internal/cli` passes it, and the others make no request; a conformance test limits their direct imports and their use of `internal/config`. |
@@ -1342,6 +1342,23 @@ from a legacy `cli2.json`. Run `rancher auth login` once per server instead.
 list it among their flags; a list is filtered to the project's namespaces.
 Defaults may never filter or place - a missing scope flag either widens the operation
 or is a `VALIDATION` error, never a silent fallback to stored state.
+
+**The profile of a run is chosen per invocation; the default changes only on request.**
+`--profile` or `RANCHER_CLI_PROFILE` picks the server entry for one run. The choice is
+kept outside `Config`, never written and takes no lock: processes on one config
+directory never change each other's entry. A name that no server entry has fails for a
+command that uses a profile, except `auth login --url`, which creates it; it never falls
+back to the default. Only `auth login --default` and `auth set-default-profile` set the
+default, and `config delete-server` clears it when it deletes that entry; a login
+without `--default`, `config add-server` and `config update-server` never change it. A
+directory with profiles and no default, or a default that names no entry, fails with
+`NO_DEFAULT_PROFILE` instead of picking one. The exec plugin commands refuse the flag
+and never read the variable: which server entry kubectl uses never depends on the shell
+it was started from. A chosen profile together with `RANCHER_CLI_TOKEN` is refused,
+since the token may belong to a user the profile does not name. An `auth login` that
+names no profile of its own and takes the chosen one is refused when the entry records
+a user and the login is for another user or for a user the CLI cannot identify, and the
+token it created is revoked.
 
 **Deferred `ClusterClientFactory` (once-only identity).** `engine.ClusterClientFactory`
 is a port; the concrete `clientFactory` (in `internal/cli`) loads config and computes the

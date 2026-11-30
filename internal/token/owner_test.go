@@ -262,7 +262,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Equal(t, "server entry 'prod' holds the login of Rancher user 'user-bob', and this exec entry names user 'user-alice' with --user-id; "+
 			"pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin; or regenerate the kubeconfig from an entry that holds the login of 'user-alice' with: "+
-			"rancher config use-server <entry>; then rancher kubeconfig --cluster 'c-test'; selecting an entry sets the directory's current server, which is unset now", msg)
+			"rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 		assert.Equal(t, "rancher auth login 'prod' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 		assert.Empty(t, x.seen(), "no request is made with the other user's login")
 	})
@@ -275,8 +275,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		require.NoError(t, cfg.Write())
 		_, err = x.call("prod-c-test", "user-alice", "", nil)
 		_, msg := refusal(t, err)
-		assert.True(t, strings.HasSuffix(msg, "with: rancher config use-server <entry>; then rancher kubeconfig --cluster 'c-test'; "+
-			"selecting an entry switches the directory's current server; to switch back, run: rancher config use-server 'prod'"), "the second route says how to go back to the current server: %s", msg)
+		assert.True(t, strings.HasSuffix(msg, "with: rancher --profile <entry> kubeconfig --cluster 'c-test'"), "the second route names the entry for one run: %s", msg)
 	})
 	t.Run("a user entry of another user is no candidate of a call that names none", func(t *testing.T) {
 		x := newOwnerFixture(t, false, testrancher.Options{})
@@ -309,8 +308,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 			assert.Equal(t, "server entry '"+x.pluginEntry()+"', the exec plugin's own login entry, "+state+", and this exec entry names user 'user-alice' with --user-id; "+
 				"remove '"+x.pluginEntry()+"' with: rancher auth logout '"+x.pluginEntry()+"'; then rancher config delete-server '"+x.pluginEntry()+"'; "+
 				"<name> stands for a name of your choice; the next call signs in as 'user-alice' in a terminal; or it uses a login piped to: rancher auth login <name> --url '"+x.serverID()+"' --token-stdin; "+
-				"or regenerate the kubeconfig from an entry that holds the login of 'user-alice' with: rancher config use-server <entry>; "+
-				"then rancher kubeconfig --cluster 'c-test'; selecting an entry sets the directory's current server, which is unset now", msg)
+				"or regenerate the kubeconfig from an entry that holds the login of 'user-alice' with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 			assert.Empty(t, ce.Hint, "removing an entry is no hint")
 			assert.Empty(t, x.seen(), "no request, and no sign-in")
 			after, afterEntry := x.stored(x.pluginEntry())

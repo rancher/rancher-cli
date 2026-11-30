@@ -18,6 +18,8 @@ import (
 
 type logoutCmd struct {
 	dir string
+	// selection is the profile the run named; zero for none.
+	selection config.Selection
 }
 
 // NewLogout builds `auth logout` (local): delete the stored login token
@@ -26,7 +28,12 @@ type logoutCmd struct {
 // it created (token.DeleteAndRecord). Keeps the server config entries;
 // `auth delete-token` remains for clearing cache entries outside a logout.
 func NewLogout(dir string) runtime.Command {
-	return &logoutCmd{dir: dir}
+	return NewLogoutFor(dir, config.Selection{})
+}
+
+// NewLogoutFor is NewLogout for a run that may name a profile.
+func NewLogoutFor(dir string, sel config.Selection) runtime.Command {
+	return &logoutCmd{dir: dir, selection: sel}
 }
 
 func (logoutCmd) Describe() runtime.Descriptor {
@@ -69,7 +76,25 @@ func (l logoutCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.P
 	}
 	if all && name != "" {
 		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"specify a server name or --all, not both; log out of one server with: "+clierr.Rancher+" auth logout <name>; or of all with: "+clierr.Rancher+" auth logout --all")
+			clierr.Text("specify a server name or --all, not both",
+				clierr.Lead("; log out of one server with: "), clierr.NewCommand("auth logout").Placeholder("<name>"),
+				clierr.Lead("; or of all with: "), clierr.NewCommand("auth logout").Flag("--all")))
+	}
+	// A name argument or --all wins over RANCHER_CLI_PROFILE with no warning;
+	// --profile beside either is refused unless it names the argument.
+	if sel := l.selection; sel.Source == config.SelectedByFlag {
+		switch {
+		case all:
+			return runtime.Result{}, clierr.New(clierr.CodeValidation,
+				"--profile conflicts with --all; remove one of them")
+		case name != "" && name != sel.Name:
+			return runtime.Result{}, clierr.New(clierr.CodeValidation,
+				"--profile "+clierr.ShellQuote(sel.Name)+" conflicts with the name argument "+clierr.ShellQuote(name)+"; remove one of them")
+		}
+	}
+	bySelection := name == "" && !all && l.selection.Selected()
+	if bySelection {
+		name = l.selection.Name
 	}
 
 	var (
@@ -83,6 +108,9 @@ func (l logoutCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.P
 		cfg, err := config.Load(config.FilePath(l.dir))
 		if err != nil {
 			return err
+		}
+		if bySelection && !cfg.HasProfile(name) {
+			return cfg.ErrUnknownProfile(l.selection)
 		}
 		targets, err = logoutTargets(l.dir, cfg, all, name)
 		if err != nil {
@@ -335,8 +363,15 @@ func logoutTargets(dir string, cfg *config.Config, all bool, name string) ([]str
 		// dangling pointer; re-wrap its login-specific hint.
 		cur, _, cerr := cfg.CurrentServerEntry()
 		if cerr != nil {
+			// With entries and no default the answer is the one every command
+			// that acts with a profile gives.
+			if len(cfg.ProfileNames()) > 0 {
+				return nil, cerr
+			}
 			return nil, clierr.New(clierr.CodeNotLoggedIn,
-				"no current server; specify a server name or --all; log out of one server with: "+clierr.Rancher+" auth logout <name>; or of all with: "+clierr.Rancher+" auth logout --all")
+				clierr.Text("no current server; specify a server name or --all",
+					clierr.Lead("; log out of one server with: "), clierr.NewCommand("auth logout").Placeholder("<name>"),
+					clierr.Lead("; or of all with: "), clierr.NewCommand("auth logout").Flag("--all")))
 		}
 		return []string{cur}, nil
 	}

@@ -108,7 +108,7 @@ func loginPathsOfStoredEntry(t *testing.T, name string) []string {
 // entry already stored under a name with an invisible character is still
 // logged in by name, with the requests an ordinary name makes, and by --url
 // at its own server, that add-server answers it is unchanged, and that
-// use-server, logout and delete-server of it succeed.
+// set-default-profile, logout and delete-server of it succeed.
 func TestAServerNameAlreadyStoredWithAnInvisibleCharacterKeepsWorking(t *testing.T) {
 	stored := "qa\u200b1"
 
@@ -133,13 +133,13 @@ func TestAServerNameAlreadyStoredWithAnInvisibleCharacterKeepsWorking(t *testing
 		assert.Contains(t, got.stdout, "unchanged")
 	})
 
-	t.Run("use-server, logout and delete-server succeed", func(t *testing.T) {
+	t.Run("set-default-profile, logout and delete-server succeed", func(t *testing.T) {
 		dir, srv := loginEnv(t)
 		seedStoredEntry(t, dir, srv, stored)
 		got := runRecordedStdin(t, newRoot(t), pastedToken+"\n", "auth", "login", "--token-stdin", "--", stored)
 		require.Zero(t, got.res.code, got.stderr)
 		for _, argv := range [][]string{
-			{"config", "use-server", "--", stored},
+			{"auth", "set-default-profile", "--", stored},
 			{"auth", "logout", "--", stored},
 			{"config", "delete-server", "--", stored},
 		} {

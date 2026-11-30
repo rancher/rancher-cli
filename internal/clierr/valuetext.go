@@ -37,6 +37,9 @@ func LineText(s string) string {
 		if i := strings.Index(rest, Rancher); i >= 0 {
 			end, width = i, len(Rancher)
 		}
+		if i := strings.Index(rest, RancherOwnProfile); i >= 0 && i < end {
+			end, width = i, len(RancherOwnProfile)
+		}
 		if i := strings.Index(rest, "; "); i >= 0 && i < end {
 			end, width = i, len("; ")
 		}
@@ -58,7 +61,7 @@ func LineText(s string) string {
 // for the remedy marker.
 func ValueText(v string) string {
 	v = WithoutRemovalMark(v)
-	if strings.Contains(v, RemedyMarker) {
+	if holdsAMarker(v) {
 		return LineText(v)
 	}
 	return IDText(v)
@@ -81,7 +84,7 @@ func ValueText(v string) string {
 // value with the mark after it is tested as the value alone.
 func WholeValueText(v string) string {
 	v = WithoutRemovalMark(v)
-	if !strings.Contains(v, RemedyMarker) && !strings.Contains(v, "'") {
+	if !holdsAMarker(v) && !strings.Contains(v, "'") {
 		if u, err := strconv.Unquote(v); err == nil && NotPrintable(u) && strconv.Quote(u) == v {
 			return strconv.Quote(v)
 		}

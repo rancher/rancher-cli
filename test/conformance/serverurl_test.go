@@ -42,8 +42,8 @@ var serverURLShown = map[string]bool{"DisplayServerURL": true, "CanonicalServerI
 // through config.DisplayServerURL.
 var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/cli/capability.go:Check":                              {1, "the capability details; Effective refused an unusable URL before this read"},
-	"internal/cli/completion_token.go:fileStoreTokenSilent":         {2, "comparison with the effective URL"},
-	"internal/cli/completion_token.go:resolveCompletionConnection":  {1, "completion's connection; completionServerURL refuses an unusable URL and the trace shows the display form"},
+	"internal/cli/completion_token.go:fileStoreTokenSilentFor":      {2, "comparison with the effective URL"},
+	"internal/cli/completion_token.go:resolveCompletionConnection":  {2, "completion's connection; completionServerURL refuses an unusable URL and the trace shows the display form"},
 	"internal/cli/engine.go:Root":                                   {2, "request building, the TLS wrap and the base of the install id request, after Effective refused an unusable URL"},
 	"internal/cli/engine.go:ServerBaseURL":                          {1, "scheme and host for a request, after Effective refused an unusable URL"},
 	"internal/cli/record.go:currentURL":                             {1, "telemetry: canonicalized, only a host is recorded"},
@@ -74,7 +74,8 @@ var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/config/credtransitionrun.go:entryURLFor":              {1, "credential store reference, never shown"},
 	"internal/config/identify.go:IdentifyEntry":                     {1, "comparison"},
 	"internal/config/persistlogin.go:resolveEntryName":              {1, "comparison; the conflict message shows the display form"},
-	"internal/config/resolve.go:Effective":                          {4, "comparison, and the stored token read, after the URL check"},
+	"internal/config/resolve.go:EffectiveFor":                       {4, "comparison, and the stored token read, after the URL check"},
+	"internal/config/selection.go:SelectionError":                   {2, "comparison with the URL variable, and the URL named in the refusal"},
 	"internal/config/resolve.go:connection":                         {6, "resolving the connection and checking the URL that wins"},
 	"internal/config/resolve.go:tlsRemedyFor":                       {1, "emptiness check"},
 	"internal/engine/kubeconfig/command.go:Execute":                 {2, "emptiness check, and scheme and host for the kubeconfig, after Effective refused an unusable URL"},

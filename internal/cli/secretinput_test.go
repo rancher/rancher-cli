@@ -561,6 +561,7 @@ var secretExempt = map[string]string{
 	"clear-cacert":         "a bool",
 	"reset-values":         "a bool",
 	"token-ttl":            "a duration",
+	"profile":              "the name of a profile, never a credential",
 	"non-resource-url":     "a request path of the Kubernetes API on the server, never a URL with userinfo",
 }
 

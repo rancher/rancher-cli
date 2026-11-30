@@ -292,14 +292,14 @@ func TestNoTerminalLoginForAPluginLoginEntryNameGoesOn(t *testing.T) {
 		"prod":            {URL: url},
 		"exec-login-r.ex": {URL: url, Provenance: clierr.ProvenanceExecLogin},
 	}}
-	const switchBack = "; selecting an entry switches the directory's current server; to switch back, run: rancher config use-server 'prod'"
+	const switchBack = ""
 	for _, tc := range []struct {
 		name, cluster, want string
 	}{
 		{"a cluster", "c-1", "rancher auth login <name> --url '" + url + "' --token-stdin; " +
-			"then rancher config use-server <name>; then rancher kubeconfig --cluster 'c-1'" + switchBack},
+			"then rancher --profile <name> kubeconfig --cluster 'c-1'" + switchBack},
 		{"no cluster", "", "rancher auth login <name> --url '" + url + "' --token-stdin; " +
-			"then rancher config use-server <name>; then rancher kubeconfig --cluster <id>" + switchBack},
+			"then rancher --profile <name> kubeconfig --cluster <id>" + switchBack},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
