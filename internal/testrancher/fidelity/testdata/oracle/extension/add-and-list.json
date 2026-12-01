@@ -66,14 +66,6 @@
         "apiVersion": "management.cattle.io/v3",
         "id": "local",
         "kind": "Cluster",
-        "status": {
-          "info": {
-            "kubernetesVersion": "\u003cversion\u003e"
-          },
-          "version": {
-            "gitVersion": "\u003cversion\u003e"
-          }
-        },
         "type": "management.cattle.io.cluster"
       }
     },

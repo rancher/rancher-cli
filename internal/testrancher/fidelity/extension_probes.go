@@ -116,11 +116,10 @@ func extensionProbes() []Probe {
 					Request: RequestSpec{Method: http.MethodGet, Path: extensionLocalSteve, Identity: IdentityAdmin},
 					Normalize: []NormalizeRule{
 						{Path: "metadata"}, {Path: "spec"}, {Path: "links"}, {Path: "actions"},
-						{Path: "status", KeepKeys: []string{"info", "version"}},
-						{Path: "status.info", KeepKeys: []string{"kubernetesVersion"}},
-						{Path: "status.info.kubernetesVersion", Replace: "<version>"},
-						{Path: "status.version", KeepKeys: []string{"gitVersion"}},
-						{Path: "status.version.gitVersion", Replace: "<version>"},
+						// The probe does not compare status. Rancher can leave
+						// status.version and status.info.kubernetesVersion unset
+						// until it restarts.
+						{Path: "status"},
 					},
 				},
 				{Name: "uiplugins", Request: RequestSpec{Method: http.MethodGet, Path: extensionUIPlugins, Identity: IdentityAdmin}, Normalize: objectsRules},
