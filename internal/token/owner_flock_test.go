@@ -69,7 +69,7 @@ func waitingOnTheFlock(t *testing.T) <-chan struct{} {
 // race the check under the plugin-login flock closes. A call with
 // --user-id that missed while another call's plugin-created login was
 // signing in waits for that flock. When the other call, which names no
-// user, has refreshed the call's plugin login entry after a rejection by
+// user and no entry, has refreshed the call's plugin login entry after a rejection by
 // logging in as another user meanwhile, the call signs in interactively
 // instead of writing over it, and prints no plaintext-file disclosure for
 // a login that does not happen. When the other call has made the entry of
@@ -94,7 +94,7 @@ func TestUserIDPluginCreatedLoginRechecksTheOwnerUnderTheFlock(t *testing.T) {
 			var otherNotices bytes.Buffer
 			otherDone := make(chan error, 1)
 			go func() {
-				_, err := x.callAside("prod-c-test", "", other, &otherNotices)
+				_, err := x.callAside("kube-c-test", "", other, &otherNotices)
 				otherDone <- err
 			}()
 			// A call that ends before its prompt fails the test at once

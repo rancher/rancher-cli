@@ -93,7 +93,7 @@ func TestExecPluginRemediesParseAndPassTheGates(t *testing.T) {
 		})
 	}
 	for _, want := range []string{"auth login", "auth logout", "kubeconfig", "config delete-server", "config status",
-		"config set-token-reuse", "kubeconfig", "create kubeconfig", "inspect cluster", "get cluster", "get pod"} {
+		"config set-token-reuse", "kubeconfig", "inspect cluster", "get cluster", "get pod"} {
 		assert.True(t, seen[want], "no remedy runs %s", want)
 	}
 }

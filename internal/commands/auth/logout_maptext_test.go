@@ -19,7 +19,7 @@ import (
 var logoutPartialFields = remedytest.FieldLists{
 	Remedy: []string{"Rerun", "NotRevoked[].Error", "NotRevoked[].Recovery[]"},
 	Server: []string{
-		"LoggedOut[]", "DeletedFrom{key}", "DeletedFrom{}[]", "DeletedCache[]",
+		"LoggedOut[]", "DeletedFrom{key}", "DeletedFrom{}[]", "DeletedCache[]", "LeftCache[]",
 		"Revoked[].Ref.Name", "Revoked[].Server",
 		"NotRevoked[].Ref.Name", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
 		"NotRevoked[].Certificate.Fingerprint", "NotRevoked[].Certificate.Subject", "NotRevoked[].Certificate.Issuer",

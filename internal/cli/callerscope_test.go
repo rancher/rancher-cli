@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/runtime"
@@ -92,7 +93,7 @@ var callerBespokeRows = map[string]callerRow{
 	"app install":              {args: "app install web --cluster prod --namespace default --repo r --chart c --dry-run -o json", target: targetDownstream},
 	"app uninstall":            {args: "app uninstall web --cluster prod --namespace default --dry-run -o json", target: targetDownstream},
 	"app upgrade":              {args: "app upgrade web --cluster prod --namespace default --dry-run -o json", target: targetDownstream},
-	"auth get-token":           {args: "auth get-token --server {base} --cluster prod --name kube -o json", target: targetLocalExt, plugin: true},
+	"auth get-token":           {args: "auth get-token --server {base} --cluster prod --name x -o json", target: targetLocalExt, plugin: true},
 	"token":                    {args: "token --server {base} --user kube --cluster prod -o json", target: targetLocalExt, plugin: true},
 	"create kubeconfig":        {args: "create kubeconfig --clusters prod --dry-run", target: targetLocalExt},
 	"create namespace":         {args: "create namespace ns1 --cluster prod --dry-run -o json", target: targetDownstream},
@@ -393,6 +394,21 @@ func newCallerHarnessWith(t *testing.T, collide bool, adjust func(*testrancher.O
 	return h
 }
 
+// addPluginLogin gives the directory the plugin login entry of the server,
+// holding the caller's login, with token reuse on: the legacy token command
+// is answered by a plugin login alone, never by a login stored with auth
+// login.
+func (h *callerHarness) addPluginLogin(t *testing.T) {
+	t.Helper()
+	cfg, err := config.Load(config.FilePath(h.cfgDir))
+	require.NoError(t, err)
+	name := config.ExecLoginEntryName(config.CanonicalServerIdentity(h.srv.base))
+	cfg.Servers[name] = config.Server{URL: h.srv.base, CA: cfg.Servers["x"].CA, Provenance: clierr.ProvenanceExecLogin}
+	cfg.TokenReuse = true
+	require.NoError(t, cfg.Write())
+	require.NoError(t, config.NewFileStore(h.cfgDir).SetToken(config.ServerRef{Name: name, URL: h.srv.base}, callerBearer))
+}
+
 type callerRun struct {
 	stdout, stderr string
 	requests       []callerRequest
@@ -609,6 +625,9 @@ const callerPositionalWarning = "'prod' is the id of cluster 'prod' and the disp
 func (h *callerHarness) checkRow(t *testing.T, row callerRow, id string, collide bool) {
 	t.Helper()
 	args := strings.Fields(strings.NewReplacer("{base}", h.srv.base, "{manifest}", h.manifest).Replace(row.args))
+	if row.plugin && args[0] == "token" {
+		h.addPluginLogin(t)
+	}
 	r := h.run(t, args)
 	var sent []string
 	for _, q := range r.requests {

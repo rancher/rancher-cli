@@ -61,6 +61,12 @@ type ruleWorld struct {
 	yOwner string
 	// entries are more entries at the stub's server.
 	entries []ruleEntry
+	// plugins names the entries that are plugin login entries, with token reuse
+	// on: "y", or "xy". Empty means every entry is a user entry and token reuse
+	// is off. A server record lists only plugin login entries, so a row that
+	// makes one needs "y"; "x" joins it where the row is about a record that
+	// lists x.
+	plugins string
 }
 
 // ruleEntry is an entry of a world: a name, a URL form and the owner it records.
@@ -87,6 +93,10 @@ type ruleRec struct {
 	// can have, and hand writes it as an earlier build's record, with no call.
 	sameName bool
 	hand     bool
+	// handFirst writes the first record by hand and a replacement of a "kept"
+	// record by a call: a server record that lists two plugin login entries is
+	// the record of a sign-in, which a test without a terminal cannot make.
+	handFirst bool
 }
 
 // ruleWant is what a row requires. before and after are "S" (the exec plugin
@@ -283,6 +293,25 @@ func (r *ruleRun) seedWorld(xURL string) {
 		cfg.CurrentServer = map[string]string{"none": ""}[w.pointer]
 		require.NoError(t, cfg.Write())
 	}
+	if w.plugins != "" {
+		r.usePluginEntries(w.plugins)
+	}
+}
+
+// usePluginEntries makes the entries named in names ("x", "y") plugin login
+// entries and turns token reuse on: a record of a call whose --name identifies
+// no entry lists only plugin login entries.
+func (r *ruleRun) usePluginEntries(names string) {
+	cfg, err := config.Load(config.FilePath(r.f.dir))
+	require.NoError(r.t, err)
+	cfg.TokenReuse = true
+	for n := range strings.SplitSeq(names, "") {
+		e, ok := cfg.Servers[n]
+		require.True(r.t, ok, "no entry %s", n)
+		e.Provenance = clierr.ProvenanceExecLogin
+		cfg.Servers[n] = e
+	}
+	require.NoError(r.t, cfg.Write())
 }
 
 // addEntries adds the world's more entries to cfg.
@@ -325,10 +354,6 @@ func (r *ruleRun) clusterOf(rec ruleRec) string {
 // writeEarlier writes the record an earlier build wrote for rec, under the
 // config as it is now, and returns the token's name.
 func (r *ruleRun) writeEarlier(rec ruleRec, n int, token string) string {
-	t, f := r.t, r.f
-	loaded, err := config.Load(config.FilePath(f.dir))
-	require.NoError(t, err)
-	name, user, server, key := r.recKey(rec)
 	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-cch0" + string(rune('0'+n))}
 	if rec.sameName {
 		ref.Name = "token-cch01"
@@ -338,10 +363,66 @@ func (r *ruleRun) writeEarlier(rec ruleRec, n int, token string) string {
 		ref = &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3abc"}
 		secret = "token-v3abc:" + token
 	}
+	return r.writeRecord(rec, ref, secret)
+}
+
+// writeRecord writes the record of rec, under the config as it is now, for the
+// token ref names, whose bearer is secret.
+func (r *ruleRun) writeRecord(rec ruleRec, ref *clierr.TokenRef, secret string) string {
+	t, f := r.t, r.f
+	loaded, err := config.Load(config.FilePath(f.dir))
+	require.NoError(t, err)
+	name, user, server, key := r.recKey(rec)
 	cluster := r.clusterOf(rec)
 	binding := config.CacheBindingForSeedOf(config.CanonicalDir(f.dir), loaded, name, server, cluster, user, "").WithCreatedToken(ref, cacheListOwner)
 	require.NoError(t, config.NewFileStore(f.dir).SetCachedCred(key, secret, time.Now().Add(time.Hour), name, server, cluster, binding))
 	return ref.Name
+}
+
+// credOf is the name and the secret of the token an ExecCredential holds.
+func credOf(t *testing.T, stdout string) (name, secret string) {
+	t.Helper()
+	var cred struct {
+		Status struct {
+			Token string `json:"token"`
+		} `json:"status"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &cred), "stdout: %s", stdout)
+	name, secret, _ = strings.Cut(strings.TrimPrefix(cred.Status.Token, "ext/"), ":")
+	return name, secret
+}
+
+// writeAfterCall makes the token of rec by a call that only y's plugin login
+// can answer, so the stub knows the token and a DELETE of it succeeds, then
+// writes the record as the config of the row has it: a record that lists
+// every plugin login entry, which a call with two of them (a sign-in, needing
+// a terminal) writes. It returns the token's name.
+func (r *ruleRun) writeAfterCall(rec ruleRec) string {
+	t := r.t
+	cfg, err := config.Load(config.FilePath(r.f.dir))
+	require.NoError(t, err)
+	reuse, provenance := cfg.TokenReuse, map[string]clierr.Provenance{}
+	cfg.TokenReuse = true
+	for n, e := range cfg.Servers {
+		provenance[n] = e.Provenance
+		e.Provenance = ""
+		if n == "y" {
+			e.Provenance = clierr.ProvenanceExecLogin
+		}
+		cfg.Servers[n] = e
+	}
+	require.NoError(t, cfg.Write())
+	name, secret := credOf(t, r.run(callFor(rec.kind)...))
+	cfg, err = config.Load(config.FilePath(r.f.dir))
+	require.NoError(t, err)
+	cfg.TokenReuse = reuse
+	for n, p := range provenance {
+		e := cfg.Servers[n]
+		e.Provenance = p
+		cfg.Servers[n] = e
+	}
+	require.NoError(t, cfg.Write())
+	return r.writeRecord(rec, &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: name}, "ext/"+name+":"+secret)
 }
 
 // setW gives the entry w at the other server its URL: usable, or with an @
@@ -351,6 +432,11 @@ func (r *ruleRun) setW(url string) {
 	cfg, err := config.Load(config.FilePath(r.f.dir))
 	require.NoError(r.t, err)
 	cfg.Servers["w"] = config.Server{URL: url, CacheBindingID: "ww"}
+	if cfg.TokenReuse {
+		w := cfg.Servers["w"]
+		w.Provenance = clierr.ProvenanceExecLogin
+		cfg.Servers["w"] = w
+	}
 	require.NoError(r.t, cfg.Write())
 }
 
@@ -398,13 +484,17 @@ func (r *ruleRun) makeRecords() {
 		case "call":
 			r.toks = append(r.toks, tokenOf(r.t, r.run(callFor(rec.kind)...)))
 		case "earlier", "kept":
-			// An earlier build's record is the one the plugin writes while x is
-			// usable and listed; the stub holds the token, so a revoke of it is
+			// An earlier record is the one the plugin writes while x is usable
+			// and listed; the stub holds the token, so a revoke of it is
 			// confirmed. A record the plugin cannot make here (an own credential
-			// of x with no login, another server, a v3 token) is written by hand.
-			if rec.kind == "own" || rec.other || rec.at != "" || row.asIs || rec.hand {
+			// of x with no login, another server, a v3 token, a list of two
+			// plugin login entries) is written by hand.
+			switch {
+			case rec.handFirst:
+				r.toks = append(r.toks, r.writeAfterCall(rec))
+			case rec.kind == "own" || rec.other || rec.at != "" || row.asIs || rec.hand:
 				r.toks = append(r.toks, r.writeEarlier(rec, i+1, "secret"))
-			} else {
+			default:
 				r.toks = append(r.toks, tokenOf(r.t, r.run(callFor(rec.kind)...)))
 			}
 			if rec.how == "kept" {
@@ -661,18 +751,26 @@ func (r *ruleRun) checkRules() {
 			// until it is revoked.
 			assert.True(t, revoked || listed, "%s is revoked or listed", tok)
 		}
-		if row.want.source != "once" && !revoked && !r.isOwner(tok) {
+		if row.want.source != "once" && !revoked {
 			// Until revoked: the token logout --all did not revoke is in its
-			// notRevoked, and config status or auth list-tokens still lists it
-			// after that run.
-			assert.Contains(t, itemsNamed(t, r.la, "notRevoked"), tok, "a token logout --all did not revoke is in its notRevoked")
+			// notRevoked. With an entry, config status or auth list-tokens
+			// still lists it after that run. A record no entry holds is deleted
+			// by the run; the result names its token once, as a manual
+			// revoke, and that is the only place it is named afterwards.
+			n := itemsNamed(t, r.la, "notRevoked")[tok]
+			require.NotNil(t, n, "a token logout --all did not revoke is in its notRevoked: %s", r.la)
+			if entry, _ := n["entry"].(string); entry == "" {
+				assert.Equal(t, "manual", n["retry"], "%s has no entry: its revoke is manual", tok)
+				continue
+			}
 			status, tokens := r.run("-o", "json", "config", "status"), r.run("-o", "json", "auth", "list-tokens")
 			assert.True(t, jsonHolds(t, status, tok) || jsonHolds(t, tokens, tok), "%s is still listed after logout --all", tok)
 		}
 		if r.isOwner(tok) && row.want.after == "S" {
-			// The exception to rule 1: an owner token is named once, by logout
-			// --all.
-			assert.Contains(t, itemsNamed(t, r.la, "notRevoked"), tok, "an owner token is named once by logout --all")
+			// An owner token that is still served is revoked by logout --all
+			// with its own bearer, through an entry that records its owner.
+			assertDeleted(t, r.laReqs, tok)
+			assert.Contains(t, itemsNamed(t, r.la, "revoked"), tok, "an owner token is revoked by logout --all")
 		}
 		// Rule 2: a record still served is not deleted by a config change.
 		if row.want.after == "S" && r.act != "" {
@@ -712,7 +810,11 @@ func runRulesRow(t *testing.T, row ruleRow) {
 // and after, where the token can still be revoked, and where it is listed,
 // and that every token is revoked or listed, no record that is still served is
 // deleted by a config change, and update-server sends no DELETE and no
-// bearer. For a logout --all row the change and the later logout --all are the
+// bearer. A server record lists only plugin login entries ("plugins" of the
+// row's world); every other entry of a row is a user entry, which no record of
+// a call that names no entry lists. A record bound to no entry is in no
+// entry's scope, and logout --all revokes its token through the trust of its
+// server: a token that revoke cannot delete is named once, as a manual revoke. For a logout --all row the change and the later logout --all are the
 // same run: its result is listed as LA. Not parallel: it sets the process
 // environment.
 //
@@ -727,28 +829,40 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 	deleteX := []string{"config", "delete-server", "x"}
 	logoutAll := []string{"auth", "logout", "--all"}
 	server := func(how string) ruleRec { return ruleRec{kind: "server", how: how} }
+	// serverHand is a server record that lists two plugin login entries, which
+	// a call with no terminal cannot make.
+	serverHand := func(how string) ruleRec { return ruleRec{kind: "server", how: how, handFirst: true} }
 	owner := func(how string) ruleRec { return ruleRec{kind: "owner", how: how} }
 	own := func(how string) ruleRec { return ruleRec{kind: "own", how: how} }
 	rows := []ruleRow{
-		{id: "update-server to another server, server record", world: ruleWorld{x: rulesOrdinary, owned: true}, recs: []ruleRec{server("call")}, act: update,
-			want: ruleWant{before: "S", after: "M", source: "next(y)", listed: "R St LA"}},
+		{id: "update-server to another server, server record", world: ruleWorld{x: rulesOrdinary, owned: true, plugins: "y"}, recs: []ruleRec{server("call")}, act: update,
+			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
 		{id: "update-server to another server, owner record", world: ruleWorld{x: rulesOrdinary, owned: true}, recs: []ruleRec{owner("call")}, act: update,
 			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
 		{id: "update-server to another server, record of another server naming an unusable entry", world: ruleWorld{x: rulesOrdinary, owned: true}, recs: []ruleRec{{kind: "server", how: "earlier", other: true}}, act: update,
 			want: ruleWant{before: "M", source: "live", listed: "LT LA"}},
 		{id: "update-server to another server, empty list at a server with no entry", world: ruleWorld{x: rulesOrdinary, noY: true}, recs: []ruleRec{server("earlier")}, asIs: true, act: update,
-			want: ruleWant{before: "S", after: "M", source: "rec(x)", listed: "R St LA"}},
-		{id: "repair, server record", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("call")}, act: update,
-			want: ruleWant{before: "S", after: "M", source: "next(y)", listed: "R St LA"}},
-		{id: "repair, server record, misread URL", world: ruleWorld{x: canaryURLMisread, owned: true}, recs: []ruleRec{server("call")}, act: update, custom: true},
+			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
+		{id: "update-server to another server, empty list at a server of user entries", world: ruleWorld{x: rulesOrdinary, owned: true}, recs: []ruleRec{serverHand("earlier")}, act: update,
+			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"},
+			extra: func(t *testing.T, r *ruleRun) {
+				t.Helper()
+				// No entry's logout selects a record bound to no entry, and
+				// logout --all revokes its token through the trust of the server.
+				assertDeleted(t, r.laReqs, r.toks[0])
+				assert.Contains(t, itemsNamed(t, r.la, "revoked"), r.toks[0])
+			}},
+		{id: "repair, server record", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "y"}, recs: []ruleRec{server("call")}, act: update,
+			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
+		{id: "repair, server record, misread URL", world: ruleWorld{x: canaryURLMisread, owned: true, plugins: "y"}, recs: []ruleRec{server("call")}, act: update, custom: true},
 		{id: "repair, owner record", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{owner("call")}, act: update,
 			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
-		{id: "repair, earlier server record naming x", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("earlier")}, act: update,
+		{id: "repair, earlier server record naming x", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("earlier")}, act: update,
 			want: ruleWant{before: "M", after: "M", source: "next(y)", listed: "R St LA"}},
-		{id: "repair, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("kept")}, act: update,
+		{id: "repair, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")}, act: update,
 			want: ruleWant{before: "M", after: "M", source: "next(y)", listed: "R St LA"}},
-		{id: "repair, server record, another owner on the usable entry", world: ruleWorld{x: rulesRawAt, owned: true, yOwner: "u-other"}, recs: []ruleRec{server("call")}, act: update,
-			want: ruleWant{before: "S", after: "M", source: "rec(y)", listed: "R St LA"}, extra: assertRecordedOnUsableEntryOfAnotherOwner},
+		{id: "repair, earlier server record naming x, another owner on the usable entry", world: ruleWorld{x: rulesRawAt, owned: true, yOwner: "u-other", plugins: "xy"}, recs: []ruleRec{serverHand("earlier")}, act: update,
+			want: ruleWant{before: "M", after: "M", source: "rec(y)", listed: "R St LA"}, extra: assertRecordedOnUsableEntryOfAnotherOwner},
 		{id: "repair, own credential of x, another owner on the usable entry", world: ruleWorld{x: rulesRawAt, login: true, yOwner: "u-other"}, recs: []ruleRec{own("call")}, act: update,
 			want: ruleWant{before: "M", after: "M", source: "rec(y)", listed: "R St LA"}, extra: assertRecordedOnUsableEntryOfAnotherOwner},
 		{id: "repair, own credential of x, a usable entry of another owner sorts first", world: ruleWorld{x: rulesRawAt, login: true, entries: []ruleEntry{{"a", "{url}", "u-other"}}}, recs: []ruleRec{own("call")}, act: update,
@@ -764,7 +878,7 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 			}},
 		{id: "repair, own credential of x, usable entry", world: ruleWorld{x: rulesRawAt, login: true}, recs: []ruleRec{own("call")}, act: update,
 			want: ruleWant{before: "M", after: "M", source: "next(y)", listed: "R St LA"}},
-		{id: "update-server without a URL change, every kind", world: ruleWorld{x: rulesOrdinary, owned: true}, recs: []ruleRec{server("call"), owner("call"), {kind: "ownY", how: "call"}}, all: true,
+		{id: "update-server without a URL change, every kind", world: ruleWorld{x: rulesOrdinary, owned: true, plugins: "y"}, recs: []ruleRec{server("call"), owner("call"), {kind: "ownY", how: "call"}}, all: true,
 			actFn: func(r *ruleRun) []string {
 				// The same CA through a file: the command saves it as a path, so
 				// the CA changes and nothing else does.
@@ -777,7 +891,7 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 				assert.Equal(t, []any{"ca"}, jsonOf(t, r.act)["changed"], "the CA changed: %s", r.act)
 			},
 			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
-		{id: "rewrite, server record", world: ruleWorld{x: rulesUserinfo, owned: true}, recs: []ruleRec{server("call")}, act: update,
+		{id: "rewrite, server record", world: ruleWorld{x: rulesUserinfo, owned: true, plugins: "xy"}, recs: []ruleRec{server("call")}, act: update,
 			want: ruleWant{before: "S", after: "M", source: "kept", listed: "R LT LA"},
 			extra: func(t *testing.T, r *ruleRun) {
 				t.Helper()
@@ -790,13 +904,13 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 				t.Helper()
 				assertKeptWarning(t, r, false)
 			}},
-		{id: "rewrite, earlier records naming x", world: ruleWorld{x: rulesUserinfo, owned: true}, recs: []ruleRec{server("earlier"), owner("earlier"), own("earlier")}, all: true, act: update,
+		{id: "rewrite, earlier records naming x", world: ruleWorld{x: rulesUserinfo, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("earlier"), owner("earlier"), own("earlier")}, all: true, act: update,
 			want: ruleWant{before: "M", after: "S", source: "live", listed: "LT LA"}},
-		{id: "rewrite, kept record", world: ruleWorld{x: rulesUserinfo, owned: true}, recs: []ruleRec{server("kept")}, act: update,
+		{id: "rewrite, kept record", world: ruleWorld{x: rulesUserinfo, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")}, act: update,
 			want: ruleWant{before: "M", after: "M", source: "kept", listed: "LT LA"}},
-		{id: "delete-server of x, server record bound to the usable entry", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("call")}, act: deleteX,
+		{id: "delete-server of x, server record bound to the usable entry", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "y"}, recs: []ruleRec{server("call")}, act: deleteX,
 			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
-		{id: "delete-server of x, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("kept")}, act: deleteX,
+		{id: "delete-server of x, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")}, act: deleteX,
 			want: ruleWant{before: "M", source: "DEL(y)", listed: "R"}},
 		{id: "delete-server of x, own credential, no usable entry", world: ruleWorld{x: rulesRawAt, login: true, noY: true}, recs: []ruleRec{own("call")}, act: deleteX,
 			want: ruleWant{before: "M", source: "once", listed: "R"},
@@ -807,17 +921,25 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 			}},
 		{id: "delete-server of x, own credential, usable entry", world: ruleWorld{x: rulesRawAt, login: true}, recs: []ruleRec{own("call")}, act: deleteX,
 			want: ruleWant{before: "M", source: "DEL(y)", listed: "R"}},
-		{id: "set-token-reuse, record naming an unusable entry", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("earlier")}, act: []string{"config", "set-token-reuse", "on"},
+		{id: "set-token-reuse, record naming an unusable entry", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("earlier")}, act: []string{"config", "set-token-reuse", "off"},
 			want: ruleWant{before: "M", after: "M", source: "live", listed: "LT LA"}},
-		{id: "logout of the usable entry, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("kept")}, act: []string{"auth", "logout", "y"},
+		{id: "logout of the usable entry, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")}, act: []string{"auth", "logout", "y"},
 			want: ruleWant{before: "M", source: "DEL(y)", listed: "R"}},
 		{id: "logout of x, own credential, no usable entry", world: ruleWorld{x: rulesRawAt, login: true, noY: true}, recs: []ruleRec{own("call")}, act: []string{"auth", "logout", "x"},
 			want: ruleWant{before: "M", after: "M", source: "rec(x)", listed: "R St LA"}},
 		{id: "logout of x, own credential, usable entry", world: ruleWorld{x: rulesRawAt, login: true}, recs: []ruleRec{own("call")}, act: []string{"auth", "logout", "x"},
 			want: ruleWant{before: "M", source: "DEL(y)", listed: "R"}},
-		{id: "logout of x, server record bound to the usable entry", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("call")}, act: []string{"auth", "logout", "x"},
+		{id: "logout of x, server record bound to the usable entry", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "y"}, recs: []ruleRec{server("call")}, act: []string{"auth", "logout", "x"},
 			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"}},
-		{id: "logout --all, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true, xCA: true}, recs: []ruleRec{server("kept")}, act: logoutAll,
+		{id: "logout of a user entry, empty list at its server", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{serverHand("earlier")}, act: []string{"auth", "logout", "y"},
+			want: ruleWant{before: "S", after: "S", source: "live", listed: "LT LA"},
+			extra: func(t *testing.T, r *ruleRun) {
+				t.Helper()
+				// No entry's logout selects a record bound to no entry; the logout
+				// names it in leftCache, by the key auth delete-token takes.
+				assert.Equal(t, []any{r.keys[r.toks[0]]}, jsonOf(t, r.act)["leftCache"], "the logout lists the record it left: %s", r.act)
+			}},
+		{id: "logout --all, kept record naming x", world: ruleWorld{x: rulesRawAt, owned: true, xCA: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")}, act: logoutAll,
 			want: ruleWant{before: "M", source: "DEL(y)", listed: "LA"}},
 		{id: "logout --all, own credential, no usable entry", world: ruleWorld{x: rulesRawAt, login: true, noY: true}, recs: []ruleRec{own("call")}, act: logoutAll,
 			want: ruleWant{before: "M", after: "M", source: "rec(x)", listed: "St LA"},
@@ -829,20 +951,20 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 				assert.Contains(t, itemsNamed(t, again, "notRevoked"), r.toks[0])
 				assert.Empty(t, deletesOf(r.f.requestsSince(mark)))
 			}},
-		{id: "delete-token by name, earlier record naming x", world: ruleWorld{x: rulesRawAt, owned: true, xCA: true}, recs: []ruleRec{server("earlier")}, act: []string{"auth", "delete-token", "prod-cluster"},
+		{id: "delete-token by name, earlier record naming x", world: ruleWorld{x: rulesRawAt, owned: true, xCA: true, plugins: "xy"}, recs: []ruleRec{serverHand("earlier")}, act: []string{"auth", "delete-token", "prod-cluster"},
 			want: ruleWant{before: "M", source: "DEL(y)", listed: "R"}},
-		{id: "delete-token by shown kept key", world: ruleWorld{x: rulesRawAt, owned: true, xCA: true}, recs: []ruleRec{server("kept")},
+		{id: "delete-token by shown kept key", world: ruleWorld{x: rulesRawAt, owned: true, xCA: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")},
 			actFn: func(r *ruleRun) []string { return []string{"auth", "delete-token", r.keys[r.toks[0]]} },
 			want:  ruleWant{before: "M", source: "DEL(y)", listed: "R"}},
-		{id: "hand edit makes x unusable, server record", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("call")}, editAs: rulesRawAt,
+		{id: "hand edit makes x unusable, server record", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("earlier")}, editAs: rulesRawAt,
 			want: ruleWant{before: "S", after: "M", source: "live", listed: "LT LA"}},
 		{id: "plugin write over a record naming an unusable entry, owner record", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{owner("kept")},
 			want: ruleWant{before: "M", after: "M", source: "kept", listed: "LT LA"}},
-		{id: "plugin write over a record naming an unusable entry, server record", world: ruleWorld{x: rulesRawAt, owned: true}, recs: []ruleRec{server("kept")},
+		{id: "plugin write over a record naming an unusable entry, server record", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")},
 			want: ruleWant{before: "M", after: "M", source: "kept", listed: "LT LA"}},
 		{id: "update-server to another server, v3 token", world: ruleWorld{x: rulesOrdinary}, recs: []ruleRec{{kind: "own", how: "earlier", at: rulesOrdinary, v3: true}}, asIs: true, act: update,
 			want: ruleWant{source: "v3", listed: "R St LA"}},
-		{id: "logout --all, kept records of one name at two servers", world: ruleWorld{x: rulesRawAt, owned: true}, act: logoutAll, custom: true,
+		{id: "logout --all, kept records of one name at two servers", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, act: logoutAll, custom: true,
 			recs: []ruleRec{{kind: "server", how: "kept", hand: true, sameName: true}, {kind: "server", how: "kept", other: true, sameName: true}},
 			extra: func(t *testing.T, r *ruleRun) {
 				t.Helper()
@@ -872,8 +994,8 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 			}},
 		{id: "delete-server of x, own credential, misread URL", world: ruleWorld{x: canaryURLMisread, login: true}, recs: []ruleRec{own("call")}, act: deleteX, custom: true},
 		{id: "logout of x, own credential, misread URL", world: ruleWorld{x: canaryURLMisread, login: true}, recs: []ruleRec{own("call")}, act: []string{"auth", "logout", "x"}, custom: true},
-		{id: "logout --all, kept record, misread URL", world: ruleWorld{x: canaryURLMisread, owned: true, xCA: true}, recs: []ruleRec{server("kept")}, act: logoutAll, custom: true},
-		{id: "delete-token by name, misread URL", world: ruleWorld{x: canaryURLMisread, owned: true}, recs: []ruleRec{server("earlier")}, act: []string{"auth", "delete-token", "prod-cluster"}, custom: true},
+		{id: "logout --all, kept record, misread URL", world: ruleWorld{x: canaryURLMisread, owned: true, xCA: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")}, act: logoutAll, custom: true},
+		{id: "delete-token by name, misread URL", world: ruleWorld{x: canaryURLMisread, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("earlier")}, act: []string{"auth", "delete-token", "prod-cluster"}, custom: true},
 	}
 	for _, row := range rows {
 		runRulesRow(t, row)
@@ -956,7 +1078,7 @@ func TestTheRewriteOfAURLHandlesAFailedMove(t *testing.T) {
 	rewrite := []string{"-o", "json", "config", "update-server", "x", "--url", "{url}", "--cacert", "{pem}"}
 	setup := func(t *testing.T) *ruleRun {
 		t.Helper()
-		r := &ruleRun{t: t, f: newRepairFixture(t), row: ruleRow{world: ruleWorld{x: rulesUserinfo, owned: true}, recs: []ruleRec{{kind: "server", how: "call"}}}}
+		r := &ruleRun{t: t, f: newRepairFixture(t), row: ruleRow{world: ruleWorld{x: rulesUserinfo, owned: true, plugins: "xy"}, recs: []ruleRec{{kind: "server", how: "call"}}}}
 		r.makeRecords()
 		return r
 	}

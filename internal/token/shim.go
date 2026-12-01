@@ -16,10 +16,11 @@ import (
 // (the legacy CLI's exec-credential plugin). It adapts the legacy flags onto
 // the native get-token machinery. --user is a cache-slot component and the
 // basic-auth username default; it carries no principal claim and does not
-// select among stored login credentials - it identifies no entry, so the call
-// uses the one user entry for the server that has a stored login, else the
-// plugin's own login entry while token reuse is on, and fails when several
-// entries of the kind it would use do. Deprecated by design - it retires with the kubeconfigs that need it;
+// select a stored login credential - it identifies no entry, so the call
+// never uses a login stored with auth login: it uses the server's one plugin
+// login entry while token reuse is on, whatever its user, and signs in
+// otherwise, also when the server has several plugin login entries.
+// Deprecated by design - it retires with the kubeconfigs that need it;
 // agents and new kubeconfigs use `auth get-token`.
 //
 // The `token` entry in root.go is marked bare: adaptEntry never calls
@@ -57,11 +58,12 @@ func (legacyTokenCmd) Describe() runtime.Descriptor {
 			"use `rancher auth get-token`; this command exists so existing " +
 			"kubeconfigs keep working after swapping the binary. " +
 			"--user is the cache-slot key and basic-auth username default; " +
-			"it does not pick a stored login: the call uses the one user " +
-			"entry for the server that has a login, else the plugin's own " +
-			"login entry while token reuse is on. It fails when several user " +
-			"entries have a login, and when no user entry has one and the " +
-			"server has more than one plugin login entry. " +
+			"it does not pick a stored login, and the call never uses a " +
+			"login stored with `rancher auth login`: it uses the server's " +
+			"one plugin login entry while token reuse is on, whatever its " +
+			"user. Otherwise, and also when the server has several plugin login " +
+			"entries, it signs in. To use a stored login, write the kubeconfig with " +
+			"`rancher kubeconfig`. " +
 			"--skip-verify applies to a new sign-in and to the reuse of a " +
 			"plugin login entry that has no saved CA and whose login came " +
 			"from a sign-in that did not verify the server. Any other " +
@@ -96,14 +98,19 @@ func (legacyTokenCmd) Describe() runtime.Descriptor {
 }
 
 func (c legacyTokenCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Prompter) (runtime.Result, error) {
+	res, err := c.execute(ctx, in, p)
+	return res, classifyPluginError(err)
+}
+
+func (c legacyTokenCmd) execute(ctx context.Context, in runtime.Input, p runtime.Prompter) (runtime.Result, error) {
 	// Normalize once: trimmed value is used for the cache-slot name, the
 	// basic-auth prompt default, AND the emptiness check. A padded value
 	// ("  alice", "alice\n") from a templated or hand-edited kubeconfig must
 	// hit the same cache slot as the canonical form.
 	user := strings.TrimSpace(in.String("user"))
 	if user == "" {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--user must not be empty; the kubeconfig exec-credential section should supply the user name")
+		return runtime.Result{}, withMarker(clierr.New(clierr.CodeValidation,
+			"--user must not be empty; the kubeconfig exec-credential section should supply the user name"), errFixInKubeconfig)
 	}
 	name := config.LegacyCachePrefix + user
 	// Same whitespace-passes-Required gap as --user: a blank --server must
@@ -111,8 +118,8 @@ func (c legacyTokenCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 	// and silently create against the stored current server.
 	server := strings.TrimSpace(in.String("server"))
 	if server == "" {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--server must not be empty; the kubeconfig exec-credential section should supply the server URL")
+		return runtime.Result{}, withMarker(clierr.New(clierr.CodeValidation,
+			"--server must not be empty; the kubeconfig exec-credential section should supply the server URL"), errFixInKubeconfig)
 	}
 	cluster := strings.TrimSpace(in.String("cluster"))
 
@@ -149,6 +156,7 @@ func (c legacyTokenCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 		var serr error
 		_, store, serr = config.LoadAndStore(dir, true)
 		if serr != nil {
+			serr = fromBelow(serr)
 			// warn (the fast-path probe's loose-permission finding) must
 			// ride this error: the probe's global dedup already marked the
 			// path seen, so no later read can re-surface it.

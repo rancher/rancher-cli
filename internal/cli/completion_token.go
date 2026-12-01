@@ -212,19 +212,19 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 	// entries: shim + one native → native resolves; shim only → no candidates.
 	// config.IsLegacyCacheSlot is the single source for this predicate so a
 	// future prefix rename compiles instead of silently diverging.
+	profile, profileOK := completionCacheProfile(sel, conn.ServerURL)
 	var native []config.CachedCredEntry
 	for _, e := range entries {
 		if config.IsLegacyCacheSlot(e.Name) {
 			continue
 		}
-		// Under a profile the record must be the profile's own; a TAB
-		// under --profile bob then never asks as another user whose kubectl token
-		// is cached for the same server and cluster.
-		if sel.Selected() {
-			cfg := storedConfigSnapshot()
-			if cfg == nil || !e.BelongsToProfile(sel.Name, cfg.Servers[sel.Name].TokenUserID) {
-				continue
-			}
+		// The record must be the resolved profile's own, the one the line
+		// names or else the default; a TAB then never asks as another user
+		// whose kubectl token is cached for the same server and cluster, and
+		// with no profile no record answers.
+		cfg := storedConfigSnapshot()
+		if !profileOK || cfg == nil || !e.BelongsToProfile(profile, cfg.Servers[profile].TokenUserID) {
+			continue
 		}
 		native = append(native, e)
 	}
@@ -240,6 +240,22 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 	}
 	completionDebugf("token: exec-credential cache for cluster %s (id-only capability)", clusterID)
 	return TokenCapability{Token: tok, IDOnly: true, ServerURL: conn.ServerURL, CACert: conn.CACert}
+}
+
+// completionCacheProfile is the profile the line completes as: the one it names,
+// else the default when its server is serverURL, the server the line completes
+// for; false when neither resolves. RANCHER_CLI_URL naming another server leaves
+// the default's recorded user out of the choice of record at that server.
+func completionCacheProfile(sel config.Selection, serverURL string) (string, bool) {
+	if sel.Selected() {
+		return sel.Name, true
+	}
+	if cfg := storedConfigSnapshot(); cfg != nil {
+		if name, entry, err := cfg.CurrentServerEntry(); err == nil && config.SameServerURL(entry.URL, serverURL) {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // fileStoreTokenSilent reads the login token from the file credential store
@@ -298,14 +314,12 @@ func fileStoreTokenSilentFor(dir, effectiveURL string, sel config.Selection) str
 		return ""
 	}
 
-	// The current server wins when its URL is the effective URL - the same
-	// priority internal/token's candidateRanker gives the
-	// authenticated-command path. Completion is deliberately STRICTER than
-	// that shared ranking: a current server without a stored token yields
-	// nothing, never the token of another entry that shares the URL,
-	// because completion runs silently and an unexpected identity could not
-	// be noticed or corrected the way an interactive command's output
-	// allows. A change to candidateRanker needs a matching decision here.
+	// The current server wins when its URL is the effective URL, as it does
+	// for the ordinary commands. Completion is deliberately STRICTER than
+	// they are: a current server without a stored token yields nothing, never
+	// the token of another entry that shares the URL, because completion runs
+	// silently and an unexpected identity could not be noticed or corrected
+	// the way an interactive command's output allows.
 	name, cur, err := cfg.CurrentServerEntry()
 	if sel.Selected() {
 		name, cur, err = sel.Name, cfg.Servers[sel.Name], nil

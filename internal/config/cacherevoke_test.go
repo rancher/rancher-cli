@@ -15,14 +15,15 @@ import (
 
 // revokeFixture is a directory with three entries at one server and one
 // record of each kind: prod's own credential, a call that identified prod
-// answered by the plugin login entry, and a call that identified none.
+// answered by the plugin login entry of its user, and a call that identified
+// none, bound to the plugin login entries.
 func revokeFixture(t *testing.T) (string, *Config) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &Config{TokenReuse: true, Servers: map[string]Server{
-		"prod":                {URL: "https://r.ex", CacheBindingID: "p1"},
+		"prod":                {URL: "https://r.ex", CacheBindingID: "p1", TokenUserID: "u-1"},
 		"dev":                 {URL: "https://r.ex", CacheBindingID: "d1"},
-		"exec-login-r.ex":     {URL: "https://r.ex", CacheBindingID: "x1", Provenance: clierr.ProvenanceExecLogin},
+		"exec-login-r.ex":     {URL: "https://r.ex", CacheBindingID: "x1", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"},
 		"elsewhere":           {URL: "https://other.ex", CacheBindingID: "e1"},
 		"exec-login-other.ex": {URL: "https://other.ex", CacheBindingID: "o1", Provenance: clierr.ProvenanceExecLogin},
 	}}
@@ -71,7 +72,7 @@ func TestHoldCachedCredsReadsEveryRecordUnderTheLock(t *testing.T) {
 	srv := byKey["server"]
 	assert.Equal(t, CacheRecordServer, srv.Kind)
 	assert.Empty(t, srv.Identified)
-	assert.Equal(t, []string{"dev", "exec-login-r.ex", "prod"}, srv.Entries)
+	assert.Equal(t, []string{"exec-login-r.ex"}, srv.Entries, "a server record lists the plugin logins only")
 
 	creds, err := NewFileStore(dir).ListCachedCreds()
 	require.NoError(t, err)
@@ -138,12 +139,17 @@ func TestEveryStoreForwardsTheRevocationHolds(t *testing.T) {
 
 // TestInDeleteScopeFollowsTheBindingRule asserts which records deleting an
 // entry's credential deletes: those of its server whose binding names it,
-// under any id, and those naming no entry that still exists; a record
-// another entry still reads, one of another server and a record with no
-// server stay.
+// under any id, those that name entries and none still exists, and an owner
+// record with no list that the entry records the owner of; a record another
+// entry still reads, a record that names no entry, one of another server and
+// a record with no server stay.
 func TestInDeleteScopeFollowsTheBindingRule(t *testing.T) {
 	t.Parallel()
 	_, cfg := revokeFixture(t)
+	ownerRecord := func(user, authConfig string, entries []string) CachedRecord {
+		return CachedRecord{Server: "https://r.ex", Kind: CacheRecordOwner, Listed: true, Entries: entries,
+			bound: cachedCred{UserID: user, AuthConfig: authConfig}}
+	}
 	for _, tc := range []struct {
 		name  string
 		rec   CachedRecord
@@ -155,10 +161,19 @@ func TestInDeleteScopeFollowsTheBindingRule(t *testing.T) {
 		{"a plugin answer for it", CachedRecord{Server: "https://r.ex", Kind: CacheRecordIdentified, Identified: "prod", Listed: true, Entries: []string{"exec-login-r.ex"}}, "prod", true},
 		{"an answer by the plugin entry being deleted", CachedRecord{Server: "https://r.ex", Kind: CacheRecordIdentified, Identified: "dev", Listed: true, Entries: []string{"exec-login-r.ex"}}, "exec-login-r.ex", true},
 		{"a server record listing it", CachedRecord{Server: "https://r.ex", Kind: CacheRecordServer, Listed: true, Entries: []string{"dev", "prod"}}, "prod", true},
+		{"a server record listing the plugin login", CachedRecord{Server: "https://r.ex", Kind: CacheRecordServer, Listed: true, Entries: []string{"exec-login-r.ex"}}, "exec-login-r.ex", true},
 		{"a server record of other entries", CachedRecord{Server: "https://r.ex", Kind: CacheRecordServer, Listed: true, Entries: []string{"dev"}}, "prod", false},
 		{"a record of removed entries", CachedRecord{Server: "https://r.ex", Kind: CacheRecordServer, Listed: true, Entries: []string{"gone"}}, "prod", true},
 		{"a removed entry's own credential", CachedRecord{Server: "https://r.ex", Kind: CacheRecordOwnCredential, Identified: "gone"}, "prod", true},
-		{"a bare-install record", CachedRecord{Server: "https://r.ex", Kind: CacheRecordServer, Listed: true}, "prod", true},
+		{"a server record that lists no entry", CachedRecord{Server: "https://r.ex", Kind: CacheRecordServer, Listed: true}, "prod", false},
+		{"a server record that lists no entry, for a plugin login", CachedRecord{Server: "https://r.ex", Kind: CacheRecordServer, Listed: true}, "exec-login-r.ex", false},
+		{"an owner record with no list, for an entry that records the owner", ownerRecord("u-1", "", nil), "prod", true},
+		{"an owner record with no list, for a plugin login that records the owner", ownerRecord("u-1", "", nil), "exec-login-r.ex", true},
+		{"an owner record with no list, for an entry of another user", ownerRecord("u-1", "", nil), "dev", false},
+		{"an owner record with no list, for an owner no entry records", ownerRecord("u-2", "", nil), "prod", false},
+		{"an owner record with no list, in the auth config the entry did not record", ownerRecord("u-1", "other", nil), "prod", true},
+		{"an owner record that lists an entry that exists", ownerRecord("u-1", "", []string{"dev"}), "prod", false},
+		{"an owner record that lists only removed entries", ownerRecord("u-1", "", []string{"gone"}), "dev", true},
 		{"a record of another server", CachedRecord{Server: "https://other.ex", Kind: CacheRecordOwnCredential, Identified: "prod"}, "prod", false},
 		{"a record with no server", CachedRecord{Kind: CacheRecordOwnCredential, Identified: "prod"}, "prod", false},
 		{"a record whose server carries only the host", CachedRecord{Server: "r.ex", Identified: "prod"}, "prod", true},

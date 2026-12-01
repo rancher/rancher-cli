@@ -54,14 +54,18 @@ import (
 //   - a record made from the identified entry's own credential is bound
 //     to that entry alone, and, for a plugin login entry, to the
 //     token-reuse setting;
-//   - any other record of a call that identifies an entry - the plugin's
-//     own login entry answering for it, the plugin-created login, an
-//     interactive sign-in - is bound to that entry, to the setting, and,
-//     while the setting is on, to the URL's plugin login entry, which may
-//     neither change nor appear;
+//   - any other record of a call that identifies an entry - a plugin login
+//     entry answering for it, the plugin-created login, an interactive
+//     sign-in - is bound to that entry, to the setting, and, while the
+//     setting is on, to the plugin login entry that records the identified
+//     entry's user, which may neither change nor appear;
 //   - the record of a call that identifies no entry is bound to every
-//     entry for the URL, which may neither change, appear nor go, and to
-//     the current server and the setting;
+//     plugin login entry for the URL, which may neither change, appear nor
+//     go, and to the setting; such a call reads no user entry, and with two
+//     plugin login entries it signs in and keeps only the cluster token,
+//     whose record is bound to the same list;
+//   - the current server is no input of any lookup, so no record is bound
+//     to it, and a config write of it, which moves no stamp, ends none;
 //   - each id comes from a load made before that entry's credential was
 //     read (for the entry a plugin-created login writes, the id its last
 //     write wrote), a record is written only when none of its entries was
@@ -69,14 +73,10 @@ import (
 //     the setting moves the binding stamp;
 //   - the record of a call with --user-id and no --name is bound to every
 //     entry for the URL whose recorded owner is that user, which may
-//     neither change, appear nor go, to the current server among them and
-//     to the setting; such a call writes no record, and its plugin-created
-//     login stores nothing, for a credential whose owner is another user;
-//     and a config write that changes an entry's recorded owner moves the
-//     binding stamp;
-//   - a call with neither --name nor --user-id whose lookup reaches the
-//     URL's plugin login entries is refused when there are two of them,
-//     whichever hold a credential;
+//     neither change, appear nor go, and to the setting; such a call writes
+//     no record, and its plugin-created login stores nothing, for a
+//     credential whose owner is another user; and a config write that
+//     changes an entry's recorded owner moves the binding stamp;
 //   - every entry also records the auth config its credential was made
 //     through, or none (a pasted token records none): a call with an auth
 //     config chooses among the entries that recorded it, then the ones that
@@ -100,20 +100,25 @@ import (
 // (entry 0), staging (entry 1), or no entry at all; entry 2 is an entry
 // named exactly like the --name, absent until a login creates it, which
 // then wins the identification, or, registered at another URL, makes the
-// lookup refuse the call. Staging is the plugin's own login entry unless
-// the call identifies no entry; then it is another entry for the URL, read
-// after the current server's. A miss with token reuse on goes to the
-// plugin-created login; with it off, to an interactive sign-in. The call
-// has one cache record, and the invariant is checked for it as for an
-// entry: served or left on disk, it must be made from the credential the
-// call's lookup gives, and none may be served where the lookup refuses.
+// lookup refuse the call. Staging is a plugin login entry unless the call
+// names no entry; then it is a user entry, which the call never reads: a
+// call that identifies no entry is answered only by a plugin login entry
+// (callUnnamedPlugins gives it two), and signs in when none answers. An
+// identified entry with no credential falls back only to staging when
+// staging records the identified entry's user. A miss with token reuse on
+// goes to the plugin-created login; with it off, to an interactive sign-in.
+// The current server is written by a config write that moves no stamp and
+// no lookup reads it. The call has one cache record, and the invariant is
+// checked for it as for an entry: served or left on disk, it must be made
+// from the credential the call's lookup gives, and none may be served where
+// the lookup refuses.
 //
 // The call by owner is a call with --user-id alice and no --name. Every
 // entry records the owner of its credential, as a login writes it in the
 // change's first write and a failed login writes the previous one back.
 // The call reads the entries for its URL whose recorded owner is alice:
-// prod and staging, both user entries, the current server's first, then
-// prod before staging, and, while token reuse is on, entry 2, the plugin's
+// prod and staging, both user entries, prod before staging, and, while
+// token reuse is on, entry 2, the plugin's
 // own login entry for alice, absent until the call's plugin-created login
 // creates it. The first that holds a credential answers; a credential whose
 // owner is not alice - an entry whose recorded owner a failed login left
@@ -148,8 +153,8 @@ const (
 	modelCallIgnoresOtherPause
 	modelCallTakesIDsFromOutcome
 	// modelCallUnboundRanking binds the call's record to its URL's entries
-	// but not to what ranks them, and lets config use-server and config
-	// set-token-reuse write without moving the stamp.
+	// but not to the token-reuse setting, and lets config set-token-reuse
+	// write without moving the stamp.
 	modelCallUnboundRanking
 	modelCallIgnoresRankingInputs
 	modelRankingWriteWithoutStamp
@@ -162,17 +167,19 @@ const (
 	// owner, whichever entry the lookup now reads.
 	modelOwnerRecordBoundToOwner
 	modelOwnerRecordNotExact
-	modelOwnerRecordIgnoresCurrent
+	// modelCallRanksCurrentServer is the lookup ranking the current server
+	// ahead of the other entries, which no record is bound to.
+	modelCallRanksCurrentServer
 	modelOwnerCallSkipsOwnerCheck
 	modelOwnerWriteWithoutStamp
 	// modelOwnerLookupIgnoresOwner is the call by owner's lookup reading
 	// entry 2, the plugin login entry, by its URL alone, whoever's it is,
 	// while its record is bound to the entries recorded as alice's.
 	modelOwnerLookupIgnoresOwner
-	// modelPluginTierRefusesOnlyTies is the miss of a call with neither
-	// --name nor --user-id refusing the plugin login entries of its URL
-	// only when two of them hold a credential, not whenever there are two.
-	modelPluginTierRefusesOnlyTies
+	// modelSharedSignInRecordUnbound is the record of a sign-in kept for
+	// several plugin login entries not bound to their list: it is served
+	// while any of them is listed.
+	modelSharedSignInRecordUnbound
 	// modelAuthWriteIgnoresBindingID is the write of an entry's recorded auth
 	// config that does not compare the entry's binding id with the one the
 	// call's load showed, and modelAuthWriteIgnoresPause the one that writes
@@ -189,11 +196,14 @@ const (
 	// entry that recorded another auth config when it holds no credential:
 	// it is judged on its auth config only while it holds one.
 	modelFallbackJudgesStore
+	// modelUnnamedReadsUserEntry is the lookup of a call that identifies no
+	// entry reading the user entries of its URL.
+	modelUnnamedReadsUserEntry
 )
 
 // lastModelProtocol is the last weakened rule, which the search for each
 // weakened rule's violation runs up to.
-const lastModelProtocol = modelFallbackJudgesStore
+const lastModelProtocol = modelUnnamedReadsUserEntry
 
 func (p modelProtocol) String() string {
 	return [...]string{
@@ -211,36 +221,37 @@ func (p modelProtocol) String() string {
 		"a call's record bound to one entry",
 		"a call's record written while another entry it is bound to is paused",
 		"a plugin-created login's record bound to the other entry's id from its outcome",
-		"a call's record bound to no ranking input, and ranking writes that move no stamp",
-		"a call's record bound to no ranking input",
-		"a ranking write that moves no stamp",
+		"a call's record bound to no token-reuse setting, and a setting write that moves no stamp",
+		"a call's record bound to no token-reuse setting",
+		"a token-reuse setting write that moves no stamp",
 		"a call's record not bound to the entry the call identified",
 		"an identified call's record not bound to the plugin's login entry",
 		"a plugin login entry's own record not bound to the token-reuse setting",
 		"an unnamed call's record whose entry list is not exact",
 		"a call by owner's record bound to the owner alone",
 		"a call by owner's record whose entry list is not exact",
-		"a call by owner's record not bound to the current server",
+		"a lookup that ranks the current server, which no record is bound to",
 		"a call by owner that does not check the owner of the credential",
 		"a write of an entry's recorded owner that moves no stamp",
 		"a call by owner's lookup reading another user's plugin login entry",
-		"an unnamed call's miss refusing two plugin login entries only when both hold a credential",
+		"a sign-in kept for two plugin login entries whose record is not bound to their list",
 		"a write of an entry's recorded auth config that skips the binding id",
 		"a write of an entry's recorded auth config while the load showed it paused",
 		"a hit that does not compare the record's auth config with the call's",
 		"a hit that does not compare the auth config each listed entry recorded",
 		"a fallback that counts an entry of another auth config only while it holds a credential",
+		"a lookup of a call that identifies no entry reading a user entry",
 	}[p]
 }
 
-// bindsRanking reports whether a call's record carries the current server
-// and the token-reuse setting its load returned.
+// bindsRanking reports whether a call's record carries the token-reuse
+// setting its load returned.
 func (p modelProtocol) bindsRanking() bool {
 	return p != modelCallUnboundRanking && p != modelCallIgnoresRankingInputs
 }
 
-// stampsRanking reports whether a write of the current server or the
-// token-reuse setting moves the binding stamp.
+// stampsRanking reports whether a write of the token-reuse setting moves the
+// binding stamp. A write of the current server moves none: no lookup reads it.
 func (p modelProtocol) stampsRanking() bool {
 	return p != modelCallUnboundRanking && p != modelRankingWriteWithoutStamp
 }
@@ -421,7 +432,8 @@ const callOwner = modelAlice
 // modelCallView is what one config load returns that the call's lookup
 // and its record depend on: each entry's id, whether it exists, whether
 // its cache writes are paused and the owner it records, the current server
-// (an entry index, -1 for none) and the token-reuse setting.
+// (an entry index, -1 for none; no lookup reads it) and the token-reuse
+// setting.
 type modelCallView struct {
 	ids     [3]int8
 	exists  [3]bool
@@ -435,24 +447,22 @@ type modelCallView struct {
 // modelCallRecord is the call's one exec-credential cache record: the user
 // whose credential made it; the entries it is bound to, with the binding
 // id each had; the entries whose existence at the call's URL must stay as
-// it was (exact); and, where bound, the entry the call identified, the
-// current server and the token-reuse setting it was written under. A
+// it was (exact); and, where bound, the entry the call identified and the
+// token-reuse setting it was written under. A
 // record bound to nothing at all was made for a server the directory had
 // no entry for. ownerOnly is a record of the call by owner bound to the
 // owner alone (modelOwnerRecordBoundToOwner).
 type modelCallRecord struct {
-	present      bool
-	src          modelUser
-	bound        [3]bool
-	ids          [3]int8
-	exact        [3]bool
-	identBound   bool
-	ident        int8
-	currentBound bool
-	current      int8
-	reuseBound   bool
-	reuse        bool
-	ownerOnly    bool
+	present    bool
+	src        modelUser
+	bound      [3]bool
+	ids        [3]int8
+	exact      [3]bool
+	identBound bool
+	ident      int8
+	reuseBound bool
+	reuse      bool
+	ownerOnly  bool
 	// recAuth is the call's auth config the record was written for, and
 	// auths the auth config each bound entry recorded then.
 	recAuth modelAuth
@@ -614,16 +624,38 @@ func (d modelDir) ownerCandidate(i int8, v modelCallView) bool {
 }
 
 // listed reports whether entry i is one of the entries a record of the
-// call is bound to as a list: an entry for the URL, or, for the call by
-// owner, an entry for the URL whose recorded owner is callOwner.
+// call is bound to as a list: for the call by owner, an entry for the URL
+// whose recorded owner is callOwner; for a call that identifies no entry, a
+// plugin login entry for the URL while token reuse is on; for a call that
+// identifies an entry, the plugin login entry that records its user.
 func (d modelDir) listed(i int8, v modelCallView) bool {
 	switch d.kind {
 	case callByOwner:
 		return d.ownerCandidate(i, v)
 	case callIdentifiedAuth:
 		return i != 0 && d.ownerCandidate(i, v)
+	case callUnnamedPlugins:
+		return i != 0 && v.reuse && d.atURL(i, v)
+	case callNamesNone:
+		return false
 	}
-	return d.atURL(i, v)
+	ident, refused, _, _ := d.callPlan(v)
+	switch {
+	case refused:
+		return false
+	case ident >= 0:
+		return i == 1 && d.fallbackOK(ident, v)
+	}
+	return i == 1 && v.reuse && d.atURL(1, v)
+}
+
+// fallbackOK reports whether staging answers as the plugin login of the
+// identified entry ident in v, for a call whose kind makes staging one: token
+// reuse is on and staging records the user the identified entry records. An
+// identified entry that records no user has no fallback.
+func (d modelDir) fallbackOK(ident int8, v modelCallView) bool {
+	return d.kind != callNamesNone && v.reuse && ident >= 0 && ident != 1 && d.atURL(1, v) &&
+		v.owners[ident] != modelNobody && v.owners[1] == v.owners[ident]
 }
 
 // atURL reports whether entry i exists in v and answers for the call's
@@ -645,22 +677,27 @@ func (d modelDir) atURL(i int8, v modelCallView) bool {
 //     entry; then it is another entry for the URL.
 //   - An identified plugin login entry is read only while token reuse is
 //     on, and nothing is read after it. Any other identified entry is read
-//     alone, then, while the setting is on, the plugin's login entry.
-//   - A call that identifies nothing reads the entries for its URL, the
-//     current server's first; the plugin's login entry only while the
-//     setting is on.
+//     alone, then, while the setting is on and staging records the user the
+//     identified entry records, staging, the plugin login entry.
+//   - A call that identifies nothing reads no user entry: only the plugin
+//     login entries for its URL, while the setting is on (staging, unless
+//     the kind names no entry).
 //   - The call by owner identifies nothing and reads the entries for its
 //     URL whose recorded owner is callOwner: the user entries prod and
-//     staging, the current server's first, then prod before staging, and
-//     after them, while the setting is on, entry 2, the plugin's login
-//     entry for callOwner. No two of them tie: they are one user's.
-//   - callUnnamedPlugins reads prod, then, while the setting is on,
-//     staging and entry 2, the plugin login entries; whether the plugin
-//     login entries are refused is pluginTierShared's question.
+//     staging, prod before staging, and after them, while the setting is
+//     on, entry 2, the plugin's login entry for callOwner. No two of them
+//     tie: they are one user's.
+//   - callUnnamedPlugins reads the plugin login entries staging and entry
+//     2, while the setting is on; whether the call signs in instead of
+//     reading them is pluginTierShared's question.
+//
+// modelCallRanksCurrentServer puts the current server first in the order of
+// the call by owner, and modelUnnamedReadsUserEntry has a call that
+// identifies nothing read the user entries.
 func (d modelDir) callPlan(v modelCallView) (ident int8, refused bool, order [3]int8, n int8) {
 	if d.kind == callUnnamedPlugins {
 		for _, i := range [3]int8{0, 1, 2} {
-			if d.atURL(i, v) && (i == 0 || v.reuse) {
+			if d.atURL(i, v) && ((i == 0 && d.proto == modelUnnamedReadsUserEntry) || (i != 0 && v.reuse)) {
 				order[n] = i
 				n++
 			}
@@ -669,7 +706,7 @@ func (d modelDir) callPlan(v modelCallView) (ident int8, refused bool, order [3]
 	}
 	if d.kind == callByOwner {
 		first, second := int8(0), int8(1)
-		if v.current == 1 {
+		if v.current == 1 && d.proto == modelCallRanksCurrentServer {
 			first, second = 1, 0
 		}
 		for _, i := range [2]int8{first, second} {
@@ -728,16 +765,15 @@ func (d modelDir) callPlan(v modelCallView) (ident int8, refused bool, order [3]
 		}
 	case ident >= 0:
 		order[0], n = ident, 1
-		if stagingIsPlugin && v.reuse && d.atURL(1, v) {
+		if d.fallbackOK(ident, v) {
 			order[1], n = 1, 2
 		}
 	default:
-		first, second := int8(0), int8(1)
-		if v.current == 1 {
-			first, second = 1, 0
-		}
-		for _, i := range [2]int8{first, second} {
-			if !d.atURL(i, v) || (i == 1 && stagingIsPlugin && !v.reuse) {
+		// At most one entry is a candidate here, a plugin login, so no order
+		// decides the answer.
+		for _, i := range [2]int8{0, 1} {
+			userEntry := i == 0 || !stagingIsPlugin
+			if (userEntry && d.proto != modelUnnamedReadsUserEntry) || !d.atURL(i, v) || (!userEntry && !v.reuse) {
 				continue
 			}
 			order[n] = i
@@ -747,20 +783,10 @@ func (d modelDir) callPlan(v modelCallView) (ident int8, refused bool, order [3]
 	return ident, false, order, n
 }
 
-// callCurrent is the current server as a record is bound to it: the
-// entry when it is one of the entries the record lists (listed), else
-// none, since the lookup only asks whether a candidate is the current
-// server.
-func (d modelDir) callCurrent(v modelCallView) int8 {
-	if v.current >= 0 && d.listed(v.current, v) {
-		return v.current
-	}
-	return -1
-}
-
 // pluginTierShared reports whether the plugin login entries of the URL of
-// a callUnnamedPlugins call are two in v, which the call refuses as soon
-// as its lookup reaches them, whichever of them hold a credential.
+// a callUnnamedPlugins call are two in v: the call then signs in and keeps
+// only the cluster token, whichever of them hold a credential. The same two
+// entries answering the identified call with an auth config refuse it.
 func (d modelDir) pluginTierShared(v modelCallView) bool {
 	if d.kind == callIdentifiedAuth {
 		return len(d.fallbackGroup(v))+d.uncredentialedOthers(v) > 1
@@ -787,18 +813,23 @@ func (d modelDir) uncredentialedOthers(v modelCallView) int {
 
 // resolvedCall is the user whose credential a reader of the call gets now:
 // the first entry of the lookup that holds one, nobody's when none does,
-// and a refusal when the identification refuses the call, when the lookup
-// reaches two plugin login entries (pluginTierShared), or, for the call by
-// owner, when the credential that answers is another user's, which the
-// owner its token create reports shows.
+// an interactive sign-in's when the call reaches two plugin login entries
+// and names no user (pluginTierShared), and a refusal when the
+// identification refuses the call, when the identified call with an auth
+// config reaches two plugin login entries, or, for the call by owner, when
+// the credential that answers is another user's, which the owner its token
+// create reports shows.
 func (d modelDir) resolvedCall() modelUser {
 	v := d.callView()
 	_, refused, order, n := d.callPlan(v)
 	if refused {
 		return modelRefused
 	}
+	if d.kind == callUnnamedPlugins && d.pluginTierShared(v) {
+		return modelSignedIn
+	}
 	for _, i := range order[:n] {
-		if i != 0 && d.pluginTierShared(v) {
+		if i != 0 && d.kind == callIdentifiedAuth && d.pluginTierShared(v) {
 			return modelRefused
 		}
 		if u := d.resolved(int(i)); u != modelNobody {
@@ -809,6 +840,19 @@ func (d modelDir) resolvedCall() modelUser {
 		}
 	}
 	return modelNobody
+}
+
+// readsUserEntryUnnamed reports whether entry i, read for a call whose
+// identification is ident, is a user entry read for a call that identifies no
+// entry: a call that names no entry reads none.
+func (d modelDir) readsUserEntryUnnamed(i, ident int8) bool {
+	switch d.kind {
+	case callNamesNone:
+		return ident < 0
+	case callUnnamedPlugins:
+		return i == 0
+	}
+	return false
 }
 
 // servedToAnother reports whether a token made from src, served to the
@@ -826,8 +870,7 @@ func (d modelDir) mismatched(u modelUser) bool {
 }
 
 // callMatches reports whether a reader whose load returned v would serve
-// r: the identification, the current server and the setting it is bound
-// to are unchanged; every entry it is bound to exists with the id it was
+// r: the identification and the setting it is bound to are unchanged; every entry it is bound to exists with the id it was
 // written under; every exact entry is listed (an entry for the URL, or for
 // the call by owner one whose recorded owner is callOwner) exactly when it
 // is bound; and a record bound to nothing is served only while no entry is
@@ -846,9 +889,6 @@ func (d modelDir) callMatches(r modelCallRecord, v modelCallView) bool {
 		if ident, refused, _, _ := d.callPlan(v); refused || ident != r.ident {
 			return false
 		}
-	}
-	if r.currentBound && d.callCurrent(v) != r.current {
-		return false
 	}
 	if r.reuseBound && v.reuse != r.reuse {
 		return false
@@ -1722,18 +1762,19 @@ func loadCall(d *modelDir, l *modelLocals) {
 //     entry alone, and, for a plugin login entry, to the token-reuse
 //     setting;
 //   - otherwise, for a call that identifies an entry: bound to that entry,
-//     to the plugin's login entry for the URL while the setting is on,
-//     exactly, and to the setting;
-//   - for a call that identifies none: bound to every entry for the URL,
-//     exactly, to the current server and to the setting;
+//     to the plugin login entry that records its user while the setting is
+//     on, exactly, and to the setting;
+//   - for a call that identifies none: bound to every plugin login entry
+//     for the URL, exactly, and to the setting, whether it was answered by
+//     one of them or signed in;
 //   - for the call by owner: bound to every entry for the URL whose
-//     recorded owner is callOwner, exactly, to the current server among
-//     them and to the setting;
+//     recorded owner is callOwner, exactly, and to the setting;
 //   - and in every case to the identification itself.
 //
-// The weakened rules each drop one part; modelCallBoundToOneEntry binds
-// only the entry whose credential made the token, or, for an interactive
-// sign-in, the entry the lookup prefers. ok is false when an entry it
+// No record is bound to the current server. The weakened rules each drop
+// one part; modelCallBoundToOneEntry binds only the entry whose credential
+// made the token, or, for an interactive sign-in, the entry the lookup
+// prefers. ok is false when an entry it
 // binds was paused in the load; modelCallIgnoresOtherPause looks only at
 // that one entry's pause.
 func callBinding(p modelProtocol, d modelDir, l modelLocals, src modelUser) (rec modelCallRecord, ok bool) {
@@ -1765,9 +1806,6 @@ func callBinding(p modelProtocol, d modelDir, l modelLocals, src modelUser) (rec
 				}
 				rec.exact[i] = p != modelOwnerRecordNotExact
 			}
-			if p.bindsRanking() && p != modelOwnerRecordIgnoresCurrent {
-				rec.currentBound, rec.current = true, d.callCurrent(v)
-			}
 		}
 		if p.bindsRanking() {
 			rec.reuseBound, rec.reuse = true, v.reuse
@@ -1791,21 +1829,26 @@ func callBinding(p modelProtocol, d modelDir, l modelLocals, src modelUser) (rec
 	case l.ident >= 0:
 		bind(l.ident)
 		if d.kind != callNamesNone && v.reuse && l.ident != 1 && p != modelIdentifiedCallDropsPluginEntries {
-			bind(1)
+			if d.listed(1, v) {
+				bind(1)
+			}
 			rec.exact[1] = true
 		}
 		if p.bindsRanking() {
 			rec.reuseBound, rec.reuse = true, v.reuse
 		}
 	default:
+		if p == modelSharedSignInRecordUnbound && d.pluginTierShared(v) {
+			rec.ownerOnly = true
+			break
+		}
 		for i := range int8(3) {
-			if d.atURL(i, v) {
+			if d.listed(i, v) {
 				bind(i)
 			}
 			rec.exact[i] = !d.e[i].otherURL && p != modelUnnamedRecordNotExact
 		}
 		if p.bindsRanking() {
-			rec.currentBound, rec.current = true, d.callCurrent(v)
 			rec.reuseBound, rec.reuse = true, v.reuse
 		}
 	}
@@ -1844,22 +1887,30 @@ func modelCallWriter(p modelProtocol) modelProgram { return modelCallWriterReadi
 // lookup reads up to three entries. A credential whose owner is not
 // callOwner makes a token the create response names another owner for:
 // the call fails and writes no record (modelOwnerCallSkipsOwnerCheck
-// writes it).
+// writes it). For a call that identifies no entry, a credential of a user
+// entry answering it is a violation: the lookup reads none.
 func modelOwnerCallWriter(p modelProtocol) modelProgram { return modelCallWriterReading(p, 3) }
 
 func modelCallWriterReading(p modelProtocol, reads int8) modelProgram {
-	read := func(k int8) func(d *modelDir, l *modelLocals, _ int, _ *modelCheck) {
-		return func(d *modelDir, l *modelLocals, _ int, _ *modelCheck) {
+	read := func(k int8) func(d *modelDir, l *modelLocals, _ int, c *modelCheck) {
+		return func(d *modelDir, l *modelLocals, _ int, c *modelCheck) {
+			if l.cred == modelSignedIn {
+				return
+			}
 			if k < l.n {
 				i := l.order[k]
 				if i != 0 && d.pluginTierShared(l.cv) {
-					tied := d.e[1].cred[l.store] != modelNobody && d.e[2].cred[l.store] != modelNobody
-					if p != modelPluginTierRefusesOnlyTies || tied || d.kind != callUnnamedPlugins {
+					if d.kind == callUnnamedPlugins {
+						l.cred = modelSignedIn
+					} else {
 						l.done = true
-						return
 					}
+					return
 				}
 				if u := d.e[i].cred[l.store]; u != modelNobody {
+					if d.readsUserEntryUnnamed(i, l.ident) {
+						c.violate(fmt.Sprintf("the call that identifies no entry was answered by user entry %d's credential", i))
+					}
 					l.cred, l.servedBy = u, i
 					return
 				}
@@ -1947,7 +1998,13 @@ func modelCallPluginLogin(o modelOpts) modelProgram {
 			l.store, l.storeOK = d.readerStore()
 		}},
 		{name: "waiter: read the lookup's credentials", run: func(d *modelDir, l *modelLocals, _ int, _ *modelCheck) {
-			if !l.storeOK || l.refused || !l.cv.reuse {
+			if !l.storeOK || l.refused || !l.cv.reuse || (d.kind == callUnnamedPlugins && d.pluginTierShared(l.cv)) {
+				l.done = true
+				return
+			}
+			if l.ident >= 0 && l.ident != 1 && l.cv.owners[l.ident] == modelNobody {
+				// An identified user entry that records no user takes the
+				// per-cluster sign-in, which keeps no plugin login.
 				l.done = true
 				return
 			}
@@ -1964,6 +2021,10 @@ func modelCallPluginLogin(o modelOpts) modelProgram {
 			// login writes anything; another user's is revoked and the
 			// call fails.
 			if o.p != modelOwnerCallSkipsOwnerCheck && d.servedToAnother(o.user) {
+				l.done = true
+			}
+			// The sign-in's user must be the user the identified entry records.
+			if l.ident >= 0 && l.ident != 1 && l.cv.owners[l.ident] != ownerOf(o.user) {
 				l.done = true
 			}
 		}},
@@ -2345,10 +2406,10 @@ func (c callSetup) start(p modelProtocol) func(seeded bool) modelDir {
 	}
 }
 
-// modelRankingWrite is a config write that changes what orders the call's
-// lookup and no credential: config use-server or config set-token-reuse.
-// It moves the binding stamp, as every write of a value a record is
-// judged by does, unless the protocol's weakened rule says not.
+// modelRankingWrite is a config write of the token-reuse setting, which
+// changes what the call's lookup reads and no credential. It moves the
+// binding stamp, as every write of a value a record is judged by does,
+// unless the protocol's weakened rule says not.
 func modelRankingWrite(p modelProtocol, name string, mutate func(d *modelDir)) modelProgram {
 	o := modelOpts{p: p, x: -1}
 	m := func(d *modelDir, _ *modelLocals) { mutate(d) }
@@ -2359,8 +2420,12 @@ func modelRankingWrite(p modelProtocol, name string, mutate func(d *modelDir)) m
 	return modelProgram{name: name, changer: true, actions: withRelease(o, actions)}
 }
 
+// useServerStaging is config use-server staging, which moves no stamp: no
+// lookup reads the current server, so no record can depend on it.
 func useServerStaging(p modelProtocol) modelProgram {
-	return modelRankingWrite(p, "config use-server staging", func(d *modelDir) { d.current = 1 })
+	o := modelOpts{p: p, x: -1}
+	write := plainWrite(o, "config use-server staging", nil, func(d *modelDir, _ *modelLocals) { d.current = 1 })
+	return modelProgram{name: "config use-server staging", changer: true, actions: withRelease(o, one(write))}
 }
 
 func setTokenReuse(p modelProtocol, on bool) modelProgram {
@@ -2384,23 +2449,19 @@ func callScenario(p modelProtocol, name string, c callSetup, change modelProgram
 	return modelScenario{name, c.start(p), []modelProgram{change, modelCallWriter(p), modelCallReader(), modelReplay(p)}}
 }
 
-// rankingScenarios is each write of a ranking input against the call
+// rankingScenarios is each write of the token-reuse setting against the call
 // whose answer it changes:
 //
-//   - config use-server staging against a call that identifies no entry,
-//     answered by prod's credential while prod is the current server;
 //   - config set-token-reuse off against a call that identifies prod,
-//     answered by staging, the plugin's own login entry;
+//     answered by staging, the plugin login entry that records prod's user;
 //   - config set-token-reuse on against a call that identifies prod and
 //     signed in interactively while the setting was off.
 func rankingScenarios(p modelProtocol) []modelScenario {
 	return []modelScenario{
-		callScenario(p, "config use-server staging against the unnamed call answered by prod",
-			callSetup{kind: callNamesNone, cred: [3]modelUser{modelAlice, modelTom}, src: modelAlice}, useServerStaging(p)),
 		callScenario(p, "config set-token-reuse off against the call answered by the plugin's login entry",
-			callSetup{reuse: true, cred: [3]modelUser{1: modelTom}, src: modelTom, servedBy: 1}, setTokenReuse(p, false)),
+			callSetup{reuse: true, cred: [3]modelUser{1: modelTom}, owner: [3]modelUser{modelTom, modelTom}, src: modelTom, servedBy: 1}, setTokenReuse(p, false)),
 		callScenario(p, "config set-token-reuse on against the call signed in interactively",
-			callSetup{cred: [3]modelUser{1: modelTom}, src: modelSignedIn, servedBy: -1}, setTokenReuse(p, true)),
+			callSetup{cred: [3]modelUser{1: modelTom}, owner: [3]modelUser{modelTom, modelTom}, src: modelSignedIn, servedBy: -1}, setTokenReuse(p, true)),
 	}
 }
 
@@ -2410,11 +2471,12 @@ func rankingScenarios(p modelProtocol) []modelScenario {
 //
 //   - against a call that identifies prod, answered by prod's own
 //     credential, with the new entry at the call's URL and at another;
-//   - against a call that identifies no entry, answered by prod's
-//     credential, with the new entry at another URL and at the call's.
+//   - against a call that identifies no entry, signed in interactively
+//     beside prod's credential, with the new entry at another URL, which
+//     refuses the call, and at the call's, which the call then identifies.
 func identificationScenarios(p modelProtocol) []modelScenario {
 	named := callSetup{cred: [3]modelUser{modelAlice}, src: modelAlice}
-	unnamed := callSetup{kind: callNamesNone, cred: [3]modelUser{modelAlice, modelTom}, src: modelAlice}
+	unnamed := callSetup{kind: callNamesNone, cred: [3]modelUser{modelAlice, modelTom}, src: modelSignedIn, servedBy: -1}
 	create := func(c callSetup, other bool) callSetup {
 		c.otherURL = other
 		return c
@@ -2429,8 +2491,8 @@ func identificationScenarios(p modelProtocol) []modelScenario {
 	return []modelScenario{
 		callScenario(p, login(false).name+", against the call answered by prod", create(named, false), login(false)),
 		callScenario(p, login(true).name+", against the call answered by prod", create(named, true), login(true)),
-		callScenario(p, login(true).name+", against the unnamed call answered by prod", create(unnamed, true), login(true)),
-		callScenario(p, login(false).name+", against the unnamed call answered by prod", create(unnamed, false), login(false)),
+		callScenario(p, login(true).name+", against the unnamed call signed in interactively", create(unnamed, true), login(true)),
+		callScenario(p, login(false).name+", against the unnamed call signed in interactively", create(unnamed, false), login(false)),
 	}
 }
 
@@ -2451,9 +2513,10 @@ func callChanges(p modelProtocol, noLock bool) []modelProgram {
 
 // callScenarios is every combination the call's record is checked on:
 //
-//   - each change of prod or staging against a call answered by staging's
-//     credential - one that identifies prod, which reaches staging as the
-//     plugin's login entry, and one that identifies no entry - with the
+//   - each change of prod or staging against a call that identifies prod
+//     and is answered by staging, the plugin login entry that records
+//     prod's user, and against a call that identifies no entry, which
+//     signs in although staging, a user entry, holds a credential, with the
 //     config lock and without;
 //   - a login of prod or staging against a call that identifies no entry
 //     and signed in interactively;
@@ -2463,7 +2526,8 @@ func callChanges(p modelProtocol, noLock bool) []modelProgram {
 //   - config use-server, a login and a logout of staging against a call
 //     that identifies prod and signed in interactively with token reuse
 //     off, and config use-server against one answered by the plugin's
-//     login entry: changes that leave such a call's answer alone;
+//     login entry and against one that identifies no entry: changes that
+//     leave such a call's answer alone;
 //   - config set-token-reuse off and a login of staging against a call
 //     that identifies staging, the plugin's login entry itself;
 //   - identificationScenarios, newEntryScenarios and rankingScenarios.
@@ -2473,18 +2537,22 @@ func callChanges(p modelProtocol, noLock bool) []modelProgram {
 func callScenarios(p modelProtocol) []modelScenario {
 	var out []modelScenario
 	kinds := []struct {
-		kind int8
-		name string
-	}{{callNamesProd, "the call"}, {callNamesNone, "the unnamed call"}}
+		name  string
+		setup callSetup
+	}{
+		{"the call answered by staging", callSetup{kind: callNamesProd, reuse: true, cred: [3]modelUser{1: modelTom},
+			owner: [3]modelUser{modelTom, modelTom}, src: modelTom, servedBy: 1}},
+		{"the unnamed call signed in interactively beside staging's credential", callSetup{kind: callNamesNone, cred: [3]modelUser{1: modelTom},
+			src: modelSignedIn, servedBy: -1}},
+	}
 	for _, k := range kinds {
 		for _, noLock := range []bool{false, true} {
 			for _, change := range callChanges(p, noLock) {
-				name := change.name + " against " + k.name + " answered by staging"
+				name := change.name + " against " + k.name
 				if noLock {
 					name += " without the lock"
 				}
-				out = append(out, callScenario(p, name,
-					callSetup{kind: k.kind, reuse: k.kind == callNamesProd, cred: [3]modelUser{1: modelTom}, src: modelTom, servedBy: 1}, change))
+				out = append(out, callScenario(p, name, k.setup, change))
 			}
 		}
 	}
@@ -2495,7 +2563,7 @@ func callScenarios(p modelProtocol) []modelScenario {
 	}
 	plugin := modelCallPluginLogin(modelOpts{p: p, x: 1, user: modelTom})
 	out = append(out,
-		modelScenario{"login of prod against the call's plugin-created login", callSetup{reuse: true}.start(p),
+		modelScenario{"login of prod against the call's plugin-created login", callSetup{reuse: true, owner: [3]modelUser{modelTom}}.start(p),
 			[]modelProgram{plugin, entryLogin(p, 0, "login of prod"), modelCallReader(), modelReplay(p)}},
 		modelScenario{"login creating prod against the call's plugin-created login creating its entry",
 			callSetup{reuse: true, current: -1, absent: [2]bool{true, true}}.start(p),
@@ -2506,7 +2574,8 @@ func callScenarios(p modelProtocol) []modelScenario {
 		callScenario(p, "login of staging against the call signed in interactively", namedSignedIn, entryLogin(p, 1, "login of staging")),
 		callScenario(p, "logout of staging against the call signed in interactively", namedSignedIn, modelLogout(modelOpts{p: p, x: 1})),
 		callScenario(p, "config use-server staging against the call answered by the plugin's login entry",
-			callSetup{reuse: true, cred: [3]modelUser{1: modelTom}, src: modelTom, servedBy: 1}, useServerStaging(p)))
+			callSetup{reuse: true, cred: [3]modelUser{1: modelTom}, owner: [3]modelUser{modelTom, modelTom}, src: modelTom, servedBy: 1}, useServerStaging(p)),
+		callScenario(p, "config use-server staging against the unnamed call signed in interactively", signedIn, useServerStaging(p)))
 	pluginNamed := callSetup{kind: callNamesStaging, reuse: true, cred: [3]modelUser{1: modelTom}, src: modelTom, servedBy: 1}
 	out = append(out,
 		callScenario(p, "config set-token-reuse off against the call that identifies the plugin's login entry", pluginNamed, setTokenReuse(p, false)),
@@ -2639,6 +2708,8 @@ func authConfigScenarios(p modelProtocol) []modelScenario {
 		named(otherAuthConfigScenario, ownerWriter(entryLogin(p, 2, "login of bob's entry 2"), other)),
 		named(pastedLoginScenario, ownerWriter(userLogin(p, 0, modelAlicePasted, "login of prod with a pasted token"), pasted)),
 		named(fallbackStoreScenario, ownerWriterReading(p, modelLogout(modelOpts{p: p, x: 2}), fallback)),
+		named("config use-server staging against the identified call with an auth config answered by the plugin login entry",
+			ownerWriterReading(p, useServerStaging(p), fallback)),
 	}
 }
 
@@ -2648,45 +2719,58 @@ func ownerWriterReading(p modelProtocol, change modelProgram, c callSetup) model
 	return modelScenario{change.name, c.start(p), []modelProgram{change, modelCallWriter(p), modelCallReader(), modelReplay(p)}}
 }
 
+// The names of the scenarios of pluginTierScenarios and newEntryScenarios,
+// which the tests below pick.
+const (
+	sharedSignInScenario     = "delete-server of the second plugin login entry against the unnamed call signed in interactively"
+	pluginAloneScenario      = "login creating a second plugin login entry as bob against the unnamed call answered by staging"
+	userEntryCreatedScenario = "login creating prod against the unnamed call signed in interactively beside staging's credential"
+)
+
 // pluginTierScenarios is a call with neither --name nor --user-id whose
-// lookup reaches the plugin login entries of its URL, prod holding no
-// credential, token reuse on:
+// lookup reaches the plugin login entries of its URL, prod, a user entry,
+// holding a credential nobody reads, token reuse on:
 //
 //   - tom's staging holds a credential and bob's entry 2 exists without
-//     one: the call is refused, and stays refused across a login of entry
-//     2 as bob;
+//     one: the call signs in and keeps only the cluster token, whose record
+//     is bound to both entries; it ends when entry 2 is removed, which
+//     leaves staging answering, and when entry 2 logs in as bob, which
+//     leaves the call signing in;
 //   - tom's staging alone, the record made from it: a login creating
-//     entry 2 as bob ends the record and the call is refused after it.
+//     entry 2 as bob ends the record and the call signs in after it;
+//   - config use-server staging against the call answered by staging.
 func pluginTierScenarios(p modelProtocol) []modelScenario {
-	shared := callSetup{kind: callUnnamedPlugins, reuse: true, cred: [3]modelUser{1: modelTom}, owner: [3]modelUser{modelAlice, modelTom, modelBob},
-		entry2: true}
-	alone := callSetup{kind: callUnnamedPlugins, reuse: true, cred: [3]modelUser{1: modelTom}, owner: [3]modelUser{modelAlice, modelTom},
+	shared := callSetup{kind: callUnnamedPlugins, reuse: true, cred: [3]modelUser{modelAlice, modelTom}, owner: [3]modelUser{modelAlice, modelTom, modelBob},
+		entry2: true, src: modelSignedIn, servedBy: -1}
+	alone := callSetup{kind: callUnnamedPlugins, reuse: true, cred: [3]modelUser{modelAlice, modelTom}, owner: [3]modelUser{modelAlice, modelTom},
 		src: modelTom, servedBy: 1}
 	scenario := func(name string, c callSetup, change modelProgram) modelScenario {
 		return modelScenario{name, c.start(p), []modelProgram{change, modelOwnerCallWriter(p), modelCallReader(), modelReplay(p)}}
 	}
+	removed := modelDeleteServer(modelOpts{p: p, x: 2})
+	removed.name = "delete-server of the second plugin login entry"
 	return []modelScenario{
-		scenario("login of the second plugin login entry as bob against the unnamed call reaching both", shared,
+		scenario(sharedSignInScenario, shared, removed),
+		scenario("login of the second plugin login entry as bob against the unnamed call signed in interactively", shared,
 			userLogin(p, 2, modelBob, "login of the second plugin login entry as bob")),
-		scenario("login creating a second plugin login entry as bob against the unnamed call answered by staging", alone,
-			userLogin(p, 2, modelBob, "login creating a second plugin login entry as bob")),
+		scenario(pluginAloneScenario, alone, userLogin(p, 2, modelBob, "login creating a second plugin login entry as bob")),
+		scenario("config use-server staging against the unnamed call answered by staging", alone, useServerStaging(p)),
 	}
 }
 
-// newEntryScenarios is a login creating prod, the entry the lookup would
-// read first, against a call that identifies no entry, made while prod did
-// not exist and no entry was the current server: once with the call's
-// record answered by staging's credential, once with an interactive
-// sign-in's. Nothing the call identifies changes; only the exact list of
-// the URL's entries tells the record it no longer answers.
+// newEntryScenarios is a login creating prod, a user entry the call that
+// identifies no entry never reads, made while prod did not exist: once
+// against a call signed in interactively beside staging's credential, once
+// against a call answered by the plugin login entry staging. Nothing the
+// call reads changes, so the record stays, and the lookup must not take
+// prod's new credential.
 func newEntryScenarios(p modelProtocol) []modelScenario {
-	base := callSetup{kind: callNamesNone, current: -1, absent: [2]bool{true, false}}
-	staged, signedIn := base, base
-	staged.cred, staged.src, staged.servedBy = [3]modelUser{1: modelTom}, modelTom, 1
-	signedIn.src, signedIn.servedBy = modelSignedIn, -1
+	signedIn := callSetup{kind: callNamesNone, current: -1, absent: [2]bool{true, false}, cred: [3]modelUser{1: modelTom}, src: modelSignedIn, servedBy: -1}
+	staged := callSetup{kind: callUnnamedPlugins, reuse: true, current: -1, absent: [2]bool{true, false}, cred: [3]modelUser{1: modelTom},
+		owner: [3]modelUser{1: modelTom}, src: modelTom, servedBy: 1}
 	return []modelScenario{
-		callScenario(p, "login creating prod against the unnamed call answered by staging", staged, entryLogin(p, 0, "login creating prod")),
-		callScenario(p, "login creating prod against the unnamed call signed in interactively", signedIn, entryLogin(p, 0, "login creating prod")),
+		callScenario(p, userEntryCreatedScenario, signedIn, entryLogin(p, 0, "login creating prod")),
+		callScenario(p, "login creating prod against the unnamed call answered by the plugin login entry", staged, entryLogin(p, 0, "login creating prod")),
 	}
 }
 
@@ -2923,16 +3007,17 @@ func TestCacheModelEveryPauseIsResumable(t *testing.T) {
 // TestCacheModelCallRecordBoundToOneEntryBreaksTheInvariant asserts that
 // the call's record bound only to the entry whose credential made it - or,
 // for an interactive sign-in, to the entry the lookup prefers - is served
-// after another entry for the URL gets a login: a record staging's
-// credential made for a call that identifies prod, once prod logs in; an
-// unnamed call's interactive record, once staging logs in; and the record
-// of the call's plugin-created login, once prod logs in.
+// after another entry for the URL changes what answers the call: a record
+// staging's credential made for a call that identifies prod, once prod logs
+// in; the interactive record of an unnamed call that reached two plugin login
+// entries, once one of them is removed; and the record of the call's
+// plugin-created login, once prod logs in.
 func TestCacheModelCallRecordBoundToOneEntryBreaksTheInvariant(t *testing.T) {
 	t.Parallel()
 	windows := []string{
 		"login of prod against the call answered by staging",
-		"login of prod against the unnamed call answered by staging",
-		"login of staging against the unnamed call signed in interactively",
+		sharedSignInScenario,
+		pluginAloneScenario,
 		"login of prod against the call's plugin-created login",
 	}
 	for _, name := range windows {
@@ -2960,14 +3045,12 @@ func callScenarioNamed(t *testing.T, p modelProtocol, name string) modelScenario
 }
 
 // TestCacheModelCallRecordWithoutRankingInputsBreaksTheInvariant asserts
-// that a call's record bound to its URL's entries but not to the current
-// server and the token-reuse setting, with those two written without a
-// stamp, is served after a write that changes the call's answer: config
-// use-server moving an unnamed call to another entry's login, and config
-// set-token-reuse turning the plugin's login entry off or on as the
-// fallback of a call that identifies prod. With the ranking inputs bound
-// and stamped, no interleaving of the same scenarios serves or leaves
-// such a record.
+// that a call's record bound to its URL's entries but not to the
+// token-reuse setting, with that written without a stamp, is served after a
+// write that changes the call's answer: config set-token-reuse turning the
+// plugin's login entry off or on as the fallback of a call that identifies
+// prod. With the setting bound and stamped, no interleaving of the same
+// scenarios serves or leaves such a record.
 func TestCacheModelCallRecordWithoutRankingInputsBreaksTheInvariant(t *testing.T) {
 	t.Parallel()
 	for i, s := range rankingScenarios(modelCallUnboundRanking) {
@@ -2977,7 +3060,7 @@ func TestCacheModelCallRecordWithoutRankingInputsBreaksTheInvariant(t *testing.T
 			require.NotEmpty(t, check.traces, "the model found no window in a record bound to no ranking input")
 			t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
 			fixed, fixedStates := rankingScenarios(modelPaused)[i].run(false)
-			t.Logf("with the ranking inputs bound: %d states, %d violations", fixedStates, fixed.count)
+			t.Logf("with the setting bound: %d states, %d violations", fixedStates, fixed.count)
 			require.Zero(t, fixed.count, "\n  %s", strings.Join(fixed.traces, "\n  "))
 		})
 	}
@@ -2989,9 +3072,7 @@ func TestCacheModelCallRecordWithoutRankingInputsBreaksTheInvariant(t *testing.T
 // --name: a call that identified prod then identifies the new entry, or,
 // with the entry at another URL, is refused; a call that identified no
 // entry is refused. Bound to the identification, no interleaving of the
-// same scenarios serves or leaves such a record. The fourth scenario, the
-// new entry at the URL of a call that identified none, is caught by the
-// exact list of the URL's entries either way.
+// same scenarios serves or leaves such a record.
 func TestCacheModelCallRecordWithoutIdentificationBreaksTheInvariant(t *testing.T) {
 	t.Parallel()
 	weakened := identificationScenarios(modelCallIgnoresIdentification)
@@ -3000,10 +3081,8 @@ func TestCacheModelCallRecordWithoutIdentificationBreaksTheInvariant(t *testing.
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
 			check, states := s.run(false)
-			if i < 3 {
-				require.NotEmpty(t, check.traces, "the model found no window in a record not bound to the identification")
-				t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
-			}
+			require.NotEmpty(t, check.traces, "the model found no window in a record not bound to the identification")
+			t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
 			got, fixedStates := fixed[i].run(false)
 			t.Logf("with the identification bound: %d states, %d violations", fixedStates, got.count)
 			require.Zero(t, got.count, "\n  %s", strings.Join(got.traces, "\n  "))
@@ -3036,7 +3115,7 @@ func TestCacheModelIdentifiedCallRecordOutlivesOtherChanges(t *testing.T) {
 		assert.True(t, d.callMatches(d.call, d.callView()), "%s ended the record of a call it does not change", change.name)
 		assert.True(t, servable(d.call.src, d.resolvedCall()), "%s: the record is not the call's answer", change.name)
 	}
-	withReuse := callSetup{reuse: true, cred: [3]modelUser{1: modelTom}, src: modelTom, servedBy: 1}.start(modelPaused)(true)
+	withReuse := callSetup{reuse: true, cred: [3]modelUser{1: modelTom}, owner: [3]modelUser{modelTom, modelTom}, src: modelTom, servedBy: 1}.start(modelPaused)(true)
 	d := withReuse
 	d.current = 1
 	assert.True(t, d.callMatches(d.call, d.callView()), "config use-server ended the record of a call that identifies prod")
@@ -3047,23 +3126,30 @@ func TestCacheModelIdentifiedCallRecordOutlivesOtherChanges(t *testing.T) {
 
 // TestCacheModelUnnamedRecordWithoutExactListBreaksTheInvariant asserts
 // that the record of a call that identifies no entry, bound to the URL's
-// entries but not to that list being exact, is served after a login
-// creates the entry the lookup would read first; with the exact list no
-// interleaving serves or leaves it.
+// plugin login entries but not to that list being exact, is served after a
+// login creates a second plugin login entry, which sends the call to a
+// sign-in; with the exact list no interleaving serves or leaves it.
 func TestCacheModelUnnamedRecordWithoutExactListBreaksTheInvariant(t *testing.T) {
 	t.Parallel()
-	fixed := newEntryScenarios(modelPaused)
-	for i, s := range newEntryScenarios(modelUnnamedRecordNotExact) {
-		t.Run(s.name, func(t *testing.T) {
-			t.Parallel()
-			check, states := s.run(false)
-			require.NotEmpty(t, check.traces, "the model found no window in a record whose entry list is not exact")
-			t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
-			got, fixedStates := fixed[i].run(false)
-			t.Logf("with the exact list: %d states, %d violations", fixedStates, got.count)
-			require.Zero(t, got.count, "\n  %s", strings.Join(got.traces, "\n  "))
-		})
+	check, states := pluginTierScenarioNamed(t, modelUnnamedRecordNotExact, pluginAloneScenario).run(false)
+	require.NotEmpty(t, check.traces, "the model found no window in a record whose entry list is not exact")
+	t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
+	fixed, fixedStates := pluginTierScenarioNamed(t, modelPaused, pluginAloneScenario).run(false)
+	t.Logf("with the exact list: %d states, %d violations", fixedStates, fixed.count)
+	require.Zero(t, fixed.count, "\n  %s", strings.Join(fixed.traces, "\n  "))
+}
+
+// pluginTierScenarioNamed is the scenario of that name of pluginTierScenarios
+// under p.
+func pluginTierScenarioNamed(t *testing.T, p modelProtocol, name string) modelScenario {
+	t.Helper()
+	for _, s := range pluginTierScenarios(p) {
+		if s.name == name {
+			return s
+		}
 	}
+	require.FailNow(t, "no scenario", name)
+	return modelScenario{}
 }
 
 // ownerScenarioNamed is the call by owner's scenario of that name under p.
@@ -3080,17 +3166,15 @@ func ownerScenarioNamed(t *testing.T, p modelProtocol, name string) modelScenari
 
 // TestCacheModelOwnerRecordBoundToOwnerBreaksTheInvariant asserts that the
 // record of a call with --user-id and no --name, bound to the owner alone
-// rather than to every entry for the URL whose recorded owner is that user
-// and to the current server among them, is served after a change that
-// sends the lookup to another of the user's credentials: a logout of the
-// entry the record was made from, and config use-server of the user's
-// other entry. Bound to the list and the current server, no interleaving
-// of the same scenarios serves or leaves such a record.
+// rather than to every entry for the URL whose recorded owner is that user,
+// is served after a change that sends the lookup to another of the user's
+// credentials: a logout of the entry the record was made from. Bound to the
+// list, no interleaving of the same scenarios serves or leaves such a
+// record.
 func TestCacheModelOwnerRecordBoundToOwnerBreaksTheInvariant(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{
 		"logout of prod against the call by owner answered by prod",
-		"config use-server staging against the call by owner answered by prod",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -3098,7 +3182,7 @@ func TestCacheModelOwnerRecordBoundToOwnerBreaksTheInvariant(t *testing.T) {
 			require.NotEmpty(t, check.traces, "the model found no window in a record bound to the owner alone")
 			t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
 			fixed, fixedStates := ownerScenarioNamed(t, modelPaused, name).run(false)
-			t.Logf("bound to the owner's entries and the current server: %d states, %d violations", fixedStates, fixed.count)
+			t.Logf("bound to the owner's entries: %d states, %d violations", fixedStates, fixed.count)
 			require.Zero(t, fixed.count, "\n  %s", strings.Join(fixed.traces, "\n  "))
 		})
 	}
@@ -3107,8 +3191,7 @@ func TestCacheModelOwnerRecordBoundToOwnerBreaksTheInvariant(t *testing.T) {
 // TestCacheModelOwnerRecordNeedsEachPart asserts, for each other part of
 // the call by owner's rule, the scenario that shows it is needed: the
 // exact list, by a login that creates an entry of the user's the lookup
-// reads first and by a login that makes an entry the user's; the current
-// server among the user's entries, by config use-server; and the owner
+// reads first and by a login that makes an entry the user's; and the owner
 // check, by a login that leaves an entry recording the user beside another
 // user's credential and by a plugin-created login another user signs in
 // to; and the stamp a write of a recorded owner moves, by a login that
@@ -3123,7 +3206,6 @@ func TestCacheModelOwnerRecordNeedsEachPart(t *testing.T) {
 	}{
 		{modelOwnerRecordNotExact, "login creating prod as alice against the call by owner answered by staging"},
 		{modelOwnerRecordNotExact, "login of prod as alice against the call by owner answered by staging"},
-		{modelOwnerRecordIgnoresCurrent, "config use-server staging against the call by owner answered by prod"},
 		{modelOwnerCallSkipsOwnerCheck, "login of prod as bob against the call by owner answered by prod"},
 		{modelOwnerCallSkipsOwnerCheck, "the call by owner's plugin-created login signed in as bob"},
 		{modelOwnerWriteWithoutStamp, "login of prod as bob against the call by owner answered by prod"},
@@ -3167,26 +3249,80 @@ func TestCacheModelOwnerRecordOutlivesOtherUsersChanges(t *testing.T) {
 	}
 }
 
-// TestCacheModelPluginTierRefusesTwoPluginLoginEntries asserts the rule
-// for a call with neither --name nor --user-id whose lookup reaches the
-// plugin login entries of its URL: two of them refuse the call whichever
-// hold a credential. A miss that refuses only when both hold one writes a
-// record the lookup refuses, while the second entry has no credential; with
-// the rule no interleaving of the same scenarios serves or leaves one.
-func TestCacheModelPluginTierRefusesTwoPluginLoginEntries(t *testing.T) {
+// TestCacheModelSharedSignInRecordIsBoundToThePluginLoginEntries asserts the
+// rule for a call with neither --name nor --user-id whose lookup reaches the
+// plugin login entries of its URL: two of them send it to a sign-in that
+// keeps only the cluster token, whichever hold a credential, and the record
+// of that sign-in is bound to the exact list of the two. A record bound to
+// no entry, served while any of them is listed, answers after one is removed
+// although the other then answers the call; with the rule no interleaving
+// of the same scenarios serves or leaves one.
+func TestCacheModelSharedSignInRecordIsBoundToThePluginLoginEntries(t *testing.T) {
 	t.Parallel()
-	fixed := pluginTierScenarios(modelPaused)
-	for i, s := range pluginTierScenarios(modelPluginTierRefusesOnlyTies) {
+	check, states := pluginTierScenarioNamed(t, modelSharedSignInRecordUnbound, sharedSignInScenario).run(false)
+	require.NotEmpty(t, check.traces, "the model found no violation of a sign-in record not bound to the plugin login entries")
+	t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
+	for _, s := range pluginTierScenarios(modelPaused) {
+		got, fixedStates := s.run(false)
+		t.Logf("%s with the rule: %d states, %d violations", s.name, fixedStates, got.count)
+		require.Zero(t, got.count, "%s\n  %s", s.name, strings.Join(got.traces, "\n  "))
+	}
+}
+
+// TestCacheModelNoLookupReadsTheCurrentServer asserts that no lookup depends
+// on the current server: a write of it that moves no stamp, beside each
+// scenario of the call by owner, the identified call, the call that
+// identifies no entry and the call with an auth config, leaves no record
+// served that the lookup no longer gives; and a lookup that ranks the
+// current server ahead of the other entries, which no record is bound to,
+// serves one after that write.
+func TestCacheModelNoLookupReadsTheCurrentServer(t *testing.T) {
+	t.Parallel()
+	const byOwner = "config use-server staging against the call by owner answered by prod"
+	check, states := ownerScenarioNamed(t, modelCallRanksCurrentServer, byOwner).run(false)
+	require.NotEmpty(t, check.traces, "the model found no window in a lookup that ranks the current server")
+	t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
+	var written []string
+	for _, s := range callScenarios(modelPaused) {
+		if !strings.HasPrefix(s.name, "config use-server staging") {
+			continue
+		}
+		written = append(written, s.name)
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
-			check, states := s.run(false)
-			if i == 0 {
-				require.NotEmpty(t, check.traces, "the model found no violation of a miss that refuses only ties")
-				t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
-			}
-			got, fixedStates := fixed[i].run(false)
-			t.Logf("with the rule: %d states, %d violations", fixedStates, got.count)
+			got, fixedStates := s.run(false)
+			t.Logf("with no current server in the lookup: %d states, %d violations", fixedStates, got.count)
 			require.Zero(t, got.count, "\n  %s", strings.Join(got.traces, "\n  "))
+		})
+	}
+	require.GreaterOrEqual(t, len(written), 6, "a write of the current server runs beside every kind of call: %v", written)
+}
+
+// TestCacheModelACallThatIdentifiesNoEntryIsNeverAnsweredByAUserEntry
+// asserts the lookup of a call whose --name identifies no entry, and of the
+// call with neither --name nor --user-id, reads only plugin login entries:
+// one that reads a user entry's credential, beside a scenario where a user
+// entry holds one, is answered by it.
+func TestCacheModelACallThatIdentifiesNoEntryIsNeverAnsweredByAUserEntry(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		"login of prod against the unnamed call signed in interactively beside staging's credential",
+		sharedSignInScenario,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var weakened modelScenario
+			for _, s := range callScenarios(modelUnnamedReadsUserEntry) {
+				if s.name == name {
+					weakened = s
+				}
+			}
+			if weakened.name == "" {
+				weakened = pluginTierScenarioNamed(t, modelUnnamedReadsUserEntry, name)
+			}
+			check, states := weakened.run(false)
+			require.NotEmpty(t, check.traces, "the model found no call answered by a user entry")
+			t.Logf("%d states, %d violations; the first:\n  %s", states, check.count, check.traces[0])
 		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/stretchr/testify/assert"
@@ -44,10 +45,10 @@ func TestResolveCompletionTokenExecCredIDOnly(t *testing.T) {
 		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
 	}
 	require.NoError(t, store.SetCachedCred(
-		config.CacheKey("k8s-ctx", "https://rancher.example.com", "c-abc"),
+		config.CacheKey("srv", "https://rancher.example.com", "c-abc"),
 		"exec-token", time.Now().Add(time.Hour),
-		"k8s-ctx", "https://rancher.example.com", "c-abc",
-		config.CacheBindingForSeed(dir, cfg, "k8s-ctx", "https://rancher.example.com", "c-abc"),
+		"srv", "https://rancher.example.com", "c-abc",
+		config.CacheBindingForSeed(dir, cfg, "srv", "https://rancher.example.com", "c-abc"),
 	))
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -65,21 +66,19 @@ func TestResolveCompletionTokenAmbiguousExecCredYieldsEmpty(t *testing.T) {
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
 		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
+		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", TokenUserID: "user-srv"}},
 	}
-	// Two entries for the same server+cluster → ambiguous.
-	require.NoError(t, store.SetCachedCred(
-		config.CacheKey("ctx-a", "https://rancher.example.com", "c-abc"),
-		"tok-a", time.Now().Add(time.Hour),
-		"ctx-a", "https://rancher.example.com", "c-abc",
-		config.CacheBindingForSeed(dir, cfg, "ctx-a", "https://rancher.example.com", "c-abc"),
-	))
-	require.NoError(t, store.SetCachedCred(
-		config.CacheKey("ctx-b", "https://rancher.example.com", "c-abc"),
-		"tok-b", time.Now().Add(time.Hour),
-		"ctx-b", "https://rancher.example.com", "c-abc",
-		config.CacheBindingForSeed(dir, cfg, "ctx-b", "https://rancher.example.com", "c-abc"),
-	))
+	// Two records of the default profile's user for the same server+cluster
+	// → ambiguous.
+	for i, name := range []string{"ctx-a", "ctx-b"} {
+		ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-amb0" + string(rune('1'+i))}
+		require.NoError(t, store.SetCachedCred(
+			config.CacheKey(name, "https://rancher.example.com", "c-abc"),
+			"tok-"+name, time.Now().Add(time.Hour),
+			name, "https://rancher.example.com", "c-abc",
+			config.CacheBindingForSeed(dir, cfg, name, "https://rancher.example.com", "c-abc").WithCreatedToken(ref, "user-srv"),
+		))
+	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	setStoredConfigForTest(t, cfg, dir)
@@ -154,12 +153,12 @@ func TestResolveCompletionTokenShimEntryPlusNativeResolvesNative(t *testing.T) {
 		CurrentServer: "srv",
 		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
 	}
-	// Native entry ("ctx-native").
+	// Native entry, the default profile's own ("srv").
 	require.NoError(t, store.SetCachedCred(
-		config.CacheKey("ctx-native", "https://rancher.example.com", "c-abc"),
+		config.CacheKey("srv", "https://rancher.example.com", "c-abc"),
 		"native-tok", time.Now().Add(time.Hour),
-		"ctx-native", "https://rancher.example.com", "c-abc",
-		config.CacheBindingForSeed(dir, cfg, "ctx-native", "https://rancher.example.com", "c-abc"),
+		"srv", "https://rancher.example.com", "c-abc",
+		config.CacheBindingForSeed(dir, cfg, "srv", "https://rancher.example.com", "c-abc"),
 	))
 	// Shim entry ("legacy:x") for the same server+cluster.
 	require.NoError(t, store.SetCachedCred(
@@ -412,10 +411,10 @@ func TestResolveCompletionTokenWithoutADirectoryReadsNoFile(t *testing.T) {
 	store := config.NewFileStore(cwd)
 	seen := &config.Config{Servers: map[string]config.Server{"srv": {URL: "https://rancher.example.com"}}}
 	require.NoError(t, store.SetCachedCred(
-		config.CacheKey("k8s-ctx", "https://rancher.example.com", "c-abc"),
+		config.CacheKey("srv", "https://rancher.example.com", "c-abc"),
 		"loose-token", time.Now().Add(time.Hour),
-		"k8s-ctx", "https://rancher.example.com", "c-abc",
-		config.CacheBindingForSeed(config.CanonicalDir(cwd), seen, "k8s-ctx", "https://rancher.example.com", "c-abc"),
+		"srv", "https://rancher.example.com", "c-abc",
+		config.CacheBindingForSeed(config.CanonicalDir(cwd), seen, "srv", "https://rancher.example.com", "c-abc"),
 	))
 	t.Chdir(cwd)
 	t.Setenv(config.EnvURL, "https://rancher.example.com")
@@ -459,10 +458,10 @@ func TestResolveCompletionTokenObeysTheCacheBinding(t *testing.T) {
 		require.NoError(t, cfg.Write())
 		store := config.NewFileStore(dir)
 		require.NoError(t, store.SetCachedCred(
-			config.CacheKey("k8s-ctx", "https://rancher.example.com", "c-abc"),
+			config.CacheKey("srv", "https://rancher.example.com", "c-abc"),
 			"exec-token", time.Now().Add(time.Hour),
-			"k8s-ctx", "https://rancher.example.com", "c-abc",
-			config.CacheBindingForSeed(dir, cfg, "k8s-ctx", "https://rancher.example.com", "c-abc"),
+			"srv", "https://rancher.example.com", "c-abc",
+			config.CacheBindingForSeed(dir, cfg, "srv", "https://rancher.example.com", "c-abc"),
 		))
 		return cfg
 	}
@@ -552,10 +551,10 @@ func TestLiveCompletionOperationCounts(t *testing.T) {
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetCachedCred(
-		config.CacheKey("k8s-ctx", "https://rancher.example.com", "c-abc"),
+		config.CacheKey("srv", "https://rancher.example.com", "c-abc"),
 		"exec-token", time.Now().Add(time.Hour),
-		"k8s-ctx", "https://rancher.example.com", "c-abc",
-		config.CacheBindingForSeed(dir, cfg, "k8s-ctx", "https://rancher.example.com", "c-abc"),
+		"srv", "https://rancher.example.com", "c-abc",
+		config.CacheBindingForSeed(dir, cfg, "srv", "https://rancher.example.com", "c-abc"),
 	))
 	setStoredConfigForTest(t, cfg, dir)
 

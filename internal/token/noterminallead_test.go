@@ -65,7 +65,8 @@ func TestTheNoTerminalErrorSaysToLogInWithoutATerminalAfterItsFacts(t *testing.T
 				ce, ok := errors.AsType[*clierr.Error](err)
 				require.True(t, ok, "got %v", err)
 				assert.Equal(t, h.code, ce.Code)
-				assert.True(t, strings.HasPrefix(ce.Message, h.head+"; "+f.facts+lead), ce.Message)
+				assert.True(t, strings.HasPrefix(ce.Message, h.head+"; "), ce.Message)
+				assert.Contains(t, ce.Message, "; "+f.facts+"or "+lead)
 				assert.NotContains(t, ce.Message, "without one")
 			})
 		}

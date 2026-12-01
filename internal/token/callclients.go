@@ -154,7 +154,7 @@ func withLead(err error, lead string) error {
 	if ce == nil {
 		return err
 	}
-	return ce.WithMessage(lead + ce.Message)
+	return fromBelow(ce.WithMessage(lead + ce.Message))
 }
 
 // rejectedOverVerified is a rejection of a stored login that was sent over

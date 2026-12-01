@@ -19,26 +19,105 @@ import (
 
 // userCheck is what a call with --user-id checks its tokens against, and
 // what its remedies are filled in with: the user id ("" for a call
-// without --user-id, which checks nothing), the call's auth config (its
-// --auth-provider with --user-id, "" for none), the call's cluster, its
-// canonical server URL, and the CA it resolved (a path or an inline PEM).
+// without --user-id), the call's auth config (its --auth-provider with
+// --user-id, "" for none), the call's cluster, its canonical server URL, and
+// the CA it resolved (a path or an inline PEM). A call without --user-id
+// whose --name identifies an entry that records a user is checked against
+// that user, and against the auth config the entry records when it records
+// one, which entry, entryUser and entryAuthConfig carry: a separate input,
+// since a user id would also turn on the lookup by owner across entries.
 type userCheck struct {
 	userID, authConfig, clusterID, serverID, caSource string
 	// caFrom is where caSource came from: --cacert, RANCHER_CLI_CACERT or a
 	// server entry, whose name the remedy gives for an inline CA.
 	caFrom config.CASource
+	// entry is the entry the call's --name identified, entryUser the user it
+	// records and entryAuthConfig the auth config it records. All are empty
+	// for a call that identifies no entry; entryUser and entryAuthConfig are
+	// empty for an entry that records none, and for a plugin login entry
+	// while token reuse is off, which no call reads.
+	entry, entryUser, entryAuthConfig string
+}
+
+// want is the user every token the call hands kubectl must belong to: the
+// call's --user-id, else the user the identified entry records, "" for none.
+func (u userCheck) want() string {
+	if u.userID != "" {
+		return u.userID
+	}
+	return u.entryUser
 }
 
 // otherOwner reports whether a recorded owner is known and is not the
-// call's user.
+// user the call is checked against.
 func (u userCheck) otherOwner(recorded string) bool {
-	return u.userID != "" && recorded != "" && recorded != u.userID
+	w := u.want()
+	return w != "" && recorded != "" && recorded != w
+}
+
+// differsFromEntry reports whether the call's --user-id and the user the
+// identified entry records are both known and differ.
+func (u userCheck) differsFromEntry() bool {
+	return u.userID != "" && u.entryUser != "" && u.userID != u.entryUser
+}
+
+// entryUserMismatch is the refusal of a call whose --user-id is not the user
+// its identified entry records, made before any request: a stored login of the
+// entry, if it has one, is no answer, and nothing is signed in for a user the
+// entry does not record. The exec block's own arguments come first.
+func (u userCheck) entryUserMismatch(cfg *config.Config) *clierr.Error {
+	msg := "server entry " + clierr.ShellQuote(u.entry) + " records Rancher user " + clierr.ShellQuote(clierr.IDText(u.entryUser)) +
+		", and this exec block names user " + clierr.ShellQuote(u.userID) + " with --user-id; set --user-id " + clierr.ShellQuote(u.entryUser) +
+		" in the exec block, or give --name of an entry that records " + clierr.ShellQuote(u.userID)
+	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce(clierr.Text(msg, clierr.Lead("; or regenerate the kubeconfig with: "), kubeconfigRemedy("", u.clusterID)))).WithCause(errLookupRefused), errFixInKubeconfig)
+}
+
+// differsFromEntryAuthConfig reports whether the call's --auth-provider and the
+// auth config the identified entry records are both known and differ.
+func (u userCheck) differsFromEntryAuthConfig() bool {
+	return u.authConfig != "" && u.entryAuthConfig != "" && u.authConfig != u.entryAuthConfig
+}
+
+// entryAuthConfigMismatch is the refusal of a call whose --auth-provider is not
+// the auth config its identified entry records, made before any request, like
+// entryUserMismatch. The exec block's own arguments come first.
+func (u userCheck) entryAuthConfigMismatch(cfg *config.Config) *clierr.Error {
+	msg := "server entry " + clierr.ShellQuote(u.entry) + " records auth config " + clierr.ShellQuote(u.entryAuthConfig) +
+		", and this exec block names auth config " + clierr.ShellQuote(u.authConfig) + " with --auth-provider; set --auth-provider " +
+		clierr.ShellQuote(u.entryAuthConfig) + " in the exec block or leave it out, or give --name of an entry that records " + clierr.ShellQuote(u.authConfig)
+	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce(clierr.Text(msg, clierr.Lead("; or regenerate the kubeconfig with: "), kubeconfigRemedy("", u.clusterID)))).WithCause(errLookupRefused), errFixInKubeconfig)
+}
+
+// wantAuthConfig is the auth config every token the call hands kubectl must be
+// made through: the call's --auth-provider, else the one the identified entry
+// records when the entry's user is the user the call is checked against; ""
+// for none.
+func (u userCheck) wantAuthConfig() string {
+	if u.authConfig != "" {
+		return u.authConfig
+	}
+	if u.entryUser != "" && (u.userID == "" || u.userID == u.entryUser) {
+		return u.entryAuthConfig
+	}
+	return ""
+}
+
+// authConfigSource says, after the auth config a refusal names as the one
+// expected, where the call got it from: the exec block's --auth-provider, or
+// the server entry its --name identifies.
+func (u userCheck) authConfigSource() string {
+	if u.authConfig == "" && u.entryAuthConfig != "" {
+		return ", the auth config server entry " + clierr.ShellQuote(u.entry) + " records and this exec block names with --name"
+	}
+	return ", which this exec block names with --auth-provider"
 }
 
 // otherAuthConfig reports whether a recorded auth config is known and is
-// not the call's. A call without an auth config has none to differ from.
+// not the one the call is checked against. A call without one has none to
+// differ from.
 func (u userCheck) otherAuthConfig(recorded string) bool {
-	return u.authConfig != "" && recorded != "" && recorded != u.authConfig
+	w := u.wantAuthConfig()
+	return w != "" && recorded != "" && recorded != w
 }
 
 // relogin is the way to a login of the call's user, through the call's
@@ -96,13 +175,13 @@ func (u userCheck) entryAuthConfigRefused(cfg *config.Config, entry, recorded st
 	subject := "server entry " + clierr.ShellQuote(entry)
 	state := " holds a login made through auth config " + clierr.ShellQuote(recorded)
 	if plugin {
-		subject += ", the exec plugin's own login entry,"
+		subject += ", a plugin login entry,"
 		if !holds {
 			state = " was last logged in through auth config " + clierr.ShellQuote(recorded)
 		}
 	}
 	text, hint := u.authConfigRemedy(cfg, entry, plugin)
-	return clierr.New(clierr.CodeAuth, clierr.NoteOnce(subject+state+", and this exec entry names --auth-provider "+clierr.ShellQuote(u.authConfig)+"; "+text)).WithHintCommand(hint)
+	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce(subject+state+", and this exec block names --auth-provider "+clierr.ShellQuote(u.authConfig)+"; "+text)).WithHintCommand(hint), errAfterLogin)
 }
 
 // loginOfNewEntry is the way to a login when no user entry is the call's to
@@ -125,19 +204,22 @@ func (u userCheck) loginOfNewEntry(cfg *config.Config) string {
 func (u userCheck) entryOwnerRefused(cfg *config.Config, entry, owner string, plugin, holds bool) *clierr.Error {
 	subject := "server entry " + clierr.ShellQuote(entry)
 	state := " holds the login of Rancher user " + clierr.ShellQuote(clierr.IDText(owner))
-	if plugin {
-		subject += ", the exec plugin's own login entry,"
+	switch {
+	case plugin:
+		subject += ", a plugin login entry,"
 		if !holds {
 			state = " was last logged in as Rancher user " + clierr.ShellQuote(clierr.IDText(owner))
 		}
+	case !holds:
+		state = " records Rancher user " + clierr.ShellQuote(clierr.IDText(owner))
 	}
 	text, hint := u.relogin(cfg, entry, plugin)
-	msg := subject + state + ", and this exec entry names user " + clierr.ShellQuote(u.userID) + " with --user-id; " + text
+	msg := subject + state + ", and this exec block names user " + clierr.ShellQuote(u.userID) + " with --user-id; " + text
 	if u.clusterID != "" {
 		regenerate := kubeconfigRemedy("", u.clusterID)
 		msg += clierr.Text("; or regenerate the kubeconfig from an entry that holds the login of "+clierr.ShellQuote(u.userID), clierr.Lead(" with: "), regenerate)
 	}
-	return clierr.New(clierr.CodeAuth, clierr.NoteOnce(msg)).WithHintCommand(hint)
+	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce(msg)).WithHintCommand(hint), errAfterLogin)
 }
 
 // entryNameTooLong is the refusal of a plugin-created login whose entry
@@ -157,9 +239,9 @@ func (u userCheck) entryNameTooLong(cfg *config.Config, length int) *clierr.Erro
 		piped += " made through auth config " + clierr.ShellQuote(u.authConfig)
 		remedy = login.InstructionSignIn("to log in under a shorter name, sign in", u.authConfig, piped)
 	}
-	return clierr.New(clierr.CodeValidation, fmt.Sprintf(
+	return withMarker(clierr.New(clierr.CodeValidation, fmt.Sprintf(
 		"%s would have a name of %d characters, and the credential store accepts at most %d; %s",
-		subject, length, config.MaxEntryNameLength, remedy))
+		subject, length, config.MaxEntryNameLength, remedy)), errNoFixInKubeconfig)
 }
 
 // revokedClause says what became of a token this call created and then
@@ -208,14 +290,14 @@ func (u userCheck) checkCreatedOwner(ctx context.Context, cfg *config.Config, cr
 	}
 	out := revokeRefused(ctx, fresh)
 	if created.UserID == "" {
-		return clierr.New(clierr.CodeGeneric, "the token create response for server entry "+clierr.ShellQuote(sc.name)+
+		return withMarker(clierr.New(clierr.CodeGeneric, "the token create response for server entry "+clierr.ShellQuote(sc.name)+
 			" named no owner; it cannot be checked against --user-id "+clierr.ShellQuote(u.userID)+"; "+
-			revokedClause("the token", created.Ref, out)).WithDetails(fateDetails(fresh, out))
+			revokedClause("the token", created.Ref, out)).WithDetails(fateDetails(fresh, out)), errNoFixInKubeconfig)
 	}
 	text, hint := u.relogin(cfg, sc.name, sc.entry.Provenance == clierr.ProvenanceExecLogin)
-	return clierr.New(clierr.CodeAuth, clierr.NoteOnce("the stored login of server entry "+clierr.ShellQuote(sc.name)+" belongs to Rancher user "+clierr.ShellQuote(clierr.IDText(created.UserID))+
-		", not to "+clierr.ShellQuote(u.userID)+", which this exec entry names with --user-id; "+
-		revokedClause("the token created from it", created.Ref, out)+"; "+text)).WithHintCommand(hint).WithDetails(fateDetails(fresh, out))
+	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce("the stored login of server entry "+clierr.ShellQuote(sc.name)+" belongs to Rancher user "+clierr.ShellQuote(clierr.IDText(created.UserID))+
+		", not to "+clierr.ShellQuote(u.userID)+", which this exec block names with --user-id; "+
+		revokedClause("the token created from it", created.Ref, out)+"; "+text)).WithHintCommand(hint).WithDetails(fateDetails(fresh, out)), errAfterLogin)
 }
 
 // refuseNoAuthConfig is the refusal of a token created from a stored login
@@ -223,9 +305,9 @@ func (u userCheck) checkCreatedOwner(ctx context.Context, cfg *config.Config, cr
 // config: the token is revoked, with the stored login as bearer.
 func (u userCheck) refuseNoAuthConfig(ctx context.Context, created CreateResult, fresh *freshToken, sc storedCredential) error {
 	out := revokeRefused(ctx, fresh)
-	return clierr.New(clierr.CodeAuth, "the token create response for server entry "+clierr.ShellQuote(sc.name)+
+	return withMarker(clierr.New(clierr.CodeAuth, "the token create response for server entry "+clierr.ShellQuote(sc.name)+
 		" named no auth config; it cannot be checked against --auth-provider "+clierr.ShellQuote(u.authConfig)+"; "+
-		revokedClause("the token", created.Ref, out)).WithDetails(fateDetails(fresh, out))
+		revokedClause("the token", created.Ref, out)).WithDetails(fateDetails(fresh, out)), errNoFixInKubeconfig)
 }
 
 // refuseOtherAuthConfig is the refusal of a token created from a stored
@@ -235,19 +317,19 @@ func (u userCheck) refuseNoAuthConfig(ctx context.Context, created CreateResult,
 func (u userCheck) refuseOtherAuthConfig(ctx context.Context, cfg *config.Config, created CreateResult, fresh *freshToken, sc storedCredential) error {
 	out := revokeRefused(ctx, fresh)
 	text, hint := u.authConfigRemedy(cfg, sc.name, sc.entry.Provenance == clierr.ProvenanceExecLogin)
-	return clierr.New(clierr.CodeAuth, clierr.NoteOnce("the token created from the stored login of server entry "+clierr.ShellQuote(sc.name)+
+	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce("the token created from the stored login of server entry "+clierr.ShellQuote(sc.name)+
 		" was made through auth config "+clierr.ShellQuote(created.AuthConfig)+", not "+clierr.ShellQuote(u.authConfig)+
-		", which this exec entry names with --auth-provider; "+revokedClause("the token", created.Ref, out)+"; "+text)).
-		WithHintCommand(hint).WithDetails(fateDetails(fresh, out))
+		", which this exec block names with --auth-provider; "+revokedClause("the token", created.Ref, out)+"; "+text)).
+		WithHintCommand(hint).WithDetails(fateDetails(fresh, out)), errAfterLogin)
 }
 
 // noOwnerWithoutExtTokens is the refusal of a call with --user-id on a
 // Rancher that does not serve ext.cattle.io: the stored login itself would
 // be handed kubectl, and no response names whose login it is.
 func (u userCheck) noOwnerWithoutExtTokens(entry string) *clierr.Error {
-	return clierr.New(clierr.CodeCapabilityUnsupported, "this Rancher does not serve ext.cattle.io; no token create reports whose login server entry "+
+	return withMarker(clierr.New(clierr.CodeCapabilityUnsupported, "this Rancher does not serve ext.cattle.io; no token create reports whose login server entry "+
 		clierr.ShellQuote(entry)+" holds, and --user-id "+clierr.ShellQuote(u.userID)+" cannot be checked; Rancher "+config.MinRancherVersion+" or later is required").
-		WithDetails(clierr.CapabilityUnsupportedDetails{Feature: "ext.cattle.io/v1 tokens", Server: u.serverID})
+		WithDetails(clierr.CapabilityUnsupportedDetails{Feature: "ext.cattle.io/v1 tokens", Server: u.serverID}), errNoFixInKubeconfig)
 }
 
 // selfSubjectReviewPath is the SelfSubjectReview collection under a
@@ -266,7 +348,7 @@ func requestOwner(ctx context.Context, client *http.Client, base, clusterID, bea
 	body := []byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`)
 	req, err := kube.NewWriteRequest(ctx, http.MethodPost, base+"/k8s/clusters/"+url.PathEscape(clusterID)+selfSubjectReviewPath, bytes.NewReader(body))
 	if err != nil {
-		return "", clierr.New(clierr.CodeGeneric, "building the SelfSubjectReview request: "+err.Error())
+		return "", withMarker(clierr.New(clierr.CodeGeneric, "building the SelfSubjectReview request: "+err.Error()), errNoFixInKubeconfig)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -284,13 +366,13 @@ func requestOwner(ctx context.Context, client *http.Client, base, clusterID, bea
 			return "", cerr
 		}
 		if ce := tlstrust.TypedError(err); ce != nil {
-			return "", ce
+			return "", fromBelow(ce)
 		}
-		return "", clierr.Retryable(clierr.CodeGeneric, "posting a SelfSubjectReview: "+err.Error())
+		return "", withMarker(clierr.Retryable(clierr.CodeGeneric, "posting a SelfSubjectReview: "+err.Error()), errNoFixInKubeconfig)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return "", clierr.FromResponse("posting a SelfSubjectReview", http.MethodPost, resp.StatusCode, raw,
-			&clierr.Request{Cluster: clusterID, Endpoint: true, Unresolved: true})
+		return "", fromBelow(clierr.FromResponse("posting a SelfSubjectReview", http.MethodPost, resp.StatusCode, raw,
+			&clierr.Request{Cluster: clusterID, Endpoint: true, Unresolved: true}))
 	}
 	var review struct {
 		Status struct {
@@ -300,13 +382,13 @@ func requestOwner(ctx context.Context, client *http.Client, base, clusterID, bea
 		} `json:"status"`
 	}
 	if len(raw) > maxOwnerBody {
-		return "", clierr.New(clierr.CodeGeneric, fmt.Sprintf("the SelfSubjectReview response is larger than %d bytes", maxOwnerBody))
+		return "", withMarker(clierr.New(clierr.CodeGeneric, fmt.Sprintf("the SelfSubjectReview response is larger than %d bytes", maxOwnerBody)), errNoFixInKubeconfig)
 	}
 	if json.Unmarshal(raw, &review) != nil {
-		return "", clierr.New(clierr.CodeGeneric, "the SelfSubjectReview response is not readable")
+		return "", withMarker(clierr.New(clierr.CodeGeneric, "the SelfSubjectReview response is not readable"), errNoFixInKubeconfig)
 	}
 	if review.Status.UserInfo.Username == "" {
-		return "", clierr.New(clierr.CodeGeneric, "the SelfSubjectReview response named no user")
+		return "", withMarker(clierr.New(clierr.CodeGeneric, "the SelfSubjectReview response named no user"), errNoFixInKubeconfig)
 	}
 	return review.Status.UserInfo.Username, nil
 }
@@ -322,6 +404,7 @@ func requestOwner(ctx context.Context, client *http.Client, base, clusterID, bea
 // the token with its own bearer before anything is cached; a token that
 // cannot be revoked ends as fresh.leftover() says.
 func (u userCheck) checkSignInOwner(ctx context.Context, client *http.Client, base string, created CreateResult, fresh *freshToken) error {
+	want := u.want()
 	owner := created.UserID
 	if owner == "" {
 		var err error
@@ -336,17 +419,45 @@ func (u userCheck) checkSignInOwner(ctx context.Context, client *http.Client, ba
 			if ce, ok := errors.AsType[*clierr.Error](err); ok {
 				code, retryable = ce.Code, ce.Retryable
 			}
-			return clierr.New(code, "checking the signed-in user against --user-id "+clierr.ShellQuote(u.userID)+": "+err.Error()+"; "+
-				signInRevokedClause("the token the sign-in created", created.Ref, out, fresh.leftover())).WithRetryable(retryable).WithCause(err).WithDetails(fateDetails(fresh, out))
+			return withMarker(clierr.New(code, "checking the signed-in user against "+u.checkedAgainst()+": "+err.Error()+"; "+
+				signInRevokedClause("the token the sign-in created", created.Ref, out, fresh.leftover())).WithRetryable(retryable).WithCause(err).WithDetails(fateDetails(fresh, out)), errNoFixInKubeconfig)
 		}
 	}
-	if owner == u.userID {
+	if owner == want {
 		return u.checkSignInAuthConfig(ctx, created, fresh)
 	}
 	out := revokeRefused(ctx, fresh)
-	return clierr.New(clierr.CodeAuth, "the sign-in was made as Rancher user "+clierr.ShellQuote(clierr.IDText(owner))+", and this exec entry names user "+
-		clierr.ShellQuote(u.userID)+" with --user-id; "+signInRevokedClause("the token it created", created.Ref, out, fresh.leftover())+"; sign in as "+clierr.ShellQuote(u.userID)).
-		WithDetails(fateDetails(fresh, out))
+	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made as Rancher user "+clierr.ShellQuote(clierr.IDText(owner))+", and "+u.userNamedBy(want)+"; "+
+		signInRevokedClause("the token it created", created.Ref, out, fresh.leftover())+"; "+u.signInAs(want)).
+		WithDetails(fateDetails(fresh, out)), errFixInKubeconfig)
+}
+
+// checkedAgainst names what a sign-in is checked against: --user-id, or the
+// user the identified entry records.
+func (u userCheck) checkedAgainst() string {
+	if u.userID == "" && u.entryUser != "" {
+		return "the user server entry " + clierr.ShellQuote(u.entry) + " records"
+	}
+	return "--user-id " + clierr.ShellQuote(u.userID)
+}
+
+// userNamedBy is "this exec block names user X with --user-id", or, for a
+// call checked against the entry's recorded user, who records it.
+func (u userCheck) userNamedBy(want string) string {
+	if u.userID == "" && u.entryUser != "" {
+		return "server entry " + clierr.ShellQuote(u.entry) + ", which this exec block names with --name, records user " + clierr.ShellQuote(want)
+	}
+	return "this exec block names user " + clierr.ShellQuote(want) + " with --user-id"
+}
+
+// signInAs ends a refusal of a sign-in made as another user: whom to sign in
+// as. For a call checked against the entry's recorded user the exec block's
+// own arguments come first.
+func (u userCheck) signInAs(want string) string {
+	if u.userID == "" && u.entryUser != "" {
+		return "set --name in the exec block to an entry of the user who signed in, or sign in as " + clierr.ShellQuote(want)
+	}
+	return "sign in as " + clierr.ShellQuote(want)
 }
 
 // checkSignInAuthConfig is the second half of checkSignInOwner, for a call
@@ -355,18 +466,28 @@ func (u userCheck) checkSignInOwner(ctx context.Context, client *http.Client, ba
 // only it can return another; a response that names none cannot be checked.
 // Either revokes the token with its own bearer before anything is cached.
 func (u userCheck) checkSignInAuthConfig(ctx context.Context, created CreateResult, fresh *freshToken) error {
-	if u.authConfig == "" || created.AuthConfig == u.authConfig {
+	want := u.wantAuthConfig()
+	if want == "" || created.AuthConfig == want {
 		return nil
 	}
 	out := revokeRefused(ctx, fresh)
 	revoked := signInRevokedClause("the token it created", created.Ref, out, fresh.leftover())
 	if created.AuthConfig == "" {
-		return clierr.New(clierr.CodeAuth, "the token create response of the sign-in named no auth config; it cannot be checked against --auth-provider "+
-			clierr.ShellQuote(u.authConfig)+"; "+revoked).WithDetails(fateDetails(fresh, out))
+		return withMarker(clierr.New(clierr.CodeAuth, "the token create response of the sign-in named no auth config; it cannot be checked against "+u.authConfigChecked()+"; "+revoked).
+			WithDetails(fateDetails(fresh, out)), errNoFixInKubeconfig)
 	}
-	return clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+clierr.ShellQuote(created.AuthConfig)+", not "+clierr.ShellQuote(u.authConfig)+
-		", which this exec entry names with --auth-provider; "+revoked+"; "+u.signInPageChoice()).
-		WithDetails(fateDetails(fresh, out))
+	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+clierr.ShellQuote(created.AuthConfig)+", not "+clierr.ShellQuote(want)+
+		u.authConfigSource()+"; "+revoked+"; "+u.signInPageChoice()).
+		WithDetails(fateDetails(fresh, out)), errFixInKubeconfig)
+}
+
+// authConfigChecked names what a sign-in's auth config is checked against:
+// --auth-provider, or the auth config the identified entry records.
+func (u userCheck) authConfigChecked() string {
+	if u.authConfig == "" && u.entryAuthConfig != "" {
+		return "the auth config server entry " + clierr.ShellQuote(u.entry) + " records"
+	}
+	return "--auth-provider " + clierr.ShellQuote(u.authConfig)
 }
 
 // signInPageChoice ends a refusal of a sign-in made through another auth
@@ -375,10 +496,11 @@ func (u userCheck) checkSignInAuthConfig(ctx context.Context, created CreateResu
 // page shows the label for it when the auth config is of that provider's
 // type, and this message does not know the type.
 func (u userCheck) signInPageChoice() string {
-	if label, ok := samlVendorLabels[strings.ToLower(u.authConfig)]; ok {
-		return "on the sign-in page, select " + clierr.ShellQuote(label) + " (auth config " + clierr.ShellQuote(u.authConfig) + ")"
+	want := u.wantAuthConfig()
+	if label, ok := samlVendorLabels[strings.ToLower(want)]; ok {
+		return "on the sign-in page, select " + clierr.ShellQuote(label) + " (auth config " + clierr.ShellQuote(want) + ")"
 	}
-	return "on the sign-in page, select auth config " + clierr.ShellQuote(u.authConfig)
+	return "on the sign-in page, select auth config " + clierr.ShellQuote(want)
 }
 
 // pluginSignInRefused is the refusal of a plugin-created login for a call
@@ -387,11 +509,10 @@ func (u userCheck) signInPageChoice() string {
 // the login created.
 func (u userCheck) pluginSignInRefused(owner string) *clierr.Error {
 	if owner == "" {
-		return clierr.New(clierr.CodeAuth, "the tokens the sign-in created named no owner; the sign-in cannot be checked against --user-id "+
-			clierr.ShellQuote(u.userID)+"; nothing was stored")
+		return withMarker(clierr.New(clierr.CodeAuth, "the tokens the sign-in created named no owner; the sign-in cannot be checked against "+u.checkedAgainst()+"; nothing was stored"), errNoFixInKubeconfig)
 	}
-	return clierr.New(clierr.CodeAuth, "the sign-in was made as Rancher user "+clierr.ShellQuote(clierr.IDText(owner))+", and this exec entry names user "+
-		clierr.ShellQuote(u.userID)+" with --user-id; nothing was stored")
+	msg := "the sign-in was made as Rancher user " + clierr.ShellQuote(clierr.IDText(owner)) + ", and " + u.userNamedBy(u.want()) + "; nothing was stored; " + u.signInAs(u.want())
+	return withMarker(clierr.New(clierr.CodeAuth, msg), errFixInKubeconfig)
 }
 
 // pluginAuthConfigRefused is the refusal of a plugin-created login for a call
@@ -401,9 +522,8 @@ func (u userCheck) pluginSignInRefused(owner string) *clierr.Error {
 // none.
 func (u userCheck) pluginAuthConfigRefused(named string) *clierr.Error {
 	if named == "" {
-		return clierr.New(clierr.CodeAuth, "the tokens the sign-in created named no auth config; they cannot be checked against --auth-provider "+
-			clierr.ShellQuote(u.authConfig)+"; nothing was stored")
+		return withMarker(clierr.New(clierr.CodeAuth, "the tokens the sign-in created named no auth config; they cannot be checked against "+u.authConfigChecked()+"; nothing was stored"), errNoFixInKubeconfig)
 	}
-	return clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+clierr.ShellQuote(named)+", not "+clierr.ShellQuote(u.authConfig)+
-		", which this exec entry names with --auth-provider; nothing was stored; "+u.signInPageChoice())
+	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+clierr.ShellQuote(named)+", not "+clierr.ShellQuote(u.wantAuthConfig())+
+		u.authConfigSource()+"; nothing was stored; "+u.signInPageChoice()), errFixInKubeconfig)
 }

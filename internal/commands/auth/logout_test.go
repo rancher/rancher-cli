@@ -139,9 +139,14 @@ func TestLogoutAllOnEmptyConfigReturnsText(t *testing.T) {
 
 func TestLogoutDeletesMatchingExecCache(t *testing.T) {
 	dir, store := seedLogout(t, "acme", "acme", "other")
-	// acme.ex and other.ex per seedLogout; cache two entries, one per host,
-	// plus a legacy bare entry (no Server) that must never be touched.
-	require.NoError(t, store.SetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), "tok-acme", time.Time{}, "kubeuser", "acme.ex", "c-1", config.CacheBindingForTest(dir, "", "")))
+	// acme.ex and other.ex per seedLogout: a record of the acme entry, a record
+	// of a sign-in kubectl made by itself at acme.ex and one at other.ex (both
+	// bound to no entry), plus a legacy bare entry (no Server) that must never
+	// be touched.
+	acme := config.CacheKey("kubeuser", "acme.ex", "c-1")
+	alone := config.CacheKey("kubeuser", "acme.ex", "c-2")
+	require.NoError(t, store.SetCachedCred(acme, "tok-acme", time.Time{}, "kubeuser", "acme.ex", "c-1", config.CacheBindingForTest(dir, "acme", "")))
+	require.NoError(t, store.SetCachedCred(alone, "tok-alone", time.Time{}, "kubeuser", "acme.ex", "c-2", config.CacheBindingForTest(dir, "", "")))
 	require.NoError(t, store.SetCachedCred(config.CacheKey("kubeuser", "other.ex", "c-1"), "tok-other", time.Time{}, "kubeuser", "other.ex", "c-1", config.CacheBindingForTest(dir, "", "")))
 	require.NoError(t, store.SetCachedCred("legacy-bare", "tok-legacy", time.Time{}, "", "", "", config.CacheBindingForTest(dir, "", "")))
 
@@ -151,10 +156,15 @@ func TestLogoutDeletesMatchingExecCache(t *testing.T) {
 	data := res.Data.(map[string]any)
 	deletedCache, ok := data["deletedCache"].([]string)
 	require.True(t, ok, "Result carries deletedCache")
-	assert.Equal(t, []string{config.CacheKey("kubeuser", "acme.ex", "c-1")}, deletedCache)
+	assert.Equal(t, []string{acme}, deletedCache)
+	leftCache, ok := data["leftCache"].([]string)
+	require.True(t, ok, "Result carries leftCache")
+	assert.Equal(t, []string{alone}, leftCache, "the record bound to no entry is left and listed")
 
-	_, _, err = store.GetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), cmdtest.CacheAnchor(t, dir))
+	_, _, err = store.GetCachedCred(acme, cmdtest.CacheAnchor(t, dir))
 	require.ErrorIs(t, err, config.ErrNoToken, "matching entry deleted")
+	_, _, err = store.GetCachedCred(alone, cmdtest.CacheAnchor(t, dir))
+	require.NoError(t, err, "a record bound to no entry is kept")
 	_, _, err = store.GetCachedCred(config.CacheKey("kubeuser", "other.ex", "c-1"), cmdtest.CacheAnchor(t, dir))
 	require.NoError(t, err, "non-matching entry kept")
 	_, _, err = store.GetCachedCred("legacy-bare", cmdtest.CacheAnchor(t, dir))

@@ -29,7 +29,7 @@ func TestARecordBoundToAnEntryThatCannotBeUsedIsServedToNobodyAndKept(t *testing
 		}}
 		if reuse {
 			// The plugin login entry of a usable URL is not there: with two the
-			// lookup refuses the call and no record is written.
+			// identified entry's lookup refuses the call and no record is written.
 			delete(c.Servers, "exec-login-o")
 		}
 		return c
@@ -40,7 +40,7 @@ func TestARecordBoundToAnEntryThatCannotBeUsedIsServedToNobodyAndKept(t *testing
 		key   string
 		bind  func(dir string, cfg *Config) CacheBinding
 	}{
-		{"a record of a call that identifies no entry", false, CacheKeyFor("kube", identity, "c-1", "", ""),
+		{"a record of a call that identifies no entry", true, CacheKeyFor("kube", identity, "c-1", "", ""),
 			func(dir string, cfg *Config) CacheBinding { return CacheBindingForServer(dir, cfg, server, false) }},
 		{"a record of a call with a user", false, CacheKeyFor("kube", identity, "c-1", "u-a", ""),
 			func(dir string, cfg *Config) CacheBinding { return CacheBindingForOwner(dir, cfg, server, "u-a", "") }},
@@ -131,9 +131,11 @@ func TestAWriteMovesALiveRecordOfAnUnusableEntryToAKeyNoLookupReads(t *testing.T
 	key := CacheKeyFor("kube", identity, "c-1", "", "")
 	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-cch01"}
 	cfgOf := func(xURL string) *Config {
-		return &Config{Servers: map[string]Server{
-			"x": {URL: xURL, CacheBindingID: "b2"},
-			"y": {URL: server, CacheBindingID: "b1"},
+		// A record of a call that names no entry lists the plugin logins at the
+		// server, with token reuse on.
+		return &Config{TokenReuse: true, Servers: map[string]Server{
+			"x": {URL: xURL, CacheBindingID: "b2", Provenance: clierr.ProvenanceExecLogin},
+			"y": {URL: server, CacheBindingID: "b1", Provenance: clierr.ProvenanceExecLogin},
 		}}
 	}
 	seed := func(t *testing.T, expiry time.Time) (dir string, store CredStore) {
@@ -212,10 +214,10 @@ func TestTheKeptKeyOfARecordHoldsItsServerAndNeverReplacesAnotherToken(t *testin
 	setup := func(t *testing.T) (string, CredStore) {
 		t.Helper()
 		dir := t.TempDir()
-		cfg := &Config{Servers: map[string]Server{}}
+		cfg := &Config{TokenReuse: true, Servers: map[string]Server{}}
 		for i, s := range servers {
-			cfg.Servers[[]string{"x", "u"}[i]] = Server{URL: s + "/p", CacheBindingID: "bx" + string(rune('1'+i))}
-			cfg.Servers[[]string{"y", "v"}[i]] = Server{URL: s, CacheBindingID: "by" + string(rune('1'+i))}
+			cfg.Servers[[]string{"x", "u"}[i]] = Server{URL: s + "/p", CacheBindingID: "bx" + string(rune('1'+i)), Provenance: clierr.ProvenanceExecLogin}
+			cfg.Servers[[]string{"y", "v"}[i]] = Server{URL: s, CacheBindingID: "by" + string(rune('1'+i)), Provenance: clierr.ProvenanceExecLogin}
 		}
 		cfg.SetPath(FilePath(dir))
 		require.NoError(t, cfg.Write())

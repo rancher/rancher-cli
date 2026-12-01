@@ -263,6 +263,7 @@ func TestDetailsTextOfLogoutAllPartialFailure(t *testing.T) {
 		LoggedOut:    []string{"a", "b"},
 		DeletedFrom:  map[string][]string{"s2": {"file", "keyring"}, "s1": {"file"}},
 		DeletedCache: []string{"c1", "c2"},
+		LeftCache:    []string{"c3"},
 		Revoked:      []token.RevokedToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t1"}, Source: "cache", Server: "https://s1"}},
 		NotRevoked: []token.NotRevokedToken{
 			{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t2"}, Source: "cache", Server: "https://s2", Reason: "failed", Retry: "manual"},
@@ -283,6 +284,7 @@ func TestDetailsTextOfLogoutAllPartialFailure(t *testing.T) {
 			"  credentials removed: s1: file\n" +
 			"  credentials removed: s2: file, keyring\n" +
 			"  cached kubectl credentials removed: c1, c2\n" +
+			"  cached kubectl credentials left: c3\n" +
 			"  revoked: ext/t1 on https://s1\n" +
 			"  not revoked: ext/t2 on https://s2 (failed, retry manual)\n" +
 			"  not revoked: login token on https://s3 (forbidden, retry none)\n" +
@@ -296,6 +298,7 @@ func TestDetailsTextOfLogoutAllPartialFailure(t *testing.T) {
 			"  credentials removed: s1: file\n" +
 			"  credentials removed: s2: file, keyring\n" +
 			"  cached kubectl credentials removed: c1, c2\n" +
+			"  cached kubectl credentials left: c3\n" +
 			"  revoked: ext/t1 on https://s1\n" +
 			"  not revoked: ext/t2 on https://s2 (failed, retry manual)\n" +
 			"  not revoked: login token on https://s3 (forbidden, retry none)\n" +

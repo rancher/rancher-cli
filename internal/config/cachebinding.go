@@ -167,16 +167,18 @@ func CanonicalDir(dir string) string {
 //     never read (CacheBindingFor);
 //   - any other record of a call that identifies an entry is bound to that
 //     entry, to the setting, and, while the setting is on, exactly to the
-//     server's plugin login entries, the one entry that lookup may read
-//     after it (CacheBindingForIdentified);
-//   - the record of a call that identifies none is bound exactly to every
-//     entry that answers for the server, to the current server, which the
-//     lookup prefers among them, and to the setting
-//     (CacheBindingForServer);
+//     plugin login entries of the user the call or the entry records, the
+//     one entry that lookup may read after it (CacheBindingForIdentified);
+//   - the record of a call that identifies none is bound exactly to the
+//     plugin login entries that answer for the server, the only entries
+//     that lookup reads, and to the setting (CacheBindingForServer);
 //   - the record of a call with --user-id that identifies none is bound
-//     the same way, but only to the entries that answer for the server and
-//     record that user as their owner, and to the current server among
-//     them (CacheBindingForOwner).
+//     exactly to the entries that answer for the server and record that user
+//     as their owner, and to the setting (CacheBindingForOwner).
+//
+// No kind is bound to the current server: the lookup never reads it, and
+// each record carries the field empty (a nil field marks the legacy token
+// command's server records).
 //
 // A call with --user-id and an auth config keeps in both lists only the
 // entries that recorded that auth config or none, each listed with the auth
@@ -208,6 +210,10 @@ type CacheBinding struct {
 	// config whose recorded name, with that of an entry that recorded none,
 	// picks the entries a list holds. Empty for a call without one.
 	authConfig string
+	// listAuthConfig is the auth config the identified call's plugin login
+	// list is filtered by: authConfig, else the one the identified entry
+	// records (see fallbackFilter). Set for the identified kind only.
+	listAuthConfig string
 	// entry is the entry the record is bound to by its id alone: the
 	// identified entry, empty for a call that identifies none.
 	entry boundEntry
@@ -302,10 +308,11 @@ func (b CacheBinding) forUser(userID, authConfig string) CacheBinding {
 // It is bound to entry, to the token-reuse setting, and, while the setting
 // is on, exactly to the server's plugin login entries; not to the other
 // entries for the server, nor to the current server, which that lookup
-// never reads. For a call with --user-id the plugin login entries are
-// those that record that user and, with authConfig, either that auth config
-// or none. An entry cfg does not have gives the zero binding, and so does a
-// list the lookup refuses (see refusesPluginEntries).
+// never reads. For a user entry the plugin login entries are those that
+// record the user of the call (--user-id) or, with none, the user the entry
+// records, and, with authConfig, either that auth config or none; with
+// neither user the list is empty. An entry cfg does not have gives the zero
+// binding, and so does a list the lookup refuses (see refusesPluginEntries).
 func CacheBindingForIdentified(dir string, cfg *Config, server, entry, userID, authConfig string) CacheBinding {
 	if cfg == nil {
 		return CacheBinding{}
@@ -317,8 +324,9 @@ func CacheBindingForIdentified(dir string, cfg *Config, server, entry, userID, a
 	b := CacheBinding{dir: dir, kind: recordIdentified, identified: entry, userID: userID, authConfig: authConfig, entry: boundEntryOf(cfg, entry),
 		identifiedIsPlugin: s.Provenance == clierr.ProvenanceExecLogin,
 		reuseBound:         true, reuse: cfg.TokenReuse, built: true, load: cfg}
+	_, b.listAuthConfig, _ = cfg.fallbackFilter(entry, userID, authConfig)
 	if cfg.TokenReuse {
-		b.listed, b.list = true, boundEntriesOf(cfg, cfg.usableEntryNames(cfg.PluginLoginEntriesOf(server, userID, authConfig)))
+		b.listed, b.list = true, boundEntriesOf(cfg, cfg.usableEntryNames(cfg.fallbackPluginEntries(server, entry, userID, authConfig)))
 	}
 	if b.refusesPluginEntries() {
 		return CacheBinding{refused: true}
@@ -329,7 +337,7 @@ func CacheBindingForIdentified(dir string, cfg *Config, server, entry, userID, a
 // refusesPluginEntries reports that the lookup of the call this binding
 // is for refuses it over the binding's list (PluginFallbackRefused).
 func (b CacheBinding) refusesPluginEntries() bool {
-	return b.kind == recordIdentified && PluginFallbackRefused(b.identifiedIsPlugin, len(answeringGroup(b.list, b.authConfig, func(e boundEntry) string { return e.authConfig })))
+	return b.kind == recordIdentified && PluginFallbackRefused(b.identifiedIsPlugin, len(answeringGroup(b.list, b.listAuthConfig, func(e boundEntry) string { return e.authConfig })))
 }
 
 // PluginFallbackRefused reports whether the exec plugin's lookup refuses a
@@ -366,30 +374,39 @@ func CacheBindingForLookup(dir string, cfg *Config, server, identified, answered
 }
 
 // CacheBindingForServer is the binding of a record of a call whose --name
-// identifies no entry, for server: bound exactly to every entry that
-// answers for server, to the current server - its name when it is one of
-// them, else none - and to the token-reuse setting. The legacy `rancher
-// token` shim's lookup ignores the current server, so its records
-// (legacyShim) are not bound to it. A server cfg has no entry for gives
-// the empty list, the bare-install case.
+// identifies no entry, for server: bound exactly to the plugin login
+// entries that answer for server while the token-reuse setting is on, the
+// only entries that lookup reads, none while it is off, and to the setting.
+// The current server is no input: every record carries its field empty,
+// except those of the legacy `rancher token` shim (legacyShim), whose nil
+// field marks them. A server cfg has no plugin login entry for gives the
+// empty list, the bare-install case.
 func CacheBindingForServer(dir string, cfg *Config, server string, legacyShim bool) CacheBinding {
 	if cfg == nil {
 		return CacheBinding{}
 	}
-	names := cfg.usableEntryNames(cfg.MatchingServerNames(server))
-	b := CacheBinding{dir: dir, kind: recordServer, listed: true, list: boundEntriesOf(cfg, names), reuseBound: true, reuse: cfg.TokenReuse, built: true, load: cfg}
+	b := CacheBinding{dir: dir, kind: recordServer, listed: true, list: boundEntriesOf(cfg, cfg.serverPluginNames(server)), reuseBound: true, reuse: cfg.TokenReuse, built: true, load: cfg}
 	if !legacyShim {
-		b.currentBound, b.current = true, currentAmong(cfg.CurrentServer, names)
+		b.currentBound = true
 	}
 	return b
 }
 
+// serverPluginNames is the usable plugin login entries at server while token
+// reuse is on, none while it is off: the entries the lookup of a call that
+// names no entry and no user reads.
+func (c *Config) serverPluginNames(server string) []string {
+	if !c.TokenReuse {
+		return nil
+	}
+	return c.usableEntryNames(c.PluginLoginEntries(server))
+}
+
 // CacheBindingForOwner is the binding of a record of a call with --user-id
 // userID whose --name identifies no entry, for server: bound exactly to
-// every entry that answers for server and records userID as its owner, to
-// the current server among them - its name when it is one of them, else
-// none - and to the token-reuse setting. An entry whose recorded owner
-// becomes userID, or stops being it, ends the record, as does a new entry
+// every entry that answers for server and records userID as its owner, and
+// to the token-reuse setting; its current-server field is empty. An entry
+// whose recorded owner becomes userID, or stops being it, ends the record, as does a new entry
 // of userID's or the removal of one. With authConfig the list holds only the
 // entries that recorded that auth config or none, each with the auth config
 // it recorded.
@@ -399,17 +416,7 @@ func CacheBindingForOwner(dir string, cfg *Config, server, userID, authConfig st
 	}
 	names := cfg.usableEntryNames(cfg.OwnedServerNames(server, userID, authConfig))
 	return CacheBinding{dir: dir, kind: recordOwner, userID: userID, authConfig: authConfig, listed: true, list: boundEntriesOf(cfg, names),
-		currentBound: true, current: currentAmong(cfg.CurrentServer, names), reuseBound: true, reuse: cfg.TokenReuse, built: true, load: cfg}
-}
-
-// currentAmong is the current server as a record is bound to it: its name
-// when it is one of names, else empty. The lookup only asks whether a
-// candidate is the current server.
-func currentAmong(current string, names []string) string {
-	if slices.Contains(names, current) {
-		return current
-	}
-	return ""
+		currentBound: true, reuseBound: true, reuse: cfg.TokenReuse, built: true, load: cfg}
 }
 
 // CacheBindingForTest is a binding for a record a test seeds directly,
@@ -712,6 +719,16 @@ func (b CacheBinding) writable() error {
 	return nil
 }
 
+// listAuth is the auth config the entries of b's list are filtered by: the
+// call's own, except for the identified kind, where the identified entry's
+// recorded one stands in for a call without one.
+func (b CacheBinding) listAuth() string {
+	if b.kind == recordIdentified {
+		return b.listAuthConfig
+	}
+	return b.authConfig
+}
+
 // record is the cache record b writes for a credential.
 func (b CacheBinding) record(token string, expiry time.Time, name, server, cluster string) cachedCred {
 	rec := cachedCred{Token: token, Expiry: expiry, Name: name, Server: server, Cluster: cluster,
@@ -721,7 +738,7 @@ func (b CacheBinding) record(token string, expiry time.Time, name, server, clust
 		entries := make([]cachedEntry, len(b.list))
 		for i, e := range b.list {
 			entries[i] = cachedEntry{Name: e.name, BindingID: e.id}
-			if b.authConfig != "" {
+			if b.listAuth() != "" {
 				entries[i].AuthConfig = e.authConfig
 			}
 		}
@@ -886,19 +903,20 @@ func (c *Config) servesRecord(rec cachedCred) bool {
 		if rec.UserID != "" || rec.AuthConfig != "" || rec.Identified != "" || rec.Entry != "" || rec.Entries == nil || rec.TokenReuse == nil || (rec.CurrentServer == nil) != legacyShim {
 			return false
 		}
-		names := c.usableEntryNames(c.MatchingServerNames(rec.Server))
-		if rec.CurrentServer != nil && currentAmong(c.CurrentServer, names) != *rec.CurrentServer {
+		// The lookup never reads the current server: a record that carries
+		// one was written by a lookup that did, and is a miss.
+		if rec.CurrentServer != nil && *rec.CurrentServer != "" {
 			return false
 		}
-		return c.sameEntries(names, *rec.Entries, false)
+		return c.sameEntries(c.serverPluginNames(rec.Server), *rec.Entries, false)
 	case recordOwner:
 		if rec.UserID == "" || rec.Identified != "" || rec.Entry != "" || rec.Entries == nil || rec.TokenReuse == nil || rec.CurrentServer == nil || legacyShim {
 			return false
 		}
-		names := c.usableEntryNames(c.OwnedServerNames(rec.Server, rec.UserID, rec.AuthConfig))
-		if currentAmong(c.CurrentServer, names) != *rec.CurrentServer {
+		if *rec.CurrentServer != "" {
 			return false
 		}
+		names := c.usableEntryNames(c.OwnedServerNames(rec.Server, rec.UserID, rec.AuthConfig))
 		return c.sameEntries(names, *rec.Entries, rec.AuthConfig != "")
 	case recordOwnCredential:
 		s, ok := c.identifiedEntryOf(rec)
@@ -916,11 +934,12 @@ func (c *Config) servesRecord(rec cachedCred) bool {
 		if rec.Entries == nil {
 			return true
 		}
-		plugins := c.usableEntryNames(c.PluginLoginEntriesOf(rec.Server, rec.UserID, rec.AuthConfig))
-		if PluginFallbackRefused(s.Provenance == clierr.ProvenanceExecLogin, len(c.answeringPluginEntries(plugins, rec.AuthConfig))) {
+		plugins := c.usableEntryNames(c.fallbackPluginEntries(rec.Server, rec.Identified, rec.UserID, rec.AuthConfig))
+		_, auth, _ := c.fallbackFilter(rec.Identified, rec.UserID, rec.AuthConfig)
+		if PluginFallbackRefused(s.Provenance == clierr.ProvenanceExecLogin, len(c.answeringPluginEntries(plugins, auth))) {
 			return false
 		}
-		return c.sameEntries(plugins, *rec.Entries, rec.AuthConfig != "")
+		return c.sameEntries(plugins, *rec.Entries, auth != "")
 	}
 	return false
 }
@@ -1193,6 +1212,50 @@ func (c *Config) PluginLoginEntriesOf(server, userID, authConfig string) []strin
 	return slices.DeleteFunc(c.PluginLoginEntries(server), func(n string) bool {
 		return !c.owned(n, userID, authConfig)
 	})
+}
+
+// fallbackFilter is the user and the auth config the plugin login fallback of
+// a call whose --name identified entry filters by, and false when no plugin
+// login may be listed. For a user entry only the entries of one user count:
+// the call's userID, else the user the entry records, and with neither user
+// none does. A call without an authConfig takes the one the entry records when
+// the entry's user is the user in use; a call with one keeps it. For a plugin
+// login entry the call's values alone filter, as it reads no other entry.
+func (c *Config) fallbackFilter(entry, userID, authConfig string) (user, auth string, ok bool) {
+	s := c.Servers[entry]
+	if s.Provenance == clierr.ProvenanceExecLogin {
+		return userID, authConfig, true
+	}
+	if userID == "" {
+		userID = s.TokenUserID
+	}
+	if userID == "" {
+		return "", authConfig, false
+	}
+	if authConfig == "" && userID == s.TokenUserID {
+		authConfig = s.TokenAuthConfig
+	}
+	return userID, authConfig, true
+}
+
+// fallbackPluginEntries lists the plugin login entries the lookup of a call
+// whose --name identified entry may fall back to when that entry holds no
+// login, filtered by fallbackFilter's user and auth config, as
+// PluginLoginEntriesOf says.
+func (c *Config) fallbackPluginEntries(server, entry, userID, authConfig string) []string {
+	user, auth, ok := c.fallbackFilter(entry, userID, authConfig)
+	if !ok {
+		return nil
+	}
+	return c.PluginLoginEntriesOf(server, user, auth)
+}
+
+// AnsweringFallbackPluginEntries is the fallbackPluginEntries that answer
+// for the auth config in use: the ones that recorded it, else the ones that
+// recorded none. Several refuse the call.
+func (c *Config) AnsweringFallbackPluginEntries(server, entry, userID, authConfig string) []string {
+	_, auth, _ := c.fallbackFilter(entry, userID, authConfig)
+	return c.answeringPluginEntries(c.fallbackPluginEntries(server, entry, userID, authConfig), auth)
 }
 
 // OwnedServerNames lists the entries answering for a server that record

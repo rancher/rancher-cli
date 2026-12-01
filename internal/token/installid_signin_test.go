@@ -98,6 +98,8 @@ func TestEverySignInCauseSendsItsInstallIDRequestBetweenTheCreateAndTheLogout(t 
 		c.rec.f = x.f
 		require.NoError(t, os.WriteFile(config.FilePath(x.dir), []byte("\t: not yaml ["), 0o600))
 		in := x.input("c-test", "n")
+		// A call that names an entry is refused when config.yaml cannot be read.
+		delete(in.s, "name")
 		in.s["cacert"] = selfSignedCAPEM(t)
 		res, err := x.command(x.store).Execute(t.Context(), in, localPrompter())
 		require.NoError(t, err)
@@ -110,7 +112,7 @@ func TestEverySignInCauseSendsItsInstallIDRequestBetweenTheCreateAndTheLogout(t 
 		seedStoredLogin(t, x, "stored")
 		require.NoError(t, x.store.SetToken(config.ServerRef{Name: "stored", URL: x.url}, "ext/gone:wrong"))
 		c.log.reset()
-		res, err := x.command(x.store).Execute(t.Context(), x.input("testcluster", "kc"), localPrompter())
+		res, err := x.command(x.store).Execute(t.Context(), x.input("testcluster", "stored"), localPrompter())
 		require.NoError(t, err)
 		c.assertSignInRequestAtItsPlace(t, x.url, res.Data.(*execCredential).Status.Token)
 	})

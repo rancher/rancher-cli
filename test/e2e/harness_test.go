@@ -101,6 +101,12 @@ var scriptOptions = map[string]func(*testrancher.Options){
 		execPluginFacts = &factsAnswers{}
 		o.Fallthrough = execPluginFacts.wrap(o.Fallthrough)
 	},
+	// The bearer of every request, kept for the check that no call naming
+	// neither an entry nor a user sent a login stored with `auth login`.
+	"get-token-two-logins": func(o *testrancher.Options) {
+		storedLoginRequests = &requestLog{}
+		o.RequestHook = storedLoginRequests.add
+	},
 	// The index link of a ClusterRepo, which the envtest apiserver does not
 	// serve.
 	"charts": func(o *testrancher.Options) { o.Fallthrough = chartIndexRoute(o.Fallthrough) },
@@ -1015,6 +1021,26 @@ func (a *factsAnswers) wrap(next http.Handler) http.Handler {
 	})
 }
 
+// storedLoginRequests is every request the get-token-two-logins scenario's
+// Rancher received, for its check.
+var storedLoginRequests *requestLog
+
+// requestLog keeps the method, path and bearer of each request.
+type requestLog struct {
+	mu   sync.Mutex
+	list []loggedRequest
+}
+
+type loggedRequest struct {
+	method, path, bearer string
+}
+
+func (l *requestLog) add(r *http.Request) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.list = append(l.list, loggedRequest{r.Method, r.URL.Path, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")})
+}
+
 // shimClusters are the management Clusters the facade's steve collection
 // lists: the envtest fixture cluster and the management cluster itself.
 var shimClusters = []testrancher.ClusterFixture{
@@ -1267,10 +1293,11 @@ func storedCluster(id string) (map[string]any, bool) {
 // scriptChecks run after their script, with the facade it ran against, for
 // the assertions a script cannot make about what the server recorded.
 var scriptChecks = map[string]func(t testscript.T, f *testrancher.Facade){
-	"login-recovery":      checkLoginRecovery,
-	"exec-token-reuse":    checkExecTokenReuse,
-	"orphan-helper-erase": checkOrphanHelperErase,
-	"exec-plugin-facts":   checkExecPluginFacts,
+	"login-recovery":       checkLoginRecovery,
+	"exec-token-reuse":     checkExecTokenReuse,
+	"orphan-helper-erase":  checkOrphanHelperErase,
+	"exec-plugin-facts":    checkExecPluginFacts,
+	"get-token-two-logins": checkStoredLoginBearers,
 }
 
 // scriptSkipped reports whether the script ended in a skip (a `[!unix]
@@ -2988,6 +3015,33 @@ func checkExecPluginFacts(t testscript.T, f *testrancher.Facade) {
 		}
 		if f.ValidBearer(b) {
 			t.Fatal("an install id request carried a token that is still valid: the sign-in did not delete its login token")
+		}
+	}
+}
+
+// checkStoredLoginBearers asserts that the only requests carrying the token
+// stored by the scenario's logins are the logins' own: one read of the user
+// the token belongs to for each of the script's three logins. A call that
+// used a stored login would add a request with it, for a token create or any
+// other path.
+func checkStoredLoginBearers(t testscript.T, f *testrancher.Facade) {
+	storedLoginRequests.mu.Lock()
+	seen := slices.Clone(storedLoginRequests.list)
+	storedLoginRequests.mu.Unlock()
+	const loginPath = "/k8s/clusters/local/apis/authentication.k8s.io/v1/selfsubjectreviews"
+	const logins = 3
+	var withLogin []loggedRequest
+	for _, r := range seen {
+		if r.bearer == testToken {
+			withLogin = append(withLogin, r)
+		}
+	}
+	if len(withLogin) != logins {
+		t.Fatal(fmt.Sprintf("expected %d requests with the stored login's token, one for each login, got %d: %+v", logins, len(withLogin), withLogin))
+	}
+	for _, r := range withLogin {
+		if r.method != http.MethodPost || r.path != loginPath {
+			t.Fatal(fmt.Sprintf("a request other than a login's own carried the stored login's token: %+v", r))
 		}
 	}
 }

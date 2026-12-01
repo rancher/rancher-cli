@@ -77,6 +77,9 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 		// reuse: the directory has token reuse on, so with the cluster every
 		// row names the sign-in would store a login credential.
 		reuse bool
+		// perCluster: the call names an entry that records no user, so its
+		// sign-in keeps only the cluster token even with token reuse on.
+		perCluster bool
 		// inlineCA: the plugin was given its CA inline, so the login needs
 		// a file the message asks for, and is no hint.
 		inlineCA bool
@@ -110,8 +113,8 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
-		{name: "an entry-cluster --name, the entry registered here, with token reuse on", flags: map[string]string{"name": "prod-c-1"},
-			login: clierr.RancherOwnProfile + " auth login 'prod' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true, reuse: true,
+		{name: "an entry-cluster --name, the entry registered here and recording no user, with token reuse on", flags: map[string]string{"name": "prod-c-1"},
+			login: clierr.RancherOwnProfile + " auth login 'prod' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true, reuse: true, perCluster: true,
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
 				cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}}}
@@ -201,14 +204,16 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			require.ErrorContains(t, err, "interactive login required for auth config local; this call has no terminal to answer it")
 			require.ErrorContains(t, err, "to log in without a terminal, pipe an API token to: "+tc.login)
 			switch {
+			case tc.perCluster:
+				require.ErrorContains(t, err, "run kubectl once in a terminal and sign in; the token it keeps lasts until it expires")
 			case tc.reuse:
-				require.ErrorContains(t, err, "or run kubectl once in a terminal and sign in")
+				require.ErrorContains(t, err, "run kubectl once in a terminal and sign in")
 				assert.NotContains(t, err.Error(), "until the cached token expires", "the plugin's own login keeps a login credential, --name or not")
 			case tc.flags["name"] == "":
 				assert.NotContains(t, err.Error(), "run kubectl once in a terminal", "with no --name nothing a terminal sign-in makes is kept")
-				require.ErrorContains(t, err, "this exec entry sets no --name, and a sign-in in a terminal would not be kept; give it one, for example by regenerating the kubeconfig with: "+clierr.RancherOwnProfile+" --profile <entry> kubeconfig --cluster 'c-1'")
+				require.ErrorContains(t, err, "add --name or --user-id to the exec block in the kubeconfig, since a sign-in in a terminal would not be kept")
 			default:
-				require.ErrorContains(t, err, "or run kubectl once in a terminal and sign in, which lasts until the cached token expires")
+				require.ErrorContains(t, err, "run kubectl once in a terminal and sign in; the token it keeps lasts until it expires")
 			}
 			// No row's current server holds a login for the call's server, so
 			// create kubeconfig, which uses that login, is not offered.
@@ -219,7 +224,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 				require.ErrorContains(t, err, "the credential store change record cannot be read")
 				assert.Equal(t, 1, strings.Count(err.Error(), tc.login), "a remedy the message already names is not added again")
 			case tc.inlineCA:
-				require.ErrorContains(t, err, "this exec entry carries the CA inline and --cacert needs a file; "+config.CAFileMeaning+"; to log in without a terminal")
+				require.ErrorContains(t, err, "this exec entry carries the CA inline and --cacert needs a file; "+config.CAFileMeaning+"; or to log in without a terminal")
 				assert.Empty(t, ce.Hint, "the login needs a file only the operator can name")
 			case tc.hint:
 				assert.Equal(t, tc.login, ce.Hint, "the login runs as written")
@@ -282,8 +287,8 @@ func TestTheLegacyShimNamesTheRemediesWithoutATerminal(t *testing.T) {
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			require.ErrorContains(t, err, "<name> stands for a name of your choice; to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <name> --url "+clierr.ShellQuote(config.CanonicalServerIdentity(srv.URL))+" --token-stdin")
-			require.ErrorContains(t, err, "or run kubectl once in a terminal and sign in, which lasts until the cached token expires")
+			require.ErrorContains(t, err, "<name> stands for a name of your choice; or to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <name> --url "+clierr.ShellQuote(config.CanonicalServerIdentity(srv.URL))+" --token-stdin")
+			require.ErrorContains(t, err, "run kubectl once in a terminal and sign in; the token it keeps lasts until it expires")
 			assert.Empty(t, ce.Hint, "the shim's slot is no name auth login accepts")
 		})
 	}

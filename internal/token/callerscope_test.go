@@ -113,7 +113,7 @@ func TestStoredLoginSteveRejections(t *testing.T) {
 		require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: g.srv.URL}, "unknown:secret"))
 		var notices bytes.Buffer
 		cmd := newTokenCommandForTest(t, dir, config.NewFileStore(dir)).(runtime.ReadCommand)
-		_, err := cmd.Execute(t.Context(), tin{s: map[string]string{"server": g.srv.URL, "cluster": "prod"}}, ui.New(&notices, strings.NewReader(""), true, false))
+		_, err := cmd.Execute(t.Context(), tin{s: map[string]string{"server": g.srv.URL, "cluster": "prod", "name": "prod"}}, ui.New(&notices, strings.NewReader(""), true, false))
 		require.Error(t, err)
 		assert.Contains(t, notices.String(), `the stored login credential for "prod" was rejected`)
 		assert.Contains(t, notices.String(), "falling back to interactive login")
@@ -132,7 +132,7 @@ func TestStoredLoginSteveRejections(t *testing.T) {
 		})
 		dir := storedLoginDir(t, g.srv.URL)
 		cmd := newTokenCommandForTest(t, dir, config.NewFileStore(dir)).(runtime.ReadCommand)
-		_, err := cmd.Execute(t.Context(), tin{s: map[string]string{"server": g.srv.URL, "cluster": "prod"}}, ui.Discard())
+		_, err := cmd.Execute(t.Context(), tin{s: map[string]string{"server": g.srv.URL, "cluster": "prod", "name": "prod"}}, ui.Discard())
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, "%v", err)
 		assert.Equal(t, clierr.CodeRBAC, ce.Code)

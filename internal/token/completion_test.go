@@ -25,7 +25,7 @@ func TestTheCompletionTypesEqualTheSupportedOnes(t *testing.T) {
 
 // TestCompletionTargetsFollowEachCommandsOwnChoice asserts the target of
 // each command's completion over a config: get-token's server is --server,
-// else the current entry, and an entry --name identifies at another URL
+// else RANCHER_CLI_URL, never the current entry, and an entry --name identifies at another URL
 // gives none; the legacy command's is --server alone and none with
 // --skip-verify.
 func TestCompletionTargetsFollowEachCommandsOwnChoice(t *testing.T) {
@@ -37,9 +37,14 @@ func TestCompletionTargetsFollowEachCommandsOwnChoice(t *testing.T) {
 	}}
 	req := func(tail ...string) completion.Request { return completion.Request{Flag: "auth-provider", Tail: tail} }
 
+	_, _, ok := tokenCmd{}.CompletionTarget(cfg, req("--auth-provider"))
+	assert.False(t, ok, "the current server is no target: with no --server and no RANCHER_CLI_URL there is none")
+
+	t.Setenv(config.EnvURL, "https://variable.example.com")
 	server, _, ok := tokenCmd{}.CompletionTarget(cfg, req("--auth-provider"))
 	require.True(t, ok)
-	assert.Equal(t, "https://cur.example.com", server)
+	assert.Equal(t, "https://variable.example.com", server)
+	t.Setenv(config.EnvURL, "")
 
 	server, _, ok = tokenCmd{}.CompletionTarget(cfg, req("--server", "named.example.com", "--auth-provider"))
 	require.True(t, ok)

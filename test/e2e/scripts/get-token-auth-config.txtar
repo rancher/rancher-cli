@@ -50,7 +50,7 @@ stdout default
 # request when its --name identifies it, and is no candidate otherwise.
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name e2e-c-test --user-id e2e-admin --auth-provider corp-ldap -o json
 jsonquery stderr data.error.code AUTH
-stderr 'server entry ''e2e'' holds a login made through auth config ''local'', and this exec entry names --auth-provider ''corp-ldap'''
+stderr 'server entry ''e2e'' holds a login made through auth config ''local'', and this exec block names --auth-provider ''corp-ldap'''
 stderr 'rancher --config'
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --user-id e2e-admin --auth-provider corp-ldap -o json
 jsonquery stderr data.error.code NOT_FOUND

@@ -353,12 +353,13 @@ func TestHotPathOperationCounts(t *testing.T) {
 		}
 	})
 
-	t.Run("the plugin's resolved path with no --server, past a change record", func(t *testing.T) {
-		// The server comes from the current entry while config.yaml names
-		// a store change. Where to connect needs the entry's URL and CA,
-		// not its login, so the path reads no credential and no change
-		// record before it serves the cache.
+	t.Run("the plugin's resolved path with the server from RANCHER_CLI_URL, past a change record", func(t *testing.T) {
+		// The server comes from RANCHER_CLI_URL while config.yaml names
+		// a store change. Where to connect needs the CA of the entries at
+		// that URL, not their login, so the path reads no credential and no
+		// change record before it serves the cache.
 		t.Setenv(execInfoEnv, "")
+		t.Setenv(config.EnvURL, "https://r.ex")
 		cdir := t.TempDir()
 		const id = "0123456789abcdef0123456789abcdef"
 		ccfg := &config.Config{CurrentServer: "prod", CredentialTransitionID: id,

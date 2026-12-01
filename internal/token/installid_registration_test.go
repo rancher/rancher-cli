@@ -53,7 +53,7 @@ func TestACacheMissOnAStoredLoginRegistersThatLogin(t *testing.T) {
 	x, rec := pluginWithInstallID(t, false, testrancher.Options{})
 	login := seedStoredLogin(t, x, "stored")
 	clearRecords(t)
-	res, err := x.command(x.store).Execute(t.Context(), x.input("local", "kc"), ui.Discard())
+	res, err := x.command(x.store).Execute(t.Context(), x.input("local", "stored"), ui.Discard())
 	require.NoError(t, err)
 	assertRegistered(t, rec, x.url, false, login, res.Data.(*execCredential).Status.Token)
 }
@@ -250,7 +250,7 @@ func TestACallThatFailsAfterItsRowRegistersNothing(t *testing.T) {
 		x, _ := pluginWithInstallID(t, false, testrancher.Options{ScopedCreateExpiresAt: new("not a time")})
 		seedStoredLogin(t, x, "stored")
 		clearRecords(t)
-		_, err := x.command(x.store).Execute(t.Context(), x.input("local", "kc"), ui.Discard())
+		_, err := x.command(x.store).Execute(t.Context(), x.input("local", "stored"), ui.Discard())
 		require.ErrorContains(t, err, "parsing token expiry")
 		notRegistered(t)
 	})

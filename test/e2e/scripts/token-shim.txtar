@@ -1,16 +1,26 @@
-# Token shim end to end: a token derived from the stored login, warm cache
-# hit, distinct cache slots, and schema binding. The shim derives its token
-# from the stored login by design -
-# kubeconfig exec-credential plugins run non-interactively, so the only
-# viable path is to consume the session credential that `auth login` already
-# stored. The different-user step succeeds (not fails) because the stored
-# session credential for this server is shared across cache slots; --no-input
-# is irrelevant on the success path since storedCredToken never prompts.
+# Token shim end to end: a token derived from the server's plugin login, warm
+# cache hit, distinct cache slots, and schema binding. The shim names no entry
+# and no user. It never uses a login stored with `auth login`: with token
+# reuse on it is answered by the server's one plugin login (a plugin login
+# entry), whatever its user, and otherwise it signs in.
+# kubeconfig exec-credential plugins run non-interactively. The plugin
+# login that a sign-in in a terminal stored is what the shim consumes. The
+# different-user step succeeds (not fails) because the plugin login for this
+# server is shared across cache slots; --no-input is irrelevant on the success
+# path since storedCredToken never prompts. Prompts need a real pty; see
+# auth-login-local.txtar.
+[!unix] skip 'ttyin (real pty) is unix-only'
+env RANCHER_CLI_CREDENTIAL_STORE=file
 
-# Setup: store a session credential (mirrors auth-login.txtar).
+# Setup: a login stored with auth login, which the shim never uses, then the
+# plugin login, made by a sign-in in a terminal with token reuse on.
 stdin token.txt
 exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
 exists $RANCHER_CLI_CONFIG_DIR/config.yaml
+exec rancher config set-token-reuse on -o json
+ttyin -stdin creds.txt
+exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name setup --auth-provider localProvider
+jsonquery stdout kind ExecCredential
 
 # Kubeconfig-style invocation: exactly the args Rancher's template passes.
 exec rancher token --server $TEST_RANCHER_URL --user testcluster
@@ -18,6 +28,7 @@ cp stdout first.json
 jsonquery first.json kind ExecCredential
 jsonquery first.json apiVersion client.authentication.k8s.io/v1beta1
 ! jsonquery first.json status.token ''
+! grep 'e2e:secret' first.json
 
 # Second invocation is a warm cache hit: no re-authentication (no stderr).
 exec rancher token --server $TEST_RANCHER_URL --user testcluster
@@ -47,16 +58,17 @@ jsonquery stdout kind ExecCredential
 ! jsonquery stdout status.token ''
 ! stderr .
 
-# A different --user is a different cache slot. The stored login credential is
-# shared, so even with --no-input the shim succeeds non-interactively.
-# Branch taken: SUCCESS via a token derived from the stored login.
+# A different --user is a different cache slot. The plugin login is shared.
+# Even with --no-input the shim succeeds non-interactively.
+# Branch taken: SUCCESS via a token derived from the plugin login.
 exec rancher token --server $TEST_RANCHER_URL --user othercluster --no-input
 jsonquery stdout kind ExecCredential
 ! jsonquery stdout status.token ''
 
-# Two distinct cache slots were written: one per --user value.
+# Two distinct cache slots were written, one per --user value, beside the
+# record of the sign-in that made the plugin login.
 exec rancher auth list-tokens -o json
-jsonquery stdout 'data.#' 2
+jsonquery stdout 'data.#' 3
 jsonquery stdout 'data.#(name=="legacy:testcluster").name' 'legacy:testcluster'
 jsonquery stdout 'data.#(name=="legacy:othercluster").name' 'legacy:othercluster'
 
@@ -67,6 +79,9 @@ jsonquery stdout data.stability deprecated
 
 -- token.txt --
 e2e:secret
+-- creds.txt --
+e2e-user
+e2e-pass
 
 -- broken-config.yaml --
 	: not yaml [

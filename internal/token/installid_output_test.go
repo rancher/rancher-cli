@@ -76,7 +76,7 @@ func outputOfRow(t *testing.T, row int) rowOutput {
 		x := newPluginFixture(t, false, testrancher.Options{})
 		seedStoredLogin(t, x, "stored")
 		p := newCollectedNotices(ui.Discard())
-		res, err := x.command(x.store).Execute(t.Context(), x.input("local", "kc"), p)
+		res, err := x.command(x.store).Execute(t.Context(), x.input("local", "stored"), p)
 		require.NoError(t, err)
 		return outputOfCall(t, res, p.notices(), x.dir, x.url)
 	case 2:

@@ -81,7 +81,7 @@ func oauthAuth(ctx context.Context, client *http.Client, input *loginInput, prov
 	}
 
 	if input.idpClient == nil {
-		return notAttempted, errors.New("identity provider client is not configured")
+		return notAttempted, marked(errors.New("identity provider client is not configured"), errNoFixInKubeconfig)
 	}
 
 	switch input.authFlow {
@@ -92,8 +92,8 @@ func oauthAuth(ctx context.Context, client *http.Client, input *loginInput, prov
 	default:
 		// The value is never printed: a variable set by mistake can hold a
 		// secret.
-		return notAttempted, clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("%s value is not one of %s", flowSource, iruntime.OneOf(AuthFlowValues())))
+		return notAttempted, withMarker(clierr.New(clierr.CodeValidation,
+			fmt.Sprintf("%s value is not one of %s", flowSource, iruntime.OneOf(AuthFlowValues()))), errFixInKubeconfig)
 	}
 }
 
@@ -105,10 +105,10 @@ func getCallbackPort(p iruntime.Prompter) (int, error) {
 
 	port, err := strconv.Atoi(env)
 	if err != nil {
-		return 0, fmt.Errorf("invalid callback port value: %w", err)
+		return 0, flowErrorf("invalid callback port value: %w", err)
 	}
 	if port < 0 || port > 65535 {
-		return 0, errors.New("callback port value must be between 0 and 65535")
+		return 0, marked(errors.New("callback port value must be between 0 and 65535"), errNoFixInKubeconfig)
 	}
 	if port > 0 && port < 1024 {
 		p.Notice(fmt.Sprintf("Using privileged port %d may require elevated permissions", port))
@@ -129,7 +129,7 @@ func oauthAuthCodeAuth(
 	notAttempted := loginNotAttempted(input)
 	oauthConfig, err := newOauthConfig(provider)
 	if err != nil {
-		return notAttempted, fmt.Errorf("failed to create oauth config: %w", err)
+		return notAttempted, flowErrorf("failed to create oauth config: %w", err)
 	}
 
 	callbackPort, err := getCallbackPort(p)
@@ -141,7 +141,7 @@ func oauthAuthCodeAuth(
 
 	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", callbackPort))
 	if err != nil {
-		return notAttempted, fmt.Errorf("failed to start local callback server on port %d: %w", callbackPort, err)
+		return notAttempted, flowErrorf("failed to start local callback server on port %d: %w", callbackPort, err)
 	}
 	defer func() { _ = listener.Close() }()
 
@@ -194,7 +194,7 @@ func oauthAuthCodeAuth(
 
 		return rancherLogin(ctx, client, input, oauthToken)
 	case <-timeout.C:
-		return notAttempted, clierr.Retryable(clierr.CodeAuth, "timed out waiting for browser authentication")
+		return notAttempted, withMarker(clierr.Retryable(clierr.CodeAuth, "timed out waiting for browser authentication"), errNoFixInKubeconfig)
 	case <-ctx.Done():
 		// Abort promptly on caller cancellation (Ctrl-C via main's
 		// signal-cancellable context, SIGTERM, test timeout) instead of
@@ -215,7 +215,7 @@ func truncateParam(s string) string {
 func generateState() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("failed to generate random state: %w", err)
+		return "", flowErrorf("failed to generate random state: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
@@ -223,10 +223,10 @@ func generateState() (string, error) {
 func openBrowser(openURL string) error {
 	URL, err := url.Parse(openURL)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %w", err)
+		return flowErrorf("invalid URL: %w", err)
 	}
 	if URL.Scheme != "http" && URL.Scheme != "https" {
-		return fmt.Errorf("unsupported URL scheme %s", URL.Scheme)
+		return flowErrorf("unsupported URL scheme %s", URL.Scheme)
 	}
 
 	// The launch is delegated to an OS-specific opener (browser_windows.go /
@@ -251,7 +251,7 @@ func startCallbackServer(listener net.Listener, expectedState string, resultCh c
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if r := recover(); r != nil {
-				resultCh <- callbackResult{err: fmt.Errorf("panic in callback handler: %v", r)}
+				resultCh <- callbackResult{err: flowErrorf("panic in callback handler: %v", r)}
 			}
 		}()
 
@@ -278,14 +278,14 @@ func startCallbackServer(listener net.Listener, expectedState string, resultCh c
 				errDesc := truncateParam(query.Get("error_description"))
 				_, _ = fmt.Fprintf(w, "<html><body><h1>Authentication Failed</h1><p>%s: %s</p><p>You can close this window.</p></body></html>",
 					html.EscapeString(errCode), html.EscapeString(errDesc))
-				resultCh <- callbackResult{err: fmt.Errorf("authentication error: %s: %s", errCode, errDesc)}
+				resultCh <- callbackResult{err: flowErrorf("authentication error: %s: %s", errCode, errDesc)}
 				return
 			}
 
 			code := strings.TrimSpace(query.Get("code"))
 			if code == "" {
 				http.Error(w, "Missing authorization code", http.StatusBadRequest)
-				resultCh <- callbackResult{err: errors.New("missing authorization code in callback")}
+				resultCh <- callbackResult{err: marked(errors.New("missing authorization code in callback"), errNoFixInKubeconfig)}
 				return
 			}
 
@@ -303,7 +303,7 @@ func oauthDeviceCodeAuth(ctx context.Context, client *http.Client, input *loginI
 	notAttempted := loginNotAttempted(input)
 	oauthConfig, err := newOauthConfig(provider)
 	if err != nil {
-		return notAttempted, fmt.Errorf("failed to create oauth config: %w", err)
+		return notAttempted, flowErrorf("failed to create oauth config: %w", err)
 	}
 
 	ctxWithClient := context.WithValue(ctx, oauth2.HTTPClient, input.idpClient)
@@ -327,7 +327,7 @@ func oauthDeviceCodeAuth(ctx context.Context, client *http.Client, input *loginI
 
 	r, err := rancherLogin(ctx, client, input, oauthToken)
 	if err != nil {
-		return r, fmt.Errorf("error during auth login: %w", err)
+		return r, flowErrorf("error during auth login: %w", err)
 	}
 
 	return r, nil
@@ -340,7 +340,7 @@ func newOauthConfig(provider typedProvider) (*oauth2.Config, error) {
 	case *AzureADProvider:
 		oauthProvider = p.OAuthProvider
 	default:
-		return nil, fmt.Errorf("provider %s is not a supported OAuth provider", provider.GetType())
+		return nil, flowErrorf("provider %s is not a supported OAuth provider", provider.GetType())
 	}
 
 	for _, ep := range []struct{ field, value string }{
@@ -379,8 +379,8 @@ func validateOAuthEndpoint(field, raw string) error {
 	if err == nil && u.Host != "" {
 		rendered = u.Scheme + "://" + u.Host
 	}
-	return clierr.New(clierr.CodeAuth, fmt.Sprintf(
-		"identity provider endpoint %s must be an https URL with a host and no credentials, got %s", field, rendered))
+	return withMarker(clierr.New(clierr.CodeAuth, fmt.Sprintf(
+		"identity provider endpoint %s must be an https URL with a host and no credentials, got %s", field, rendered)), errNoFixInKubeconfig)
 }
 
 func rancherLogin(ctx context.Context, client *http.Client, input *loginInput, oauthToken *oauth2.Token) (CreateResult, error) {
@@ -400,12 +400,12 @@ func rancherLogin(ctx context.Context, client *http.Client, input *loginInput, o
 	}
 	reqBody, err := json.Marshal(body)
 	if err != nil {
-		return notAttempted, fmt.Errorf("failed to marshal request body: %w", err)
+		return notAttempted, flowErrorf("failed to marshal request body: %w", err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(reqBody))
 	if err != nil {
-		return notAttempted, fmt.Errorf("error creating request: %w", err)
+		return notAttempted, flowErrorf("error creating request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 

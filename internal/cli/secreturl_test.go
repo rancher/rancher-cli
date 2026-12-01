@@ -206,6 +206,13 @@ func secretURLRows() []secretRow {
 		r.canary, r.code = urlCanary, validation
 		return r
 	}
+	// A call that names an entry registered at another server than the one it
+	// runs for is a CONFLICT.
+	conflictRow := func(r secretRow) secretRow {
+		r = row(r)
+		r.code = string(clierr.CodeConflict)
+		return r
+	}
 	// A credential store the process cannot open fails while the command's
 	// dependencies are built, before the command runs.
 	genericRow := func(r secretRow) secretRow {
@@ -235,7 +242,7 @@ func secretURLRows() []secretRow {
 				before: [][]string{strings.Fields("config add-server x --url {url} --cacert {pem}")}, message: refusal("--url", f.why) + plain}),
 			row(secretRow{env: env, name: "get cluster, a stored entry holds " + f.name, argv: []string{"get", "cluster"},
 				setEnv: map[string]string{env: ""}, stored: &secretStored{url: f.url}, message: refusal(entry, f.why) + update}),
-			row(secretRow{flag: "server", name: "auth get-token, --name, a stored entry holds " + f.name, argv: []string{"auth", "get-token", "--name", "x", "--cluster", "c-1"},
+			conflictRow(secretRow{flag: "server", name: "auth get-token, --name, a stored entry holds " + f.name, argv: []string{"auth", "get-token", "--server", "{url}", "--name", "x", "--cluster", "c-1"},
 				setEnv: map[string]string{env: ""}, stored: &secretStored{url: f.url}, message: refusal(entry, f.why) + "; change the entry's URL with rancher",
 				contains: []string{"config update-server 'x' --url <url>"}}),
 			row(secretRow{flag: "url", name: "auth login x, a stored entry holds " + f.name, argv: []string{"auth", "login", "x", "--token-stdin"},
@@ -332,9 +339,9 @@ func secretURLRows() []secretRow {
 			message: refusal("--server", scheme) + useHTTP + kubectl}),
 		row(secretRow{env: env, name: "auth get-token, a cache miss, the variable holds an ftp URL", argv: []string{"auth", "get-token", "--cluster", "c-1"},
 			setEnv: map[string]string{env: "ftp://127.0.0.1:1"}, message: refusal(env, scheme) + useHTTP}),
-		row(secretRow{flag: "server", name: "auth get-token, --name, a stored entry holds an ftp URL", argv: []string{"auth", "get-token", "--name", "x", "--cluster", "c-1"},
-			setEnv: map[string]string{env: ""}, stored: &secretStored{url: "ftp://127.0.0.1:1"}, message: refusal(entry, scheme) + "; change the entry's URL with rancher",
-			contains: []string{"config update-server 'x' --url <url>"}}),
+		conflictRow(secretRow{flag: "server", name: "auth get-token, --name, a stored entry holds an ftp URL", argv: []string{"auth", "get-token", "--server", "{url}", "--name", "x", "--cluster", "c-1"},
+			setEnv: map[string]string{env: ""}, stored: &secretStored{url: "ftp://127.0.0.1:1"},
+			message: "the exec block names server entry 'x', which is registered at ftp://127.0.0.1:1, but this call runs for "}),
 		row(secretRow{flag: "url", name: "config update-server --cacert, a stored entry holds an ftp URL", argv: []string{"config", "update-server", "x", "--cacert", "{pem}"},
 			stored: &secretStored{url: "ftp://127.0.0.1:1"}, message: refusal(entry, scheme) + update}),
 	)
@@ -600,12 +607,14 @@ func assertRecordStays(t *testing.T, text string) {
 	}
 }
 
-// seedLegacyHostRecord writes a cache record whose server is a bare host, as
-// a release before records carried a scheme wrote it.
+// seedLegacyHostRecord writes a cache record of entry x whose server is a bare
+// host, as a release before records carried a scheme wrote it.
 func seedLegacyHostRecord(tb testing.TB, dir string) {
 	tb.Helper()
+	cfg, err := config.Load(config.FilePath(dir))
+	require.NoError(tb, err)
 	require.NoError(tb, config.NewFileStore(dir).SetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), "tok", time.Time{},
-		"kubeuser", "acme.ex", "c-1", config.CacheBindingForTest(dir, "", "")))
+		"kubeuser", "acme.ex", "c-1", config.CacheBindingFor(config.CanonicalDir(dir), cfg, "x")))
 }
 
 // secretRecordRows are the rows of a token record whose server cannot be
@@ -889,7 +898,6 @@ func TestEveryRefusalOfAServerURLHasOneForm(t *testing.T) {
 		{"RANCHER_CLI_URL through connection", "get cluster, the variable holds userinfo", "RANCHER_CLI_URL"},
 		{"RANCHER_CLI_URL of the plugin, a scheme", "auth get-token, a cache miss, the variable holds an ftp URL", "RANCHER_CLI_URL"},
 		{"a stored entry through connection", "get cluster, a stored entry holds userinfo", "server entry 'x'"},
-		{"a stored entry of the plugin, a scheme", "auth get-token, --name, a stored entry holds an ftp URL", "server entry 'x'"},
 		{"entryLoginTarget", "auth login x, a stored entry holds userinfo", "server entry 'x'"},
 		{"--url", "config add-server, --url holds userinfo", "--url"},
 		{"--url, a scheme", "config add-server, --url holds an ftp URL", "--url"},

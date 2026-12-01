@@ -40,7 +40,7 @@ jsonquery stdout 'data.#' 1
 # Another user named: refused before any request, with the login remedy.
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name e2e-c-test --user-id u-other -o json
 jsonquery stderr data.error.code AUTH
-stderr 'server entry ''e2e'' holds the login of Rancher user ''e2e-admin'', and this exec entry names user ''u-other'' with --user-id'
+stderr 'server entry ''e2e'' holds the login of Rancher user ''e2e-admin'', and this exec block names user ''u-other'' with --user-id'
 
 # The form Rancher writes: --user-id without --name chooses the login that
 # records that user. Its token is cached in the slot of the user, and the

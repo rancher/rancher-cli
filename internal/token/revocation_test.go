@@ -382,8 +382,8 @@ func TestNoRetryWithTheLoginOnceTheBudgetHasPassed(t *testing.T) {
 
 // TestALogoutLeavesRecordsOtherEntriesRead asserts the narrowed scope: a
 // record another entry still reads stays, a record of a removed entry on
-// the target's server is deleted and noEntry with nothing sent, and a
-// record with no server stays.
+// the target's server is deleted and revoked through the trust of its
+// server, with its own bearer, and a record with no server stays.
 func TestALogoutLeavesRecordsOtherEntriesRead(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
 	x.login("prod", "alice")
@@ -399,12 +399,9 @@ func TestALogoutLeavesRecordsOtherEntriesRead(t *testing.T) {
 	_, rep, err := x.run(x.req(DeleteForLogout, "prod"))
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"dev-own", "bare"}, x.cacheKeys())
-	n := notRevoked(t, rep, gone.Ref.Name)
-	assert.Equal(t, "noEntry", n.Reason)
-	assert.Empty(t, n.Entry)
-	assert.Equal(t, "manual", n.Retry)
+	assert.Contains(t, revokedNames(rep), gone.Ref.Name)
+	assert.False(t, x.alive(gone), "the record of the removed entry is revoked")
 	for _, del := range x.f.DeleteRequests()[before:] {
-		assert.NotEqual(t, gone.Ref.Name, del.Name)
 		assert.NotEqual(t, devs.Ref.Name, del.Name)
 	}
 	assert.True(t, x.alive(devs))

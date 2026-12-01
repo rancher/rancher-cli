@@ -30,12 +30,10 @@ var profileVariableFiles = map[string]string{
 var zeroSelectionCallers = map[string]string{
 	"internal/cli/completion_token.go resolveCompletionConnection": "reads the default after the selection of the line is checked",
 	"internal/cli/completion_token.go fileStoreTokenSilentFor":     "reads the default of the entry the line's selection filter keeps",
+	"internal/cli/completion_token.go completionCacheProfile":      "the profile of a line that names none is the default",
 	"internal/cli/record.go serverInput.currentURL":                "reads the default when the run named no profile",
 	"internal/commands/auth/logintarget.go resolveLoginTarget":     "login with no name and no selection reads the default",
 	"internal/commands/auth/logout.go logoutTargets":               "logout with no name and no selection reads the default",
-	"internal/token/token.go connectionTarget":                     "the exec plugin resolves with no selection",
-	"internal/token/token.go caForServer":                          "the exec plugin resolves with no selection",
-	"internal/token/userid.go RecordedUserIDs":                     "the exec plugin resolves with no selection",
 	"test/conformance/testdata/serverurl/routes/fixture.go Uses":   "the route scan's fixture names both forms",
 }
 

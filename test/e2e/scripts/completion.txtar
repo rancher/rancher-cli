@@ -90,19 +90,24 @@ exec rancher config set-completion --network=true
 env RANCHER_CLI_URL=$TEST_RANCHER_URL
 env RANCHER_CLI_CACERT=$TEST_RANCHER_CACERT
 
-# exec-cred-only + display-name cluster → cluster flag-value site returns empty.
-# seedexeccache provides exec-cred capability only (no management token in store).
+# exec-credential-only + display-name cluster → cluster flag-value site returns empty.
+# seedexeccache provides exec-credential capability only (no management token in store).
+# The record is the default profile's own (the server entry live, added below):
+# the kubectl cache serves a record only for the profile the line names or the
+# default, and nothing when no profile resolves.
 # Proto sentinel + words (--cluster flag last, no value in argv) +
 # --rancher-completion-cur=testcluster → ParseArgTail sees --cluster as last flag
 # → SiteFlagValue(cluster). The management cluster list is refused under an exec-credential-only token.
-seedexeccache default-ctx c-test
+exec rancher config add-server live --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT
+exec rancher auth set-default-profile live
+seedexeccache live c-test
 exec rancher --rancher-completion-proto=2 get namespace --cluster --rancher-completion-cur=testcluster --generate-shell-completion
 ! stdout .
 
-# exec-cred-only + completed cluster ID + empty currentWord → namespace
+# exec-credential-only + completed cluster ID + empty currentWord → namespace
 # positional site. Proto sentinel + words (--cluster c-test
 # consumed in argv) + --rancher-completion-cur=def → ParseArgTail consumes
-# --cluster+c-test → SitePositional(0). Single exec-cred entry for c-test
+# --cluster+c-test → SitePositional(0). The default profile's exec-credential entry for c-test
 # authorises /k8s/clusters/c-test/api/v1/namespaces; facade proxies to envtest
 # which has "default". Use realistic prefix "def" so the assertion survives
 # shell-side prefix filtering if ever applied.
@@ -110,7 +115,7 @@ exec rancher --rancher-completion-proto=2 get namespace --cluster c-test --ranch
 stdout '(?m)^default$'
 
 # Both-sides confirmation: completing the cluster value vs next positional.
-# (a) cluster partial "c-" with exec-cred only → empty (a management listing is refused).
+# (a) cluster partial "c-" with exec-credential only → empty (a management listing is refused).
 exec rancher --rancher-completion-proto=2 get namespace --cluster --rancher-completion-cur=c- --generate-shell-completion
 ! stdout .
 # (b) same cluster c-test already complete, empty currentWord → namespace list appears.

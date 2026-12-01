@@ -77,9 +77,9 @@ func recordUnder(t *testing.T, b config.CacheBinding) (diskRecord, error) {
 // record to that entry alone; one that identifies an entry that holds
 // nothing binds it to that entry and the token-reuse setting; one that
 // identifies none binds it, whichever entry answered or none, exactly to
-// every entry for the URL, to the current server and to the setting. Each
-// entry carries the id that load showed, and an entry paused there hands
-// on a binding every write refuses, naming the entry.
+// every plugin login entry for the URL and to the setting, and to no current
+// server. Each entry carries the id that load showed, and an entry paused
+// there hands on a binding every write refuses, naming the entry.
 func TestEveryRecordIsBoundToWhatItsLookupRead(t *testing.T) {
 	m := newMadeFrom(t)
 	for _, paused := range []string{"", config.PauseLocked} {
@@ -87,11 +87,12 @@ func TestEveryRecordIsBoundToWhatItsLookupRead(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(config.EnvCredentialStore, "")
 			// "a-guess" holds nothing; prod holds the credential once the
-			// test stores it. prod is the current server.
-			writeEntries(t, dir, false, map[string]config.Server{
-				"a-guess": {URL: m.URL, CacheBindingID: "guess-id", CacheWritesPaused: paused},
-				"prod":    {URL: m.URL, CacheBindingID: "prod-id", CacheWritesPaused: paused},
-			})
+			// test stores it. Both are plugin login entries, with token reuse
+			// on, and prod is the current server, which no record is bound to.
+			plugin := func(id string) config.Server {
+				return config.Server{URL: m.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: id, CacheWritesPaused: paused}
+			}
+			writeEntries(t, dir, true, map[string]config.Server{"a-guess": plugin("guess-id"), "prod": plugin("prod-id")})
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
 			cfg.CurrentServer = "prod"
@@ -101,7 +102,7 @@ func TestEveryRecordIsBoundToWhatItsLookupRead(t *testing.T) {
 			unnamed := diskRecord{
 				Kind:          "server",
 				Entries:       &[]diskEntry{{Name: "a-guess", BindingID: "guess-id"}, {Name: "prod", BindingID: "prod-id"}},
-				CurrentServer: new("prod"), TokenReuse: new(false),
+				CurrentServer: new(""), TokenReuse: new(true),
 			}
 			check := func(t *testing.T, b config.CacheBinding, want diskRecord, pausedEntry string) {
 				t.Helper()
@@ -116,30 +117,46 @@ func TestEveryRecordIsBoundToWhatItsLookupRead(t *testing.T) {
 				assert.Equal(t, want, got)
 			}
 
-			// Nothing stored, nothing identified: every entry for the URL.
-			_, _, b, err := cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "local", "", false, ui.Discard())
+			// Nothing stored, nothing identified: every plugin login entry for
+			// the URL.
+			_, _, b, err := cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "", false, ui.Discard())
 			require.ErrorIs(t, err, errNoStoredCredential)
 			check(t, b, unnamed, "a-guess")
 
 			// Nothing stored, prod identified: prod and the setting.
-			_, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "local", "prod", false, ui.Discard())
+			_, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "prod", false, ui.Discard())
 			require.ErrorIs(t, err, errNoStoredCredential)
-			check(t, b, diskRecord{Kind: "identifiedEntry", Identified: "prod", Entry: "prod", BindingID: "prod-id", TokenReuse: new(false)}, "prod")
+			check(t, b, diskRecord{
+				Kind: "identifiedEntry", Identified: "prod", Entry: "prod", BindingID: "prod-id",
+				Entries: &[]diskEntry{{Name: "a-guess", BindingID: "guess-id"}, {Name: "prod", BindingID: "prod-id"}}, TokenReuse: new(true),
+			}, "prod")
 
 			require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: m.URL}, "alice"))
 
-			// prod's credential answers the unnamed call: still every entry.
-			tok, _, b, err := cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "local", "", false, ui.Discard())
+			// Two plugin login entries: the unnamed call signs in, whichever
+			// holds a credential.
+			_, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "", false, ui.Discard())
+			require.ErrorIs(t, err, errNoStoredCredential)
+			check(t, b, unnamed, "a-guess")
+
+			// With prod the only plugin login entry its credential answers
+			// the unnamed call: that one entry.
+			writeEntries(t, dir, true, map[string]config.Server{"prod": plugin("prod-id")})
+			tok, _, b, err := cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "", false, ui.Discard())
 			require.NoError(t, err)
 			assert.Equal(t, b, tok.binding, "the token carries the binding it was made under")
-			check(t, b, unnamed, "a-guess")
+			check(t, b, diskRecord{
+				Kind:          "server",
+				Entries:       &[]diskEntry{{Name: "prod", BindingID: "prod-id"}},
+				CurrentServer: new(""), TokenReuse: new(true),
+			}, "prod")
 
 			// prod's own credential answers the call that identifies it:
 			// prod alone.
-			tok, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "local", "prod", false, ui.Discard())
+			tok, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "prod", false, ui.Discard())
 			require.NoError(t, err)
 			assert.Equal(t, b, tok.binding, "the token carries the binding it was made under")
-			check(t, b, diskRecord{Kind: "ownCredential", Identified: "prod", Entry: "prod", BindingID: "prod-id"}, "prod")
+			check(t, b, diskRecord{Kind: "ownCredential", Identified: "prod", Entry: "prod", BindingID: "prod-id", TokenReuse: new(true)}, "prod")
 		})
 	}
 }

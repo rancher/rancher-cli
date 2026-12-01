@@ -51,8 +51,8 @@ func (x *ownerFixture) forgetReads() {
 
 // TestUserIDWithoutANameChoosesAmongTheEntriesRecordingTheUser asserts a
 // call with --user-id and no --name reads the entries for its URL that
-// record the user - user entries before plugin login entries, the current
-// server first, then by name - and the first that holds a login answers,
+// record the user - user entries before plugin login entries, then by name,
+// whichever entry is the current server - and the first that holds a login answers,
 // the rest unread; an entry that records no owner or another user is
 // never read, and a plugin login entry only while token reuse is on.
 func TestUserIDWithoutANameChoosesAmongTheEntriesRecordingTheUser(t *testing.T) {
@@ -67,13 +67,13 @@ func TestUserIDWithoutANameChoosesAmongTheEntriesRecordingTheUser(t *testing.T) 
 		x.forgetReads()
 		return x
 	}
-	t.Run("the current server first", func(t *testing.T) {
+	t.Run("the current server is no input", func(t *testing.T) {
 		x := fixture(t, true)
 		x.setCurrent("b-user")
 		got, err := x.call("", "user-alice", "", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "user-alice", got)
-		assert.Equal(t, []string{"b-user"}, x.store.reads(), "the first login answers and no other is read")
+		assert.Equal(t, []string{"a-user"}, x.store.reads(), "the first login by name answers and no other is read, whichever entry is current")
 		assert.True(t, x.cachedIn("c-test", "", "user-alice"), "the token is cached under the user")
 	})
 	t.Run("then by name", func(t *testing.T) {
@@ -94,7 +94,7 @@ func TestUserIDWithoutANameChoosesAmongTheEntriesRecordingTheUser(t *testing.T) 
 		got, err := x.call("", "user-alice", "", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "user-alice", got)
-		assert.Equal(t, []string{"b-user", "a-user", x.pluginEntryOf("user-alice")}, x.store.reads(),
+		assert.Equal(t, []string{"a-user", "b-user", x.pluginEntryOf("user-alice")}, x.store.reads(),
 			"the entries without a login are read in order, then the plugin login entry answers")
 	})
 	t.Run("a plugin login entry is no candidate with token reuse off", func(t *testing.T) {
@@ -123,15 +123,11 @@ func TestUserIDWithoutANameChoosesAmongTheEntriesRecordingTheUser(t *testing.T) 
 		x.entry("a-user", "alice", "user-alice", false)
 		x.entry("b-user", "alice", "user-alice", false)
 		x.entry("c-user", "alice", "user-alice", false)
-		x.setCurrent("c-user")
 		x.forgetReads()
 		x.store.CredStore = failingRead{CredStore: x.store.CredStore, fail: map[string]error{"a-user": errors.New("keychain locked")}}
-		cfg, err := config.Load(config.FilePath(x.dir))
-		require.NoError(t, err)
-		require.NoError(t, x.store.DeleteToken(config.ServerRef{Name: "c-user", URL: cfg.Servers["c-user"].URL}))
-		_, err = x.call("", "user-alice", "", nil)
+		_, err := x.call("", "user-alice", "", nil)
 		require.ErrorContains(t, err, "keychain locked", "the entry that failed might be the answer, so no later entry answers")
-		assert.Equal(t, []string{"c-user", "a-user"}, x.store.reads(), "the entries after the failed one are not read")
+		assert.Equal(t, []string{"a-user"}, x.store.reads(), "the entries after the failed one are not read")
 	})
 }
 
@@ -182,12 +178,12 @@ func TestUserIDFallsBackOnlyToItsOwnPluginLoginEntries(t *testing.T) {
 	})
 }
 
-// TestSeveralPluginLoginEntriesRefuseACallWithoutUserID asserts a call
-// that names no user and reaches the URL's plugin login entries is
-// refused as soon as no user entry answers and there is more than one,
-// before any is read and whichever hold a login; a user entry that
-// answers is used and the plugin login entries are left alone.
-func TestSeveralPluginLoginEntriesRefuseACallWithoutUserID(t *testing.T) {
+// TestSeveralPluginLoginEntriesSignInACallWithoutUserID asserts a call that
+// names no user and no entry and reaches more than one plugin login entry at
+// the URL signs in instead of choosing one: with no terminal that is the
+// no-terminal refusal, before any plugin login entry is read and whichever
+// hold a login.
+func TestSeveralPluginLoginEntriesSignInACallWithoutUserID(t *testing.T) {
 	two := func(t *testing.T, reuse bool) *ownerFixture {
 		t.Helper()
 		x := newOwnerFixture(t, reuse, testrancher.Options{})
@@ -196,50 +192,48 @@ func TestSeveralPluginLoginEntriesRefuseACallWithoutUserID(t *testing.T) {
 		x.forgetReads()
 		return x
 	}
+	signsIn := func(t *testing.T, err error) string {
+		t.Helper()
+		ce, msg := refusal(t, err)
+		assert.Equal(t, clierr.CodeAuth, ce.Code)
+		assert.True(t, strings.HasPrefix(msg, "interactive login required for auth config local; this call has no terminal to answer it"), msg)
+		return msg
+	}
 	t.Run("before any is read", func(t *testing.T) {
 		x := two(t, true)
 		_, err := x.call("kube-c-test", "", "", nil)
-		ce, msg := refusal(t, err)
-		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
-		assert.Equal(t, "more than one login entry the exec plugin created answers for "+x.srv.URL+" ('exec-login-one', 'exec-login-two'), and this exec entry names no Rancher user; "+
-			"<name> stands for a name of your choice; to log in an entry for '"+x.serverID()+"', pipe an API token to: rancher auth login <name> --url '"+x.serverID()+"' --token-stdin; "+
-			"or keep one: for each other entry run rancher auth logout <entry>; then rancher config delete-server <entry>", msg)
-		assert.Empty(t, ce.Hint, "a login with a name to choose is no hint")
+		signsIn(t, err)
 		assert.Empty(t, x.store.reads(), "no plugin login entry is read")
-		assert.Empty(t, x.seen())
+		for _, r := range x.seen() {
+			assert.Empty(t, r.bearer, "no request carries a login: %v", r)
+		}
 	})
 	t.Run("with token reuse off they are not reached", func(t *testing.T) {
 		x := two(t, false)
 		_, err := x.call("kube-c-test", "", "", nil)
-		ce, _ := refusal(t, err)
-		assert.Equal(t, clierr.CodeAuth, ce.Code, "a sign-in is asked for, not a choice among plugin login entries")
+		signsIn(t, err)
 	})
-	t.Run("a user entry that answers", func(t *testing.T) {
+	t.Run("a user entry's login does not answer", func(t *testing.T) {
 		x := two(t, true)
 		x.entry("prod", "carol", "user-carol", false)
 		x.forgetReads()
-		got, err := x.call("kube-c-test", "", "", nil)
-		require.NoError(t, err)
-		assert.Equal(t, "user-carol", got)
-		assert.Equal(t, []string{"prod"}, x.store.reads(), "the plugin login entries are not read")
+		_, err := x.call("kube-c-test", "", "", nil)
+		signsIn(t, err)
+		assert.Empty(t, x.store.reads(), "neither the user entry nor the plugin login entries are read")
 	})
 	t.Run("a user entry with no login, the --name identifying it", func(t *testing.T) {
 		x := two(t, true)
 		x.entry("prod", "", "", false)
 		x.forgetReads()
 		_, err := x.call("prod-c-test", "", "", nil)
-		ce, msg := refusal(t, err)
-		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
-		assert.Contains(t, msg, ", and this exec entry names no Rancher user; to log in to 'prod', pipe an API token to: rancher auth login 'prod' --token-stdin; or keep one: ")
-		assert.Equal(t, "rancher auth login 'prod' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
+		signsIn(t, err)
 	})
 	t.Run("two entries of one user", func(t *testing.T) {
 		x := newOwnerFixture(t, true, testrancher.Options{})
 		x.entry("exec-login-one", "alice", "user-alice", true)
 		x.entry("exec-login-two", "alice", "user-alice", true)
 		_, err := x.call("kube-c-test", "", "", nil)
-		ce, _ := refusal(t, err)
-		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code, "the entries are counted, not their owners")
+		signsIn(t, err)
 	})
 	t.Run("the legacy rancher token", func(t *testing.T) {
 		x := two(t, true)
@@ -247,7 +241,7 @@ func TestSeveralPluginLoginEntriesRefuseACallWithoutUserID(t *testing.T) {
 		_, err := cmd.Execute(t.Context(), tin{s: map[string]string{"server": x.srv.URL, "user": "alice", "cluster": "c-test", "auth-provider": "localProvider"}}, ui.Discard())
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, "%v", err)
-		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
+		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Empty(t, x.store.reads(), "no plugin login entry is read")
 	})
 }
@@ -310,7 +304,7 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		_, err := x.callIn("", "", "user-alice", "carol", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "the sign-in was made as Rancher user 'user-carol', and this exec entry names user 'user-alice' with --user-id; "), msg)
+		assert.True(t, strings.HasPrefix(msg, "the sign-in was made as Rancher user 'user-carol', and this exec block names user 'user-alice' with --user-id; "), msg)
 		assert.Empty(t, x.ownerReviews(), "the token's create names the owner")
 		assert.GreaterOrEqual(t, x.revoked(), 1, "the token is revoked")
 		assert.False(t, x.cachedIn("", "", "user-alice"))
@@ -321,7 +315,7 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		_, err := x.callIn("", "prod", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "server entry 'prod' holds the login of Rancher user 'user-bob', and this exec entry names user 'user-alice' with --user-id; "+
+		assert.Equal(t, "server entry 'prod' holds the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
 			"pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin", msg, "no kubeconfig is regenerated without a cluster")
 	})
 	t.Run("a created token of another user", func(t *testing.T) {
@@ -337,9 +331,11 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		_, err := x.callIn("", "", "user-carol", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; <name> stands for a name of your choice; to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
+		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; "+
+			"run kubectl once in a terminal and sign in as 'user-carol'; the token it keeps lasts until it expires; "+
+			"<name> stands for a name of your choice; or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
 			"rancher auth login <name> --url '"+x.serverID()+"' --token-stdin; "+
-			"or run kubectl once in a terminal and sign in as 'user-carol', which lasts until the cached token expires", msg)
+			"or write the kubeconfig again from a profile that holds a login with: rancher --profile <entry> kubeconfig --cluster <id>", msg)
 	})
 }
 

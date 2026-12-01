@@ -3,7 +3,6 @@
 package token
 
 import (
-	"fmt"
 	"os/exec"
 	"runtime"
 )
@@ -19,7 +18,7 @@ func osOpenURL(openURL string) error {
 	case "linux":
 		cmd = "xdg-open"
 	default:
-		return fmt.Errorf("unsupported platform: %s", runtime.GOOS)
+		return flowErrorf("unsupported platform: %s", runtime.GOOS)
 	}
 	return exec.Command(cmd, openURL).Start()
 }

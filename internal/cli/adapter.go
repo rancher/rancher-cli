@@ -213,10 +213,12 @@ func Adapt(reg *runtime.Registry, rc runtime.Command) *Command {
 		// and flag error reports.
 		if ce := checkFlagValues(d.Flags, rawArgv, completionActive(), d.SecretInput); ce != nil {
 			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
+			noteExecExit("flag value", c, ce)
 			return exit(ce)
 		}
 		if ce := profileUsageError(d, in); ce != nil {
 			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
+			noteExecExit("profile flag", c, ce)
 			return exit(ce)
 		}
 		return nil
@@ -233,6 +235,7 @@ func Adapt(reg *runtime.Registry, rc runtime.Command) *Command {
 		addExperimentNotices(&streams, d.Name)
 		status, ce := runtime.Run(ctx, rc, in, streams, b)
 		if ce != nil {
+			noteExecExit("run", c, ce)
 			return exit(ce)
 		}
 		if status != 0 {
@@ -369,6 +372,7 @@ func remedyDirFor(dir string) string {
 func renderDepsError(c *Command, io runtime.IO, err error) error {
 	ce := clierr.From(err)
 	runtime.WriteErrorFor(c.Root().ErrWriter, io.Format, ce, errStyle(c, io.Color), io)
+	noteExecExit("directory", c, ce)
 	return exit(ce)
 }
 

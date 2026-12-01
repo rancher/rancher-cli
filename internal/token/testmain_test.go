@@ -25,8 +25,10 @@ func TestMain(m *testing.M) {
 		_ = os.Unsetenv(v)
 	}
 	restore := testtransport.GuardDefaultTransport()
+	pluginErrorHook = judgePluginError
 	code := m.Run()
 	code = testrancher.FailOnWritesWithoutFieldManager(code, os.Stderr)
+	code = failOnPluginErrorViolations(code, os.Stderr)
 	if err := restore(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		code = 1

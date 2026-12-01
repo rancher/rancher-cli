@@ -67,28 +67,31 @@ type noTerminalCall struct {
 	// userID is the call's --user-id: the login and the sign-in the
 	// remedies name are that user's.
 	userID string
-	// authConfig is the call's --auth-provider with --user-id: the login
-	// and the sign-in the remedies name are made through it.
+	// entryUser is the user the identified user entry records, the user the
+	// remedies name for a call with no --user-id.
+	entryUser string
+	// authConfig is the call's --auth-provider with --user-id, else the auth
+	// config the identified entry records: the login and the sign-in the
+	// remedies name are made through it.
 	authConfig string
 }
 
 // withNoTerminalRemedies is the exec plugin's form of that refusal. kubectl
 // may run the plugin with no terminal, and from a bare install, so the
-// error names the ways to a credential that need none:
+// error names the ways to a credential, the one inside kubectl or the
+// kubeconfig first:
+//   - kubectl run once in a terminal, only where what it makes is kept: a
+//     login credential in the plugin-created login's lane, or else, with a
+//     --name or a --user-id, the cluster token until it expires. With
+//     neither the message asks for a --name or a --user-id in the exec
+//     block;
 //   - a token piped to auth login (NoTerminalLogin): the entry the call
 //     means, the server and the CA the call resolved - none for an entry
 //     already registered here, whose own CA auth login uses. With no
 //     --name, or one auth login refuses, the message asks for a name; with
 //     an inline CA, for the CA's file. Either way no hint is given, since a
 //     hint is a command that runs as written;
-//   - kubectl run once in a terminal, only where what it makes is kept: a
-//     login credential in the plugin-created login's lane, or else, with a
-//     --name or a --user-id, the cluster token until it expires. With
-//     neither the message says the exec entry needs a --name;
-//   - a kubeconfig that carries its own token, create kubeconfig with the
-//     cluster and both of its gates, only when the current server's login
-//     would serve the call (currentLoginServes), and never for a call with
-//     --user-id and no cluster, which asks for a token for Rancher itself.
+//   - the kubeconfig written again from a profile that holds a login.
 //
 // The refusal to choose between several auth configs with no terminal to
 // answer the menu gets the same remedies. It offers, as candidates and in
@@ -126,9 +129,9 @@ func (t tokenCmd) withNoTerminalRemedies(err error, call noTerminalCall) error {
 	note := pc.note
 	var choice string
 	if len(names) > 1 {
-		choice = "or add --auth-provider with one of " + strings.Join(names, ", ") + " to the command (in a kubeconfig, to the exec entry's args) and sign in through it in a browser"
+		choice = "or add --auth-provider with one of " + strings.Join(names, ", ") + " to the command (in a kubeconfig, to the exec block's args) and sign in through it in a browser"
 	} else if fragment, ok := clierr.FlagFragmentWord("--auth-provider", names[0]); ok {
-		choice = "or add " + fragment + " to the command (in a kubeconfig, to the exec entry's args) to sign in through " + names[0] + " in a browser"
+		choice = "or add " + fragment + " to the command (in a kubeconfig, to the exec block's args) to sign in through " + names[0] + " in a browser"
 	} else {
 		note = clierr.WithLeftOutNote(note)
 	}
@@ -184,30 +187,40 @@ func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, 
 	cfg, pending := t.remedyConfig()
 	login := NoTerminalLogin(cfg, call.name, call.clusterID, call.serverURL, call.caCert, call.caFrom, call.shim)
 	of, signIn := "", "sign in"
-	if call.userID != "" {
-		of, signIn = " of Rancher user "+clierr.ShellQuote(call.userID), "sign in as "+clierr.ShellQuote(call.userID)
+	user := call.userID
+	if user == "" {
+		user = call.entryUser
+	}
+	if user != "" {
+		of, signIn = " of Rancher user "+clierr.ShellQuote(user), "sign in as "+clierr.ShellQuote(user)
 		if call.authConfig != "" {
 			through := " through auth config " + clierr.ShellQuote(call.authConfig)
 			of, signIn = of+" made"+through, signIn+through
 		}
 	}
-	msg := head + "; " + login.Instruction("to log in without a terminal, pipe an API token"+of)
+	// What works inside kubectl or the kubeconfig comes first; the piped login
+	// and the kubeconfig written again from a profile that holds a login follow.
+	msg := head + "; "
+	switch {
+	case call.keepsLogin:
+		msg += "run kubectl once in a terminal and " + signIn
+	case call.name != "" || user != "":
+		// Only the cluster token is kept, under this call's --name or, for
+		// a call with --user-id, under its user.
+		msg += "run kubectl once in a terminal and " + signIn + "; the token it keeps lasts until it expires"
+	default:
+		msg += "add --name or --user-id to the exec block in the kubeconfig, since a sign-in in a terminal would not be kept"
+	}
 	if choice != "" {
 		msg += "; " + choice
 	}
-	switch {
-	case call.keepsLogin:
-		msg += "; or run kubectl once in a terminal and " + signIn
-	case call.name != "" || call.userID != "":
-		// Only the cluster token is kept, under this call's --name or, for
-		// a call with --user-id, under its user.
-		msg += "; or run kubectl once in a terminal and " + signIn + ", which lasts until the cached token expires"
-	default:
-		msg = clierr.Text(msg+"; this exec entry sets no --name, and a sign-in in a terminal would not be kept; give it one, for example by regenerating the kubeconfig",
-			clierr.Lead(" with: "), kubeconfigRemedy("", call.clusterID))
-	}
-	if (call.userID == "" || call.clusterID != "") && t.currentLoginServes(cfg, call) {
-		msg = clierr.Text(msg, clierr.Lead("; for a kubeconfig that carries its own token, run: "), CreateKubeconfigRemedy(call.clusterID))
+	msg += "; " + login.Instruction("or to log in without a terminal, pipe an API token"+of)
+	if !login.regeneratesKubeconfig {
+		clusterID := call.clusterID
+		if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
+			clusterID = ""
+		}
+		msg = clierr.Text(msg+"; or write the kubeconfig again from a profile that holds a login", clierr.Lead(" with: "), kubeconfigRemedy("", clusterID))
 	}
 	if note != "" {
 		msg += "; " + note
@@ -286,33 +299,7 @@ func AuthLoginRemedy(err error, cfg *config.Config, name, serverURL, caSelector 
 	return ce.WithMessage(ce.Message + "; " + remedy.Instruction).WithHint(remedy.Hint)
 }
 
-// currentLoginServes reports whether create kubeconfig, which uses the
-// directory's current server and its login, would give the call a
-// kubeconfig for the right server and user: the current server answers for
-// the call's URL and holds a login, and, for a call with --user-id, that
-// login records the call's user and, for a call with an auth config, that
-// auth config. A store that cannot be read says no.
-func (t tokenCmd) currentLoginServes(cfg *config.Config, call noTerminalCall) bool {
-	if cfg == nil || t.store == nil {
-		return false
-	}
-	s, ok := cfg.Servers[cfg.CurrentServer]
-	if !ok || !config.SameServerURL(s.URL, call.serverURL) {
-		return false
-	}
-	if call.userID != "" && s.TokenUserID != call.userID {
-		return false
-	}
-	// A login that recorded no auth config does not count: create kubeconfig
-	// uses it without the plugin's check of the token's auth config.
-	if call.authConfig != "" && s.TokenAuthConfig != call.authConfig {
-		return false
-	}
-	tok, err := t.store.GetToken(config.ServerRef{Name: cfg.CurrentServer, URL: s.URL})
-	return err == nil && strings.TrimSpace(tok) != ""
-}
-
-// entryOfName is the server entry an exec entry's --name stands for, as
+// entryOfName is the server entry an exec block's --name stands for, as
 // the plugin can tell: the entry it identifies; else, when it identifies
 // none here and none at another URL (which the plugin refuses before
 // anything else), the <entry> of a --name of the form <entry>-<cluster>,
@@ -351,15 +338,15 @@ func CreateKubeconfigRemedy(clusterID string) clierr.Command {
 	return create.Flag("--apply").Flag("--yes")
 }
 
-// LoginRemedy is the auth login that stores a login for an exec entry's
+// LoginRemedy is the auth login that stores a login for an exec block's
 // call without a terminal: an API token piped to it.
 type LoginRemedy struct {
 	// command is the auth login, a remedy command. With an inline CA it holds
 	// --cacert <file>, which needs the clause Facts gives, so it is read only
 	// through Text, Instruction and Hint.
 	command clierr.Command
-	// steps is the command, then, for an exec entry whose --name stands for an
-	// entry auth login refuses, the step that makes the exec entry use it: the
+	// steps is the command, then, for an exec block whose --name stands for an
+	// entry auth login refuses, the step that makes the exec block use it: the
 	// kubeconfig written again from the new entry, which --profile names.
 	steps clierr.Sequence
 	// Named reports that the entry name is filled in; otherwise <name>
@@ -371,9 +358,12 @@ type LoginRemedy struct {
 	InlineCA bool
 	// CASource is where an inline CA came from: RANCHER_CLI_CACERT, or the
 	// server entry whose config.yaml record carries it, for a login of
-	// another server than the exec entry's; otherwise the exec entry
+	// another server than the exec block's; otherwise the exec block
 	// carries it.
 	CASource config.CASource
+	// regeneratesKubeconfig reports that steps already end with the kubeconfig
+	// written again from the entry the login makes.
+	regeneratesKubeconfig bool
 	// name, serverURL and caPath are what the command was built from; the
 	// sign-in command is built the same way: the entry name (empty for the
 	// placeholder <name>), the server URL and the path of the CA file the
@@ -489,7 +479,7 @@ func (l LoginRemedy) Hint() clierr.Command {
 // becomes <name>. An entry registered here uses its own CA, so no --cacert
 // is named for it. When the entry is one of the exec plugin's own login
 // entries, which auth login refuses, the new entry the login makes is not
-// the one the exec entry names, so the remedy goes on to make it current
+// the one the exec block names, so the remedy goes on to make it current
 // and write the kubeconfig again from it (such a name is never Named, so
 // the remedy is no hint).
 func NoTerminalLogin(cfg *config.Config, name, clusterID, serverURL, caCert string, caFrom config.CASource, shim bool) LoginRemedy {
@@ -528,6 +518,7 @@ func NoTerminalLogin(cfg *config.Config, name, clusterID, serverURL, caCert stri
 	if config.IsExecLoginEntryName(loginEntry) {
 		login.steps = login.steps.
 			Then("then ", kubeconfigRemedyForNewEntry(clusterID))
+		login.regeneratesKubeconfig = true
 	}
 	return login
 }

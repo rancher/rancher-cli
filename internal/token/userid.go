@@ -1,10 +1,12 @@
 package token
 
 import (
+	"os"
 	"slices"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/rancher/rancher-cli/credhelper"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
@@ -27,12 +29,12 @@ func readUserID(in runtime.Input) (string, error) {
 	userID := in.String(userIDFlag)
 	switch {
 	case userID == "" && in.IsSet(userIDFlag):
-		return "", clierr.New(clierr.CodeValidation, "--user-id is empty; pass a value or omit --user-id")
+		return "", withMarker(clierr.New(clierr.CodeValidation, "--user-id is empty; pass a value or omit --user-id"), errFixInKubeconfig)
 	case userID == "":
 		return "", nil
 	case !ValidUserID(userID):
-		return "", clierr.New(clierr.CodeValidation,
-			"--user-id is not a Rancher user id (a lowercase name such as u-abc12)")
+		return "", withMarker(clierr.New(clierr.CodeValidation,
+			"--user-id is not a Rancher user id (a lowercase name such as u-abc12)"), errFixInKubeconfig)
 	}
 	return userID, nil
 }
@@ -56,8 +58,8 @@ func readAuthConfig(in runtime.Input, userID string) (string, error) {
 	}
 	authConfig := in.String("auth-provider")
 	if authConfig != "" && !ValidAuthConfigName(authConfig) {
-		return "", clierr.New(clierr.CodeValidation,
-			"--auth-provider is not an auth config name (a lowercase name such as corp-ldap)")
+		return "", withMarker(clierr.New(clierr.CodeValidation,
+			"--auth-provider is not an auth config name (a lowercase name such as corp-ldap)"), errFixInKubeconfig)
 	}
 	return authConfig, nil
 }
@@ -66,16 +68,16 @@ func readAuthConfig(in runtime.Input, userID string) (string, error) {
 // cache keys of calls with --user-id: a call without --user-id whose
 // --name began with the prefix would read and write those keys.
 func userIDPrefixRefused() *clierr.Error {
-	return clierr.New(clierr.CodeValidation,
-		"--name values starting with '"+config.UserIDCachePrefix+"' are reserved for the exec plugin's cache slots of calls with --user-id; use a different name")
+	return withMarker(clierr.New(clierr.CodeValidation,
+		"--name values starting with '"+config.UserIDCachePrefix+"' are reserved for the exec plugin's cache slots of calls with --user-id; use a different name"), errFixInKubeconfig)
 }
 
 // RecordedUserIDs are the --user-id values a call with --name, --server
 // server and --cluster clusterID can be given as cfg stands, sorted: when
 // the name identifies an entry at server, that entry's recorded owner;
 // otherwise the distinct recorded owners of the entries for server. Only a
-// recorded owner that is a user id counts. An empty server is the
-// directory's current one, as the plugin reads it. The plugin accepts each
+// recorded owner that is a user id counts. An empty server is
+// RANCHER_CLI_URL, as the plugin reads it. The plugin accepts each
 // value as a user id: an owner has a login to find or leads to a sign-in,
 // and an entry the name identifies passes its own owner check. A value can
 // still be refused for the auth config the call names.
@@ -85,11 +87,13 @@ func RecordedUserIDs(cfg *config.Config, server, name, clusterID string) []strin
 	}
 	server = ApplyDefaultScheme(server)
 	if server == "" {
-		eff := cfg.EffectiveConnection()
-		if eff.URLErr != nil {
+		server = os.Getenv(config.EnvURL)
+		if server == "" {
 			return nil
 		}
-		server = eff.URL
+		if _, err := credhelper.CheckServerURL(server); err != nil {
+			return nil
+		}
 	}
 	var owners []string
 	if id := config.IdentifyEntry(cfg, server, name, clusterID, false); id.Entry != "" {

@@ -187,6 +187,9 @@ func TestTheStoreCheckComparesTheStoreReadWithWhatReadersResolve(t *testing.T) {
 				b = CacheBindingForServer(dir, cfg, "https://none.ex", false)
 			}
 			if tc.unnamed {
+				// A call that names no entry reads the plugin login entries only.
+				cfg.TokenReuse = true
+				cfg.Servers["exec-login-r"] = Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin}
 				b = CacheBindingForServer(dir, cfg, "https://r.ex", false)
 			}
 			b.source = tc.source

@@ -301,6 +301,16 @@ func legacyToken(t *testing.T, dir string, store config.CredStore, flags map[str
 	return cmd.Execute(t.Context(), tin{s: in, b: map[string]bool{"skip-verify": skipVerify}}, localPrompter())
 }
 
+// nativeToken runs the exec plugin for the entry name, whose stored login the
+// call may use: the legacy shim never uses the login of a user entry.
+func nativeToken(t *testing.T, dir string, store config.CredStore, name string, flags map[string]string) (runtime.Result, error) {
+	t.Helper()
+	in := map[string]string{"auth-provider": "localProvider", "name": name}
+	maps.Copy(in, flags)
+	cmd := NewTokenCommand(dir, store, anchorFor(dir)).(runtime.ReadCommand)
+	return cmd.Execute(t.Context(), tin{s: in}, localPrompter())
+}
+
 // tlsRefusal is err as the TLS_TRUST error the call must fail with, and
 // its message with every remedy command written out.
 func tlsRefusal(t *testing.T, err error) (*clierr.Error, string) {
@@ -360,21 +370,23 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 	t.Run("a user entry with a CA that does not match", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
 		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, otherCA)}, map[string]string{"prod": stored})
-		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
-		msg := refused(t, x, err, "prod", true)
-		assert.Contains(t, msg, "rancher config update-server 'prod' --cacert <file>")
+		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "cluster": "c-test"})
+		_, msg := tlsRefusal(t, err)
+		assert.Zero(t, x.requests(), "no request reached the server")
+		assert.Contains(t, msg, "save the CA on the server entry")
 	})
 	t.Run("a user entry, no cluster", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
 		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, otherCA)}, map[string]string{"prod": stored})
-		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url}, true)
-		msg := refused(t, x, err, "prod", true)
-		assert.Contains(t, msg, "rancher config update-server 'prod' --cacert <file>")
+		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "user-id": "user-e2e", "auth-provider": "local"})
+		_, msg := tlsRefusal(t, err)
+		assert.Zero(t, x.requests(), "no request reached the server")
+		assert.Contains(t, msg, "save the CA on the server entry")
 	})
 	t.Run("a user entry with no CA", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
 		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, "")}, map[string]string{"prod": stored})
-		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
+		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "cluster": "c-test"})
 		// The system roots verify through the platform verifier, whose
 		// unknown-authority text differs by operating system.
 		_, _ = tlsRefusal(t, err)
@@ -383,8 +395,9 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 	t.Run("a user entry on a Rancher without ext tokens", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{Legacy: true})
 		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, otherCA)}, map[string]string{"prod": stored})
-		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
-		refused(t, x, err, "prod", true)
+		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "cluster": "c-test"})
+		_, _ = tlsRefusal(t, err)
+		assert.Zero(t, x.requests(), "no request reached the server")
 	})
 	t.Run("a plugin login entry not signed in with --skip-verify", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
@@ -416,7 +429,7 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		e := userEntryAt(x.url, "")
 		e.SignedInWithSkipVerify = true
 		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": e}, map[string]string{"prod": stored})
-		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
+		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "cluster": "c-test"})
 		_, _ = tlsRefusal(t, err)
 		assert.Zero(t, x.requests(), "no request reached the server")
 	})
@@ -434,22 +447,24 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
 		login := x.login(t)
 		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, x.caPEM)}, map[string]string{"prod": login})
-		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
+		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "cluster": "c-test"})
 		require.NoError(t, err)
 		assert.True(t, x.received(login), "the stored login is sent over the connection the saved CA verified")
 	})
 	t.Run("a user entry whose CA matches, the CA read from a plugin login entry that sorts first", func(t *testing.T) {
-		// The call reads the CA of the first entry by name with the URL, the
-		// plugin login entry, which has none; the server accepts the user entry's
-		// login. The remedy saves the CA where the call reads it.
+		// A call that names no entry reads the CA of the first entry by name
+		// with the URL, the plugin login entry, which has none; the plugin
+		// login is the only login it uses. The remedy saves the CA where the
+		// call reads it, not on the user entry that has one.
 		x := newImpostor(t, testrancher.Options{})
 		name := config.ExecLoginEntryName(x.url)
 		require.Less(t, name, "prod")
-		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, x.caPEM), name: execLoginEntryAt(x.url, "", true)},
-			map[string]string{"prod": stored})
+		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, x.caPEM), name: execLoginEntryAt(x.url, "", false)},
+			map[string]string{name: stored})
 		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
-		msg := refused(t, x, err, "prod", true)
-		assert.Contains(t, msg, ", or save the CA on server entry "+clierr.ShellQuote(name)+" with: rancher config update-server "+clierr.ShellQuote(name)+" --cacert <file>;")
+		_, msg := tlsRefusal(t, err)
+		assert.Zero(t, x.requests(), "no request reached the server")
+		assert.Contains(t, msg, "rancher config update-server "+clierr.ShellQuote(name)+" --cacert <file>")
 		assert.NotContains(t, msg, "update-server 'prod'")
 	})
 	t.Run("the plugin's own sign-in with --skip-verify", func(t *testing.T) {
@@ -518,7 +533,7 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		// gets a certificate nothing trusts: a sign-in over a verified
 		// connection fails, one that skips verification would succeed.
 		x.swapAfter(stored)
-		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
+		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "cluster": "c-test"})
 		_, _ = tlsRefusal(t, err)
 		assert.True(t, x.received(stored), "the stored login went over the verified connection")
 		assert.Zero(t, x.f.LoginCount(), "the sign-in did not skip verification")
@@ -536,8 +551,8 @@ func (x *impostor) swapAfter(bearer string) {
 // easily make, that every request with a stored login goes over
 // a client that verifies the server when the call passes --skip-verify.
 func TestNoStoredLoginGoesOverTheUnverifiedClient(t *testing.T) {
-	// seeded is an in-memory fixture with a user entry whose stored login
-	// the facade accepts.
+	// seeded is an in-memory fixture with an entry whose stored login the
+	// facade accepts.
 	seeded := func(t *testing.T, opts testrancher.Options, entry config.Server) (*pluginFixture, string) {
 		t.Helper()
 		x := newInMemoryPluginFixture(t, true, opts)
@@ -570,7 +585,7 @@ func TestNoStoredLoginGoesOverTheUnverifiedClient(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			t.Setenv(execInfoEnv, "")
 			rec := &installIDServer{}
-			x, login := seeded(t, testrancher.Options{Fallthrough: rec}, userEntryAt("", ""))
+			x, login := seeded(t, testrancher.Options{Fallthrough: rec}, execLoginEntryAt("", "", false))
 			rec.f = x.f
 			clearRecords(t)
 			_, err := x.command(x.store).runWithParams(t.Context(), runParams{Server: x.url, Name: config.LegacyCachePrefix + "alice", Cluster: "c-test",
@@ -584,11 +599,10 @@ func TestNoStoredLoginGoesOverTheUnverifiedClient(t *testing.T) {
 	t.Run("the stored login sent to a Rancher without ext tokens", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			t.Setenv(execInfoEnv, "")
-			x, login := seeded(t, testrancher.Options{Legacy: true}, userEntryAt("", ""))
-			res, err := x.command(x.store).runWithParams(t.Context(), runParams{Server: x.url, Name: config.LegacyCachePrefix + "alice", Cluster: "c-test",
+			x, login := seeded(t, testrancher.Options{Legacy: true}, execLoginEntryAt("", "", false))
+			_, err := x.command(x.store).runWithParams(t.Context(), runParams{Server: x.url, Name: config.LegacyCachePrefix + "alice", Cluster: "c-test",
 				AuthProvider: "localProvider", SkipVerify: true, legacyShim: true}, localPrompter())
-			require.NoError(t, err)
-			assert.Equal(t, login, res.Data.(*execCredential).Status.Token)
+			require.ErrorContains(t, err, "too old for token reuse", "a plugin login makes a cluster token; a Rancher without ext tokens or a v3 create is refused")
 			noInsecureStoredLogin(t, x, login)
 		})
 	})

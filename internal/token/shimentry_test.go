@@ -29,10 +29,11 @@ func TestShimNeverIdentifiesAnEntryByItsSlotName(t *testing.T) {
 
 // TestShimWithAnEntryNamedLikeItsSlotRuns asserts a legacy token call whose
 // slot label is the name of an entry at the server runs and is served from
-// that entry's login, with no refusal about a change of config.yaml.
+// the login of that plugin login entry, with no refusal about a change of
+// config.yaml.
 func TestShimWithAnEntryNamedLikeItsSlotRuns(t *testing.T) {
-	r := newRecordFixture(t, false)
-	r.login(config.LegacyCachePrefix+"alice", "", "alice", false)
+	r := newRecordFixture(t, true)
+	r.login(config.LegacyCachePrefix+"alice", "", "alice", true)
 	owner, err := r.shimCall("alice", false)
 	require.NoError(t, err)
 	assert.Equal(t, "alice", owner)

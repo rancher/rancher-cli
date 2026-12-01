@@ -51,7 +51,10 @@ func (logoutCmd) Describe() runtime.Descriptor {
 			"and the certificate's details. Exits 0 when every " +
 			"local delete succeeds, whatever the server answered. A Ctrl-C or termination signal that stops the " +
 			"local delete, or leaves a token unreached, ends it with INTERRUPTED (exit 130), with both lists in " +
-			"the error's details; a signal after the local delete that leaves no token unsent does not stop it.",
+			"the error's details; a signal after the local delete that leaves no token unsent does not stop it. " +
+			"The exec-credential cache records of the cluster tokens kubectl got by signing in on its own belong to no server entry: " +
+			"a logout of a server entry leaves them, and data.leftCache lists the key of each, as `rancher auth " +
+			"delete-token` takes it.",
 		CommandType:  runtime.Local,
 		ServerAccess: runtime.ServerAccessWrite,
 		Args:         []runtime.ArgSpec{{Name: "name", Type: "string"}},
@@ -147,15 +150,17 @@ func (l logoutCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.P
 		return runtime.Result{}, clierr.New(clierr.CodeInterrupted,
 			"stopped before every token was revoked; the logout itself completed, and the details list each token").
 			WithDetails(LogoutAllPartialFailure{LoggedOut: d.DeletedTargets(), DeletedFrom: d.DeletedFrom, DeletedCache: d.DeletedCache,
-				Revoked: rep.Revoked, NotRevoked: rep.NotRevoked}).
+				LeftCache: leftCacheOf(d), Revoked: rep.Revoked, NotRevoked: rep.NotRevoked}).
 			WithWarnings(notices...)
 	}
 
 	slices.Sort(targets)
 	deletedCache := d.DeletedCache
+	leftCache := leftCacheOf(d)
 	text := renderLogoutText(urlByName, d.DeletedFrom, len(deletedCache), d.TextLines())
+	text += leftCacheLine(leftCache, targets, urlByName)
 	return runtime.Result{Kind: "LogoutResult", Data: map[string]any{
-		"loggedOut": targets, "deletedFrom": d.DeletedFrom, "deletedCache": deletedCache,
+		"loggedOut": targets, "deletedFrom": d.DeletedFrom, "deletedCache": deletedCache, "leftCache": leftCache,
 		"revoked": rep.Revoked, "notRevoked": rep.NotRevoked,
 	},
 		Text:       text,
@@ -241,7 +246,7 @@ func (e *sweepFailure) Unwrap() []error { return []error{e.cache, e.sweep} }
 // neither list. Every other failure reaches the helpers below, which
 // therefore never see a cancellation.
 func (l logoutCmd) localFailure(err error, d *token.Deletion, rep token.RevocationReport, rerun clierr.Command, notices []string) error {
-	details := LogoutAllPartialFailure{LoggedOut: d.DeletedTargets(), DeletedFrom: d.DeletedFrom, DeletedCache: d.DeletedCache,
+	details := LogoutAllPartialFailure{LoggedOut: d.DeletedTargets(), DeletedFrom: d.DeletedFrom, DeletedCache: d.DeletedCache, LeftCache: leftCacheOf(d),
 		Revoked: rep.Revoked, NotRevoked: rep.NotRevoked, Rerun: rerun.Field(), rerunLeftOut: !rerun.OK()}
 	sweep, swept := errors.AsType[*sweepFailure](err)
 	if errors.Is(err, context.Canceled) {
@@ -377,6 +382,35 @@ func logoutTargets(dir string, cfg *config.Config, all bool, name string) ([]str
 	}
 }
 
+// leftCacheOf is the keys of the cache records the logout left that belong to
+// no profile, never nil so the result data always carries the list.
+func leftCacheOf(d *token.Deletion) []string {
+	if d.LeftCache == nil {
+		return []string{}
+	}
+	return d.LeftCache
+}
+
+// leftCacheLine says which exec-credential cache records of the server the
+// logout left, and how to delete them: with one, the whole command; with
+// more, the count, the command that lists them and the one that deletes each.
+func leftCacheLine(left []string, targets []string, urlByName map[string]string) string {
+	if len(left) == 0 {
+		return ""
+	}
+	server := ""
+	if len(targets) > 0 {
+		server = urlByName[targets[0]]
+	}
+	if len(left) == 1 {
+		return clierr.Text(fmt.Sprintf("left 1 exec-credential cache record for %s that belongs to no server entry (made when kubectl signed in on its own)", server),
+			clierr.Lead("; delete it with: "), clierr.NewCommand("auth delete-token").Arg(left[0])) + "\n"
+	}
+	return clierr.Text(fmt.Sprintf("left %d exec-credential cache records for %s that belong to no server entry (made when kubectl signed in on its own)", len(left), server),
+		clierr.Lead("; see them with: "), clierr.NewCommand("auth list-tokens"),
+		clierr.Lead("; delete each with: "), clierr.NewCommand("auth delete-token").Placeholder("<name>")) + "\n"
+}
+
 // writeLast is the logout's last write: every pause a resumer may clear,
 // the targets' own included. A failed write is a notice, never a failure:
 // the tokens are already deleted, and the pause stays for the next
@@ -401,6 +435,7 @@ type LogoutAllPartialFailure struct {
 	LoggedOut    []string                `json:"loggedOut"`
 	DeletedFrom  map[string][]string     `json:"deletedFrom,omitempty"`
 	DeletedCache []string                `json:"deletedCache,omitempty"`
+	LeftCache    []string                `json:"leftCache,omitempty"`
 	Revoked      []token.RevokedToken    `json:"revoked"`
 	NotRevoked   []token.NotRevokedToken `json:"notRevoked"`
 	// Rerun is the logout to run again when the local delete did not
@@ -434,6 +469,9 @@ func (p LogoutAllPartialFailure) TextDetails() []clierr.DetailLine {
 	}
 	if len(p.DeletedCache) > 0 {
 		lines = append(lines, clierr.Line(clierr.ListParts("cached kubectl credentials removed: ", p.DeletedCache)...))
+	}
+	if len(p.LeftCache) > 0 {
+		lines = append(lines, clierr.Line(clierr.ListParts("cached kubectl credentials left: ", p.LeftCache)...))
 	}
 	for _, r := range p.Revoked {
 		parts := clierr.TokenRefParts("revoked: ", r.Ref)

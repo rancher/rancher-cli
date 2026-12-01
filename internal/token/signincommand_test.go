@@ -339,7 +339,11 @@ func TestOtherProducersKeepTheirCancelledWaitDetails(t *testing.T) {
 				if tc.shim {
 					_, err = x.command(x.store).runWithParams(ctx, runParams{Server: x.url, AuthProvider: "localProvider", legacyShim: true}, localPrompter())
 				} else {
-					_, err = x.command(x.store).Execute(ctx, x.input("local", "kc"), localPrompter())
+					name := "kc"
+					if tc.stored {
+						name = "stored"
+					}
+					_, err = x.command(x.store).Execute(ctx, x.input("local", name), localPrompter())
 				}
 				require.ErrorIs(t, err, context.Canceled)
 				ce, ok := errors.AsType[*clierr.Error](err)
@@ -445,8 +449,7 @@ func TestExecPluginSignInWithoutATerminalRefusesBeforeAnyToken(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.True(t, strings.HasPrefix(ce.Message, "interactive login required for auth config local; this call has no terminal to answer it; to log in without a terminal, pipe an API token to: "), ce.Message)
-	assert.Contains(t, ce.Message, "or run kubectl once in a terminal and sign in, which lasts until the cached token expires")
+	assert.True(t, strings.HasPrefix(ce.Message, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in; the token it keeps lasts until it expires; or to log in without a terminal, pipe an API token to: "), ce.Message)
 	assert.Nil(t, ce.Details)
 	assert.Zero(t, x.f.LoginCount())
 	assert.Zero(t, x.f.TokenCount())

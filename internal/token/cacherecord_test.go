@@ -146,10 +146,13 @@ func TestCacheHitFollowsTheEntryTheNameIdentifies(t *testing.T) {
 		url      string
 		wantUser string
 		wantCode string
+		// signIn is set for a name that identifies no entry: no stored login
+		// answers it, so the first call signs in as carol.
+		signIn bool
 	}{
 		{name: "the new entry at the call's URL", callName: "prod-c-test", wantUser: "bob"},
 		{name: "the new entry at another URL", callName: "prod-c-test", url: otherServerURL, wantCode: clierr.CodeConflict},
-		{name: "an unidentified name, the new entry at another URL", callName: "kube-c-test", url: otherServerURL, wantCode: clierr.CodeConflict},
+		{name: "an unidentified name, the new entry at another URL", callName: "kube-c-test", url: otherServerURL, wantCode: clierr.CodeConflict, signIn: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,9 +160,13 @@ func TestCacheHitFollowsTheEntryTheNameIdentifies(t *testing.T) {
 			r.login("prod", "", "alice", false)
 			r.edit(func(cfg *config.Config) { cfg.CurrentServer = "prod" })
 
-			got, err := r.call(tc.callName, false)
+			first := "alice"
+			if tc.signIn {
+				first = "carol"
+			}
+			got, err := r.call(tc.callName, tc.signIn)
 			require.NoError(t, err)
-			require.Equal(t, "alice", got)
+			require.Equal(t, first, got)
 			require.True(t, r.hit(tc.callName), "the call's record is served")
 
 			r.login(tc.callName, tc.url, "bob", false)
@@ -328,6 +335,16 @@ func recordSetups() map[string]recordSetup {
 	reuse := func(r *recordFixture, on bool) {
 		r.edit(func(cfg *config.Config) { cfg.TokenReuse = on })
 	}
+	// records gives entry the user it records as its owner, with no change to
+	// its login: the entry the plugin looks at before it falls back to a
+	// plugin login of that user.
+	records := func(r *recordFixture, entry, user string) {
+		r.edit(func(cfg *config.Config) {
+			s := cfg.Servers[entry]
+			s.TokenUserID = "user-" + user
+			cfg.Servers[entry] = s
+		})
+	}
 	noLogin := func(r *recordFixture, entry string) {
 		r.edit(func(cfg *config.Config) {
 			s := config.Server{URL: r.srv.URL}
@@ -353,21 +370,25 @@ func recordSetups() map[string]recordSetup {
 		{name: "the plugin's login entry answering for it", call: "prod-c-test", build: withStaging(func(r *recordFixture) {
 			reuse(r, true)
 			noLogin(r, "prod")
+			records(r, "prod", "svc")
 			r.login(pluginEntry, "", "svc", true)
+			records(r, pluginEntry, "svc")
 		})},
 		{name: "the plugin-created login", call: "prod-c-test", build: withStaging(func(r *recordFixture) {
 			reuse(r, true)
 			noLogin(r, "prod")
+			records(r, "prod", "carol")
 		})},
 		{name: "the plugin-created login beside another plugin login entry", call: "prod-c-test", noRecord: true, build: withStaging(func(r *recordFixture) {
-			// A plugin login entry under another name - one moved here
-			// from another URL - holds no login, so the lookup falls back
-			// to it, finds nothing, and the plugin-created login adds the
-			// URL's second plugin login entry.
+			// A plugin login entry of the same user under another name - one
+			// moved here from another URL - holds no login, so the lookup
+			// falls back to it, finds nothing, and the plugin-created login
+			// adds the URL's second plugin login entry of that user.
 			reuse(r, true)
 			noLogin(r, "prod")
+			records(r, "prod", "carol")
 			r.edit(func(cfg *config.Config) {
-				s := config.Server{URL: r.srv.URL, Provenance: clierr.ProvenanceExecLogin}
+				s := config.Server{URL: r.srv.URL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-carol"}
 				require.NoError(r.t, config.AdvanceCacheBinding(&s))
 				cfg.Servers[pluginEntry] = s
 			})
@@ -388,14 +409,14 @@ func recordSetups() map[string]recordSetup {
 			noLogin(r, "prod")
 			current(r, "prod")
 		})},
-		{name: "the ranked winner", call: "kube-c-test", build: withStaging(func(r *recordFixture) {
+		{name: "an unnamed sign-in beside a stored login", call: "kube-c-test", build: withStaging(func(r *recordFixture) {
 			r.login("prod", "", "alice", false)
 			current(r, "prod")
 		})},
-		{name: "the ranked winner, no current server", call: "kube-c-test", build: withStaging(func(r *recordFixture) {
+		{name: "an unnamed sign-in beside a stored login, no default", call: "kube-c-test", build: withStaging(func(r *recordFixture) {
 			r.login("prod", "", "alice", false)
 		})},
-		{name: "the ranked winner over another login", call: "kube-c-test", build: withStaging(func(r *recordFixture) {
+		{name: "an unnamed sign-in beside two stored logins", call: "kube-c-test", build: withStaging(func(r *recordFixture) {
 			r.login("prod", "", "alice", false)
 			r.login("staging", "", "bob", false)
 			current(r, "prod")
@@ -487,14 +508,14 @@ func TestCacheRecordAcrossChanges(t *testing.T) {
 
 		{"the plugin's login entry answering for it", loginProd, false},
 		{"the plugin's login entry answering for it", loginPlugin, false},
-		{"the plugin's login entry answering for it", addPlugin, false},
+		{"the plugin's login entry answering for it", addPlugin, true},
 		{"the plugin's login entry answering for it", reuseOff, false},
 		{"the plugin's login entry answering for it", loginStaging, true},
 		{"the plugin's login entry answering for it", useStaging, true},
 		{"the plugin's login entry answering for it", namedHere, false},
 
 		{"the plugin-created login", loginProd, false},
-		{"the plugin-created login", addPlugin, false},
+		{"the plugin-created login", addPlugin, true},
 		{"the plugin-created login", reuseOff, false},
 		{"the plugin-created login", loginStaging, true},
 		{"the plugin-created login", useStaging, true},
@@ -515,33 +536,33 @@ func TestCacheRecordAcrossChanges(t *testing.T) {
 		{"an identified call's sign-in", newEntry, true},
 		{"an identified call's sign-in", addPlugin, true},
 
-		{"the ranked winner", loginProd, false},
-		{"the ranked winner", loginStaging, false},
-		{"the ranked winner", deleteStage, false},
-		{"the ranked winner", newEntry, false},
-		{"the ranked winner", useStaging, false},
-		{"the ranked winner", reuseOn, false},
-		{"the ranked winner", namedThere, false},
-		{"the ranked winner", elsewhere, true},
+		{"an unnamed sign-in beside a stored login", loginProd, true},
+		{"an unnamed sign-in beside a stored login", loginStaging, true},
+		{"an unnamed sign-in beside a stored login", deleteStage, true},
+		{"an unnamed sign-in beside a stored login", newEntry, true},
+		{"an unnamed sign-in beside a stored login", useStaging, true},
+		{"an unnamed sign-in beside a stored login", reuseOn, false},
+		{"an unnamed sign-in beside a stored login", namedThere, false},
+		{"an unnamed sign-in beside a stored login", elsewhere, true},
 
-		{"the ranked winner, no current server", loginStaging, false},
+		{"an unnamed sign-in beside a stored login, no default", loginStaging, true},
 
-		{"the ranked winner over another login", useStaging, false},
-		{"the ranked winner over another login", elsewhere, true},
+		{"an unnamed sign-in beside two stored logins", useStaging, true},
+		{"an unnamed sign-in beside two stored logins", elsewhere, true},
 
-		{"an unnamed sign-in", loginStaging, false},
-		{"an unnamed sign-in", newEntry, false},
-		{"an unnamed sign-in", useStaging, false},
+		{"an unnamed sign-in", loginStaging, true},
+		{"an unnamed sign-in", newEntry, true},
+		{"an unnamed sign-in", useStaging, true},
 		{"an unnamed sign-in", elsewhere, true},
 
-		{"the plugin's login entry answering an unnamed call", loginStaging, false},
+		{"the plugin's login entry answering an unnamed call", loginStaging, true},
 		{"the plugin's login entry answering an unnamed call", reuseOff, false},
 
-		{"an unnamed plugin-created login on a bare install", createProd, false},
+		{"an unnamed plugin-created login on a bare install", createProd, true},
 		{"an unnamed plugin-created login on a bare install", elsewhere, true},
 
-		{"the legacy shim", loginStaging, false},
-		{"the legacy shim", loginProd, false},
+		{"the legacy shim", loginStaging, true},
+		{"the legacy shim", loginProd, true},
 		{"the legacy shim", reuseOn, false},
 		{"the legacy shim", useStaging, true},
 		{"the legacy shim", elsewhere, true},
@@ -627,15 +648,15 @@ func TestPluginCreatedLoginRecordTakesIDsFromItsOwnLookup(t *testing.T) {
 	assert.Equal(t, "bob", got, "the next call reads prod's own login")
 }
 
-// TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain asserts that a cache hit
-// whose config load came before auth set-default-profile, and whose confirmation
-// comes after it, does not serve the record of a call that identifies no
-// entry: the write moves the binding stamp, the hit loads again, and the
-// record is bound to the current server the lookup no longer prefers.
+// TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain asserts that a cache
+// hit whose config load came before auth set-default-profile, and whose
+// confirmation comes after it, judges again: the write moves the binding
+// stamp, the hit loads again, and the record of a call that identifies no
+// entry is still served, since the current server is no input of its lookup.
 func TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain(t *testing.T) {
-	r := newRecordFixture(t, false)
-	r.login("prod", "", "alice", false)
-	r.login("staging", "", "bob", false)
+	r := newRecordFixture(t, true)
+	r.login("prod", "", "bob", false)
+	r.login(pluginEntry, "", "alice", true)
 	r.edit(func(cfg *config.Config) { cfg.CurrentServer = "prod" })
 	got, err := r.call("kube-c-test", false)
 	require.NoError(t, err)
@@ -643,7 +664,7 @@ func TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain(t *testing.T) {
 
 	key := config.CacheKey("kube-c-test", config.CanonicalServerIdentity(r.srv.URL), "c-test")
 	switched := false
-	_, hit, err := config.CachedHit(anchorFor(r.dir), func(a *config.CacheAnchor) (string, bool, error) {
+	tok, hit, err := config.CachedHit(anchorFor(r.dir), func(a *config.CacheAnchor) (string, bool, error) {
 		tok, _, gerr := r.store.GetCachedCred(key, a)
 		if gerr != nil {
 			return "", false, nil
@@ -658,11 +679,12 @@ func TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, switched, "the record was judged good against the load before the write")
-	assert.False(t, hit, "the hit judges again after the write and misses")
+	assert.True(t, hit, "the hit judges again after the write and serves the record")
+	assert.NotEmpty(t, tok)
 
 	got, err = r.call("kube-c-test", false)
 	require.NoError(t, err)
-	assert.Equal(t, "bob", got, "the uncached call prefers the new current server")
+	assert.Equal(t, "alice", got, "the call is answered by the plugin login whichever entry is current")
 }
 
 // TestLegacyShimRecordsNeverIdentifyAnEntry asserts that the legacy
@@ -671,8 +693,8 @@ func TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain(t *testing.T) {
 // slot, registered at another URL, leaves the record served, where it
 // would refuse a call of the native command with that --name.
 func TestLegacyShimRecordsNeverIdentifyAnEntry(t *testing.T) {
-	r := newRecordFixture(t, false)
-	r.login("prod", "", "alice", false)
+	r := newRecordFixture(t, true)
+	r.login(pluginEntry, "", "alice", true)
 	got, err := r.shimCall("alice", false)
 	require.NoError(t, err)
 	require.Equal(t, "alice", got)
@@ -688,12 +710,12 @@ func TestLegacyShimRecordsNeverIdentifyAnEntry(t *testing.T) {
 }
 
 // TestAPluginCreatedLoginBesideAnotherPluginEntryLeavesNoRecord asserts
-// that a call identifying a user entry with no login, on a URL whose one
-// plugin login entry holds no login either, gets its token from the
-// plugin-created login and caches nothing: that login adds the URL's
-// second plugin login entry, and the lookup of the same call refuses a URL
-// with more than one, so a record would be served where the uncached call
-// is refused.
+// that a call identifying a user entry that records carol, with no login, on
+// a URL whose one plugin login entry records carol and holds no login either,
+// gets its token from the plugin-created login and caches nothing: that login
+// adds the URL's second plugin login entry of carol, and the lookup of the
+// same call refuses a URL with more than one for one user, so a record would
+// be served where the uncached call is refused.
 func TestAPluginCreatedLoginBesideAnotherPluginEntryLeavesNoRecord(t *testing.T) {
 	r := newRecordFixture(t, true)
 	for _, e := range []struct {
@@ -701,7 +723,7 @@ func TestAPluginCreatedLoginBesideAnotherPluginEntryLeavesNoRecord(t *testing.T)
 		plugin bool
 	}{{"prod", false}, {pluginEntry, true}} {
 		r.edit(func(cfg *config.Config) {
-			s := config.Server{URL: r.srv.URL}
+			s := config.Server{URL: r.srv.URL, TokenUserID: "user-carol"}
 			if e.plugin {
 				s.Provenance = clierr.ProvenanceExecLogin
 			}
@@ -738,10 +760,12 @@ func TestACredentialThatCannotBeCachedSaysSoInPlainWords(t *testing.T) {
 	var notices bytes.Buffer
 	p := ui.New(&notices, newLineReader("carol", "pw-carol"), false, true)
 	// --cacert keeps the connection's own read of config.yaml out of the
-	// way, so the call reaches the sign-in and the write.
+	// way, so the call reaches the sign-in and the write. It names a user, not
+	// an entry: a call that names an entry is refused when config.yaml cannot be
+	// read.
 	cmd := NewTokenCommand(r.dir, r.store, anchorFor(r.dir)).(runtime.ReadCommand)
 	res, err := cmd.Execute(t.Context(), tin{s: map[string]string{
-		"server": r.srv.URL, "cluster": "c-test", "name": "prod-c-test", "auth-provider": "localProvider",
+		"server": r.srv.URL, "cluster": "c-test", "user-id": "user-carol", "auth-provider": "local",
 		"cacert": selfSignedCAPEM(t),
 	}}, p)
 	require.NoError(t, err)
@@ -756,9 +780,9 @@ func TestACredentialThatCannotBeCachedSaysSoInPlainWords(t *testing.T) {
 // for an entry a record is bound to other than the one the call
 // identified: the write is refused, and the exec plugin resumes that
 // entry's cache writes when the config lock is free, or names it in its
-// notice when a change still holds the lock. Two records: one of a call
-// that identifies no entry, with staging paused; one of a call answered by
-// the plugin's login entry, with that entry paused.
+// notice when a change still holds the lock. Two records, each with the
+// plugin's login entry paused: one of a call that identifies no entry, one of
+// a call answered by that entry as the fallback of the entry it names.
 func TestAPauseOfAnotherBoundEntryIsNamedAndResumed(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -767,22 +791,21 @@ func TestAPauseOfAnotherBoundEntryIsNamedAndResumed(t *testing.T) {
 		paused string
 		build  func(r *recordFixture)
 	}{
-		{name: "a call that identifies no entry", call: "kube-c-test", paused: "staging", build: func(r *recordFixture) {
-			r.login("prod", "", "alice", false)
-			r.edit(func(cfg *config.Config) {
-				s := config.Server{URL: r.srv.URL}
-				require.NoError(r.t, config.AdvanceCacheBinding(&s))
-				cfg.Servers["staging"] = s
-				cfg.CurrentServer = "prod"
-			})
+		{name: "a call that identifies no entry", call: "kube-c-test", reuse: true, paused: pluginEntry, build: func(r *recordFixture) {
+			r.login(pluginEntry, "", "svc", true)
 		}},
 		{name: "a call answered by the plugin's login entry", call: "prod-c-test", reuse: true, paused: pluginEntry, build: func(r *recordFixture) {
 			r.edit(func(cfg *config.Config) {
-				s := config.Server{URL: r.srv.URL}
+				s := config.Server{URL: r.srv.URL, TokenUserID: "user-svc"}
 				require.NoError(r.t, config.AdvanceCacheBinding(&s))
 				cfg.Servers["prod"] = s
 			})
 			r.login(pluginEntry, "", "svc", true)
+			r.edit(func(cfg *config.Config) {
+				s := cfg.Servers[pluginEntry]
+				s.TokenUserID = "user-svc"
+				cfg.Servers[pluginEntry] = s
+			})
 		}},
 	}
 	for _, tc := range cases {

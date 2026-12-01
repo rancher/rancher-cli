@@ -42,6 +42,7 @@ var serverURLShown = map[string]bool{"DisplayServerURL": true, "CanonicalServerI
 // through config.DisplayServerURL.
 var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/cli/capability.go:Check":                              {1, "the capability details; Effective refused an unusable URL before this read"},
+	"internal/cli/completion_token.go:completionCacheProfile":       {1, "comparison with the server the line completes for"},
 	"internal/cli/completion_token.go:fileStoreTokenSilentFor":      {2, "comparison with the effective URL"},
 	"internal/cli/completion_token.go:resolveCompletionConnection":  {2, "completion's connection; completionServerURL refuses an unusable URL and the trace shows the display form"},
 	"internal/cli/engine.go:Root":                                   {2, "request building, the TLS wrap and the base of the install id request, after Effective refused an unusable URL"},
@@ -70,6 +71,7 @@ var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/config/cachebinding.go:MatchingServerNames":           {1, "comparison"},
 	"internal/config/cachebinding.go:recordInputs":                  {1, "input of the cache binding computation, never shown"},
 	"internal/config/cacherevoke.go:InDeleteScope":                  {1, "comparison"},
+	"internal/config/cacherevoke.go:RecordsOwnerOf":                 {2, "a comparison with the record's server and the check of the entry's URL, which keeps an entry that cannot be used out of an owner record's delete scope; never shown"},
 	"internal/config/config.go:ErrNotLoggedIn":                      {1, "the inventory ErrNotLoggedInFor reads; it leaves an unusable URL out of every command"},
 	"internal/config/credtransitionrun.go:entryURLFor":              {1, "credential store reference, never shown"},
 	"internal/config/identify.go:IdentifyEntry":                     {1, "comparison"},
@@ -85,7 +87,6 @@ var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/token/cachekeyshown.go:misreadEntryURL":               {1, "the entry's URL, handed to config.DisplayStoredRecordServer with the cache record's server; never shown"},
 	"internal/token/entry.go:readEntryCredential":                   {1, "credential store reference, never shown"},
 	"internal/token/noterminal.go:NoTerminalLogin":                  {1, "comparison"},
-	"internal/token/noterminal.go:currentLoginServes":               {2, "comparison and credential store reference"},
 	"internal/token/revocation.go:deleteLogins":                     {1, "credential store reference, never shown"},
 	"internal/token/revocation.go:newClient":                        {4, "the URL is checked first; the client dials scheme and host of a usable URL"},
 	"internal/token/revocation.go:readLogins":                       {1, "credential store reference, never shown"},
@@ -97,11 +98,11 @@ var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/token/revocationplan.go:planLogin":                    {1, "the entry's URL as loaded, kept for config.AdviseRecord and config.DisplayRecordServer; never shown"},
 	"internal/token/revocationplan.go:planCacheRecord":              {2, "comparisons"},
 	"internal/token/revocationplan.go:serverRecordParent":           {1, "comparison"},
+	"internal/token/revocationplan.go:ownerRecordParent":            {1, "comparison"},
+	"internal/token/revocationplan.go:noteLeftRecord":               {1, "comparison"},
 	"internal/token/revocationplan.go:retry":                        {1, "a check of the entry's URL that sends a record to the manual list; never shown"},
 	"internal/token/revocationplan.go:trustFor":                     {1, "comparison"},
 	"internal/token/revocationplan.go:site":                         {1, "the entry's own URL, handed with the token's server to config.AdviseRecord and config.DisplayRecordServer"},
-	"internal/token/token.go:connectionTarget":                      {1, "the server a call connects to, after Effective refused an unusable URL"},
-	"internal/token/userid.go:RecordedUserIDs":                      {1, "the server a call connects to, after the refusal check"},
 }
 
 // serverURLFieldRead returns "Type.Field" when sel reads one of the URL

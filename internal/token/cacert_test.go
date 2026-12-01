@@ -58,17 +58,18 @@ func TestResolveConnCAOrderWithTheVariable(t *testing.T) {
 		{name: "a server named, a matching entry with a CA", withVariable: caVar, fromWith: config.CASource{Kind: config.CASourceVariable},
 			withoutVariable: caProd, fromWithout: entryFrom("prod")},
 		{name: "a server named that no entry matches", server: "https://nowhere.ex", withVariable: caVar, fromWith: config.CASource{Kind: config.CASourceVariable}},
-		{name: "no server named, the current entry", noServer: true, withVariable: caVar, fromWith: config.CASource{Kind: config.CASourceVariable},
-			withoutVariable: caProd, fromWithout: entryFrom("prod")},
-		{name: "no server named, a --name that identifies an entry", noServer: true, wantName: "prod-eu-c-1", withVariable: caVar,
+		{name: "no server named, no variable: the default entry is no server", noServer: true, wantCode: clierr.CodeValidation},
+		{name: "no server named, a --name that identifies an entry: the entry is no server", noServer: true, wantName: "prod-eu-c-1", wantCode: clierr.CodeValidation},
+		{name: "RANCHER_CLI_URL is the server: the first entry by name gives the CA", noServer: true, rancherURL: "https://r.ex", withVariable: caVar,
+			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caProd, fromWithout: entryFrom("prod")},
+		{name: "RANCHER_CLI_URL is the server, a --name that identifies an entry", noServer: true, rancherURL: "https://r.ex", wantName: "prod-eu-c-1", withVariable: caVar,
 			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caEU, fromWithout: entryFrom("prod-eu")},
 		{name: "a server named, a --name that identifies an entry", wantName: "prod-eu-c-1", withVariable: caVar,
 			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caEU, fromWithout: entryFrom("prod-eu")},
 		{name: "an identified entry with no CA", wantName: "prod-plain-c-1", withVariable: caVar, fromWith: config.CASource{Kind: config.CASourceVariable}},
 		{name: "--cacert beats the variable", cacert: caFlag, withVariable: caFlag, fromWith: config.CASource{Kind: config.CASourceFlag},
 			withoutVariable: caFlag, fromWithout: config.CASource{Kind: config.CASourceFlag}},
-		{name: "--cacert with no server named", noServer: true, cacert: caFlag, withVariable: caFlag, fromWith: config.CASource{Kind: config.CASourceFlag},
-			withoutVariable: caFlag, fromWithout: config.CASource{Kind: config.CASourceFlag}},
+		{name: "--cacert with no server named", noServer: true, cacert: caFlag, wantCode: clierr.CodeValidation},
 		{name: "the shim reads the variable", shim: true, wantName: "prod-eu", withVariable: caVar, fromWith: config.CASource{Kind: config.CASourceVariable},
 			withoutVariable: caProd, fromWithout: entryFrom("prod")},
 		{name: "the shim with --skip-verify reads it like a call without the flag", shim: true, wantName: "prod-eu", withVariable: caVar, fromWith: config.CASource{Kind: config.CASourceVariable},
@@ -146,7 +147,9 @@ func TestResolveConnCAReadsTheVariableAsAPathOrAPEM(t *testing.T) {
 
 // TestResolveConnCANamesTheSourceOfAnUnreadableCA asserts the read error
 // names where the CA came from: --cacert, --cacerts for the legacy shim,
-// RANCHER_CLI_CACERT, or the server entry that saves it.
+// RANCHER_CLI_CACERT, or the server entry that saves it. The first three are
+// values the exec block or kubectl's environment supplies, so a change there
+// answers them; the entry's saved path is in config.yaml, which none does.
 func TestResolveConnCANamesTheSourceOfAnUnreadableCA(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.pem")
 	dir := t.TempDir()
@@ -160,13 +163,14 @@ func TestResolveConnCANamesTheSourceOfAnUnreadableCA(t *testing.T) {
 		name, server, cacert, variable string
 		shim                           bool
 		want                           string
+		class                          clierr.Class
 	}{
-		{"the get-token flag", "https://r.ex", missing, "", false, "reading --cacert: "},
-		{"the shim's flag", "https://r.ex", missing, "", true, "reading --cacerts: "},
-		{"the variable", "https://bare.ex", "", missing, false, "reading RANCHER_CLI_CACERT: "},
-		{"the variable, for the shim", "https://bare.ex", "", missing, true, "reading RANCHER_CLI_CACERT: "},
-		{"a server entry's saved CA", "https://r.ex", "", "", false, "reading the CA of server entry 'prod': "},
-		{"a server entry's saved CA, for the shim", "https://r.ex", "", "", true, "reading the CA of server entry 'prod': "},
+		{"the get-token flag", "https://r.ex", missing, "", false, "reading --cacert: ", clierr.ClassFixInKubeconfig},
+		{"the shim's flag", "https://r.ex", missing, "", true, "reading --cacerts: ", clierr.ClassFixInKubeconfig},
+		{"the variable", "https://bare.ex", "", missing, false, "reading RANCHER_CLI_CACERT: ", clierr.ClassFixInKubeconfig},
+		{"the variable, for the shim", "https://bare.ex", "", missing, true, "reading RANCHER_CLI_CACERT: ", clierr.ClassFixInKubeconfig},
+		{"a server entry's saved CA", "https://r.ex", "", "", false, "reading the CA of server entry 'prod': ", clierr.ClassNoFixInKubeconfig},
+		{"a server entry's saved CA, for the shim", "https://r.ex", "", "", true, "reading the CA of server entry 'prod': ", clierr.ClassNoFixInKubeconfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(config.EnvCACert, tc.variable)
@@ -177,6 +181,8 @@ func TestResolveConnCANamesTheSourceOfAnUnreadableCA(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			require.ErrorContains(t, err, "the file does not exist")
 			assert.NotContains(t, err.Error(), "missing.pem")
+			assert.Equal(t, tc.class, PluginErrorClass(err))
+			assert.Empty(t, classedVerdict(err))
 		})
 	}
 }

@@ -38,15 +38,15 @@ func idpCertificateError(err error, endpoint, caFlag string) error {
 	host := origin.Hostname()
 	switch kind {
 	case tlstrust.KindUnknownAuthority:
-		return clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate not trusted by the operating system trust store; "+caFlag+" applies only to the Rancher server, add the identity provider's CA to the operating system trust store")
+		return withMarker(clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate not trusted by the operating system trust store; "+caFlag+" applies only to the Rancher server, add the identity provider's CA to the operating system trust store"), errNoFixInKubeconfig)
 	case tlstrust.KindHostnameMismatch:
-		return clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate is not valid for this host name")
+		return withMarker(clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate is not valid for this host name"), errNoFixInKubeconfig)
 	case tlstrust.KindExpired:
-		return clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate has expired")
+		return withMarker(clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate has expired"), errNoFixInKubeconfig)
 	case tlstrust.KindNotYetValid:
-		return clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate is not yet valid")
+		return withMarker(clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate is not yet valid"), errNoFixInKubeconfig)
 	default:
-		return clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate chain is invalid")
+		return withMarker(clierr.New(clierr.CodeAuth, "identity provider "+host+": certificate chain is invalid"), errNoFixInKubeconfig)
 	}
 }
 
@@ -71,11 +71,11 @@ func idpError(err error, endpoint, prefix, caFlag string) error {
 		}
 		cause := clierr.ResponseError(http.MethodPost, status, re.Body)
 		if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests {
-			return clierr.Retryable(clierr.CodeGeneric, msg).WithCause(cause)
+			return withMarker(clierr.Retryable(clierr.CodeGeneric, msg).WithCause(cause), errNoFixInKubeconfig)
 		}
-		return clierr.New(clierr.CodeAuth, msg).WithCause(cause)
+		return withMarker(clierr.New(clierr.CodeAuth, msg).WithCause(cause), errNoFixInKubeconfig)
 	case status >= 500:
-		return clierr.FromResponse(prefix, http.MethodPost, status, re.Body, nil)
+		return fromBelow(clierr.FromResponse(prefix, http.MethodPost, status, re.Body, nil))
 	}
 	return fmt.Errorf("%s: %w", prefix, idpCertificateError(err, endpoint, caFlag))
 }

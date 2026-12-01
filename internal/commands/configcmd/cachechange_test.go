@@ -117,9 +117,11 @@ func TestADeleteServerRacingACacheWriterLeavesNoRecordValid(t *testing.T) {
 	m := testrancher.NewMadeFrom()
 	t.Cleanup(m.Close)
 	dir := raceDir(t, m.URL, "file", "", nil)
-	// A record for the server the purge has to remove, so the purge
-	// writes the cache file and the moment after it can be seen.
-	_, err := cmdtest.Kubectl(t, dir, m.URL, "another-slot")
+	// A record of prod's own credential, in another slot (the name
+	// prod-local identifies prod for the cluster local), so the purge has a
+	// record in prod's delete scope to remove: it writes the cache file and
+	// the moment after it can be seen.
+	_, err := cmdtest.Kubectl(t, dir, m.URL, "prod-local")
 	require.NoError(t, err)
 
 	race := cmdtest.NewRace(t)

@@ -13,26 +13,23 @@ import (
 	"github.com/rancher/rancher-cli/internal/testrancher"
 )
 
-// TestTheCreateKubeconfigRemedyNeedsALoginThroughTheAuthConfig asserts the
-// no-terminal refusal offers create kubeconfig, which uses the current
-// server's login without the plugin's check of the token's auth config, only
-// when that login recorded the call's auth config: a login that recorded none
-// or another does not serve a call with one, and a call without one is served
-// by any login of its user.
-func TestTheCreateKubeconfigRemedyNeedsALoginThroughTheAuthConfig(t *testing.T) {
+// TestTheNoTerminalRefusalNeverOffersCreateKubeconfig asserts the no-terminal
+// refusal never offers create kubeconfig, whatever login the current server
+// holds and whatever user and auth config the call names: the remedy used the
+// default, which the plugin never reads.
+func TestTheNoTerminalRefusalNeverOffersCreateKubeconfig(t *testing.T) {
 	const url = "https://r.example.com"
 	for _, tc := range []struct {
 		name       string
 		recorded   string
 		authConfig string
 		userID     string
-		serves     bool
 	}{
-		{"a login that recorded the auth config", "corp-ldap", "corp-ldap", "u-abc12", true},
-		{"a login that recorded none", "", "corp-ldap", "u-abc12", false},
-		{"a login that recorded another", "openldap", "corp-ldap", "u-abc12", false},
-		{"no auth config on the call", "openldap", "", "u-abc12", true},
-		{"another user's login", "corp-ldap", "corp-ldap", "u-other", false},
+		{"a login that recorded the auth config", "corp-ldap", "corp-ldap", "u-abc12"},
+		{"a login that recorded none", "", "corp-ldap", "u-abc12"},
+		{"no auth config on the call", "openldap", "", "u-abc12"},
+		{"another user's login", "corp-ldap", "corp-ldap", "u-other"},
+		{"no user on the call", "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -44,16 +41,10 @@ func TestTheCreateKubeconfigRemedyNeedsALoginThroughTheAuthConfig(t *testing.T) 
 			store := config.NewFileStore(dir)
 			require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: url}, "id:secret"))
 			cmd := tokenCmd{dir: dir, store: store}
-			got := cmd.currentLoginServes(cfg, noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url, userID: tc.userID, authConfig: tc.authConfig})
-			assert.Equal(t, tc.serves, got)
 			err := cmd.withNoTerminalRemedies(interactiveLoginRequired("local", false), noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url, userID: tc.userID, authConfig: tc.authConfig})
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			if tc.serves {
-				assert.Contains(t, msg, "for a kubeconfig that carries its own token, run: rancher create kubeconfig --clusters 'c-1' --apply --yes")
-			} else {
-				assert.NotContains(t, msg, "create kubeconfig")
-			}
+			assert.NotContains(t, msg, "create kubeconfig")
 		})
 	}
 }
@@ -68,7 +59,7 @@ func TestACallWithAnAuthConfigWithoutATerminalNamesIt(t *testing.T) {
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
 	assert.Contains(t, msg, "pipe an API token of Rancher user 'user-alice' made through auth config 'corp-ldap' to: rancher auth login 'n' --url ")
-	assert.Contains(t, msg, "; or run kubectl once in a terminal and sign in as 'user-alice' through auth config 'corp-ldap', which lasts until the cached token expires")
+	assert.Contains(t, msg, "; run kubectl once in a terminal and sign in as 'user-alice' through auth config 'corp-ldap'; the token it keeps lasts until it expires")
 }
 
 // TestAStoredLoginThatRancherRefusesToCreateFromReportsRancherAndRecordsNothing

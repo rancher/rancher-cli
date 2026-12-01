@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rancher/rancher-cli/internal/clierr"
 )
 
 // stampOnDisk reads the stamp file directly, so a test can tell what the
@@ -426,9 +428,22 @@ func TestCacheRecordValidity(t *testing.T) {
 			valid: true,
 		},
 		{
-			name: "no entry, but the server has one now",
+			name: "no entry, and the server has a user entry now",
 			rec:  unnamed("https://r.ex"),
 			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			// A call that names no entry reads no user entry: only the
+			// plugin logins at the server are inputs of its record.
+			valid: true,
+		},
+		{
+			name: "no entry, setting on, and the server has a plugin login now",
+			rec: func() cachedCred {
+				r, on := unnamed("https://r.ex"), true
+				r.TokenReuse = &on
+				return r
+			}(),
+			a: &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: &Config{BindingStamp: "s1", TokenReuse: true,
+				Servers: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b2"}}}},
 		},
 		{
 			name: "no entry, and another server's entry exists",

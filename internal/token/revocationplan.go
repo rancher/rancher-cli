@@ -320,6 +320,8 @@ func (d *Deletion) plan(cfg *config.Config, before map[string]config.Server, rec
 	for _, r := range recs {
 		if d.selects(cfg, r) {
 			d.items = append(d.items, d.planCacheRecord(cfg, r))
+		} else if d.req.Command == DeleteForLogout {
+			d.noteLeftRecord(cfg, before, r)
 		}
 	}
 	for _, n := range d.req.Targets {
@@ -327,6 +329,37 @@ func (d *Deletion) plan(cfg *config.Config, before map[string]config.Server, rec
 			d.planEntry(n, s)
 		}
 	}
+}
+
+// noteLeftRecord adds the key of a cache record the logout leaves to
+// LeftCache when it is at a target's server, not expired, and belongs to no
+// entry: an empty list, or an owner record no usable entry records.
+func (d *Deletion) noteLeftRecord(cfg *config.Config, before map[string]config.Server, r config.CachedRecord) {
+	if r.Listed && len(r.Entries) > 0 || r.Identified != "" || !r.Expiry.IsZero() && expiredPastMargin(r.Expiry.UTC().Format(time.RFC3339), d.now) {
+		return
+	}
+	if r.Kind != config.CacheRecordServer && r.Kind != config.CacheRecordOwner {
+		return
+	}
+	atTarget := false
+	for _, n := range d.req.Targets {
+		if s, ok := before[n]; ok && config.CacheRecordForServer(r.Server, s.URL) {
+			atTarget = true
+		}
+	}
+	if !atTarget {
+		return
+	}
+	if r.Kind == config.CacheRecordOwner && slices.ContainsFunc(slices.Collect(maps.Keys(cfg.Servers)), func(n string) bool { return cfg.RecordsOwnerOf(n, r) }) {
+		return
+	}
+	it := &revocationItem{source: sourceCache, server: config.CanonicalServerIdentity(r.Server), recorded: r.Server, cacheKey: r.Key}
+	it.maskURL, _ = misreadEntryURL(cfg, r.Server)
+	key := r.Key
+	if it.server != "" {
+		key = strings.Replace(key, it.server, d.shownServer(it), 1)
+	}
+	d.LeftCache = append(d.LeftCache, key)
 }
 
 // selects reports whether the command deletes the cache record.
@@ -363,7 +396,10 @@ func (d *Deletion) planCacheRecord(cfg *config.Config, r config.CachedRecord) *r
 		return it
 	}
 	parent := d.parentOf(cfg, r)
-	if parent == "" {
+	if parent == "" && d.req.Command == DeleteForUpdateServer {
+		// The moved entry is the only place a token is recorded under this
+		// command, and nothing is sent, so a record no entry holds has nowhere
+		// to go.
 		it.reason = reasonNoEntry
 		return it
 	}
@@ -430,6 +466,8 @@ func (d *Deletion) parentOf(cfg *config.Config, r config.CachedRecord) string {
 		}
 	case config.CacheRecordServer:
 		return d.serverRecordParent(cfg, r)
+	case config.CacheRecordOwner:
+		return d.ownerRecordParent(cfg, r)
 	}
 	return ""
 }
@@ -439,14 +477,64 @@ func (d *Deletion) parentOf(cfg *config.Config, r config.CachedRecord) string {
 // by command - a logout's targets first, delete-server's and
 // update-server's last - the first non-empty group wins, and in it the
 // entry recording the token's owner, both known, else the first by name.
-// Under update-server the moved entry is the fallback.
+// Under update-server the moved entry is the fallback. A record with no
+// listed entry that exists has none: the plan revokes its token through the
+// trust of its server.
 func (d *Deletion) serverRecordParent(cfg *config.Config, r config.CachedRecord) string {
-	var targets, others []string
+	var names []string
 	for _, n := range r.Entries {
-		s, ok := cfg.Servers[n]
-		if !ok || !config.SameServerURL(s.URL, r.Server) {
-			continue
+		if s, ok := cfg.Servers[n]; ok && config.SameServerURL(s.URL, r.Server) {
+			names = append(names, n)
 		}
+	}
+	if n, ok := d.pickGrouped(names, func(g []string) string {
+		if r.TokenUserID != "" {
+			if i := slices.IndexFunc(g, func(n string) bool { return cfg.Servers[n].TokenUserID == r.TokenUserID }); i >= 0 {
+				return g[i]
+			}
+		}
+		return g[0]
+	}); ok {
+		return n
+	}
+	return d.updateServerFallback()
+}
+
+// ownerRecordParent places an owner record: the entry its list keeps, as
+// serverRecordParent picks it; else a usable entry at the record's server
+// that records the record's owner, taken in the same groups and, in the group,
+// first by name; else the moved entry under update-server. A record no step
+// places has no entry.
+func (d *Deletion) ownerRecordParent(cfg *config.Config, r config.CachedRecord) string {
+	var listed []string
+	for _, n := range r.Entries {
+		if s, ok := cfg.Servers[n]; ok && config.SameServerURL(s.URL, r.Server) {
+			listed = append(listed, n)
+		}
+	}
+	first := func(g []string) string { return g[0] }
+	if n, ok := d.pickGrouped(listed, first); ok {
+		return n
+	}
+	var owners []string
+	for _, n := range cfg.MatchingServerNames(r.Server) {
+		if cfg.RecordsOwnerOf(n, r) {
+			owners = append(owners, n)
+		}
+	}
+	if n, ok := d.pickGrouped(owners, first); ok {
+		return n
+	}
+	return d.updateServerFallback()
+}
+
+// pickGrouped sorts names into the groups the command revokes in, a logout's
+// targets first, delete-server's last and update-server's not at all, and
+// returns what pick chooses in the first group that has a name, which pick
+// receives sorted.
+func (d *Deletion) pickGrouped(names []string, pick func(group []string) string) (string, bool) {
+	var targets, others []string
+	for _, n := range names {
 		if slices.Contains(d.req.Targets, n) {
 			targets = append(targets, n)
 		} else {
@@ -469,13 +557,14 @@ func (d *Deletion) serverRecordParent(cfg *config.Config, r config.CachedRecord)
 			continue
 		}
 		slices.Sort(g)
-		if r.TokenUserID != "" {
-			if i := slices.IndexFunc(g, func(n string) bool { return cfg.Servers[n].TokenUserID == r.TokenUserID }); i >= 0 {
-				return g[i]
-			}
-		}
-		return g[0]
+		return pick(g), true
 	}
+	return "", false
+}
+
+// updateServerFallback is the entry the record is placed on under
+// update-server when no other entry holds it: the entry the command moves.
+func (d *Deletion) updateServerFallback() string {
 	if d.req.Command == DeleteForUpdateServer && len(d.req.Targets) == 1 {
 		return d.req.Targets[0]
 	}
@@ -488,7 +577,7 @@ func (d *Deletion) serverRecordParent(cfg *config.Config, r config.CachedRecord)
 func (d *Deletion) usableParentAt(cfg *config.Config, r config.CachedRecord) string {
 	var names []string
 	for _, n := range cfg.MatchingServerNames(r.Server) {
-		if usableEntry(cfg, n) && !slices.Contains(d.req.Targets, n) {
+		if usableEntry(cfg, n) && !slices.Contains(d.req.Targets, n) && (r.Kind != config.CacheRecordOwner || cfg.RecordsOwnerOf(n, r)) {
 			names = append(names, n)
 		}
 	}
@@ -496,6 +585,11 @@ func (d *Deletion) usableParentAt(cfg *config.Config, r config.CachedRecord) str
 		return ""
 	}
 	slices.Sort(names)
+	if r.Kind == config.CacheRecordOwner {
+		// Every entry here records the record's owner, by the test the
+		// record's list is built with, not by the owner's user id alone.
+		return names[0]
+	}
 	if r.TokenUserID != "" {
 		if i := slices.IndexFunc(names, func(n string) bool { return cfg.Servers[n].TokenUserID == r.TokenUserID }); i >= 0 {
 			return names[i]

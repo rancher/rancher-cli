@@ -145,9 +145,6 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 			st := LoginStates{Commit: &config.CommitOutcome{Backend: clierr.BackendKeyring, State: config.CommitPossiblyCommitted}}
 			return []string{credentialRecoveryFor(st, name).Command}
 		},
-		"entryNotNamedError": func() []string {
-			return errText(entryNotNamedError(cfg, []storedCredential{{name: name, entry: userNamed}, {name: "prod", entry: cfg.Servers["prod"]}}, "c-1", false))
-		},
 		"entryOnOtherServerError": func() []string {
 			misread := map[string]config.Server{name: {URL: "https://admin:1234/pwzq7@x"}}
 			here := map[string]config.Server{name: {URL: "https://admin:1234/pwzq7@x"}, "staging": {URL: url}}
@@ -456,12 +453,12 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 		ca   string
 		want string
 	}{
-		{"no entry at the call's URL", false, "/etc/rancher/other-ca.pem", "the exec entry names server entry 'exec-login-o', which is registered at " + other +
-			", but this call runs for https://r.example.com and no entry is registered there; " + newEntry("/etc/rancher/other-ca.pem") + switchNote},
-		{"no entry at the call's URL, the CA inline", false, pemCA, "the exec entry names server entry 'exec-login-o', which is registered at " + other +
-			", but this call runs for https://r.example.com and no entry is registered there; " + newEntry(pemCA) + switchNote},
-		{"an entry at the call's URL", true, "/etc/rancher/other-ca.pem", "the exec entry names server entry 'exec-login-o', which is registered at " + other +
-			", but this call runs for https://r.example.com; to use 'exec-login-o', " + newEntry("/etc/rancher/other-ca.pem") +
+		{"no entry at the call's URL", false, "/etc/rancher/other-ca.pem", "the exec block names server entry 'exec-login-o', which is registered at " + other +
+			", but this call runs for https://r.example.com and no entry is registered there; correct --name or --server in the exec block, or " + newEntry("/etc/rancher/other-ca.pem") + switchNote},
+		{"no entry at the call's URL, the CA inline", false, pemCA, "the exec block names server entry 'exec-login-o', which is registered at " + other +
+			", but this call runs for https://r.example.com and no entry is registered there; correct --name or --server in the exec block, or " + newEntry(pemCA) + switchNote},
+		{"an entry at the call's URL", true, "/etc/rancher/other-ca.pem", "the exec block names server entry 'exec-login-o', which is registered at " + other +
+			", but this call runs for https://r.example.com; correct --name or --server in the exec block; or to use 'exec-login-o', " + newEntry("/etc/rancher/other-ca.pem") +
 			"; to use https://r.example.com, regenerate it from an entry registered there with: rancher --profile <entry> kubeconfig --cluster 'c-1'" + switchNote},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

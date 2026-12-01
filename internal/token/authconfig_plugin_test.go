@@ -34,15 +34,15 @@ func TestASeveralMatchWithoutATerminalNamesTheConfigsToThePlugin(t *testing.T) {
 			want:       "azureADProvider",
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"corp-azure", "eu-azure"},
-			head:       "this server has several auth configs and this call has no terminal to choose one; to log in without a terminal, pipe an API token to: ",
-			choice:     "; or add --auth-provider with one of corp-azure, eu-azure to the command (in a kubeconfig, to the exec entry's args) and sign in through it in a browser",
+			head:       "this server has several auth configs and this call has no terminal to choose one; run kubectl once in a terminal and sign in",
+			choice:     "; or add --auth-provider with one of corp-azure, eu-azure to the command (in a kubeconfig, to the exec block's args) and sign in through it in a browser",
 		},
 		{
 			name:    "two LDAP configs",
 			entries: [][2]string{{"local", "localProvider"}, {"corp-ldap", "openLdapProvider"}, {"eu-ldap", "openLdapProvider"}, {"corp-azure", "azureADProvider"}},
 			want:    "openLdapProvider",
 			code:    clierr.CodeAuth,
-			head:    "interactive login required for one of the auth configs corp-ldap, eu-ldap; this call has no terminal to answer it; to log in without a terminal, pipe an API token to: ",
+			head:    "interactive login required for one of the auth configs corp-ldap, eu-ldap; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
 		},
 	} {
 		for _, lane := range choiceLanes {
@@ -81,6 +81,6 @@ func TestASignInThroughAnotherConfigIsRefusedForAUserID(t *testing.T) {
 		return err
 	}
 	err := call(t, "corp-ldap")
-	require.ErrorContains(t, err, "the sign-in was made as Rancher user 'user-corp', and this exec entry names user 'user-default' with --user-id")
+	require.ErrorContains(t, err, "the sign-in was made as Rancher user 'user-corp', and this exec block names user 'user-default' with --user-id")
 	require.NoError(t, call(t, "openldap"))
 }

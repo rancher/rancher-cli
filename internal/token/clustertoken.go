@@ -58,12 +58,12 @@ func createV3ClusterToken(ctx context.Context, client *http.Client, base, bearer
 func validateScope(r CreateResult, clusterID string) (CreateResult, error) {
 	switch {
 	case r.Outcome == CreateUnidentified:
-		return r, clierr.New(clierr.CodeGeneric, "token create response identified no token")
+		return r, withMarker(clierr.New(clierr.CodeGeneric, "token create response identified no token"), errNoFixInKubeconfig)
 	case r.Outcome != CreateKnown || r.Bearer == "":
-		return r, clierr.New(clierr.CodeGeneric, "token create response contained no bearer token")
+		return r, withMarker(clierr.New(clierr.CodeGeneric, "token create response contained no bearer token"), errNoFixInKubeconfig)
 	case r.ClusterName != clusterID:
 		r.Bearer = ""
-		return r, fmt.Errorf("%w: requested %q, response names %q", errClusterTokenUnscoped, clusterID, r.ClusterName)
+		return r, marked(fmt.Errorf("%w: requested %q, response names %q", errClusterTokenUnscoped, clusterID, r.ClusterName), errNoFixInKubeconfig)
 	}
 	return r, nil
 }

@@ -39,7 +39,6 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 			"exec-login-r.ex2": {URL: "https://r.example.com", Provenance: clierr.ProvenanceExecLogin},
 		},
 	}
-	hits := []storedCredential{{name: "prod", entry: cfg.Servers["prod"]}, {name: "staging", entry: cfg.Servers["staging"]}}
 	texts := map[string]string{}
 	add := func(name string, err error) {
 		ce, ok := errors.AsType[*clierr.Error](err)
@@ -56,8 +55,6 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 	add("several plugin login entries", pluginEntriesError("https://r.example.com", pluginNames, cfg, "", userCheck{}))
 	add("several plugin login entries of one user", pluginEntriesError("https://r.example.com", pluginNames, cfg, "prod", owner))
 	add("several plugin login entries of one user, no entry named", pluginEntriesError("https://r.example.com", pluginNames, cfg, "", owner))
-	add("a tie", entryNotNamedError(cfg, hits, "c-1", false))
-	add("a tie under the legacy shim", entryNotNamedError(cfg, hits, "c-1", true))
 	elsewhere := func(current string, here bool, extra map[string]config.Server) *config.Config {
 		c := &config.Config{CurrentServer: current, Servers: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}
 		if here {

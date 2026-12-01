@@ -164,7 +164,7 @@ func TestGetTokenSurfacesHardHelperError(t *testing.T) {
 }
 
 // TestGetTokenFTPConfigServerHelperNeverInvoked asserts, at the get-token
-// level, that when the config's current server URL uses an unsupported scheme
+// level, that when the URL of the entry a call names uses an unsupported scheme
 // (ftp://), the exec credential helper is not invoked: resolving the connection
 // reads no stored credential, and post-resolution validation rejects the scheme
 // before any lookup.
@@ -189,11 +189,10 @@ func TestGetTokenFTPConfigServerHelperNeverInvoked(t *testing.T) {
 
 	cmd := newTokenCommandForTest(t, dir, store).(rt.ReadCommand)
 	_, err = cmd.Execute(t.Context(),
-		tin{s: map[string]string{"name": "prod", "cluster": "c-1"}},
+		tin{s: map[string]string{"name": "prod", "server": "ftp://host", "cluster": "c-1"}},
 		ui.Discard())
-	require.Error(t, err, "ftp:// config server must be rejected by post-resolution validation")
-	require.ErrorContains(t, err, "the server URL in server entry 'prod' cannot be used: its scheme is not http or https; change the entry's URL with "+
-		clierr.Rancher+" config update-server 'prod' --url <url>")
+	require.Error(t, err, "an ftp:// server must be rejected by validation")
+	require.ErrorContains(t, err, "its scheme is not http or https")
 	assert.NotContains(t, err.Error(), "ftp://host", "the error holds no part of the URL")
 
 	// The state file is created only on helper invocation. If it is absent,

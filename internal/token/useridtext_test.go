@@ -141,17 +141,14 @@ func refused(t *testing.T, opts testrancher.Options, id string, c authCall) *cli
 // seed login of an entry that records id as the owner, with the token create
 // answered 403, and returns the error. cliOwned gives the entry the token ref
 // of a login the CLI made.
-func shimRefused(t *testing.T, id string, cliOwned bool) *clierr.Error {
+func shimRefused(t *testing.T, id string) *clierr.Error {
 	t.Helper()
-	x := newOwnerFixture(t, false, testrancher.Options{DerivedCreateStatus: http.StatusForbidden, SeedToken: "seed:secret"})
-	x.entry("prod", "", id, false)
+	x := newOwnerFixture(t, true, testrancher.Options{DerivedCreateStatus: http.StatusForbidden, SeedToken: "seed:secret"})
+	x.entry("prod", "", id, true)
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
 	s := cfg.Servers["prod"]
-	s.Provenance = clierr.ProvenanceUserSupplied
-	if cliOwned {
-		s.Provenance, s.TokenRef = clierr.ProvenanceDerived, &TokenRef{Kind: TokenKindExt, Name: "token-seed"}
-	}
+	s.TokenRef = &TokenRef{Kind: TokenKindExt, Name: "token-seed"}
 	cfg.Servers["prod"] = s
 	require.NoError(t, cfg.Write())
 	require.NoError(t, x.store.SetToken(config.ServerRef{Name: "prod", URL: x.srv.URL}, "seed:secret"))
@@ -189,13 +186,9 @@ func userIDSources() []userIDSource {
 			ce := refused(t, testrancher.Options{ScopedCreateStatus: http.StatusForbidden}, id, authCall{cluster: "c-test"})
 			return []sourceText{{err: ce, names: false}}
 		}},
-		{"config.yaml owner, legacy shim 403 for Rancher itself, pasted token", func(t *testing.T, id string) []sourceText {
-			t.Helper()
-			return []sourceText{{err: shimRefused(t, id, false), names: true}}
-		}},
 		{"config.yaml owner, legacy shim 403 for Rancher itself, CLI-made login", func(t *testing.T, id string) []sourceText {
 			t.Helper()
-			return []sourceText{{err: shimRefused(t, id, true), names: true}}
+			return []sourceText{{err: shimRefused(t, id), names: true}}
 		}},
 		{"config.yaml owner, refusal builder", func(_ *testing.T, id string) []sourceText {
 			u := userCheck{userID: "u-abc12", clusterID: "c-1", serverID: url}
@@ -389,18 +382,16 @@ func TestAnIdTheCLIDidNotValidateReachesNoTextWithAHiddenRune(t *testing.T) {
 // TestTheConfigStatusPointerIsGivenOnlyForAnEntryStatusLists asserts the grant
 // text for a recorded owner that is not a Rancher user id points at config
 // status only for a login the CLI made, whose entry that command lists, and
-// gives the escaped id alone for a pasted token, both through the legacy shim
-// command and through the builder. A call for Rancher itself with --user-id
+// gives the escaped id alone for a pasted token: a login the CLI made through
+// the legacy shim command and through the builder, a pasted token through the
+// builder alone, since the shim uses only a plugin login. A call for Rancher itself with --user-id
 // holds the recorded owner equal to that id, so only the legacy shim, which
 // names no --user-id, reaches this text with a recorded owner that is not a
 // Rancher user id.
 func TestTheConfigStatusPointerIsGivenOnlyForAnEntryStatusLists(t *testing.T) {
 	const shimPointer = "the tokenUserId of server entry 'prod' in: "
-	cli := shimRefused(t, hostileUserID, true)
-	pastedShim := shimRefused(t, hostileUserID, false)
+	cli := shimRefused(t, hostileUserID)
 	assert.Contains(t, cli.Message, shimPointer)
-	assert.NotContains(t, pastedShim.Message, shimPointer)
-	assert.NotContains(t, pastedShim.Message, "config status")
 	url := "https://r.example.com"
 	owned := storedCredential{name: "prod", entry: config.Server{URL: url, Provenance: clierr.ProvenanceDerived, TokenUserID: hostileUserID,
 		TokenRef: &TokenRef{Kind: TokenKindExt, Name: "token-seed"}}}
@@ -450,7 +441,6 @@ func TestEveryUserIDFieldHasASourceRowOrAReason(t *testing.T) {
 	configRows := []string{
 		"config.yaml owner, exec plugin refusal of the call's user",
 		"config.yaml owner, exec plugin 403 for a cluster",
-		"config.yaml owner, legacy shim 403 for Rancher itself, pasted token",
 		"config.yaml owner, legacy shim 403 for Rancher itself, CLI-made login",
 		"config.yaml owner, refusal builder",
 		"config.yaml owner, grant text builder",

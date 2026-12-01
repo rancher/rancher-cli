@@ -66,11 +66,11 @@ func clusterTokenNoun(scoped bool) string {
 func signInTokenError(err error, scoped bool) error {
 	switch {
 	case errors.Is(err, errCredentialUnauthorized):
-		return clierr.New(clierr.CodeAuth, "the server rejected the token this sign-in just created: "+clierr.From(err).Message).WithCause(err)
+		return withMarker(clierr.New(clierr.CodeAuth, "the server rejected the token this sign-in just created: "+clierr.From(err).Message).WithCause(err), errNoFixInKubeconfig)
 	case errors.Is(err, errCredentialForbidden):
-		return clierr.New(clierr.CodeRBAC, "the token this sign-in just created cannot create tokens: "+clierr.From(err).Message).WithCause(err)
+		return withMarker(clierr.New(clierr.CodeRBAC, "the token this sign-in just created cannot create tokens: "+clierr.From(err).Message).WithCause(err), errNoFixInKubeconfig)
 	case errors.Is(err, errServerTooOldForReuse):
-		return clierr.New(clierr.CodeGeneric, "this Rancher serves neither ext.cattle.io nor a v3 token create; the sign-in cannot create a "+clusterTokenNoun(scoped)).WithCause(err)
+		return withMarker(clierr.New(clierr.CodeGeneric, "this Rancher serves neither ext.cattle.io nor a v3 token create; the sign-in cannot create a "+clusterTokenNoun(scoped)).WithCause(err), errNoFixInKubeconfig)
 	}
 	return err
 }
@@ -108,9 +108,9 @@ func createRefusal(err error, cluster string, ext bool) signInRefusal {
 		text := "Rancher refused to create a token for cluster " + quoted + " for this user: " + rancherMessage(err)
 		switch status {
 		case http.StatusForbidden:
-			return signInRefusal{err: clierr.New(clierr.CodeRBAC, text).WithCause(err), retry: fmt.Sprintf(grantCluster, quoted)}
+			return signInRefusal{err: withMarker(clierr.New(clierr.CodeRBAC, text).WithCause(err), errNoFixInKubeconfig), retry: fmt.Sprintf(grantCluster, quoted)}
 		case http.StatusBadRequest:
-			return signInRefusal{err: clierr.New(clierr.From(err).Code, text).WithCause(err), retry: correctCluster}
+			return signInRefusal{err: withMarker(clierr.New(clierr.From(err).Code, text).WithCause(err), errNoFixInKubeconfig), retry: correctCluster}
 		}
 	}
 	switch {
@@ -133,9 +133,9 @@ func unscopedCreateRefusal(err error, ext bool) signInRefusal {
 		text := "Rancher refused to create a token for this user: " + rancherMessage(err)
 		switch status {
 		case http.StatusForbidden:
-			return signInRefusal{err: clierr.New(clierr.CodeRBAC, text).WithCause(err), tokenPermission: true, ext: true}
+			return signInRefusal{err: withMarker(clierr.New(clierr.CodeRBAC, text).WithCause(err), errNoFixInKubeconfig), tokenPermission: true, ext: true}
 		case http.StatusBadRequest:
-			return signInRefusal{err: clierr.New(clierr.From(err).Code, text).WithCause(err)}
+			return signInRefusal{err: withMarker(clierr.New(clierr.From(err).Code, text).WithCause(err), errNoFixInKubeconfig)}
 		}
 	}
 	switch {

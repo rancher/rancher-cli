@@ -65,7 +65,7 @@ func TestAnEntryWithAnAtSignAfterTheHostDoesNotStopTheCacheOfAUsableEntry(t *tes
 		reuse bool
 	}{
 		{"a call with a user", []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--user-id", cacheListOwner}, false},
-		{"a call whose name identifies no entry", []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--name", "prod-cluster"}, false},
+		{"a call whose name identifies no entry", []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--name", "prod-cluster"}, true},
 		{"a call whose identified entry falls back to the plugin login entries", []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--name", "y"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

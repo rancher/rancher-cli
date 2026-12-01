@@ -145,7 +145,7 @@ var authConfigNames = []string{"corp-ldap", "local"}
 func TestAuthProviderCandidatesCarryNoDescription(t *testing.T) {
 	srv := newAuthListServer(t, false)
 	cfg := &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: srv.srv.URL}}}
-	stdout, _ := completeAuthProviderOutput(t, cfg, nil, "auth", "get-token")
+	stdout, _ := completeAuthProviderOutput(t, cfg, nil, "auth", "get-token", "--server", srv.srv.URL)
 	assert.Equal(t, "corp-ldap\nlocal\n", stdout)
 
 	stdout, _ = completeAuthProviderOutput(t, cfg, nil, "auth", "login")
@@ -185,7 +185,7 @@ func TestAuthProviderCompletionOffersNoUnsupportedProviderType(t *testing.T) {
 		return &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: srv.srv.URL}}}
 	}
 	for name, words := range map[string][]string{
-		"auth get-token": {"auth", "get-token"},
+		"auth get-token": {"auth", "get-token", "--server", srv.srv.URL},
 		"auth login":     {"auth", "login"},
 		"token":          {"token", "--server", srv.srv.URL, "--user", "alice"},
 	} {
@@ -201,8 +201,8 @@ func TestAuthProviderCompletionOffersNoUnsupportedProviderType(t *testing.T) {
 
 // TestGetTokenCompletesAuthProviderFromItsOwnTarget asserts, through the
 // real root, that auth get-token completes --auth-provider from the server
-// the command itself would connect to: --server, else RANCHER_CLI_URL, else
-// the current server entry, and that --name only chooses the CA.
+// the command itself would connect to: --server, else RANCHER_CLI_URL, and
+// never the current server entry, and that --name only chooses the CA.
 // NOT parallel: the environment and the stored config are process-wide.
 func TestGetTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	t.Run("--server", func(t *testing.T) {
@@ -221,12 +221,12 @@ func TestGetTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 		assert.Equal(t, []string{"/v1-public/authproviders"}, fromEnv.served())
 		assert.Empty(t, current.served())
 	})
-	t.Run("the current server entry", func(t *testing.T) {
+	t.Run("never the current server entry", func(t *testing.T) {
 		current := newAuthListServer(t, false)
 		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
 			"auth", "get-token")
-		assert.Equal(t, authConfigNames, got)
-		assert.Equal(t, []string{"/v1-public/authproviders"}, current.served())
+		assert.Empty(t, got)
+		assert.Empty(t, current.served())
 	})
 	t.Run("--name takes the CA of its entry and not its server", func(t *testing.T) {
 		tlsServer := newAuthListServer(t, true)

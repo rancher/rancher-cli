@@ -57,7 +57,7 @@ func TestUserIDNewEntryLoginsCarryTheCallsCA(t *testing.T) {
 			x := newOwnerFixture(t, true, testrancher.Options{})
 			x.entry(x.pluginEntry(), "bob", "user-bob", true)
 			_, msg := refusal(t, x.callWithCA(x.pluginEntry()+"-c-test", "user-alice", tc.ca))
-			assert.True(t, strings.HasPrefix(msg, "server entry '"+x.pluginEntry()+"', the exec plugin's own login entry, holds the login of Rancher user 'user-bob'"), msg)
+			assert.True(t, strings.HasPrefix(msg, "server entry '"+x.pluginEntry()+"', a plugin login entry, holds the login of Rancher user 'user-bob'"), msg)
 			wantCA(t, x, msg)
 		})
 		t.Run("a token created from another owner's plugin login entry, "+tc.name, func(t *testing.T) {
@@ -110,34 +110,32 @@ func TestUserIDPluginLaneWithoutATerminalNamesTheUser(t *testing.T) {
 	_, err := x.call("prod-c-test", "user-carol", "", nil)
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
-		"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or run kubectl once in a terminal and sign in as 'user-carol'", msg)
+	assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in as 'user-carol'; "+
+		"or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
+		"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that holds a login with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 	_, plugin := x.stored(x.pluginEntry())
 	assert.Empty(t, plugin.URL, "nothing is written")
 }
 
-// TestCreateKubeconfigIsOfferedOnlyWhenTheCurrentLoginServes asserts the
-// refusal without a terminal names create kubeconfig, which uses the
-// directory's current server and its login, only when that login would
-// give the call a kubeconfig for its server and user: the current server
-// answers for the call's URL and holds a login, which, for a call with
-// --user-id, records that user.
-func TestCreateKubeconfigIsOfferedOnlyWhenTheCurrentLoginServes(t *testing.T) {
+// TestTheNoTerminalRefusalNamesNoCreateKubeconfigWhateverTheCurrentLoginIs
+// asserts the refusal without a terminal never names create kubeconfig, which
+// uses the directory's current server and its login, whether or not that login
+// is at the call's server, holds a token, or records the call's user.
+func TestTheNoTerminalRefusalNamesNoCreateKubeconfigWhateverTheCurrentLoginIs(t *testing.T) {
 	const url = "https://r.example.com"
 	for _, tc := range []struct {
 		name    string
 		current config.Server
 		login   bool
 		userID  string
-		offered bool
 	}{
-		{"a login at the call's server", config.Server{URL: url}, true, "", true},
-		{"a login recording the call's user", config.Server{URL: url, TokenUserID: "u-abc12"}, true, "u-abc12", true},
-		{"a login recording another user", config.Server{URL: url, TokenUserID: "u-other"}, true, "u-abc12", false},
-		{"a login recording no user", config.Server{URL: url}, true, "u-abc12", false},
-		{"a login at another server", config.Server{URL: "https://other.example.com"}, true, "", false},
-		{"no login", config.Server{URL: url}, false, "", false},
-		{"a blank login", config.Server{URL: url}, true, "", false},
+		{"a login at the call's server", config.Server{URL: url}, true, ""},
+		{"a login recording the call's user", config.Server{URL: url, TokenUserID: "u-abc12"}, true, "u-abc12"},
+		{"a login recording another user", config.Server{URL: url, TokenUserID: "u-other"}, true, "u-abc12"},
+		{"a login recording no user", config.Server{URL: url}, true, "u-abc12"},
+		{"a login at another server", config.Server{URL: "https://other.example.com"}, true, ""},
+		{"no login", config.Server{URL: url}, false, ""},
+		{"a blank login", config.Server{URL: url}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -155,11 +153,6 @@ func TestCreateKubeconfigIsOfferedOnlyWhenTheCurrentLoginServes(t *testing.T) {
 			err := tokenCmd{dir: dir, store: store}.withNoTerminalRemedies(interactiveLoginRequired("localProvider", false),
 				noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url, userID: tc.userID})
 			_, msg := refusal(t, err)
-			const remedy = "; for a kubeconfig that carries its own token, run: rancher create kubeconfig --clusters 'c-1' --apply --yes"
-			if tc.offered {
-				assert.Contains(t, msg, remedy)
-				return
-			}
 			assert.NotContains(t, msg, "create kubeconfig")
 		})
 	}

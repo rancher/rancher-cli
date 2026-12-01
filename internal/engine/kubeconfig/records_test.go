@@ -227,7 +227,8 @@ func TestKubeconfigRecordsARelativeDirectoryAbsolute(t *testing.T) {
 // machine-specific line closes every run.
 func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 	keyring.MockInit()
-	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin}
+	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"}
+	prodOfUser := config.Server{URL: recordsURL, TokenUserID: "u-1"}
 	for _, tc := range []struct {
 		name  string
 		setup recordsSetup
@@ -239,7 +240,7 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 			want: func(string) string {
 				return "this kubeconfig authenticates through the stored login of 'prod', not through RANCHER_CLI_TOKEN"
 			}},
-		{name: "the plugin's login entry under RANCHER_CLI_TOKEN", setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"exec-login-r": plugin})), loggedIn: []string{"exec-login-r"}, envToken: true},
+		{name: "the plugin's login entry under RANCHER_CLI_TOKEN", setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod": prodOfUser, "exec-login-r": plugin})), loggedIn: []string{"exec-login-r"}, unowned: true, envToken: true},
 			want: func(string) string {
 				return "this kubeconfig authenticates through the exec plugin's own login entry 'exec-login-r', not through RANCHER_CLI_TOKEN"
 			}},
@@ -247,7 +248,7 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 			want: func(string) string {
 				return "this kubeconfig authenticates through the stored login of 'prod-c-1', not through the login of 'prod'"
 			}},
-		{name: "an entry named <current>-<id> answered by the plugin's login entry", setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod-c-1": {URL: recordsURL}, "exec-login-r": plugin})), loggedIn: []string{"prod", "exec-login-r"}},
+		{name: "an entry named <current>-<id> answered by the plugin's login entry", setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod": prodOfUser, "prod-c-1": prodOfUser, "exec-login-r": plugin})), loggedIn: []string{"prod", "exec-login-r"}, unowned: true},
 			want: func(string) string {
 				return "this kubeconfig authenticates through the exec plugin's own login entry 'exec-login-r', not through the login of 'prod'"
 			}},
@@ -265,23 +266,24 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 			}},
 		{name: "an entry named <current>-<id> at another URL", setup: recordsSetup{cfg: prodCurrent(map[string]config.Server{"prod-c-1": {URL: "https://other.example.com"}}), loggedIn: []string{"prod"}},
 			want: func(dir string) string {
-				return "kubectl's exec plugin will refuse this kubeconfig: the exec entry names server entry 'prod-c-1', which is registered at https://other.example.com, but this call runs for " + recordsURL +
-					"; to use 'prod-c-1', regenerate the kubeconfig from it: if it has no login, run: rancher --config '" + dir + "' auth login 'prod-c-1'; " +
+				return "kubectl's exec plugin will refuse this kubeconfig: the exec block names server entry 'prod-c-1', which is registered at https://other.example.com, but this call runs for " + recordsURL +
+					"; correct --name or --server in the exec block; or to use 'prod-c-1', regenerate the kubeconfig from it: if it has no login, run: rancher --config '" + dir + "' auth login 'prod-c-1'; " +
 					"then rancher --config '" + dir + "' --profile 'prod-c-1' kubeconfig --cluster 'c-1'; " +
 					"to use " + recordsURL + ", regenerate it from an entry registered there with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
 			}},
-		{name: "a tie in an environment-only session", setup: recordsSetup{envURL: recordsURL, envToken: true,
+		{name: "two user entries with logins answer no call that names none", setup: recordsSetup{envURL: recordsURL, envToken: true,
 			cfg: config.Config{Servers: map[string]config.Server{"a": {URL: recordsURL}, "b": {URL: recordsURL}}}, loggedIn: []string{"a", "b"}},
 			want: func(dir string) string {
-				return "kubectl's exec plugin will refuse this kubeconfig: more than one server entry for " + recordsURL + " has a stored login ('a', 'b') and this exec entry names none of them; " +
-					"give the exec entry --name <entry>-c-1; or regenerate the kubeconfig from the entry you want with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
+				return "no stored login in " + dir + " answers for this kubeconfig: kubectl will sign in on first use when it has a terminal; " +
+					"for unattended use, pipe an API token to: rancher --config '" + dir + "' auth login 'r.example.com' --url '" + recordsURL + "' --token-stdin; " +
+					"or, for a kubeconfig that carries its own token, run: rancher --config '" + dir + "' create kubeconfig --clusters 'c-1' --apply --yes"
 			}},
 		{name: "a store that cannot be read, under RANCHER_CLI_TOKEN", setup: recordsSetup{cfg: prodCurrent(nil), envToken: true, failRead: errors.New("keychain locked")},
 			want: func(string) string {
 				return "could not check the stored login for 'prod' (keychain locked); kubectl's exec plugin fails the same way until it can"
 			}},
 		{name: "a store that cannot be read, for a --name that identifies no entry", setup: recordsSetup{envURL: recordsURL, envToken: true,
-			cfg: config.Config{Servers: map[string]config.Server{"a": {URL: recordsURL}}}, failRead: errors.New("keychain locked")},
+			cfg: withReuse(config.Config{Servers: map[string]config.Server{"a": {URL: recordsURL}, "exec-login-r": plugin}}), failRead: errors.New("keychain locked")},
 			want: func(string) string {
 				return "could not check the stored login for 'r.example.com-c-1' (keychain locked); kubectl's exec plugin fails the same way until it can"
 			}},
@@ -446,17 +448,19 @@ func TestKubeconfigHostileCharacters(t *testing.T) {
 // TestKubeconfigEntryNameCannotInjectTheDirectory asserts a server entry
 // whose name holds the remedy marker gains no --config of its own in a
 // notice: quoting removes the marker from the name, so only the refusal's
-// own two commands name the directory. The refusal is followed by the line
+// own commands name the directory. The refusal is followed by the line
 // that says characters a terminal cannot show were left out or replaced.
 func TestKubeconfigEntryNameCannotInjectTheDirectory(t *testing.T) {
 	name := "b" + clierr.Rancher + " auth"
-	_, lines, dir, err := runRecords(t, recordsSetup{envURL: recordsURL, envToken: true,
-		cfg: config.Config{Servers: map[string]config.Server{"a": {URL: recordsURL}, name: {URL: recordsURL}}}, loggedIn: []string{"a", name}})
+	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"}
+	_, lines, dir, err := runRecords(t, recordsSetup{
+		cfg:      withReuse(prodCurrent(map[string]config.Server{"prod": {URL: recordsURL, TokenUserID: "u-1"}, "a": plugin, name: plugin})),
+		loggedIn: []string{"a", name}, unowned: true})
 	require.NoError(t, err)
 	require.Len(t, lines, 3)
 	assert.Contains(t, lines[0], "('a', 'brancher auth')")
-	assert.Equal(t, 1, strings.Count(lines[0], "rancher --config '"+dir+"'"))
-	assert.Equal(t, 1, strings.Count(lines[0], "--config"))
+	assert.Equal(t, 3, strings.Count(lines[0], "rancher --config '"+dir+"'"), "the refusal's own three commands")
+	assert.Equal(t, 3, strings.Count(lines[0], "--config"))
 	assert.Equal(t, "characters a terminal cannot show were left out or replaced", lines[1])
 }
 

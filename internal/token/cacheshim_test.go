@@ -28,7 +28,7 @@ func TestTheShimCachesWhatItMadeOnAMiss(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(config.EnvCredentialStore, "")
-			cfg := &config.Config{CredentialStore: tc.decl, Servers: map[string]config.Server{"prod": {URL: m.URL}}}
+			cfg := &config.Config{CredentialStore: tc.decl, TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: m.URL, Provenance: clierr.ProvenanceExecLogin}}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 			if tc.pin != "" {
@@ -40,7 +40,7 @@ func TestTheShimCachesWhatItMadeOnAMiss(t *testing.T) {
 				var notices bytes.Buffer
 				p := ui.New(&notices, strings.NewReader(""), true, false)
 				res, err := NewLegacyTokenCommand(dir, nil, anchorFor(dir)).(runtime.ReadCommand).Execute(t.Context(),
-					tin{s: map[string]string{"server": m.URL, "user": "prod", "cluster": "local"}}, p)
+					tin{s: map[string]string{"server": m.URL, "user": "prod"}}, p)
 				require.NoError(t, err)
 				return res.Data.(*execCredential).Status.Token, notices.String()
 			}

@@ -174,11 +174,11 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 	}
 	if caPEM != "" {
 		cluster.CertificateAuthorityData = []byte(caPEM)
-		// The exec plugin resolves its own CA from the current server at
-		// invocation time, which may not be this server if the user has since
-		// switched servers. Pin the CA baked into this kubeconfig explicitly so
-		// the cached exec plugin can never authenticate against the wrong trust
-		// root.
+		// The exec plugin resolves its own CA from the entries at --server
+		// at invocation time, which may not be this server's CA if an entry
+		// was changed since. Pin the CA baked into this kubeconfig
+		// explicitly so the cached exec plugin can never authenticate against
+		// the wrong trust root.
 		execArgs = append(execArgs, "--cacert", caPEM)
 	}
 

@@ -279,6 +279,7 @@ type Error struct {
 	// command again can apply the change a second time, and WithRetryable
 	// leaves Retryable false.
 	OutcomeUnknown bool     `json:"outcomeUnknown,omitempty"`
+	class          Class    // not serialized; the exec plugin's class of the refusal
 	cause          error    // not serialized; enables errors.Is/As chaining
 	warnings       []string // not serialized directly; rides the envelope's top-level "warnings", never data.error
 }

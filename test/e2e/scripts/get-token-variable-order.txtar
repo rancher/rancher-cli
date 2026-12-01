@@ -2,7 +2,9 @@
 # RANCHER_CLI_CACERT, then the CA saved on the server entry. The login saves
 # a CA file path; the file is then replaced by a CA that does not verify the
 # server, so the saved CA is wrong and the variable is right. The legacy
-# token shim names its server too and follows the same order.
+# token shim names its server too and follows the same order; it uses no
+# stored login. Its call signs in, which needs a terminal, and the check
+# is whether the connection to the server verifies.
 [!unix] skip 'writes the CA file with sh'
 exec sh -c 'printf "%s\n" "$TEST_RANCHER_CACERT" > $WORK/ca.pem'
 stdin token.txt
@@ -13,23 +15,28 @@ cp wrong-ca.pem $WORK/ca.pem
 
 # Without the variable the saved CA is the one used, and it does not fit.
 env RANCHER_CLI_CACERT=
-! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name ex
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e
+stderr 'TLS_TRUST'
+! exec rancher token --server $TEST_RANCHER_URL --user shimuser
 stderr 'TLS_TRUST'
 
 # With it, the variable wins over the saved CA.
 env RANCHER_CLI_CACERT=$TEST_RANCHER_CACERT
-exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name ex
+exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e
 cp stdout execcred.json
 jsonquery execcred.json kind ExecCredential
 ! jsonquery execcred.json status.expirationTimestamp ''
-
-exec rancher token --server $TEST_RANCHER_URL --user shimuser
-jsonquery stdout kind ExecCredential
-! jsonquery stdout status.token ''
+! exec rancher token --server $TEST_RANCHER_URL --user shimuser
+! stderr 'TLS_TRUST'
+stderr 'no terminal'
 
 # A flag beats the variable: a CA that does not fit fails the call even
-# though the variable would have fit.
-! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name flagged --cacert wrong-ca.pem
+# though the variable would have fit. The --name identifies the entry by
+# its <entry>-<cluster> form. The call is not served from the cache slot
+# the call above wrote.
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e-c-test --cacert wrong-ca.pem
+stderr 'TLS_TRUST'
+! exec rancher token --server $TEST_RANCHER_URL --user shimuser --cacerts wrong-ca.pem
 stderr 'TLS_TRUST'
 
 -- token.txt --

@@ -1,8 +1,9 @@
 # Regression: a login's --cacert persists
 # that CA into the config's server entry (login.go), which is what a later
-# bare `auth get-token --server ...` call borrows via caForServer
-# (token.go's own resolveConn) when RANCHER_CLI_CACERT is unset, as it is
-# for that call below.
+# `auth get-token --server ...` call borrows (token.go's own resolveConn)
+# when RANCHER_CLI_CACERT is unset, as it is for that call below. The call
+# names the entry with --name <entry>-<cluster>: only a call that names its
+# entry or its user is answered by a stored login.
 # `auth delete-token --all` clears only the exec-credential cache, never the
 # stored login credential - that asymmetry is what makes the cold token create
 # reachable non-interactively at all.
@@ -14,7 +15,7 @@ exec rancher auth delete-token --all -o json
 jsonquery stdout 'data.deleted.#' 0
 
 env RANCHER_CLI_CACERT=
-exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name ex
+exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e-c-test
 cp stdout execcred.json
 jsonquery execcred.json kind ExecCredential
 ! jsonquery execcred.json status.expirationTimestamp ''

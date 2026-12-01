@@ -165,15 +165,13 @@ func (in *loginInput) authConfigName() string {
 // fact behind every shim-only behavior, folded into a single field so a
 // caller cannot compile with some of the behaviors and not the others. Only
 // shim.go (same package) sets it. It drives:
-//   - no current-context lookups (forwarded as the ignoreCurrentContext parameter of
-//     resolveConn/caForServer/storedTokenForServer), the gate for the shim's
-//     "driven purely by the flags Rancher's kubeconfig template supplies"
-//     principle: an absent --server is rejected rather than filled from the
-//     current server, an empty --cluster stays unscoped, CA selection among
-//     same-host Servers entries follows sorted order instead of preferring
-//     the current-server entry, and stored-login selection ignores both
-//     wantName (the shim's Name is a cache-slot label, not an entry-name
-//     preference) and the current-server tier.
+//   - no environment lookups (forwarded as the ignoreCurrentContext parameter of
+//     resolveConn/storedTokenForServer), the gate for the shim's "driven
+//     purely by the flags Rancher's kubeconfig template supplies"
+//     principle: an absent --server is rejected rather than filled from
+//     RANCHER_CLI_URL, an empty --cluster stays unscoped, and stored-login
+//     selection ignores wantName (the shim's Name is a cache-slot label, not
+//     an entry-name preference).
 //   - zero-expiry caching: a created token that carries no expiry is cached
 //     (never-expiring on the legacy path); the native path refuses to.
 //   - legacy cache slots: a config.LegacyCachePrefix Name passes
@@ -289,14 +287,14 @@ func clusterRequiredError(server string) error {
 	if shown := config.DisplayServerURL(server); shown != "" {
 		msg += "; the command in the hint lists the clusters of the current server, and --server (" + shown + ") does not change that"
 	}
-	return engine.ClusterRequiredError(msg)
+	return inKubeconfig(engine.ClusterRequiredError(msg))
 }
 
 // callerCAFlagMissing is the refusal for a sign-in whose caller left out
 // its CA flag name (field), which only a mistake in the code can do: the
 // text of a certificate refusal would name no flag.
 func callerCAFlagMissing(field string) error {
-	return clierr.New(clierr.CodeGeneric, "internal error: "+field+" is empty; the caller must set it to its CA flag, such as --cacert")
+	return withMarker(clierr.New(clierr.CodeGeneric, "internal error: "+field+" is empty; the caller must set it to its CA flag, such as --cacert"), errNoFixInKubeconfig)
 }
 
 // caFlagName is the CA flag the command takes, with its dashes: --cacerts for
@@ -398,7 +396,8 @@ func (tokenCmd) Describe() runtime.Descriptor {
 }
 
 func (t tokenCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Prompter) (runtime.Result, error) {
-	return t.run(ctx, in, p)
+	res, err := t.run(ctx, in, p)
+	return res, classifyPluginError(err)
 }
 
 func (t tokenCmd) run(ctx context.Context, in runtime.Input, p runtime.Prompter) (runtime.Result, error) {
@@ -407,8 +406,8 @@ func (t tokenCmd) run(ctx context.Context, in runtime.Input, p runtime.Prompter)
 	// entry is never served by the native command. The runWithParams guard
 	// below covers callers that bypass run() (e.g. future direct callers).
 	if config.IsLegacyCacheSlot(name) {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--name values starting with '"+config.LegacyCachePrefix+"' are reserved for the legacy token shim's cache slots; use a different name")
+		return runtime.Result{}, withMarker(clierr.New(clierr.CodeValidation,
+			"--name values starting with '"+config.LegacyCachePrefix+"' are reserved for the legacy token shim's cache slots; use a different name"), errFixInKubeconfig)
 	}
 	if config.IsUserIDCacheSlot(name) {
 		return runtime.Result{}, userIDPrefixRefused()
@@ -435,7 +434,7 @@ func (t tokenCmd) run(ctx context.Context, in runtime.Input, p runtime.Prompter)
 	// via runWithParams, which run() never fronts for it.
 	switch {
 	case in.String("cluster") == "" && in.IsSet("cluster"):
-		return runtime.Result{}, runtime.EmptyValueError("cluster")
+		return runtime.Result{}, inKubeconfig(runtime.EmptyValueError("cluster"))
 	case in.String("cluster") == "" && userID == "":
 		return runtime.Result{}, clusterRequiredError(in.String("server"))
 	}
@@ -484,8 +483,8 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 	// guard lives here - not just in run() - so every runWithParams caller is
 	// protected, not only the CLI-flag path.
 	if config.IsLegacyCacheSlot(params.Name) && !params.legacyShim {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--name values starting with '"+config.LegacyCachePrefix+"' are reserved for the legacy token shim's cache slots; use a different name")
+		return runtime.Result{}, withMarker(clierr.New(clierr.CodeValidation,
+			"--name values starting with '"+config.LegacyCachePrefix+"' are reserved for the legacy token shim's cache slots; use a different name"), errFixInKubeconfig)
 	}
 	if config.IsUserIDCacheSlot(params.Name) {
 		return runtime.Result{}, userIDPrefixRefused()
@@ -570,11 +569,16 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 
 	t.resolved = choice
 	t.user = userCheck{userID: params.UserID, authConfig: params.authConfigOfCall(), clusterID: clusterID, serverID: serverID, caSource: caSource, caFrom: caFrom}
-	rancherToken, reuseOn, binding, err := t.storedCredToken(ctx, clients, server, clusterID, params.Name, params.legacyShim, p)
+	rancherToken, facts, binding, err := t.storedCredToken(ctx, clients, server, clusterID, params.Name, params.legacyShim, p)
+	// The user the entry the --name identified records, and the auth config it
+	// records, are what every token of this call is checked against, beside
+	// --user-id.
+	t.user.entry, t.user.entryUser, t.user.entryAuthConfig = facts.entry, facts.entryUser, facts.entryAuthConfig
 	// The plugin-created login runs for an invocation that names a cluster
 	// or a user, whose token it checks. The legacy shim without --cluster
-	// keeps creating the unscoped kubeconfig token from the sign-in.
-	pluginLane := (clusterID != "" || params.UserID != "") && reuseOn
+	// keeps creating the unscoped kubeconfig token from the sign-in. A call
+	// that keeps no plugin login signs in as the sign-in lane below does.
+	pluginLane := (clusterID != "" || params.UserID != "") && facts.reuseOn && !facts.noPluginLogin
 	// An unsettled login counts as a clean miss for this one decision, and
 	// only here: parallel kubectl calls made while an operator's login is
 	// running must queue on the plugin login's own lock rather than each
@@ -622,7 +626,7 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		}
 		// This lane is taken only when the plugin-created login is not,
 		// so a sign-in here keeps no login credential.
-		call := noTerminalCall{name: params.Name, clusterID: clusterID, serverURL: serverID, caCert: caSource, caFrom: caFrom, shim: params.legacyShim, userID: params.UserID, authConfig: params.authConfigOfCall()}
+		call := noTerminalCall{name: params.Name, clusterID: clusterID, serverURL: serverID, caCert: caSource, caFrom: caFrom, shim: params.legacyShim, userID: params.UserID, entryUser: t.user.entryUser, authConfig: t.user.wantAuthConfig()}
 		if clusterID != "" || params.UserID != "" {
 			// The sign-in creates the cluster token itself, with the login
 			// token it just created as bearer, and deletes that login token.
@@ -635,7 +639,7 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 			}
 			signIn = &si
 			fresh := newFreshToken(si.Cluster, client, kube.BaseURL(server), si.Cluster.Bearer)
-			if params.UserID != "" {
+			if t.user.want() != "" {
 				if oerr := t.user.checkSignInOwner(ctx, client, kube.BaseURL(server), si.Cluster, fresh); oerr != nil {
 					return runtime.Result{}, si.withSignInFate(oerr, loginWarnings)
 				}
@@ -656,17 +660,17 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		rancherToken = Token{Token: res.Create.Bearer, ExpiresAt: res.Create.ExpiresAt, fresh: fresh, binding: binding, loginToken: res.Create.Bearer, loginClient: client, loginIsNew: true}
 	case err != nil:
 		// The plugin-created login reaches the same sign-in prompts.
-		return runtime.Result{}, t.withNoTerminalRemedies(err, noTerminalCall{name: params.Name, clusterID: clusterID, serverURL: serverID, caCert: caSource, caFrom: caFrom, shim: params.legacyShim, keepsLogin: pluginLane, userID: params.UserID, authConfig: params.authConfigOfCall()})
+		return runtime.Result{}, t.withNoTerminalRemedies(err, noTerminalCall{name: params.Name, clusterID: clusterID, serverURL: serverID, caCert: caSource, caFrom: caFrom, shim: params.legacyShim, keepsLogin: pluginLane, userID: params.UserID, entryUser: t.user.entryUser, authConfig: t.user.wantAuthConfig()})
 	}
 	if strings.TrimSpace(rancherToken.Token) == "" {
-		return runtime.Result{}, clierr.New(clierr.CodeAuth, "authentication returned an empty token; check the auth config and credentials")
+		return runtime.Result{}, withMarker(clierr.New(clierr.CodeAuth, "authentication returned an empty token; check the auth config and credentials"), errNoFixInKubeconfig)
 	}
 
 	var tokenExpiry time.Time
 	if rancherToken.ExpiresAt != "" {
 		tokenExpiry, err = time.Parse(time.RFC3339, rancherToken.ExpiresAt)
 		if err != nil {
-			perr := clierr.New(clierr.CodeGeneric, "parsing token expiry: "+err.Error())
+			perr := withMarker(clierr.New(clierr.CodeGeneric, "parsing token expiry: "+err.Error()), errNoFixInKubeconfig)
 			if signIn != nil && rancherToken.fresh != nil {
 				// The sign-in's token is not handed over: it is deleted with
 				// its own bearer, and the error reports it and the login
@@ -1171,13 +1175,13 @@ func basicAuth(ctx context.Context, client *http.Client, input *loginInput, p ru
 	}
 	reqBody, err := json.Marshal(body)
 	if err != nil {
-		return notAttempted, fmt.Errorf("failed to marshal request body: %w", err)
+		return notAttempted, flowErrorf("failed to marshal request body: %w", err)
 	}
 
 	reqURL := fmt.Sprintf(loginURL, input.server)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(reqBody))
 	if err != nil {
-		return notAttempted, fmt.Errorf("error creating request: %w", err)
+		return notAttempted, flowErrorf("error creating request: %w", err)
 	}
 	createdAt := time.Now().UTC().Format(time.RFC3339)
 	resp, respBody, err := httpx.Do(client, req)
@@ -1192,7 +1196,7 @@ func basicAuth(ctx context.Context, client *http.Client, input *loginInput, p ru
 // A caller reading the error code sees one class for one fact.
 func loginError(resp *http.Response, body []byte, err error) error {
 	if err != nil {
-		return fmt.Errorf("error logging user in: %w", err)
+		return flowErrorf("error logging user in: %w", err)
 	}
 	if resp.StatusCode == http.StatusCreated {
 		return nil
@@ -1200,10 +1204,10 @@ func loginError(resp *http.Response, body []byte, err error) error {
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		// Rancher answers a wrong password with 401 and a disabled user's
 		// correct one with 403: either way the user cannot sign in.
-		return clierr.New(clierr.CodeAuth, fmt.Sprintf("login rejected: %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))).
-			WithCause(clierr.ResponseError(http.MethodPost, resp.StatusCode, body))
+		return withMarker(clierr.New(clierr.CodeAuth, fmt.Sprintf("login rejected: %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))).
+			WithCause(clierr.ResponseError(http.MethodPost, resp.StatusCode, body)), errNoFixInKubeconfig)
 	}
-	return clierr.FromResponse("login failed", http.MethodPost, resp.StatusCode, body, nil)
+	return fromBelow(clierr.FromResponse("login failed", http.MethodPost, resp.StatusCode, body, nil))
 }
 
 // loginCreateResult classifies a login response: the body declares which
@@ -1254,40 +1258,40 @@ func samlAuth(ctx context.Context, client *http.Client, input *loginInput, p run
 
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		return res, fmt.Errorf("error generating key: %w", err)
+		return res, flowErrorf("error generating key: %w", err)
 	}
 
 	publicKey := privateKey.PublicKey
 	marshalKey, err := json.Marshal(publicKey)
 	if err != nil {
-		return res, fmt.Errorf("error marshaling public key: %w", err)
+		return res, flowErrorf("error marshaling public key: %w", err)
 	}
 	encodedKey := base64.StdEncoding.EncodeToString(marshalKey)
 
 	id, err := generateKey()
 	if err != nil {
-		return res, fmt.Errorf("error generating request id: %w", err)
+		return res, flowErrorf("error generating request id: %w", err)
 	}
 
 	tokenURL := fmt.Sprintf(authTokenURL, input.server, id)
 
 	getReq, err := http.NewRequestWithContext(ctx, http.MethodGet, tokenURL, bytes.NewBuffer(nil))
 	if err != nil {
-		return res, fmt.Errorf("error creating get token request: %w", err)
+		return res, flowErrorf("error creating get token request: %w", err)
 	}
 	getReq.Header.Set("content-type", "application/json")
 	getReq.Header.Set("accept", "application/json")
 
 	deleteReq, err := http.NewRequestWithContext(ctx, http.MethodDelete, tokenURL, bytes.NewBuffer(nil))
 	if err != nil {
-		return res, fmt.Errorf("error creating delete token request: %w", err)
+		return res, flowErrorf("error creating delete token request: %w", err)
 	}
 	deleteReq.Header.Set("content-type", "application/json")
 	deleteReq.Header.Set("accept", "application/json")
 
 	loginURL, err := url.Parse(input.server + "/dashboard/auth/login")
 	if err != nil {
-		return res, fmt.Errorf("error parsing login url: %w", err)
+		return res, flowErrorf("error parsing login url: %w", err)
 	}
 
 	q := url.Values{}
@@ -1318,32 +1322,32 @@ func samlAuth(ctx context.Context, client *http.Client, input *loginInput, p run
 		case <-poll.C:
 			resp, respBody, err := httpx.Do(client, getReq)
 			if err != nil {
-				return res, fmt.Errorf("error fetching auth token: %w", err)
+				return res, flowErrorf("error fetching auth token: %w", err)
 			}
 			switch resp.StatusCode {
 			case http.StatusOK:
 			case http.StatusNotFound:
 				continue
 			default:
-				return res, clierr.FromResponse("error fetching auth token", http.MethodGet, resp.StatusCode, respBody,
-					&clierr.Request{NoCredential: true})
+				return res, fromBelow(clierr.FromResponse("error fetching auth token", http.MethodGet, resp.StatusCode, respBody,
+					&clierr.Request{NoCredential: true}))
 			}
 
 			var deposited Token
 			err = json.Unmarshal(respBody, &deposited)
 			if err != nil {
-				return res, fmt.Errorf("error unmarshaling auth token response: %w", err)
+				return res, flowErrorf("error unmarshaling auth token response: %w", err)
 			}
 			if deposited.Token == "" {
 				continue
 			}
 			decoded, err := base64.StdEncoding.DecodeString(deposited.Token)
 			if err != nil {
-				return res, fmt.Errorf("error decoding auth token: %w", err)
+				return res, flowErrorf("error decoding auth token: %w", err)
 			}
 			decryptedBytes, err := privateKey.Decrypt(nil, decoded, &rsa.OAEPOptions{Hash: crypto.SHA256})
 			if err != nil {
-				return res, fmt.Errorf("error decrypting auth token: %w", err)
+				return res, flowErrorf("error decrypting auth token: %w", err)
 			}
 			bearer := string(decryptedBytes)
 
@@ -1366,13 +1370,13 @@ func samlAuth(ctx context.Context, client *http.Client, input *loginInput, p run
 			ref, ok := TokenRefFromValidatedBearer(TokenKindV3, bearer)
 			if !ok {
 				res.Create.Outcome = CreateUnidentified
-				return res, clierr.New(clierr.CodeAuth, "the auth token deposited for this login is not a usable Rancher token")
+				return res, withMarker(clierr.New(clierr.CodeAuth, "the auth token deposited for this login is not a usable Rancher token"), errNoFixInKubeconfig)
 			}
 			res.Create.Outcome, res.Create.Ref, res.Create.Bearer = CreateKnown, &ref, bearer
 			return res, nil
 
 		case <-timeout.C:
-			return res, clierr.Retryable(clierr.CodeAuth, "timed out waiting for the auth token")
+			return res, withMarker(clierr.Retryable(clierr.CodeAuth, "timed out waiting for the auth token"), errNoFixInKubeconfig)
 		case <-ctx.Done():
 			// Abort promptly on caller cancellation (Ctrl-C via main's
 			// signal-cancellable context, SIGTERM, test timeout) instead of
@@ -1440,23 +1444,23 @@ func getAuthProviders(ctx context.Context, client *http.Client, server string) (
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, authProvidersURL, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error creating request: %w", err)
+		return nil, nil, flowErrorf("error creating request: %w", err)
 	}
 
 	resp, respBody, err := httpx.Do(client, req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("error listing auth providers: %w", err)
+		return nil, nil, fmt.Errorf("error listing auth providers: %w", fromBelow(err))
 	}
 	if resp.StatusCode != http.StatusOK {
 		// The provider list names an API, not an object: a 404 means the
 		// URL does not lead to Rancher.
-		return nil, nil, clierr.FromResponse("error listing auth providers", http.MethodGet, resp.StatusCode, respBody,
-			&clierr.Request{Endpoint: true, NoCredential: true})
+		return nil, nil, fromBelow(clierr.FromResponse("error listing auth providers", http.MethodGet, resp.StatusCode, respBody,
+			&clierr.Request{Endpoint: true, NoCredential: true}))
 	}
 
 	var list providerList
 	if err := json.Unmarshal(respBody, &list); err != nil {
-		return nil, nil, fmt.Errorf("error decoding the auth provider list: %w; check the server URL", err)
+		return nil, nil, marked(fmt.Errorf("error decoding the auth provider list: %w; check the server URL", err), errFixInKubeconfig)
 	}
 
 	var supportedProviders []typedProvider
@@ -1464,7 +1468,7 @@ func getAuthProviders(ctx context.Context, client *http.Client, server string) (
 	for _, raw := range list.Data {
 		var provider providerEntry
 		if err := json.Unmarshal(raw, &provider); err != nil {
-			return nil, nil, fmt.Errorf("error decoding the auth provider list: %w; check the server URL", err)
+			return nil, nil, marked(fmt.Errorf("error decoding the auth provider list: %w; check the server URL", err), errFixInKubeconfig)
 		}
 		providerType := provider.Type
 		if providerType != "" && !supportedAuthProviders[providerType] {
@@ -1488,7 +1492,7 @@ func getAuthProviders(ctx context.Context, client *http.Client, server string) (
 
 			err = json.Unmarshal(raw, tp)
 			if err != nil {
-				return nil, nil, fmt.Errorf("error decoding the auth provider %s: %w", providerType, err)
+				return nil, nil, flowErrorf("error decoding the auth provider %s: %w", providerType, err)
 			}
 
 			if tp.GetType() == "localProvider" {
@@ -1580,7 +1584,7 @@ func selectAuthProvider(ctx context.Context, providers []typedProvider, unsuppor
 		if note != "" {
 			msg += "; " + note
 		}
-		return nil, clierr.New(clierr.CodeGeneric, msg)
+		return nil, withMarker(clierr.New(clierr.CodeGeneric, msg), errNoFixInKubeconfig)
 	}
 
 	if want != "" {
@@ -1594,7 +1598,7 @@ func selectAuthProvider(ctx context.Context, providers []typedProvider, unsuppor
 			if note != "" {
 				msg += "; " + note
 			}
-			return nil, clierr.New(clierr.CodeNotFound, msg).WithCandidates(authConfigCandidates(providers))
+			return nil, withMarker(clierr.New(clierr.CodeNotFound, msg).WithCandidates(authConfigCandidates(providers)), errFixInKubeconfig)
 		}
 		matches := slices.DeleteFunc(slices.Clone(providers), func(prov typedProvider) bool {
 			return prov.GetType() != want && providerName(prov.GetType()) != want
@@ -1605,7 +1609,7 @@ func selectAuthProvider(ctx context.Context, providers []typedProvider, unsuppor
 			if note != "" {
 				msg += "; " + note
 			}
-			return nil, clierr.New(clierr.CodeNotFound, msg).WithCandidates(authConfigCandidates(providers))
+			return nil, withMarker(clierr.New(clierr.CodeNotFound, msg).WithCandidates(authConfigCandidates(providers)), errFixInKubeconfig)
 		case 1:
 			return matches[0], nil
 		}
@@ -1654,7 +1658,7 @@ func chooseAuthConfig(ctx context.Context, entries []typedProvider, note string,
 	if note != "" {
 		msg += "; " + note
 	}
-	ce := clierr.New(clierr.CodeAmbiguousSelection, msg).WithCandidates(authConfigCandidates(entries))
+	ce := withMarker(clierr.New(clierr.CodeAmbiguousSelection, msg).WithCandidates(authConfigCandidates(entries)), errFixInKubeconfig)
 	if !p.CanPrompt() {
 		// Nobody could answer the menu: the exec plugin builds its remedies
 		// from this cause.
@@ -1689,20 +1693,15 @@ func generateKey() (string, error) {
 	return string(token), nil
 }
 
-// resolveConn fills server/CA/cluster from flags, falling back to the CLI
-// config. Flags win over the environment, and the environment over saved
-// state. The CA is the first of: --cacert (--cacerts for the shim);
-// RANCHER_CLI_CACERT, unless RANCHER_CLI_URL names another server or the
-// call skips verification; the CA of the configured server entry the call
-// identifies or whose URL matches (see caForServer); with no server named
-// and no entry identified, the current server entry's CA. A CA saved for
-// one server is never used for another: an explicit --server with no
-// --cacert never inherits the CURRENT context's CA, which belongs to
-// whatever server the context happens to point at.
-// When ignoreCurrentContext is true caForServer's current-server CA preference is
-// suppressed: an empty --cluster stays unscoped, and among same-host CA
-// candidates sorted order wins instead of the current-server entry - driven
-// purely by the flags, never by stored current-context state.
+// resolveConn fills server/CA/cluster from flags, falling back to
+// RANCHER_CLI_URL for the server. The CA is the first of: --cacert (--cacerts
+// for the shim); RANCHER_CLI_CACERT, unless RANCHER_CLI_URL names another
+// server or the call skips verification; the CA of the configured server
+// entry the call identifies or, among the entries whose URL matches, the
+// first by name (see caForServer). A CA saved for one server is never used
+// for another. When ignoreCurrentContext is true (the legacy shim) an empty
+// --cluster stays unscoped and an absent --server is refused - driven purely
+// by the flags.
 // resolveConn accepts the three flag values that drive connection resolution
 // as plain strings rather than a runtime.Input, so callers (runWithParams)
 // can pass runParams fields directly without an adapter wrapper.
@@ -1737,7 +1736,7 @@ func (t tokenCmd) resolveConnWithCA(flagServer, flagCluster, caIn, wantName, use
 	if flagServer == "" || caIn == "" {
 		loaded, cerr := config.Load(config.FilePath(t.dir))
 		if cerr != nil {
-			return "", "", "", "", config.CASource{}, entryChoice{}, cerr
+			return "", "", "", "", config.CASource{}, entryChoice{}, fromBelow(cerr)
 		}
 		cfg = loaded
 	}
@@ -1749,8 +1748,7 @@ func (t tokenCmd) resolveConnWithCA(flagServer, flagCluster, caIn, wantName, use
 	if err != nil {
 		// ignoreCurrentContext is set only by the legacy shim, whose flag is
 		// --cacerts.
-		shim := ignoreCurrentContext
-		return "", "", "", "", config.CASource{}, entryChoice{}, clierr.New(clierr.CodeValidation, "reading "+caReadSource(from, shim)+": "+config.CAFileProblem(err))
+		return "", "", "", "", config.CASource{}, entryChoice{}, caReadError(from, ignoreCurrentContext, err)
 	}
 	return server, caPEM, cluster, caSource, from, choice, nil
 }
@@ -1758,7 +1756,7 @@ func (t tokenCmd) resolveConnWithCA(flagServer, flagCluster, caIn, wantName, use
 // serverRequiredError is the refusal of a flag-driven call with no --server:
 // it is never filled from the current server.
 func serverRequiredError() *clierr.Error {
-	return clierr.New(clierr.CodeValidation, "--server is required")
+	return withMarker(clierr.New(clierr.CodeValidation, "--server is required"), errFixInKubeconfig)
 }
 
 // connectionTarget is the part of resolveConnWithCA that reads only cfg, the
@@ -1766,92 +1764,70 @@ func serverRequiredError() *clierr.Error {
 // is chosen as, before the CA is read (a path or an inline PEM), where it
 // came from, and the entry the call's --name identified when config.yaml
 // was read to choose the CA. cfg may be nil only when flagServer and caIn
-// are both set. The exec plugin's completion of --auth-provider asks it the
-// same question the call itself would answer.
-func connectionTarget(cfg *config.Config, flagServer, cluster, caIn, wantName string, ignoreCurrentContext bool) (server, ca string, from config.CASource, choice entryChoice, err error) {
-	var origin config.ServerURLOrigin
+// are both set. The server is --server, else RANCHER_CLI_URL, never an
+// entry's or the current server's; a server from the variable takes its CA
+// as a typed --server does. The exec plugin's completion of --auth-provider
+// asks it the same question the call itself would answer. The shim argument
+// is the legacy token command, which requires --server.
+func connectionTarget(cfg *config.Config, flagServer, cluster, caIn, wantName string, shim bool) (server, ca string, from config.CASource, choice entryChoice, err error) {
 	server = flagServer
-	explicitServer := server != ""
 	if caIn != "" {
 		from = config.CASource{Kind: config.CASourceFlag}
 	}
 	// Normalize the flag value's scheme here, once: it must happen before
-	// caForServer below, and a config-sourced server (from eff.URL) is always
-	// already scheme-qualified (login rejects a schemeless --server), so
-	// there is no second site left needing this. Guarded on explicitServer -
-	// an empty server must stay "" for the fallback-to-config check below,
-	// not become the bogus non-empty "https://".
-	if explicitServer {
+	// caForServer below, and a variable's value is used as written (a
+	// schemeless one is refused). Guarded on a typed server - an empty server
+	// must stay "" for the variable check below, not become the bogus
+	// non-empty "https://".
+	if server != "" {
 		server = ApplyDefaultScheme(server)
-		origin = config.ServerURLOrigin{Source: "--server", ExecEntryArgument: true}
-		if err := checkServerOrigin(server, origin); err != nil {
+		if err := checkServerOrigin(server, config.ServerURLOrigin{Source: "--server", ExecEntryArgument: true}); err != nil {
 			return "", "", config.CASource{}, entryChoice{}, err
 		}
 	}
 
-	// A ignoreCurrentContext caller is flag-driven by definition: an absent
-	// --server must fail here, never be filled from the config's current
-	// context below - past this point server == "" implies !ignoreCurrentContext.
-	if server == "" && ignoreCurrentContext {
+	// A shim call is flag-driven by definition: an absent --server must fail
+	// here, never be filled from the environment below.
+	if server == "" && shim {
 		return "", "", config.CASource{}, entryChoice{}, serverRequiredError()
 	}
-
-	if server == "" || caIn == "" {
-		if cfg == nil {
-			return "", "", config.CASource{}, entryChoice{}, errors.New("config is not loaded")
-		}
-		// The current server's URL and CA come from EffectiveConnection, which
-		// reads no credential: this call needs where to connect and whom to
-		// trust, never the current entry's login, and a store failure on an
-		// entry it does not use must not abort it.
-		eff := cfg.EffectiveConnection()
+	if server == "" {
+		server = os.Getenv(config.EnvURL)
 		if server == "" {
-			// Only the URL this call takes is refused: a typed good --server
-			// is never refused because of a bad entry or variable.
-			if eff.URLErr != nil {
-				return "", "", config.CASource{}, entryChoice{}, eff.URLErr
-			}
-			server = eff.URL
-			origin = config.EntryOrigin(eff.ServerName)
-			if eff.URLFromVariable {
-				origin = config.ServerURLOrigin{Source: config.EnvURL}
-			}
-			if server != "" {
-				if err := checkServerOrigin(server, origin); err != nil {
-					return "", "", config.CASource{}, entryChoice{}, err
-				}
-			}
+			return "", "", config.CASource{}, entryChoice{}, serverNeededError()
 		}
-		if caIn == "" && server != "" {
-			identified, ierr := identifyEntry(cfg, server, wantName, cluster, ignoreCurrentContext)
-			if ierr != nil {
-				return "", "", config.CASource{}, entryChoice{}, ierr
-			}
-			choice = entryChoice{known: true, name: identified}
-			variable := config.EnvCACertFor(server)
-			switch {
-			case variable != "":
-				caIn, from = variable, config.CASource{Kind: config.CASourceVariable}
-			case identified != "" || explicitServer:
-				var entry string
-				caIn, entry = caForServer(cfg, server, identified, ignoreCurrentContext)
-				if caIn != "" {
-					from = config.CASource{Kind: config.CASourceEntry, Entry: entry}
-				}
-			case eff.CASource.Kind == config.CASourceEntry:
-				// No server named and no entry identified: the current
-				// server entry's CA, which Effective already cleared when
-				// RANCHER_CLI_URL names another server.
-				caIn, from = eff.CA, eff.CASource
-			}
+		if err := checkServerOrigin(server, config.ServerURLOrigin{Source: config.EnvURL}); err != nil {
+			return "", "", config.CASource{}, entryChoice{}, err
 		}
 	}
 
-	if server == "" {
-		return "", "", config.CASource{}, entryChoice{}, clierr.New(clierr.CodeValidation,
-			"--server is required; pass it, or add and log in to a server first")
+	if caIn == "" {
+		if cfg == nil {
+			return "", "", config.CASource{}, entryChoice{}, marked(errors.New("config is not loaded"), errNoFixInKubeconfig)
+		}
+		identified, ierr := identifyEntry(cfg, server, wantName, cluster, shim)
+		if ierr != nil {
+			return "", "", config.CASource{}, entryChoice{}, ierr
+		}
+		choice = entryChoice{known: true, name: identified}
+		if variable := config.EnvCACertFor(server); variable != "" {
+			caIn, from = variable, config.CASource{Kind: config.CASourceVariable}
+		} else {
+			var entry string
+			caIn, entry = caForServer(cfg, server, identified)
+			if caIn != "" {
+				from = config.CASource{Kind: config.CASourceEntry, Entry: entry}
+			}
+		}
 	}
 	return server, caIn, from, choice, nil
+}
+
+// serverNeededError is the refusal of a call with no server: the exec
+// entry's arguments come first, then the variable.
+func serverNeededError() *clierr.Error {
+	return withMarker(clierr.New(clierr.CodeValidation,
+		"--server is required: add --server <url> to the exec block's args in the kubeconfig, or set "+config.EnvURL), errFixInKubeconfig)
 }
 
 // checkServerOrigin refuses a server URL the plugin cannot use: one that
@@ -1860,12 +1836,24 @@ func connectionTarget(cfg *config.Config, flagServer, cluster, caIn, wantName st
 func checkServerOrigin(server string, origin config.ServerURLOrigin) error {
 	canonical, cerr := credhelper.CheckServerURL(server)
 	if cerr != nil {
-		return origin.Refusal(cerr)
+		return inKubeconfig(origin.Refusal(cerr))
 	}
 	if !config.IsSupportedScheme(canonical) {
-		return origin.Refusal(config.ErrServerURLScheme)
+		return inKubeconfig(origin.Refusal(config.ErrServerURLScheme))
 	}
 	return nil
+}
+
+// caReadError is the refusal of a CA that cannot be read. The flag and the
+// variable are values the exec block or the environment of kubectl supplies,
+// so a change there answers it; the CA path a server entry saves is in
+// config.yaml, which no change inside kubectl or the kubeconfig reaches.
+func caReadError(from config.CASource, shim bool, cause error) *clierr.Error {
+	marker := errFixInKubeconfig
+	if from.Kind == config.CASourceEntry {
+		marker = errNoFixInKubeconfig
+	}
+	return withMarker(clierr.New(clierr.CodeValidation, "reading "+caReadSource(from, shim)+": "+config.CAFileProblem(cause)), marker)
 }
 
 // caReadSource names where an unreadable CA came from: the flag the call
@@ -1965,7 +1953,7 @@ func CreateDerivedToken(ctx context.Context, client *http.Client, base, bearerTo
 		return r, ErrExtGroupAbsent
 	}
 	if r.Bearer == "" {
-		return r, clierr.New(clierr.CodeGeneric, "token create response contained no bearer token")
+		return r, withMarker(clierr.New(clierr.CodeGeneric, "token create response contained no bearer token"), errNoFixInKubeconfig)
 	}
 	return r, nil
 }
@@ -1985,11 +1973,11 @@ func postTokenCreate(ctx context.Context, client *http.Client, newRequest func(c
 	notAttempted := CreateResult{Outcome: CreateNotAttempted, Kind: kind, Marked: description != ""}
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return notAttempted, nil, fmt.Errorf("building the token create request: %w", err)
+		return notAttempted, nil, flowErrorf("building the token create request: %w", err)
 	}
 	req, err := newRequest(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
-		return notAttempted, nil, fmt.Errorf("building the token create request: %w", err)
+		return notAttempted, nil, flowErrorf("building the token create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+bearer)
@@ -1999,9 +1987,9 @@ func postTokenCreate(ctx context.Context, client *http.Client, newRequest func(c
 	r := classifyCreate(resp, respBody, err, createdAt, description != "", kind)
 	if err != nil {
 		if ce := tlstrust.TypedError(err); ce != nil {
-			return r, nil, ce
+			return r, nil, fromBelow(ce)
 		}
-		return r, nil, clierr.New(clierr.CodeGeneric, verb+": "+err.Error()).WithCause(err)
+		return r, nil, withMarker(clierr.New(clierr.CodeGeneric, verb+": "+err.Error()).WithCause(err), errNoFixInKubeconfig)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated, http.StatusNotFound:
@@ -2011,7 +1999,7 @@ func postTokenCreate(ctx context.Context, client *http.Client, newRequest func(c
 	case http.StatusForbidden:
 		return r, resp, fmt.Errorf("%w: %w", errCredentialForbidden, clierr.ResponseError(http.MethodPost, resp.StatusCode, respBody))
 	default:
-		return r, resp, clierr.FromResponse(verb, http.MethodPost, resp.StatusCode, respBody, nil)
+		return r, resp, fromBelow(clierr.FromResponse(verb, http.MethodPost, resp.StatusCode, respBody, nil))
 	}
 }
 
@@ -2073,6 +2061,18 @@ type storedCredential struct {
 	entry config.Server
 }
 
+// lookupFacts is what a call learns from reading config.yaml for the stored
+// login lookup beyond the credential: the token-reuse setting as it read it
+// (a config it could not read reads as off), the entry its --name identified
+// and the user and auth config it records ("" for none), and whether the call
+// keeps no plugin login (see StoredLogin).
+type lookupFacts struct {
+	reuseOn                    bool
+	entry                      string
+	entryUser, entryAuthConfig string
+	noPluginLogin              bool
+}
+
 // provenanceTier orders candidates before any other rank: every user entry
 // (any provenance but execLogin, including pre-provenance entries) ranks
 // ahead of every plugin login entry.
@@ -2083,39 +2083,17 @@ func provenanceTier(s config.Server) int {
 	return 0
 }
 
-// The ranker orders an entry by its provenance tier first and its place
-// among the tier's entries second. candidateRankCount is the number of
-// distinct ranks that gives, derived from both counts so a caller can scan
-// every rank without a second number drifting out of sync with the ranker:
-// a third provenance tier raises candidateTierCount, and the scan follows.
-const (
-	candidateTierCount = 2
-	candidatePlaces    = 2
-	candidateRankCount = candidateTierCount * candidatePlaces
-)
-
 // candidateRanker orders the entries that answer for one server URL when
-// the call names none of them: lower is preferred. The provenance tier
-// comes first, then the current server ahead of every other entry. One
-// ranker for both callers, for the reason MatchingServerNames gives for
-// the candidate set itself - the entry a cache record is bound to and the
-// entry a credential is read from must be the same entry, and a
-// tie-break changed at one site and not the other would bind a record to
-// an entry the credential lookup never chooses, so every record for that
-// server becomes a miss.
-// ignoreCurrentContext drops the current-server preference: the shim is
-// driven by its flags alone, never by stored current-context state.
-func candidateRanker(cfg *config.Config, ignoreCurrentContext bool) func(string) int {
-	curServer := ""
-	if !ignoreCurrentContext {
-		curServer = cfg.CurrentServer
-	}
+// the call names none of them: lower is preferred. The provenance tier alone
+// ranks them; the current server is no input. One ranker for both callers, for
+// the reason MatchingServerNames gives for the candidate set itself - the entry
+// a cache record is bound to and the entry a credential is read from must be
+// the same entry, and a tie-break changed at one site and not the other would
+// bind a record to an entry the credential lookup never chooses, so every
+// record for that server becomes a miss.
+func candidateRanker(cfg *config.Config) func(string) int {
 	return func(n string) int {
-		rank := provenanceTier(cfg.Servers[n]) * candidatePlaces
-		if curServer == "" || n != curServer {
-			rank++
-		}
-		return rank
+		return provenanceTier(cfg.Servers[n])
 	}
 }
 
@@ -2130,35 +2108,33 @@ func isLoginIncomplete(err error) bool {
 
 // storedTokenForServer finds the stored login credential the call may use
 // for server. identified is the entry identifyEntry chose; when it is set,
-// only that entry's credential is read, with the plugin's own login entry
-// as the one fallback while token reuse is on (see identifiedCredential).
-// When identified is empty the call named no entry. Without --user-id the
-// entries that answer for the URL are ranked by candidateRanker; more than
-// one credentialed user entry at the winning rank is an error, never a
-// pick, and so are several plugin login entries when no user entry
-// answers. With --user-id the call chooses among the entries that record
-// that user (ownerCredential), and, with an auth config, that auth config or
-// none. A plugin login entry is a candidate only
-// while the token-reuse setting is on. ignoreCurrentContext is the shim's
-// flag-driven mode: no current-server preference, and the error's remedy
-// is the shim's.
-func storedTokenForServer(cfg *config.Config, store CredentialReader, server, identified, clusterID string, ignoreCurrentContext bool, user userCheck) (storedCredential, bool, error) {
+// only that entry's credential is read, with a plugin login entry of the
+// user the call names as the one fallback while token reuse is on (see
+// identifiedCredential). With --user-id and no entry the call chooses among
+// the entries that record that user (ownerCredential), and, with an auth
+// config, that auth config or none. A call that names no entry and no user
+// reads no user entry's login (pluginOnlyCredential). A plugin login entry
+// is a candidate only while the token-reuse setting is on. The third result
+// says the call keeps no plugin login: it signs in and keeps only the cluster
+// token.
+func storedTokenForServer(cfg *config.Config, store CredentialReader, server, identified string, user userCheck) (storedCredential, bool, bool, error) {
 	switch {
 	case identified != "":
 		return identifiedCredential(cfg, store, server, identified, user)
 	case user.userID != "":
-		return ownerCredential(cfg, store, server, user)
+		sc, ok, err := ownerCredential(cfg, store, server, user)
+		return sc, ok, false, err
 	}
-	return rankedCredential(cfg, store, server, clusterID, ignoreCurrentContext, user)
+	return pluginOnlyCredential(cfg, store, server)
 }
 
 // ownerCredential is the lookup for a call with --user-id that named no
 // entry: the entries for the URL that record the user, user entries before
-// plugin login entries (the latter only while token reuse is on), the
-// current server first, then by name. The first that holds a credential
-// answers and the rest are not read; a read that fails ends the lookup with
-// the failure, since the entry that failed might have been the answer. An
-// entry that records no owner is never a candidate.
+// plugin login entries (the latter only while token reuse is on), then by
+// name. The first that holds a credential answers and the rest are not
+// read; a read that fails ends the lookup with the failure, since the entry
+// that failed might have been the answer. An entry that records no owner is
+// never a candidate.
 func ownerCredential(cfg *config.Config, store CredentialReader, server string, user userCheck) (storedCredential, bool, error) {
 	candidates := cfg.OwnedServerNames(server, user.userID, user.authConfig)
 	// An entry whose URL cannot be used answers no call: its login is never
@@ -2169,7 +2145,7 @@ func ownerCredential(cfg *config.Config, store CredentialReader, server string, 
 			return cfg.Servers[n].Provenance == clierr.ProvenanceExecLogin
 		})
 	}
-	rankOf := candidateRanker(cfg, false)
+	rankOf := candidateRanker(cfg)
 	// With an auth config the entries that recorded it come first, then the
 	// ones that recorded none; each group keeps the fixed order.
 	sort.SliceStable(candidates, func(i, j int) bool {
@@ -2187,101 +2163,28 @@ func ownerCredential(cfg *config.Config, store CredentialReader, server string, 
 	return storedCredential{}, false, nil
 }
 
-// rankedCredential is the lookup for a call that named no entry and no
-// user.
-func rankedCredential(cfg *config.Config, store CredentialReader, server, clusterID string, ignoreCurrentContext bool, user userCheck) (storedCredential, bool, error) {
-	candidates := cfg.MatchingServerNames(server)
+// pluginOnlyCredential is the lookup for a call that named no entry and no
+// user: it reads no login stored with auth login, whatever user entries the
+// server has. Only the plugin's own login entries answer, and only while
+// token reuse is on: one answers whatever its user. With several the call
+// signs in and keeps only the cluster token, so no plugin login is read or
+// written for it (the third result), and a cache record of that sign-in is
+// bound to the exact list of plugin logins.
+func pluginOnlyCredential(cfg *config.Config, store CredentialReader, server string) (storedCredential, bool, bool, error) {
+	if !cfg.TokenReuse {
+		return storedCredential{}, false, false, nil
+	}
 	// An entry whose URL cannot be used answers no call: its login is never
 	// read for the host read from that URL.
-	candidates = slices.DeleteFunc(candidates, func(n string) bool { return !usableEntry(cfg, n) })
-	// Plugin login entries are the last resort: none is read while a user
-	// entry answers, and several refuse the call whichever hold a
-	// credential, since nothing says which user's login the call should
-	// use.
-	var plugins []string
-	candidates = slices.DeleteFunc(candidates, func(n string) bool {
-		if cfg.Servers[n].Provenance != clierr.ProvenanceExecLogin {
-			return false
-		}
-		if cfg.TokenReuse {
-			plugins = append(plugins, n)
-		}
-		return true
-	})
-	if len(candidates) == 0 && len(plugins) == 0 {
-		return storedCredential{}, false, nil
-	}
-
-	rankOf := candidateRanker(cfg, ignoreCurrentContext)
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return rankOf(candidates[i]) < rankOf(candidates[j])
-	})
-
-	hitsByRank := map[int][]storedCredential{}
-	// firstHardErr remembers the first non-not-found helper/store failure - a
-	// missing helper binary, timeout, malformed response, version mismatch,
-	// backend outage - and hardErrRank the rank of the entry it came from.
-	// Candidates are read in rank order, so the first is the lowest. A
-	// genuinely misconfigured store is surfaced rather than silently treated
-	// as "no credential" and papered over by the interactive fallback. A
-	// clean miss (ErrNoToken / empty token) is skipped.
-	var (
-		firstHardErr error
-		hardErrRank  int
-	)
-	for _, n := range candidates {
-		cred, ok, gerr := readEntryCredential(cfg, store, n)
-		if gerr != nil {
-			// Anything the identity layer says about this entry ends the
-			// search instead of moving on: a credential another directory
-			// replaced, a login that did not settle, and a record this
-			// directory can no longer read are all "who this entry is
-			// cannot be established". The remaining candidates are other
-			// entries that merely share the URL, so using one of them
-			// would authenticate as that entry's user and hide the
-			// message. A store that could not be reached says nothing about
-			// identity, but it leaves the winner unknown: the entry may
-			// hold a credential at or above the rank of the one that
-			// answers, so the choice below is made only when no failed
-			// read could change it.
-			if config.IsCredentialIdentityError(gerr) {
-				return storedCredential{}, false, gerr
-			}
-			if firstHardErr == nil {
-				firstHardErr, hardErrRank = gerr, rankOf(n)
-			}
-			continue
-		}
-		if ok {
-			hitsByRank[rankOf(n)] = append(hitsByRank[rankOf(n)], cred)
-		}
-	}
-	for rank := range candidateRankCount {
-		hs := hitsByRank[rank]
-		if len(hs) == 0 {
-			continue
-		}
-		if firstHardErr != nil && hardErrRank <= rank {
-			return storedCredential{}, false, firstHardErr
-		}
-		if len(hs) > 1 {
-			return storedCredential{}, false, entryNotNamedError(cfg, hs, clusterID, ignoreCurrentContext)
-		}
-		return hs[0], true, nil
-	}
-	// No user entry produced a token. If any failed with a hard error,
-	// surface it - a helper misconfiguration must not silently fall
-	// through to interactive auth.
-	if firstHardErr != nil {
-		return storedCredential{}, false, firstHardErr
-	}
+	plugins := slices.DeleteFunc(cfg.PluginLoginEntries(server), func(n string) bool { return !usableEntry(cfg, n) })
 	switch len(plugins) {
 	case 0:
-		return storedCredential{}, false, nil
+		return storedCredential{}, false, false, nil
 	case 1:
-		return readEntryCredential(cfg, store, plugins[0])
+		cred, ok, err := readEntryCredential(cfg, store, plugins[0])
+		return cred, ok, false, err
 	}
-	return storedCredential{}, false, pluginEntriesError(server, plugins, cfg, "", user)
+	return storedCredential{}, false, true, nil
 }
 
 // resolveClusterIDForCreate resolves clusterID (an id, a display name, "",
@@ -2297,9 +2200,14 @@ func resolveClusterIDForCreate(ctx context.Context, client *http.Client, base, b
 	get := pluginGetter(client, base, bearerToken)
 	list, err := steve.Clusters(ctx, get)
 	if err != nil {
-		return "", "", err
+		return "", "", fromBelow(err)
 	}
-	return steve.ResolveCluster(ctx, get, list, clusterID, pluginClusterText(clusterID, list))
+	id, warning, err = steve.ResolveCluster(ctx, get, list, clusterID, pluginClusterText(clusterID, list))
+	if ce, ok := errors.AsType[*clierr.Error](err); ok && (ce.Code == clierr.CodeNotFound || ce.Code == clierr.CodeAmbiguousSelection) {
+		// The text asks for another --cluster value in the exec block.
+		return id, warning, inKubeconfig(err)
+	}
+	return id, warning, fromBelow(err)
 }
 
 // pluginClusterListMax bounds the clusters a plugin NOT_FOUND names.
@@ -2343,16 +2251,16 @@ func pluginGetter(client *http.Client, base, bearer string) steve.Getter {
 	return func(ctx context.Context, r steve.Request) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+r.Path(), nil)
 		if err != nil {
-			return nil, clierr.New(clierr.CodeGeneric, "resolving --cluster: "+err.Error())
+			return nil, withMarker(clierr.New(clierr.CodeGeneric, "resolving --cluster: "+err.Error()), errNoFixInKubeconfig)
 		}
 		req.Header.Set("Authorization", "Bearer "+bearer)
 		req.Header.Set("Accept", "application/json")
 		resp, body, err := httpx.Do(client, req)
 		if err != nil {
 			if ce := tlstrust.TypedError(err); ce != nil {
-				return nil, ce
+				return nil, fromBelow(ce)
 			}
-			return nil, clierr.New(clierr.CodeGeneric, "resolving --cluster: "+err.Error())
+			return nil, withMarker(clierr.New(clierr.CodeGeneric, "resolving --cluster: "+err.Error()), errNoFixInKubeconfig)
 		}
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return body, nil
@@ -2361,7 +2269,7 @@ func pluginGetter(client *http.Client, base, bearer string) steve.Getter {
 			return nil, fmt.Errorf("resolving --cluster: %w: %w", errCredentialUnauthorized,
 				clierr.ResponseError(http.MethodGet, resp.StatusCode, body))
 		}
-		return nil, clierr.FromResponse("resolving --cluster", http.MethodGet, resp.StatusCode, body, nil)
+		return nil, fromBelow(clierr.FromResponse("resolving --cluster", http.MethodGet, resp.StatusCode, body, nil))
 	}
 }
 
@@ -2381,9 +2289,10 @@ const legacyTokenTTL = 15 * time.Minute
 // credential was found; errStoredCredentialRejected and
 // *pluginCredentialRejected are the two 401 outcomes, and a 403 is an RBAC
 // error; see classifyRejection. An unreadable config.yaml is noticed
-// and also falls through to errNoStoredCredential (the config load failure
-// itself is never returned as a hard error here - see the doc on the -
-// no-input leftovers in the package's fix history). Any other non-nil error
+// and also falls through to errNoStoredCredential, unless the call names an
+// entry (its --name) or the connection setup identified one: the sign-in that follows is then
+// checked against that entry's recorded user, which this load would have
+// read, so the call stops with configUnreadableError. Any other non-nil error
 // is a real failure (network/TLS/5xx, or an unresolvable --cluster) that
 // the caller must surface directly.
 // wantName is the exec entry's --name; identifyEntry decides which server
@@ -2404,15 +2313,27 @@ const legacyTokenTTL = 15 * time.Minute
 // not verify the server, when the call passes --skip-verify. A 401 over the
 // client that verifies the server is marked (rejectedOverVerified), and the
 // sign-in that follows verifies the server too.
-func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, server, clusterID, wantName string, ignoreCurrentContext bool, p runtime.Prompter) (Token, bool, config.CacheBinding, error) {
+func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, server, clusterID, wantName string, ignoreCurrentContext bool, p runtime.Prompter) (Token, lookupFacts, config.CacheBinding, error) {
 	cfg, err := config.Load(config.FilePath(t.dir))
 	if err != nil {
+		// A call that names an entry may have read config.yaml for it only
+		// here (one with --cacert reads it nowhere before), so the name is the
+		// condition, not what the first read identified. The shim's name is a
+		// cache label, not an entry.
+		entry, identified := t.resolved.name, t.resolved.name != ""
+		if !identified && !ignoreCurrentContext {
+			entry = wantName
+		}
+		if entry != "" {
+			return Token{}, lookupFacts{}, config.CacheBinding{}, configUnreadableError(entry, identified, err)
+		}
 		p.Notice(fmt.Sprintf("config unreadable: %v - skipping token creation from the stored credential", err))
-		return Token{}, false, config.CacheBinding{}, errNoStoredCredential
+		return Token{}, lookupFacts{}, config.CacheBinding{}, errNoStoredCredential
 	}
 	lookup := lookupStoredLogin(cfg, t.store, server, wantName, clusterID, ignoreCurrentContext, t.resolved, t.user)
+	facts := lookupFacts{reuseOn: cfg.TokenReuse, entry: lookup.Identified, entryUser: lookup.entryUser, entryAuthConfig: lookup.entryAuthConfig, noPluginLogin: lookup.noPluginLogin}
 	if lookup.identifiedErr {
-		return Token{}, cfg.TokenReuse, config.CacheBinding{}, lookup.Err
+		return Token{}, facts, config.CacheBinding{}, lookup.Err
 	}
 	identified := lookup.Identified
 	// Every record this call leads to is made after a read of t.store,
@@ -2427,9 +2348,9 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 		// A hard store/helper failure (missing binary, timeout, malformed
 		// response, version mismatch, backend outage) must surface, never be
 		// papered over by falling through to interactive auth.
-		return Token{}, cfg.TokenReuse, binding, lookup.Err
+		return Token{}, facts, binding, lookup.Err
 	case LookupNone:
-		return Token{}, cfg.TokenReuse, binding, errNoStoredCredential
+		return Token{}, facts, binding, errNoStoredCredential
 	}
 	sc := lookup.cred
 	// The entry that answered decides the binding: the identified entry's
@@ -2448,7 +2369,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 		if clients.skipVerify {
 			// The entry whose CA the call reads from config.yaml: the save
 			// names it when the CA did not come from an entry.
-			_, caEntry := caForServer(cfg, server, identified, ignoreCurrentContext)
+			_, caEntry := caForServer(cfg, server, identified)
 			lead, remedy = clients.storedLoginRefusal(sc, caEntry)
 		}
 		client, err = clients.verified(remedy)
@@ -2456,13 +2377,13 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 		client, err = clients.signInClient()
 	}
 	if err != nil {
-		return Token{}, cfg.TokenReuse, binding, err
+		return Token{}, facts, binding, err
 	}
 	stored, ref := sc.token, sc.ref
 	base := kube.BaseURL(server)
 	resolvedCluster, warning, rerr := resolveClusterIDForCreate(ctx, client, base, stored, clusterID)
 	if rerr != nil {
-		return Token{}, cfg.TokenReuse, binding, withLead(markRejection(t.classifyRejection(rerr, sc, clusterID, true, p), verified), lead)
+		return Token{}, facts, binding, withLead(markRejection(t.classifyRejection(rerr, sc, clusterID, true, p), verified), lead)
 	}
 	if warning != "" {
 		p.Notice(warning)
@@ -2480,7 +2401,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 		case errors.Is(err, ErrExtGroupAbsent) && !isPlugin && t.user.userID != "":
 			// The stored login itself would be handed kubectl, and no
 			// response says whose it is.
-			return Token{}, cfg.TokenReuse, binding, t.user.noOwnerWithoutExtTokens(sc.name)
+			return Token{}, facts, binding, t.user.noOwnerWithoutExtTokens(sc.name)
 		case errors.Is(err, ErrExtGroupAbsent) && !isPlugin:
 			// Legacy Rancher with no ext.cattle.io: use the stored token
 			// itself, matching auth login's own fallback. The stored token
@@ -2508,11 +2429,11 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 			} else {
 				p.Notice(fmt.Sprintf("this Rancher does not serve ext.cattle.io; caching the stored login token for %s", legacyTokenTTL))
 			}
-			return Token{Token: stored, ExpiresAt: expiry.UTC().Format(time.RFC3339), noDiskCache: noDiskCache, binding: binding, loginToken: stored, loginClient: client}, cfg.TokenReuse, binding, nil
+			return Token{Token: stored, ExpiresAt: expiry.UTC().Format(time.RFC3339), noDiskCache: noDiskCache, binding: binding, loginToken: stored, loginClient: client}, facts, binding, nil
 		case errors.Is(err, errCredentialUnauthorized), errors.Is(err, errCredentialForbidden):
-			return Token{}, cfg.TokenReuse, binding, markRejection(t.classifyRejection(err, sc, resolvedCluster, created.Kind == TokenKindExt, p), verified)
+			return Token{}, facts, binding, markRejection(t.classifyRejection(err, sc, resolvedCluster, created.Kind == TokenKindExt, p), verified)
 		default:
-			return Token{}, cfg.TokenReuse, binding, withLead(err, lead)
+			return Token{}, facts, binding, withLead(err, lead)
 		}
 	}
 	// The child token is CLI-created even when the stored parent is not:
@@ -2521,7 +2442,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 	fresh := newFreshToken(created, client, base, stored)
 	if t.user.userID != "" {
 		if oerr := t.user.checkCreatedOwner(ctx, cfg, created, fresh, sc); oerr != nil {
-			return Token{}, cfg.TokenReuse, binding, oerr
+			return Token{}, facts, binding, oerr
 		}
 		if t.user.authConfig != "" {
 			// A response that names no auth config cannot be checked. One that
@@ -2530,17 +2451,17 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 			// a --name that identifies it is refused before any request, and
 			// the call fails.
 			if created.AuthConfig == "" {
-				return Token{}, cfg.TokenReuse, binding, t.user.refuseNoAuthConfig(ctx, created, fresh, sc)
+				return Token{}, facts, binding, t.user.refuseNoAuthConfig(ctx, created, fresh, sc)
 			}
 			if sc.entry.TokenUserID != "" && sc.entry.TokenAuthConfig == "" {
 				binding, _ = binding.RecordAuthConfig(t.dir, sc.name, created.AuthConfig)
 			}
 			if created.AuthConfig != t.user.authConfig {
-				return Token{}, cfg.TokenReuse, binding, t.user.refuseOtherAuthConfig(ctx, cfg, created, fresh, sc)
+				return Token{}, facts, binding, t.user.refuseOtherAuthConfig(ctx, cfg, created, fresh, sc)
 			}
 		}
 	}
-	return Token{Token: bearer, ExpiresAt: expiresAt, fresh: fresh, binding: binding, loginToken: stored, loginClient: client}, cfg.TokenReuse, binding, nil
+	return Token{Token: bearer, ExpiresAt: expiresAt, fresh: fresh, binding: binding, loginToken: stored, loginClient: client}, facts, binding, nil
 }
 
 // classifyRejection maps a 401 or 403 from any credential-authenticated
@@ -2559,11 +2480,11 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 func (t tokenCmd) classifyRejection(err error, sc storedCredential, cluster string, ext bool, p runtime.Prompter) error {
 	switch {
 	case errors.Is(err, errCredentialForbidden) && cluster != "":
-		return clierr.New(clierr.CodeRBAC,
-			fmt.Sprintf("the stored login credential for %q cannot create tokens: %s; "+grantCluster, sc.name, clierr.From(err).Message, clierr.ShellQuote(cluster))).WithCause(err)
+		return withMarker(clierr.New(clierr.CodeRBAC,
+			fmt.Sprintf("the stored login credential for %q cannot create tokens: %s; "+grantCluster, sc.name, clierr.From(err).Message, clierr.ShellQuote(cluster))).WithCause(err), errNoFixInKubeconfig)
 	case errors.Is(err, errCredentialForbidden):
-		return clierr.New(clierr.CodeRBAC,
-			fmt.Sprintf("the stored login credential for %q cannot create tokens: %s; %s", sc.name, clierr.From(err).Message, noTokenPermissionTextOf(sc.entry.TokenUserID, configStatusEntry(sc), ext))).WithCause(err)
+		return withMarker(clierr.New(clierr.CodeRBAC,
+			fmt.Sprintf("the stored login credential for %q cannot create tokens: %s; %s", sc.name, clierr.From(err).Message, noTokenPermissionTextOf(sc.entry.TokenUserID, configStatusEntry(sc), ext))).WithCause(err), errNoFixInKubeconfig)
 	case errors.Is(err, errCredentialUnauthorized) && sc.entry.Provenance == clierr.ProvenanceExecLogin:
 		return &pluginCredentialRejected{name: sc.name}
 	case errors.Is(err, errCredentialUnauthorized):
@@ -2585,26 +2506,16 @@ func (t tokenCmd) classifyRejection(err error, sc storedCredential, cluster stri
 // by scheme+host via SameServerURL), or "" if none matches - an explicit
 // --server with no --cacert never silently borrows a different server's
 // trust root. Among several matching entries and no identified one, the
-// current server wins unless ignoreCurrentContext, and the first by sorted
-// entry name otherwise, so repeated calls with the same config always
-// return the same CA regardless of map-iteration order.
-func caForServer(cfg *config.Config, server, identified string, ignoreCurrentContext bool) (ca, entry string) {
+// first by sorted entry name, so repeated calls with the same config always
+// return the same CA regardless of map-iteration order; no entry is
+// preferred for being the default.
+func caForServer(cfg *config.Config, server, identified string) (ca, entry string) {
 	if identified != "" {
 		return cfg.Servers[identified].CA, identified
 	}
 	matches := matchingServerNames(cfg, server)
 	if len(matches) == 0 {
 		return "", ""
-	}
-	if !ignoreCurrentContext {
-		curName, _, err := cfg.CurrentServerEntry()
-		if err == nil {
-			for _, n := range matches {
-				if n == curName {
-					return cfg.Servers[n].CA, n
-				}
-			}
-		}
 	}
 	return cfg.Servers[matches[0]].CA, matches[0]
 }

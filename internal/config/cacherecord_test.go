@@ -11,12 +11,13 @@ import (
 )
 
 // recordConfig is a directory's config with two user entries and the
-// plugin's own login entry at one URL, and an entry at another.
+// plugin's own login entry at one URL, and an entry at another. prod and the
+// plugin login record the user u-1; staging records none.
 func recordConfig() *Config {
 	return &Config{CurrentServer: "prod", TokenReuse: true, Servers: map[string]Server{
-		"prod":              {URL: "https://r.ex", CacheBindingID: "b-prod"},
+		"prod":              {URL: "https://r.ex", CacheBindingID: "b-prod", TokenUserID: "u-1"},
 		"staging":           {URL: "https://r.ex", CacheBindingID: "b-staging"},
-		"exec-login-r.ex":   {URL: "https://r.ex", CacheBindingID: "b-plugin", Provenance: clierr.ProvenanceExecLogin},
+		"exec-login-r.ex":   {URL: "https://r.ex", CacheBindingID: "b-plugin", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"},
 		"elsewhere":         {URL: "https://other.ex", CacheBindingID: "b-else"},
 		"exec-login-other1": {URL: "https://other.ex", CacheBindingID: "b-plugin-else", Provenance: clierr.ProvenanceExecLogin},
 	}}
@@ -26,9 +27,10 @@ func recordConfig() *Config {
 // constructor writes: the identified entry's own credential binds that
 // entry alone, with the setting for a plugin login entry; any other record
 // of an identified call binds that entry, the setting and, with it on, the
-// URL's plugin login entries exactly; a call that identifies none binds
-// every entry for the URL exactly, the current server among them and the
-// setting, and the legacy shim's leaves the current server out.
+// URL's plugin login entries that record the user the entry records exactly;
+// a call that identifies none binds the URL's plugin login entries exactly and
+// the setting, and carries an empty current server field, which the legacy
+// shim's record leaves out.
 func TestEachBindingIsBoundToWhatItsLookupReads(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
@@ -66,22 +68,22 @@ func TestEachBindingIsBoundToWhatItsLookupReads(t *testing.T) {
 		{
 			name:  "a call that identifies no entry",
 			build: func(cfg *Config) CacheBinding { return CacheBindingForServer("/d", cfg, "https://r.ex", false) },
-			want: cachedCred{Kind: recordServer, CurrentServer: new("prod"), TokenReuse: &on, Entries: &[]cachedEntry{
-				{Name: "exec-login-r.ex", BindingID: "b-plugin"}, {Name: "prod", BindingID: "b-prod"}, {Name: "staging", BindingID: "b-staging"},
+			want: cachedCred{Kind: recordServer, CurrentServer: new(""), TokenReuse: &on, Entries: &[]cachedEntry{
+				{Name: "exec-login-r.ex", BindingID: "b-plugin"},
 			}},
 		},
 		{
-			name:  "a call that identifies no entry, the current server at another URL",
+			name:  "a call that identifies no entry, at another URL",
 			build: func(cfg *Config) CacheBinding { return CacheBindingForServer("/d", cfg, "https://other.ex", false) },
 			want: cachedCred{Kind: recordServer, CurrentServer: new(""), TokenReuse: &on, Entries: &[]cachedEntry{
-				{Name: "elsewhere", BindingID: "b-else"}, {Name: "exec-login-other1", BindingID: "b-plugin-else"},
+				{Name: "exec-login-other1", BindingID: "b-plugin-else"},
 			}},
 		},
 		{
 			name:  "the legacy shim",
 			build: func(cfg *Config) CacheBinding { return CacheBindingForServer("/d", cfg, "https://r.ex", true) },
 			want: cachedCred{Kind: recordServer, TokenReuse: &on, Entries: &[]cachedEntry{
-				{Name: "exec-login-r.ex", BindingID: "b-plugin"}, {Name: "prod", BindingID: "b-prod"}, {Name: "staging", BindingID: "b-staging"},
+				{Name: "exec-login-r.ex", BindingID: "b-plugin"},
 			}},
 		},
 		{
@@ -130,7 +132,7 @@ func TestAWriteIsRefusedWhileAnyBoundEntryIsPaused(t *testing.T) {
 	}{
 		{"the identified entry", CacheBindingForIdentified("/d", pause("prod"), "https://r.ex", "prod", "", ""), "prod"},
 		{"the plugin's login entry an identified call is bound to", CacheBindingForIdentified("/d", pause("exec-login-r.ex"), "https://r.ex", "prod", "", ""), "exec-login-r.ex"},
-		{"another entry for the URL of a call that identifies none", CacheBindingForServer("/d", pause("staging"), "https://r.ex", false), "staging"},
+		{"the plugin's login entry a call that identifies none is bound to", CacheBindingForServer("/d", pause("exec-login-r.ex"), "https://r.ex", false), "exec-login-r.ex"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,6 +152,8 @@ func TestAWriteIsRefusedWhileAnyBoundEntryIsPaused(t *testing.T) {
 			"an identified call's record is not bound to the other user entries for the URL")
 		assert.NoError(t, CacheBindingFor("/d", pause("exec-login-r.ex"), "prod").writable(),
 			"nor is a record of the identified entry's own credential bound to the plugin's login entry")
+		assert.NoError(t, CacheBindingForServer("/d", pause("staging"), "https://r.ex", false).writable(),
+			"nor is a record of a call that identifies none bound to a user entry")
 	})
 }
 
@@ -200,9 +204,7 @@ func TestAPluginCreatedLoginsBindingAddsTheEntryItWrote(t *testing.T) {
 			loginWrote(cfg, "exec-login-r.ex", "b-new")
 		})}
 		got := out.CacheBindingOver("/d", lookup).record("tok", time.Time{}, "n", "https://r.ex", "c")
-		assert.Equal(t, &[]cachedEntry{
-			{Name: "exec-login-r.ex", BindingID: "b-new"}, {Name: "prod", BindingID: "b-prod"}, {Name: "staging", BindingID: "b-staging"},
-		}, got.Entries, "added in order")
+		assert.Equal(t, &[]cachedEntry{{Name: "exec-login-r.ex", BindingID: "b-new"}}, got.Entries, "the created plugin login entry is listed")
 	})
 
 	t.Run("the entry the call identified", func(t *testing.T) {
@@ -334,7 +336,7 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		return func(cfg *Config) {
 			s := Server{URL: url, CacheBindingID: "b-" + name}
 			if plugin {
-				s.Provenance = clierr.ProvenanceExecLogin
+				s.Provenance, s.TokenUserID = clierr.ProvenanceExecLogin, "u-1"
 			}
 			cfg.Servers[name] = s
 		}
@@ -376,15 +378,16 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		assert.True(t, judge(off, own), "a user entry's own record is not bound to the setting")
 	})
 
-	t.Run("the current server", func(t *testing.T) {
+	t.Run("the current server is no input", func(t *testing.T) {
 		t.Parallel()
 		unnamed := rec(CacheBindingForServer("/d", recordConfig(), "https://r.ex", false), "kube-c")
-		assert.False(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "staging" }), unnamed),
+		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "staging" }), unnamed),
 			"the current server moved to another entry for the URL")
-		away := with(func(cfg *Config) { cfg.CurrentServer = "elsewhere" })
-		fromAway := rec(CacheBindingForServer("/d", away, "https://r.ex", false), "kube-c")
-		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "exec-login-other1" }), fromAway),
-			"a move between two entries at another URL changes nothing the lookup reads")
+		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "exec-login-r.ex" }), unnamed),
+			"the current server moved to a plugin login entry")
+		identified := rec(CacheBindingForIdentified("/d", recordConfig(), "https://r.ex", "prod", "", ""), "prod")
+		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "staging" }), identified),
+			"a call that identifies an entry reads no current server either")
 		shim := rec(CacheBindingForServer("/d", recordConfig(), "https://r.ex", true), LegacyCachePrefix+"alice")
 		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "staging" }), shim),
 			"the legacy shim ignores the current server")
@@ -394,10 +397,15 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		t.Parallel()
 		unnamed := rec(CacheBindingForServer("/d", recordConfig(), "https://r.ex", false), "kube-c")
 		assert.False(t, judge(with(func(cfg *Config) {
+			s := cfg.Servers["exec-login-r.ex"]
+			s.CacheBindingID = "b-plugin-2"
+			cfg.Servers["exec-login-r.ex"] = s
+		}), unnamed), "a listed entry's id advanced")
+		assert.True(t, judge(with(func(cfg *Config) {
 			s := cfg.Servers["staging"]
 			s.CacheBindingID = "b-staging-2"
 			cfg.Servers["staging"] = s
-		}), unnamed), "a listed entry's id advanced")
+		}), unnamed), "a user entry is not listed; its id is no input")
 	})
 
 	t.Run("an identified call's plugin login entries", func(t *testing.T) {
@@ -439,4 +447,73 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		require.ErrorIs(t, b.writable(), errCacheRecordRefused)
 		assert.False(t, CacheBinding{}.Refused(), "a binding nobody built is a failure, not a refusal")
 	})
+}
+
+// TestOnlyRecordsWithAnEmptyCurrentFieldAndAPassingListAreServed asserts, for
+// records at the current version of the server and owner kinds, that the
+// lookup serves a record only when its current-server field is empty and its
+// list passes: a non-empty field is a miss whichever list the record has; a
+// server record's list passes only when it names the plugin login entries at
+// the server, so a list that names a user entry is a miss and a list of the
+// plugin logins alone is served beside a user entry at the same server; an
+// owner record keeps its list of the entries that record its owner; and a
+// legacy shim record, whose field is nil, stays served while its list passes.
+func TestOnlyRecordsWithAnEmptyCurrentFieldAndAPassingListAreServed(t *testing.T) {
+	t.Parallel()
+	cfg := recordConfig()
+	a := &CacheAnchor{Dir: "/d", Cfg: cfg}
+	server := func(change func(r *cachedCred)) cachedCred {
+		r := CacheBindingForServer("/d", cfg, "https://r.ex", false).record("tok", time.Time{}, "kube", "https://r.ex", "c")
+		if change != nil {
+			change(&r)
+		}
+		return r
+	}
+	shim := func(change func(r *cachedCred)) cachedCred {
+		r := CacheBindingForServer("/d", cfg, "https://r.ex", true).record("tok", time.Time{}, LegacyCachePrefix+"alice", "https://r.ex", "c")
+		if change != nil {
+			change(&r)
+		}
+		return r
+	}
+	owner := func(change func(r *cachedCred)) cachedCred {
+		r := CacheBindingForOwner("/d", cfg, "https://r.ex", "u-1", "").record("tok", time.Time{}, "", "https://r.ex", "c")
+		if change != nil {
+			change(&r)
+		}
+		return r
+	}
+	named := func(entries ...string) func(r *cachedCred) {
+		return func(r *cachedCred) {
+			list := make([]cachedEntry, 0, len(entries))
+			for _, n := range entries {
+				list = append(list, cachedEntry{Name: n, BindingID: cfg.Servers[n].CacheBindingID})
+			}
+			r.Entries = &list
+		}
+	}
+	field := func(value string) func(r *cachedCred) { return func(r *cachedCred) { r.CurrentServer = &value } }
+
+	for _, tc := range []struct {
+		name   string
+		rec    cachedCred
+		served bool
+	}{
+		{"a server record, an empty field, the plugin logins listed, a user entry at the server", server(nil), true},
+		{"a server record with a non-empty field", server(field("prod")), false},
+		{"a server record with a non-empty field that names the plugin login", server(field("exec-login-r.ex")), false},
+		{"a server record whose list names a user entry", server(named("exec-login-r.ex", "prod")), false},
+		{"a server record whose list names only a user entry", server(named("prod")), false},
+		{"a server record with an empty list while a plugin login is at the server", server(named()), false},
+		{"a legacy shim record, a nil field, its list passing", shim(nil), true},
+		{"a legacy shim record whose list names a user entry", shim(named("exec-login-r.ex", "prod")), false},
+		{"a legacy shim record with an empty field", shim(field("")), false},
+		{"an owner record, an empty field, the entries that record its owner", owner(nil), true},
+		{"an owner record with a non-empty field", owner(field("prod")), false},
+		{"an owner record whose list leaves out an entry that records its owner", owner(named("prod")), false},
+		{"an owner record whose list names an entry that records another user", owner(named("prod", "exec-login-r.ex", "staging")), false},
+		{"a record of the version before this one", server(func(r *cachedCred) { r.Version = cacheRecordVersion - 1 }), false},
+	} {
+		assert.Equal(t, tc.served, a.valid(tc.rec), tc.name)
+	}
 }

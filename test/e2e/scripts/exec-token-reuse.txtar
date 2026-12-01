@@ -58,22 +58,28 @@ exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CA
 # cached cluster tokens recorded on it with their own bearer, the plugin's
 # login last - then removes the entry. With a different, valid current
 # server in place (an address nothing listens on), any request to it would
-# fail loudly. The first sign-in's token, cached before any entry existed,
-# has no entry to be recorded on: reported noEntry, never sent.
+# fail loudly. The cache records of the two sign-ins made with the setting
+# off list no entry: no entry's delete selects them. The delete neither
+# revokes nor reports them, and their tokens stay in use.
 exec rancher config add-server other --url https://127.0.0.1:1
 exec rancher auth set-default-profile other
 exec rancher config delete-server $ENTRY -o json
 cp stdout deleted.json
 jsonquery deleted.json 'data.revoked.#(source=="login").source' login
-jsonquery deleted.json 'data.notRevoked.#' 1
-jsonquery deleted.json data.notRevoked.0.reason noEntry
-jsonquery deleted.json data.notRevoked.0.retry manual
+jsonquery deleted.json 'data.revoked.#' 3
+jsonquery deleted.json 'data.deletedCache.#' 2
+jsonquery deleted.json 'data.notRevoked.#' 0
+exec rancher auth list-tokens -o json
+jsonquery stdout 'data.#' 2
 
 # A leftover and its recovery: prod is logged in as e2e-user, then again as
 # e2e-other, so e2e-user's token is a record of another owner, which no
 # login of prod may revoke. The logout reports it otherOwner with the
 # sequence that logs in as its owner and deletes it; running that
-# sequence deletes exactly that token.
+# sequence deletes exactly that token. The two records of the sign-ins made
+# with the setting off belong to no server entry. The logout leaves them and
+# lists their keys in leftCache; the key it lists deletes its record and
+# revokes its token with its own bearer.
 ttyin -stdin creds.txt
 exec rancher auth login prod --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
 ttyin -stdin other-creds.txt
@@ -84,12 +90,22 @@ jsonquery logout.json 'data.revoked.#' 1
 jsonquery logout.json 'data.notRevoked.#' 1
 jsonquery logout.json data.notRevoked.0.reason otherOwner
 jsonquery logout.json data.notRevoked.0.retry manual
+jsonquery logout.json 'data.deletedCache.#' 0
+jsonquery logout.json 'data.leftCache.#' 2
+jsonget logout.json data.leftCache.0 left.txt
+setenvfrom LEFTKEY left.txt
 jsonget logout.json data.notRevoked.0.ref.name leftover.txt
 setenvfrom LEFTOVER leftover.txt
 jsonget logout.json data.notRevoked.0.recovery.1 useserver.txt
 grep 'rancher --config '''$WORK${/}rancher-config''' --profile ''recover-127\.0\.0\.1-' useserver.txt
 ttyin -stdin creds.txt
 exec rancher auth login recover-e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
+exec rancher auth delete-token $LEFTKEY -o json
+jsonquery stdout 'data.revoked.#' 1
+jsonquery stdout data.revoked.0.source cache
+jsonquery stdout 'data.notRevoked.#' 0
+exec rancher auth list-tokens -o json
+jsonquery stdout 'data.#' 1
 exec rancher --profile recover-e2e delete token $LEFTOVER --apply --yes -o json
 jsonquery stdout data.deleted $LEFTOVER
 jsonquery stdout data.waited true

@@ -39,22 +39,30 @@ func TestLegacyTokenDescriptor(t *testing.T) {
 		"auth-provider", "auth-flow", "cacerts", "skip-verify"}, names)
 }
 
+// serveExtCreate answers the ext token create with a token that has no expiry
+// and every other path with 404: a Rancher a plugin login can create tokens at.
+func serveExtCreate(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == ExtTokensPath && r.Method == http.MethodPost {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"metadata":{"name":"legacy-created"},"status":{"bearerToken":"ext/legacy-created:secret"}}`))
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
+}
+
 // TestLegacyTokenSlotSeparation verifies that two invocations differing only
 // in --user produce two distinct cache entries: the slot key includes the user
 // under the "legacy:" prefix, so per-user credentials never collide.
 func TestLegacyTokenSlotSeparation(t *testing.T) {
-	// A server that 404s all paths looks like a legacy Rancher with no
-	// ext.cattle.io: storedCredToken falls back to the stored login token
-	// with a bounded TTL, which is then written to the cache.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
+	// The plugin login at the server is the one login the shim may use; the
+	// token it creates is written to the cache.
+	srv := httptest.NewServer(http.HandlerFunc(serveExtCreate))
 	defer srv.Close()
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -103,7 +111,7 @@ func TestLegacyTokenEmitsV1Beta1(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -189,8 +197,9 @@ func TestLegacyTokenNoContextCluster(t *testing.T) {
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
 
 	cfg := &config.Config{
+		TokenReuse:    true,
 		CurrentServer: "prod",
-		Servers:       map[string]config.Server{"prod": {URL: srv.URL}},
+		Servers:       map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -332,10 +341,11 @@ func TestLegacyTokenStoreErrorForAmbientServerDoesNotBlockCreate(t *testing.T) {
 	// Config: current server points at server A. Server A's GetToken will
 	// hard-fail via errGetTokenStore, but the shim targets server B.
 	cfg := &config.Config{
+		TokenReuse:    true,
 		CurrentServer: "server-a",
 		Servers: map[string]config.Server{
-			"server-a": {URL: "https://server-a.example"},
-			"server-b": {URL: srvB.URL},
+			"server-a": {URL: "https://server-a.example", Provenance: clierr.ProvenanceExecLogin},
+			"server-b": {URL: srvB.URL, Provenance: clierr.ProvenanceExecLogin},
 		},
 	}
 	cfg.SetPath(config.FilePath(dir))
@@ -409,15 +419,13 @@ func TestLegacyTokenRejectsBlankServer(t *testing.T) {
 // a call with "alice", ensuring a templated or hand-edited kubeconfig that
 // produces padded values does not fragment the cache.
 func TestLegacyTokenPaddedUserHitsSameCacheSlot(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(serveExtCreate))
 	defer srv.Close()
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -460,14 +468,19 @@ func TestLegacyTokenPaddedUserHitsSameCacheSlot(t *testing.T) {
 // "local" - no cluster-list HTTP round-trip is needed, keeping the server stub minimal.
 func TestLegacyTokenPaddedClusterHitsSameCacheSlot(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound) // looks like legacy Rancher with no ext.cattle.io
+		if r.URL.Path == ExtTokensPath && r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"metadata":{"name":"legacy-created"},"spec":{"clusterName":"local"},"status":{"bearerToken":"ext/legacy-created:secret"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srv.Close()
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -530,10 +543,11 @@ func TestShimPathIgnoresCurrentContext(t *testing.T) {
 	// wrong-server is the current server, at another URL; GetToken for it will hard-error.
 
 	cfg := &config.Config{
+		TokenReuse:    true,
 		CurrentServer: "wrong-server",
 		Servers: map[string]config.Server{
-			"right-server": {URL: srv.URL, CA: ""},
-			"wrong-server": {URL: "https://wrong.example", CA: ""},
+			"right-server": {URL: srv.URL, CA: "", Provenance: clierr.ProvenanceExecLogin},
+			"wrong-server": {URL: "https://wrong.example", CA: "", Provenance: clierr.ProvenanceExecLogin},
 		},
 	}
 	cfg.SetPath(config.FilePath(dir))
@@ -579,15 +593,13 @@ const keychainUnavailableNotice = "keychain unavailable; credentials will be sto
 // keychain-unavailable notice reaches stderr as a "# warning:" line while
 // stdout stays a bare ExecCredential object.
 func TestLegacyTokenStoreNoticeReachesStderr(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
+	srv := httptest.NewServer(http.HandlerFunc(serveExtCreate))
 	defer srv.Close()
 
 	dir := t.TempDir()
 	base := config.NewFileStore(dir)
 	require.NoError(t, base.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 

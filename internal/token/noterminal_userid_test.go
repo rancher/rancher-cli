@@ -1,6 +1,7 @@
 package token
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,33 +47,32 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 		{"a sign-in prompt", needs, clierr.CodeAuth, "interactive login required for auth config local; this call has no terminal to answer it", ""},
 		{"a menu no config can answer", none, clierr.CodeAuth, "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it", ""},
 		{"a menu some configs can answer", some, clierr.CodeAmbiguousSelection, "this server has several auth configs and this call has no terminal to choose one",
-			"; or add --auth-provider okta to the command (in a kubeconfig, to the exec entry's args) to sign in through okta in a browser"},
+			"; or add --auth-provider okta to the command (in a kubeconfig, to the exec block's args) to sign in through okta in a browser"},
 	}
 	for _, h := range heads {
 		for _, tc := range []struct {
-			name       string
-			call       noTerminalCall
-			login      string
-			clause     string
-			kubeconfig bool
-			facts      string
+			name   string
+			call   noTerminalCall
+			login  string
+			clause string
+			facts  string
 		}{
 			{"a --name and a cluster, token reuse off", noTerminalCall{name: "prod-c-1", clusterID: "c-1"},
-				"rancher auth login 'prod' --url '" + serverURL + "' --token-stdin", "; or run kubectl once in a terminal and sign in as '" + user + "', which lasts until the cached token expires", true, ""},
+				"rancher auth login 'prod' --url '" + serverURL + "' --token-stdin", "; run kubectl once in a terminal and sign in as '" + user + "'; the token it keeps lasts until it expires", ""},
 			{"a --name and a cluster, token reuse on", noTerminalCall{name: "prod-c-1", clusterID: "c-1", keepsLogin: true},
-				"rancher auth login 'prod' --url '" + serverURL + "' --token-stdin", "; or run kubectl once in a terminal and sign in as '" + user + "'", true, ""},
+				"rancher auth login 'prod' --url '" + serverURL + "' --token-stdin", "; run kubectl once in a terminal and sign in as '" + user + "'", ""},
 			{"no --name, token reuse off", noTerminalCall{clusterID: "c-1"},
 				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; or run kubectl once in a terminal and sign in as '" + user + "', which lasts until the cached token expires", true, "<name> stands for a name of your choice; "},
+				"; run kubectl once in a terminal and sign in as '" + user + "'; the token it keeps lasts until it expires", "<name> stands for a name of your choice; "},
 			{"no --name, token reuse on", noTerminalCall{clusterID: "c-1", keepsLogin: true},
 				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; or run kubectl once in a terminal and sign in as '" + user + "'", true, "<name> stands for a name of your choice; "},
+				"; run kubectl once in a terminal and sign in as '" + user + "'", "<name> stands for a name of your choice; "},
 			{"no cluster, token reuse off", noTerminalCall{},
 				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; or run kubectl once in a terminal and sign in as '" + user + "', which lasts until the cached token expires", false, "<name> stands for a name of your choice; "},
+				"; run kubectl once in a terminal and sign in as '" + user + "'; the token it keeps lasts until it expires", "<name> stands for a name of your choice; "},
 			{"no cluster, token reuse on", noTerminalCall{keepsLogin: true},
 				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; or run kubectl once in a terminal and sign in as '" + user + "'", false, "<name> stands for a name of your choice; "},
+				"; run kubectl once in a terminal and sign in as '" + user + "'", "<name> stands for a name of your choice; "},
 		} {
 			t.Run(h.name+", "+tc.name, func(t *testing.T) {
 				call := tc.call
@@ -81,11 +81,14 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 				ce, ok := clierrOf(err)
 				require.True(t, ok, "%v", err)
 				assert.Equal(t, h.code, ce.Code)
-				want := h.head + "; " + tc.facts + "to log in without a terminal, pipe an API token of Rancher user '" + user + "' to: " + tc.login + h.choice + tc.clause
-				if tc.kubeconfig {
-					want += "; for a kubeconfig that carries its own token, run: rancher create kubeconfig --clusters 'c-1' --apply --yes"
+				cluster := "'c-1'"
+				if tc.call.clusterID == "" {
+					cluster = "<id>"
 				}
+				want := h.head + "; " + strings.TrimPrefix(tc.clause, "; ") + h.choice + "; " + tc.facts + "or to log in without a terminal, pipe an API token of Rancher user '" + user + "' to: " + tc.login +
+					"; or write the kubeconfig again from a profile that holds a login with: rancher --profile <entry> kubeconfig --cluster " + cluster
 				assert.Equal(t, want, clierr.ExpandRemedies(ce.Message, ""))
+				assert.NotContains(t, ce.Message, "create kubeconfig")
 				assert.NotContains(t, ce.Message, "sets no --name")
 			})
 		}
@@ -94,6 +97,6 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 		err := cmd.withNoTerminalRemedies(needs, noTerminalCall{clusterID: "c-1", serverURL: serverURL})
 		ce, ok := clierrOf(err)
 		require.True(t, ok)
-		assert.Contains(t, ce.Message, "this exec entry sets no --name, and a sign-in in a terminal would not be kept")
+		assert.Contains(t, ce.Message, "add --name or --user-id to the exec block in the kubeconfig, since a sign-in in a terminal would not be kept")
 	})
 }

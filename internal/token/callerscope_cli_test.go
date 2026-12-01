@@ -103,7 +103,7 @@ func TestStoredLoginMissCreatesTheTokenForTheResolvedClusterUnderTheGate(t *test
 		t.Run(tc.value, func(t *testing.T) {
 			g := newGatedCLIFacade(t)
 			dir := storedLoginCLIDir(t, g.srv.URL)
-			stdout, stderr, err := runCLI(t, "", "--config", dir, "auth", "get-token", "--server", g.srv.URL, "--cluster", tc.value, "--name", "kube")
+			stdout, stderr, err := runCLI(t, "", "--config", dir, "auth", "get-token", "--server", g.srv.URL, "--cluster", tc.value, "--name", "prod")
 			require.NoError(t, err, stderr)
 			var cred map[string]any
 			require.NoError(t, json.Unmarshal([]byte(stdout), &cred), "stdout is one JSON document: %q", stdout)
@@ -125,7 +125,7 @@ func TestStoredLoginMissCreatesTheTokenForTheResolvedClusterUnderTheGate(t *test
 func storedLoginNoMatchError(t *testing.T, g *gatedCLIFacade, value string) (code, message, hint string, candidates []clierr.Candidate) {
 	t.Helper()
 	dir := storedLoginCLIDir(t, g.srv.URL)
-	_, stderr, err := runCLI(t, "", "--config", dir, "auth", "get-token", "--server", g.srv.URL, "--cluster", value, "-o", "json")
+	_, stderr, err := runCLI(t, "", "--config", dir, "auth", "get-token", "--server", g.srv.URL, "--cluster", value, "--name", "prod", "-o", "json")
 	require.Error(t, err)
 	var env struct {
 		Data struct {

@@ -79,7 +79,7 @@ func loadExecCluster() (*execCluster, error) {
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal([]byte(raw), &probe); err != nil {
-		return nil, fmt.Errorf("decoding %s: %w", execInfoEnv, err)
+		return nil, flowErrorf("decoding %s: %w", execInfoEnv, err)
 	}
 	if len(probe.Spec.Cluster) == 0 || string(probe.Spec.Cluster) == "null" {
 		return nil, nil
@@ -99,7 +99,7 @@ func loadExecCluster() (*execCluster, error) {
 	case *clientauthv1.ExecCredential:
 		server, ca, tlsName, insecure, proxyURL = c.Spec.Cluster.Server, c.Spec.Cluster.CertificateAuthorityData, c.Spec.Cluster.TLSServerName, c.Spec.Cluster.InsecureSkipTLSVerify, c.Spec.Cluster.ProxyURL
 	default:
-		return nil, fmt.Errorf("%s carries an ExecCredential of an unsupported version %T", execInfoEnv, obj)
+		return nil, flowErrorf("%s carries an ExecCredential of an unsupported version %T", execInfoEnv, obj)
 	}
 	return &execCluster{server: server, cfg: cfg, fingerprint: endpointFingerprint(server, ca, tlsName, insecure, proxyURL)}, nil
 }
@@ -334,5 +334,5 @@ func directWaitCancelled(cause error, fresh *freshToken, cleanup RevokeOutcome) 
 			msg += "; " + leftover
 		}
 	}
-	return clierr.New(clierr.CodeGeneric, msg).WithCause(cause).WithDetails(fateDetails(fresh, cleanup))
+	return withMarker(clierr.New(clierr.CodeGeneric, msg).WithCause(cause).WithDetails(fateDetails(fresh, cleanup)), errNoFixInKubeconfig)
 }

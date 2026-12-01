@@ -139,32 +139,6 @@ func TestRegenerateStepsAndTheNamedEntryRouteAreLeftOutForAnEntryThatCannotBePri
 	}
 }
 
-// TestTheKubeconfigStepsOfAnAmbiguousChoiceAreLeftOutForAClusterThatCannotBePrinted
-// asserts a cluster id that cannot be printed leaves out the --name clause
-// and the regenerate steps, with the note once, and that a cluster id that
-// needs quoting is quoted in the --name clause and a plain one is not.
-func TestTheKubeconfigStepsOfAnAmbiguousChoiceAreLeftOutForAClusterThatCannotBePrinted(t *testing.T) {
-	t.Parallel()
-	cfg := &config.Config{CurrentServer: "a", Servers: map[string]config.Server{"a": {URL: "https://r.example.com"}, "b": {URL: "https://r.example.com"}}}
-	hits := []storedCredential{{name: "a", entry: cfg.Servers["a"]}, {name: "b", entry: cfg.Servers["b"]}}
-	for _, tc := range refusedNames {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			for _, ignoreCurrent := range []bool{false, true} {
-				ce := entryNotNamedError(cfg, hits, tc.value, ignoreCurrent)
-				message := clierr.ExpandRemedies(ce.Message, "")
-				assert.NotContains(t, message, "--name <entry>-")
-				assert.NotContains(t, message, "kubeconfig --cluster")
-				assert.Equal(t, 1, strings.Count(message, clierr.LeftOutNote), message)
-			}
-		})
-	}
-	plain := clierr.ExpandRemedies(entryNotNamedError(cfg, hits, "c-1", false).Message, "")
-	assert.Contains(t, plain, "give the exec entry --name <entry>-c-1; or regenerate the kubeconfig from the entry you want with: rancher --profile <entry> kubeconfig --cluster 'c-1'")
-	spaced := clierr.ExpandRemedies(entryNotNamedError(cfg, hits, "c 1", false).Message, "")
-	assert.Contains(t, spaced, "give the exec entry --name <entry>-'c 1'; or regenerate")
-}
-
 // TestTheEntriesAnswerRefusalLeavesOutTheLoginOfAnEntryThatCannotBePrinted
 // asserts the refusal of several plugin login entries gives no login
 // command, and no hint, for an identified entry whose name cannot be
@@ -253,7 +227,7 @@ func TestTheAuthProviderFragmentOfTheNoTerminalRefusalIsDroppedForANameThatCanno
 		require.True(t, ok, "got %v", err)
 		return clierr.ExpandRemedies(ce.Message, "")
 	}
-	assert.Contains(t, refuse(t, "corp-saml"), "or add --auth-provider corp-saml to the command (in a kubeconfig, to the exec entry's args) to sign in through corp-saml in a browser")
+	assert.Contains(t, refuse(t, "corp-saml"), "or add --auth-provider corp-saml to the command (in a kubeconfig, to the exec block's args) to sign in through corp-saml in a browser")
 	assert.Contains(t, refuse(t, "corp saml"), "or add --auth-provider 'corp saml' to the command")
 	for _, tc := range refusedNames {
 		message := refuse(t, tc.value)

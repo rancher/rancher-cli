@@ -325,9 +325,6 @@ var serverRows = map[string]func(serverInput) string{
 		if !typed {
 			v = os.Getenv(config.EnvURL)
 		}
-		if v == "" && in.cfg != nil {
-			v = effectiveConnectionURL(in.cfg, config.Selection{})
-		}
 		return token.ApplyDefaultScheme(v)
 	},
 	"token": func(in serverInput) string {

@@ -278,10 +278,13 @@ func KeepStaleCachedCreds(dir string, cfg *Config, entry string, after Server) (
 // InDeleteScope reports whether deleting entry's credential deletes rec:
 // a record for entry's server whose binding names entry (as the entry its
 // call identified, or in its list, under any cache binding id, so a record
-// a racing writer left with an older id is included), or one whose binding
-// names no entry c still has. Every such record is one the entry's binding
-// advance turns into a miss, or one no entry can read; a record another
-// entry still reads stays. c is the config before the change.
+// a racing writer left with an older id is included), or one that names
+// entries and none of them exists any more: no entry can read it. A record
+// whose binding names no entry at all (an empty list, no identified entry)
+// belongs to the plugin's own sign-ins and is in no entry's scope, except an
+// owner record, which is in the scope of a usable entry that records its
+// owner: once an entry records the owner the record no longer matches and
+// is not served. c is the config before the change.
 func (c *Config) InDeleteScope(rec CachedRecord, entry string) bool {
 	s, ok := c.Servers[entry]
 	if !ok || !CacheRecordForServer(rec.Server, s.URL) {
@@ -290,10 +293,23 @@ func (c *Config) InDeleteScope(rec CachedRecord, entry string) bool {
 	if rec.NamesEntry(entry) {
 		return true
 	}
+	named := slices.Clone(rec.Entries)
 	if rec.Identified != "" {
-		if _, ok := c.Servers[rec.Identified]; ok {
-			return false
-		}
+		named = append(named, rec.Identified)
 	}
-	return !slices.ContainsFunc(rec.Entries, func(n string) bool { _, ok := c.Servers[n]; return ok })
+	if len(named) > 0 {
+		return !slices.ContainsFunc(named, func(n string) bool { _, ok := c.Servers[n]; return ok })
+	}
+	return rec.Kind == CacheRecordOwner && c.RecordsOwnerOf(entry, rec)
+}
+
+// RecordsOwnerOf reports whether entry is a usable entry that records the
+// owner of the owner record rec: the same test the record's binding lists
+// its entries by (owned). A record of another kind has no owner to record.
+func (c *Config) RecordsOwnerOf(entry string, rec CachedRecord) bool {
+	s, ok := c.Servers[entry]
+	if !ok || rec.Kind != CacheRecordOwner || rec.bound.UserID == "" || !CacheRecordForServer(rec.Server, s.URL) || CheckServerURL(s.URL) != nil {
+		return false
+	}
+	return c.owned(entry, rec.bound.UserID, rec.bound.AuthConfig)
 }

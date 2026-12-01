@@ -94,7 +94,7 @@ var evOriginParams = map[string]string{
 // evOriginSites are single calls guard 3a accepts between a value and the
 // builder, each with its reason.
 var evOriginSites = map[evOriginSite]string{
-	{"internal/token.legacyTokenCmd.Execute", "strings.TrimSpace"}:                                             "the CLI acts on the trimmed --cluster value, so the command names what it acted on",
+	{"internal/token.legacyTokenCmd.execute", "strings.TrimSpace"}:                                             "the CLI acts on the trimmed --cluster value; the command names what it acted on",
 	{"internal/cli.boolValueRefusal", "strings.TrimSpace"}:                                                     "the CLI acts on the trimmed joined bool value, so the hint names what it read",
 	{"internal/cli.typedWord", "strings.Cut"}:                                                                  "splits a typed --flag=value word into the flag and the value the parser read",
 	{"internal/config.ErrNoServerFor", "strings.TrimLeft"}:                                                     "the entry name a login of the host gets: auth login creates it under the name without a leading dash, which would read as a flag",

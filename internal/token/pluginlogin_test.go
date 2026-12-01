@@ -840,7 +840,7 @@ func TestPluginLogin403NeverPrompts(t *testing.T) {
 // TestPluginLoginSettingOffSkipsTheDormantEntry asserts turning the
 // setting off after a plugin-created login exists restores the scoped
 // interactive lane without deleting the credential, and a same-URL user
-// login added later is used regardless of the setting.
+// login the exec entry names is used regardless of the setting.
 func TestPluginLoginSettingOffSkipsTheDormantEntry(t *testing.T) {
 	x := newPluginFixture(t, true, testrancher.Options{})
 	_, err := x.getToken(t, "c-test", "n", localPrompter())
@@ -856,12 +856,12 @@ func TestPluginLoginSettingOffSkipsTheDormantEntry(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, stored, "turning the setting off never deletes the credential")
 
-	// A user entry at the same URL is used with the setting off.
+	// The user entry the exec entry names is used with the setting off.
 	userCred, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0, localPrompter())
 	require.NoError(t, err)
 	seedEntry(t, x.dir, x.store, "prod", config.Server{URL: x.url, Provenance: clierr.ProvenanceDerived, TokenRef: userCred.Ref}, userCred.Token, false)
 	logins := x.f.LoginCount()
-	_, err = x.getToken(t, "c-test", "n3", ui.New(&bytes.Buffer{}, newLineReader(), true, false))
+	_, err = x.getToken(t, "c-test", "prod", ui.New(&bytes.Buffer{}, newLineReader(), true, false))
 	require.NoError(t, err)
 	assert.Equal(t, logins, x.f.LoginCount(), "the user credential creates silently")
 }

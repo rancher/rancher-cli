@@ -609,7 +609,7 @@ func TestZeroExpiryCachedWhenAllowed(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -662,11 +662,11 @@ func TestGetTokenCreateScopesToCluster(t *testing.T) {
 
 	cmd := newTokenCommandForTest(t, dir, store).(runtime.ReadCommand)
 	_, err := cmd.Execute(t.Context(),
-		tin{s: map[string]string{"server": srv.URL, "cluster": "c-a"}},
+		tin{s: map[string]string{"server": srv.URL, "cluster": "c-a", "name": "prod"}},
 		ui.Discard())
 	require.NoError(t, err)
 	_, err = cmd.Execute(t.Context(),
-		tin{s: map[string]string{"server": srv.URL, "cluster": "c-b"}},
+		tin{s: map[string]string{"server": srv.URL, "cluster": "c-b", "name": "prod"}},
 		ui.Discard())
 	require.NoError(t, err)
 
@@ -708,7 +708,7 @@ func TestGetTokenClusterDisplayNameResolves(t *testing.T) {
 
 	cmd := newTokenCommandForTest(t, dir, store).(runtime.ReadCommand)
 	_, err := cmd.Execute(t.Context(),
-		tin{s: map[string]string{"server": srv.URL, "cluster": "prod"}},
+		tin{s: map[string]string{"server": srv.URL, "cluster": "prod", "name": "prodserver"}},
 		ui.Discard())
 	require.NoError(t, err)
 	assert.Equal(t, "c-m-abc", gotCluster, "the resolved id, not the raw display name, must reach the derived token create")
@@ -744,7 +744,7 @@ func TestGetTokenClusterMissErrorsWithoutCreating(t *testing.T) {
 
 	cmd := newTokenCommandForTest(t, dir, store).(runtime.ReadCommand)
 	_, err := cmd.Execute(t.Context(),
-		tin{s: map[string]string{"server": srv.URL, "cluster": "missing"}},
+		tin{s: map[string]string{"server": srv.URL, "cluster": "missing", "name": "prodserver"}},
 		ui.Discard())
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
@@ -786,7 +786,7 @@ func TestGetTokenClusterIDWinsOverAnotherClustersDisplayName(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd := newTokenCommandForTest(t, dir, store).(runtime.ReadCommand)
 	res, err := cmd.Execute(t.Context(),
-		tin{s: map[string]string{"server": srv.URL, "cluster": "c-1"}},
+		tin{s: map[string]string{"server": srv.URL, "cluster": "c-1", "name": "prodserver"}},
 		ui.New(&stderr, strings.NewReader(""), true, false))
 	require.NoError(t, err)
 	assert.Equal(t, "c-1", gotCluster, "the id wins")
@@ -886,17 +886,6 @@ func TestCacheReadErrorNoticedOnce(t *testing.T) {
 	})
 }
 
-// candidateIDsToken extracts candidate ids for an ElementsMatch assertion
-// (mirrors the candidateIDs helper already used elsewhere in this package
-// for a different type's Candidates field).
-func candidateIDsToken(cs []clierr.Candidate) []string {
-	out := make([]string, len(cs))
-	for i, c := range cs {
-		out[i] = c.ID
-	}
-	return out
-}
-
 // TestStoredTokenForServerIdentifiedEntryWinsOutright asserts that an
 // exact --name match is a certainty: its credential is the one returned, and
 // another entry on the URL that also holds a credential neither competes nor
@@ -960,7 +949,9 @@ func TestGetTokenSurfacesRealCreateFailureNotInteractive(t *testing.T) {
 
 // TestGetTokenNoticesUnreadableConfigOnStoredCredPath asserts that
 // a config.yaml the stored-credential path can't parse must
-// be noticed, not silently folded into a generic "requires login" error.
+// be noticed, not silently folded into a generic "requires login" error. The
+// call names no entry: one that does is refused instead (see
+// TestCallStopsWhenConfigCannotBeReadAtTheSecondRead).
 func TestGetTokenNoticesUnreadableConfigOnStoredCredPath(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
@@ -977,7 +968,6 @@ func TestGetTokenNoticesUnreadableConfigOnStoredCredPath(t *testing.T) {
 			s: map[string]string{
 				"server": "https://r.ex", "cluster": "c-1",
 				"cacert": selfSignedCAPEM(t),
-				"name":   "prod",
 			},
 		},
 		ui.New(&notices, strings.NewReader(""), true, false))
@@ -985,97 +975,85 @@ func TestGetTokenNoticesUnreadableConfigOnStoredCredPath(t *testing.T) {
 	assert.Contains(t, notices.String(), "config unreadable")
 }
 
-// TestStoredTokenForServerTieBreak asserts how two entries sharing a URL
-// resolve when the call names neither: the current server wins, and with no
-// current server the lookup refuses to pick one.
-func TestStoredTokenForServerTieBreak(t *testing.T) {
+// TestAnUnnamedLookupReadsNoUserEntry asserts a call that names neither an
+// entry nor a user reads no user entry: two user entries sharing the URL, each
+// holding a login, answer nothing and refuse nothing, whether or not one of
+// them is the current server.
+func TestAnUnnamedLookupReadsNoUserEntry(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-a"}, "tok-a"))
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
-	cfg := &config.Config{
-		Servers: map[string]config.Server{
-			"prod-a": {URL: "https://r.ex"},
-			"prod-b": {URL: "https://r.ex"},
-		},
+	for _, current := range []string{"", "prod-b"} {
+		cfg := &config.Config{
+			CurrentServer: current,
+			Servers: map[string]config.Server{
+				"prod-a": {URL: "https://r.ex"},
+				"prod-b": {URL: "https://r.ex"},
+			},
+		}
+		got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "c-1", false)
+		require.NoError(t, serr, "current server %q", current)
+		assert.False(t, ok, "current server %q", current)
+		assert.Empty(t, got.token)
 	}
-
-	t.Run("no current server is an error naming both entries", func(t *testing.T) {
-		_, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "c-1", false)
-		assert.False(t, ok)
-		ce, isCE := errors.AsType[*clierr.Error](serr)
-		require.True(t, isCE, "%v", serr)
-		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
-		assert.Equal(t, []string{"prod-a", "prod-b"}, candidateIDsToken(ce.Candidates), "the entries are named in name order")
-	})
-
-	t.Run("the current server wins the tie, regardless of name order", func(t *testing.T) {
-		cfg.CurrentServer = "prod-b"
-		got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
-		require.NoError(t, serr)
-		require.True(t, ok)
-		assert.Equal(t, "prod-b", got.name)
-		assert.Equal(t, "tok-b", got.token)
-	})
 }
 
-// TestStoredTokenForServerExhaustsCandidatesWithNoToken asserts that the
-// tie-break's chosen candidate having no stored
-// token must not mask a sibling that does - every candidate is tried, not
-// just the top-ranked one.
-func TestStoredTokenForServerExhaustsCandidatesWithNoToken(t *testing.T) {
+// TestAnUnnamedLookupAnswersOnlyFromAPluginLogin asserts that a call naming
+// nothing is answered by the plugin's login entry alone, while token reuse is
+// on: a plugin login with no stored token answers nothing, and a user entry
+// that holds one is never read in its place.
+func TestAnUnnamedLookupAnswersOnlyFromAPluginLogin(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
-	// prod-a ranks first lexicographically but has no stored token.
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
-	cfg := &config.Config{
+	cfg := &config.Config{TokenReuse: true,
 		Servers: map[string]config.Server{
-			"prod-a": {URL: "https://r.ex"},
-			"prod-b": {URL: "https://r.ex"},
+			"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
+			"prod-b":       {URL: "https://r.ex"},
 		},
 	}
+	_, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
+	require.NoError(t, serr)
+	assert.False(t, ok, "the user entry's login is not read in place of the plugin login's")
+
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-a"}, "tok-a"))
 	got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
 	require.NoError(t, serr)
-	require.True(t, ok, "a tokenless top-ranked candidate must not short-circuit the search")
-	assert.Equal(t, "prod-b", got.name)
-	assert.Equal(t, "tok-b", got.token)
+	require.True(t, ok)
+	assert.Equal(t, "exec-login-a", got.name)
+	assert.Equal(t, "tok-a", got.token)
 }
 
 // TestStoredTokenForServerStopsOnACredentialIdentityError asserts that
-// anything the identity layer says about an entry ends the candidate
-// search: a sibling sharing the URL belongs to another user, and using it
-// would authenticate as that user and swallow the message. The three
-// cases are the three shapes that layer produces - a credential another
-// directory replaced, a login that did not settle, and a record this
-// directory can no longer read.
+// anything the identity layer says about the plugin's login entry is
+// returned, never answered around: a user entry sharing the URL belongs to
+// another user, and using it would authenticate as that user and swallow the
+// message. The three cases are the three shapes that layer produces - a
+// credential another directory replaced, a login that did not settle, and a
+// record this directory can no longer read.
 func TestStoredTokenForServerStopsOnACredentialIdentityError(t *testing.T) {
 	cases := []struct {
 		name string
 		err  error
 	}{
-		{"replaced by another directory", clierr.New(clierr.CodeCredentialReplaced, "the stored credential for 'prod-a' was replaced").WithCause(config.ErrCredentialIdentity)},
-		{"a login that did not settle", clierr.Retryable(clierr.CodeLoginIncomplete, "a login for 'prod-a' is in progress").WithCause(config.ErrCredentialIdentity)},
-		{"a record that cannot be read", clierr.New(clierr.CodeValidation, "the credential identity record for 'prod-a' is unreadable").WithCause(config.ErrCredentialIdentity)},
+		{"replaced by another directory", clierr.New(clierr.CodeCredentialReplaced, "the stored credential for 'exec-login-a' was replaced").WithCause(config.ErrCredentialIdentity)},
+		{"a login that did not settle", clierr.Retryable(clierr.CodeLoginIncomplete, "a login for 'exec-login-a' is in progress").WithCause(config.ErrCredentialIdentity)},
+		{"a record that cannot be read", clierr.New(clierr.CodeValidation, "the credential identity record for 'exec-login-a' is unreadable").WithCause(config.ErrCredentialIdentity)},
 	}
-	// prod-b answers in both shapes. With no current server it ties prod-a's
-	// rank, where a read failure of any kind would be returned anyway. With
-	// prod-b current it is a clear winner ranked above prod-a, where only
-	// the identity rule can return the error.
 	for _, tc := range cases {
-		for _, current := range []string{"", "prod-b"} {
-			t.Run(tc.name+", current server "+current, func(t *testing.T) {
-				base := config.NewFileStore(t.TempDir())
-				require.NoError(t, base.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
-				store := entryErrStore{CredStore: base, entry: "prod-a", err: tc.err}
-				cfg := &config.Config{CurrentServer: current, Servers: map[string]config.Server{
-					"prod-a": {URL: "https://r.ex"},
-					"prod-b": {URL: "https://r.ex"},
-				}}
+		t.Run(tc.name, func(t *testing.T) {
+			base := config.NewFileStore(t.TempDir())
+			require.NoError(t, base.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
+			store := entryErrStore{CredStore: base, entry: "exec-login-a", err: tc.err}
+			cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
+				"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
+				"prod-b":       {URL: "https://r.ex"},
+			}}
 
-				got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
-				require.ErrorIs(t, serr, tc.err)
-				assert.False(t, ok, "the matching sibling is never used instead")
-				assert.Empty(t, got.token)
-			})
-		}
+			got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
+			require.ErrorIs(t, serr, tc.err)
+			assert.False(t, ok, "the user entry that holds a login is never used instead")
+			assert.Empty(t, got.token)
+		})
 	}
 }
 
@@ -1107,62 +1085,33 @@ func TestIsLoginIncomplete(t *testing.T) {
 	assert.False(t, isLoginIncomplete(nil))
 }
 
-// TestStoredTokenForServerUnreachableStoreDecidesOnlyBelowTheWinner asserts
-// the other half of the identity rule: a store that could not be reached
-// says nothing about who an entry is, but it leaves unknown whether that
-// entry holds a credential. A read that fails at or above the rank of the
-// entry that answers is returned, never answered around; one below it
-// cannot change the choice and does not block a clear winner. With no
-// entry answering, the failure surfaces.
-func TestStoredTokenForServerUnreachableStoreDecidesOnlyBelowTheWinner(t *testing.T) {
-	unreachable := errors.New(`keyring get "prod-a": dbus: no session bus`)
-	newCfg := func(current string) *config.Config {
-		return &config.Config{CurrentServer: current, Servers: map[string]config.Server{
-			"prod-a": {URL: "https://r.ex"},
-			"prod-b": {URL: "https://r.ex"},
-		}}
-	}
+// TestStoredTokenForServerUnreachableStoreOfThePluginLogin asserts that a
+// store that could not be reached says nothing about who the plugin's login
+// entry is, and leaves unknown whether it holds a credential: the failure is
+// returned, never answered around by a user entry. An unreachable store of a
+// user entry is never reached by a call that names nothing.
+func TestStoredTokenForServerUnreachableStoreOfThePluginLogin(t *testing.T) {
+	unreachable := errors.New(`keyring get "exec-login-a": dbus: no session bus`)
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
+		"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
+		"prod-b":       {URL: "https://r.ex"},
+	}}
 	base := config.NewFileStore(t.TempDir())
 	require.NoError(t, base.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
-	store := entryErrStore{CredStore: base, entry: "prod-a", err: unreachable}
 
-	t.Run("at the winning rank, with no current server", func(t *testing.T) {
-		_, ok, serr := lookupStored(newCfg(""), store, "https://r.ex", "", "", false)
-		assert.False(t, ok)
-		require.ErrorIs(t, serr, unreachable)
-	})
-	t.Run("above the entry that answers: the current server is unreadable", func(t *testing.T) {
-		_, ok, serr := lookupStored(newCfg("prod-a"), store, "https://r.ex", "", "", false)
-		assert.False(t, ok)
-		require.ErrorIs(t, serr, unreachable)
-	})
-	t.Run("below the winner: the current server answers", func(t *testing.T) {
-		got, ok, serr := lookupStored(newCfg("prod-b"), store, "https://r.ex", "", "", false)
-		require.NoError(t, serr)
-		require.True(t, ok)
-		assert.Equal(t, "tok-b", got.token)
-	})
-	t.Run("two unreadable entries either side of the winner: the lowest-ranked failure is the one compared", func(t *testing.T) {
-		high := errors.New(`keyring get "prod-a": dbus: no session bus`)
-		low := errors.New(`keyring get "exec-login-r": helper timed out`)
-		cfg := &config.Config{CurrentServer: "prod-a", TokenReuse: true, Servers: map[string]config.Server{
-			"prod-a":       {URL: "https://r.ex"},
-			"prod-b":       {URL: "https://r.ex"},
-			"exec-login-r": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
-		}}
-		unreadableHigh := config.CredStore(entryErrStore{CredStore: base, entry: "prod-a", err: high})
-		both := entryErrStore{CredStore: unreadableHigh, entry: "exec-login-r", err: low}
-		_, ok, serr := lookupStored(cfg, both, "https://r.ex", "", "", false)
-		assert.False(t, ok, "prod-b is not chosen over the unreadable current server")
-		require.ErrorIs(t, serr, high)
-		require.NotErrorIs(t, serr, low)
-	})
-	t.Run("no entry answers", func(t *testing.T) {
-		cfg := newCfg("")
-		delete(cfg.Servers, "prod-b")
+	t.Run("the plugin login is unreadable", func(t *testing.T) {
+		store := entryErrStore{CredStore: base, entry: "exec-login-a", err: unreachable}
 		_, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
 		assert.False(t, ok)
 		require.ErrorIs(t, serr, unreachable)
+	})
+	t.Run("a user entry is unreadable and is not read", func(t *testing.T) {
+		require.NoError(t, base.SetToken(config.ServerRef{Name: "exec-login-a"}, "tok-a"))
+		store := entryErrStore{CredStore: base, entry: "prod-b", err: errors.New("keychain locked")}
+		got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
+		require.NoError(t, serr)
+		require.True(t, ok)
+		assert.Equal(t, "tok-a", got.token)
 	})
 }
 
@@ -1190,40 +1139,36 @@ func TestStoredTokenForServerNamePicksNamedServer(t *testing.T) {
 // that a config.yaml entry literally named "legacy:<user>" (a hand-edited
 // file, or one written before auth login rejected the prefix) is not the
 // entry a shim call means. The shim's name is a cache-slot label, so it
-// identifies nothing: with the entry the only one holding a credential it is
-// used like any other candidate, and with a second one holding a credential
-// the lookup refuses to choose.
+// identifies nothing: the shim reads no user entry, the one named like its
+// slot included, and is answered by the server's single plugin login.
 func TestStoredTokenForServerIgnoreCurrentContextSkipsLegacyNamedEntry(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "legacy:zed"}, "tok-legacy"))
-	cfg := &config.Config{
+	cfg := &config.Config{TokenReuse: true,
 		Servers: map[string]config.Server{
-			"legacy:zed": {URL: "https://r.ex"},
-			"aaa":        {URL: "https://r.ex"},
+			"legacy:zed":   {URL: "https://r.ex"},
+			"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
 		},
 	}
 	identified, err := identifyEntry(cfg, "https://r.ex", "legacy:zed", "", true)
 	require.NoError(t, err)
 	assert.Empty(t, identified, "a shim call never identifies an entry")
 
+	_, ok, serr := lookupStored(cfg, store, "https://r.ex", "legacy:zed", "", true)
+	require.NoError(t, serr)
+	assert.False(t, ok, "the entry named like the slot is not read")
+
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-a"}, "tok-a"))
 	got, ok, serr := lookupStored(cfg, store, "https://r.ex", "legacy:zed", "", true)
 	require.NoError(t, serr)
 	require.True(t, ok)
-	assert.Equal(t, "legacy:zed", got.name, "the only entry with a credential is used")
-
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "aaa"}, "tok-aaa"))
-	_, ok, serr = lookupStored(cfg, store, "https://r.ex", "legacy:zed", "", true)
-	assert.False(t, ok)
-	ce, isCE := errors.AsType[*clierr.Error](serr)
-	require.True(t, isCE, "%v", serr)
-	assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
-	assert.Equal(t, []string{"aaa", "legacy:zed"}, candidateIDsToken(ce.Candidates), "the entries are named in name order")
+	assert.Equal(t, "exec-login-a", got.name)
 }
 
-// TestStoredTokenForServerShimIgnoresTheCurrentServer asserts the shim is
-// driven by its flags alone: with two readable entries on the call's URL,
-// one of them the directory's current server, a native call uses the current
-// entry's credential while the shim gets the tie error and neither token.
+// TestStoredTokenForServerShimIgnoresTheCurrentServer asserts neither the
+// shim nor a native call that names nothing prefers the current server: with
+// two readable user entries on the call's URL, one of them the directory's
+// current server, both calls read neither entry.
 func TestStoredTokenForServerShimIgnoresTheCurrentServer(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-a"}, "tok-a"))
@@ -1238,16 +1183,13 @@ func TestStoredTokenForServerShimIgnoresTheCurrentServer(t *testing.T) {
 
 	got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "c-1", false)
 	require.NoError(t, serr)
-	require.True(t, ok)
-	assert.Equal(t, "tok-b", got.token, "a native call prefers the current server")
+	assert.False(t, ok, "a native call that names nothing does not prefer the current server")
+	assert.Empty(t, got.token)
 
 	got, ok, serr = lookupStored(cfg, store, "https://r.ex", "legacy:user", "c-1", true)
+	require.NoError(t, serr)
 	assert.False(t, ok)
 	assert.Empty(t, got.token, "the shim serves neither entry's token")
-	ce, isCE := errors.AsType[*clierr.Error](serr)
-	require.True(t, isCE, "%v", serr)
-	assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
-	assert.Equal(t, []string{"prod-a", "prod-b"}, candidateIDsToken(ce.Candidates), "the entries are named in name order")
 }
 
 // TestStoredTokenForServerMatchesEquivalentURLSpellings asserts that
@@ -1256,13 +1198,13 @@ func TestStoredTokenForServerShimIgnoresTheCurrentServer(t *testing.T) {
 // and an explicit default port are irrelevant) rather than skipped.
 func TestStoredTokenForServerMatchesEquivalentURLSpellings(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "tok"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://host"}}}
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "tok"))
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"exec-login-prod": {URL: "https://host", Provenance: clierr.ProvenanceExecLogin}}}
 
 	got, ok, serr := lookupStored(cfg, store, "HTTPS://HOST:443", "", "", false)
 	require.NoError(t, serr)
 	require.True(t, ok, "an equivalent URL spelling must still match the configured server")
-	assert.Equal(t, "prod", got.name)
+	assert.Equal(t, "exec-login-prod", got.name)
 	assert.Equal(t, "tok", got.token)
 }
 
@@ -1578,12 +1520,12 @@ func TestResolveConnConfigFallback(t *testing.T) {
 
 	cmd := tokenCmd{dir: dir, store: store}
 
-	t.Run("no server flag sources server from config", func(t *testing.T) {
-		server, ca, cluster, err := cmd.resolveConn("", "c-1", "", false)
-		require.NoError(t, err)
-		assert.Equal(t, "https://config.example", server)
-		assert.Equal(t, "c-1", cluster)
-		assert.Equal(t, acmeCA, ca, "inline PEM passes through resolveCA")
+	t.Run("no server flag never sources the server from config", func(t *testing.T) {
+		_, _, _, err := cmd.resolveConn("", "c-1", "", false)
+		require.ErrorContains(t, err, "--server is required: add --server <url> to the exec block's args in the kubeconfig, or set RANCHER_CLI_URL")
+		var ce *clierr.Error
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
 	})
 
 	t.Run("explicit --server matching another configured entry uses that entry's CA, not the current server's", func(t *testing.T) {
@@ -2479,14 +2421,14 @@ func TestBasicAuthTrimsPaddedUsername(t *testing.T) {
 // TestCaForServerDeterministicWithMultipleMatches asserts that
 // when multiple cfg.Servers entries share a host, caForServer must
 // return the same CA on every call regardless of Go's non-deterministic map
-// iteration order. Current-context server wins; otherwise the
-// lexicographically first entry name wins.
+// iteration order: the lexicographically first entry name wins, also when
+// that entry has no CA and another has one, and the default is no preference.
 func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 	t.Parallel()
 	caAlpha := "-----BEGIN CERTIFICATE-----\nMIICalpha\n-----END CERTIFICATE-----\n"
 	caZeta := "-----BEGIN CERTIFICATE-----\nMIICzeta\n-----END CERTIFICATE-----\n"
 
-	t.Run("sorted name wins when no current context", func(t *testing.T) {
+	t.Run("sorted name wins", func(t *testing.T) {
 		t.Parallel()
 		cfg := &config.Config{
 			Servers: map[string]config.Server{
@@ -2496,12 +2438,12 @@ func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 		}
 		// Run many times: map iteration order varies, so nondeterminism surfaces.
 		for i := range 20 {
-			got, _ := caForServer(cfg, "https://shared.example", "", false)
+			got, _ := caForServer(cfg, "https://shared.example", "")
 			assert.Equal(t, caAlpha, got, "alpha < zeta: caAlpha must win on every call (iteration %d)", i)
 		}
 	})
 
-	t.Run("current server wins over sorted order", func(t *testing.T) {
+	t.Run("the default server does not win over sorted order", func(t *testing.T) {
 		t.Parallel()
 		cfg := &config.Config{
 			CurrentServer: "zeta",
@@ -2510,23 +2452,22 @@ func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 				"zeta":  {URL: "https://shared.example", CA: caZeta},
 			},
 		}
-		got, _ := caForServer(cfg, "https://shared.example", "", false)
-		assert.Equal(t, caZeta, got, "current server zeta must win over sorted alpha")
+		got, entry := caForServer(cfg, "https://shared.example", "")
+		assert.Equal(t, caAlpha, got, "sorted alpha wins over the default zeta")
+		assert.Equal(t, "alpha", entry)
 	})
 
-	t.Run("ignoreCurrentContext=true ignores current-server preference", func(t *testing.T) {
+	t.Run("the first entry by name gives its CA also when it has none", func(t *testing.T) {
 		t.Parallel()
-		// Same config as "current server wins" but with ignoreCurrentContext=true:
-		// even though the current server is "zeta", sorted order (alpha) must win.
 		cfg := &config.Config{
-			CurrentServer: "zeta",
 			Servers: map[string]config.Server{
-				"alpha": {URL: "https://shared.example", CA: caAlpha},
+				"alpha": {URL: "https://shared.example"},
 				"zeta":  {URL: "https://shared.example", CA: caZeta},
 			},
 		}
-		got, _ := caForServer(cfg, "https://shared.example", "", true)
-		assert.Equal(t, caAlpha, got, "ignoreCurrentContext=true: current server zeta must be ignored; sorted alpha wins")
+		got, entry := caForServer(cfg, "https://shared.example", "")
+		assert.Empty(t, got)
+		assert.Equal(t, "alpha", entry)
 	})
 }
 
@@ -2561,9 +2502,10 @@ func TestResolveConnReadsNoCredential(t *testing.T) {
 			ignoreCurrentContext: true,
 		},
 		{
-			// Nothing on the flags: the server and CA come from the current
-			// entry, whose login the call does not need.
-			name:   "server and CA from the current entry",
+			// Nothing on the flags: the server is RANCHER_CLI_URL and the CA
+			// comes from the entry at that URL, whose login the call does not
+			// need.
+			name:   "server from RANCHER_CLI_URL and CA from the entry at it",
 			server: "", cluster: "c-1", caIn: "",
 			ignoreCurrentContext: false,
 		},
@@ -2579,6 +2521,7 @@ func TestResolveConnReadsNoCredential(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			t.Setenv(config.EnvURL, "https://unrelated.example.com")
 			// Write a config with a current server pointing at "unrelated".
 			// If a credential is read, GetToken for "unrelated" errors → resolveConn
 			// propagates the error and the test catches it.
@@ -2987,13 +2930,13 @@ func seedEntry(t *testing.T, dir string, store config.CredStore, name string, s 
 	}
 }
 
-// TestStoredTokenForServerRanksUserEntriesAboveExecLogin asserts the
-// provenance tier for a call that names no entry: a user entry wins over a
-// plugin login entry even when the plugin entry is the current server; with
-// the setting off the plugin entry is not a candidate at all. A call that
-// names the plugin entry means it, and reads its credential while the
-// setting is on.
-func TestStoredTokenForServerRanksUserEntriesAboveExecLogin(t *testing.T) {
+// TestStoredTokenForServerReadsOnlyThePluginLoginForACallThatNamesNone
+// asserts that a call that names no entry is answered by the plugin login
+// entry alone, never by a user entry holding a login, whichever entry is the
+// current server; with the setting off the plugin entry is not a candidate at
+// all. A call that names the plugin entry means it, and reads its credential
+// while the setting is on.
+func TestStoredTokenForServerReadsOnlyThePluginLoginForACallThatNamesNone(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
@@ -3006,8 +2949,8 @@ func TestStoredTokenForServerRanksUserEntriesAboveExecLogin(t *testing.T) {
 	got, ok, err := lookupStored(cfg, store, "https://r.ex", "", "", false)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "zz-user", got.name, "a user entry outranks the plugin entry, current server or not")
-	assert.Empty(t, got.entry.Provenance)
+	assert.Equal(t, "exec-login-r.ex", got.name, "a user entry holding a login is not read, current server or not")
+	assert.Equal(t, clierr.ProvenanceExecLogin, got.entry.Provenance)
 
 	got, ok, err = lookupStored(cfg, store, "https://r.ex", "exec-login-r.ex", "", false)
 	require.NoError(t, err)
@@ -3017,7 +2960,7 @@ func TestStoredTokenForServerRanksUserEntriesAboveExecLogin(t *testing.T) {
 	got, ok, err = lookupStored(cfg, store, "https://r.ex", "", "", true)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "zz-user", got.name, "the shim's ordering keeps user before plugin too")
+	assert.Equal(t, "exec-login-r.ex", got.name, "the shim reads the plugin login too")
 
 	require.NoError(t, store.DeleteToken(config.ServerRef{Name: "zz-user", URL: "https://r.ex"}))
 	got, ok, err = lookupStored(cfg, store, "https://r.ex", "", "", false)
@@ -3226,23 +3169,23 @@ func TestGetTokenCreateForbiddenIsRBACNotInteractive(t *testing.T) {
 }
 
 // TestStoredTokenForServerBlankTokenIsNotACredential asserts a stored value
-// that is only whitespace is a miss, not a credential: it neither wins nor
-// makes a tie with the entry that holds a real token.
+// that is only whitespace is a miss, not a credential: the entry that holds it
+// has none, while the entry that holds a real token answers.
 func TestStoredTokenForServerBlankTokenIsNotACredential(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-a"}, "  \n"))
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
-	cfg := &config.Config{Servers: map[string]config.Server{
-		"prod-a": {URL: "https://r.ex"},
-		"prod-b": {URL: "https://r.ex"},
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-a"}, "  \n"))
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-b"}, "tok-b"))
+	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
+		"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
+		"exec-login-b": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
 	}}
 
-	got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
+	got, ok, serr := lookupStored(cfg, store, "https://r.ex", "exec-login-b", "", false)
 	require.NoError(t, serr)
 	require.True(t, ok)
-	assert.Equal(t, "prod-b", got.name)
+	assert.Equal(t, "exec-login-b", got.name)
 
-	got, ok, serr = lookupStored(cfg, store, "https://r.ex", "prod-a", "", false)
+	got, ok, serr = lookupStored(cfg, store, "https://r.ex", "exec-login-a", "", false)
 	require.NoError(t, serr)
 	assert.False(t, ok, "an identified entry holding only whitespace has no credential: %q", got.token)
 }

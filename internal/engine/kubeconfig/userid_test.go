@@ -72,13 +72,9 @@ func TestKubeconfigWritesTheAnsweringLoginsOwner(t *testing.T) {
 				return "this kubeconfig names no Rancher user: the stored login of 'prod' records no owner; the exec plugin does not check the user; " +
 					"pipe an API token to: rancher --config '" + dir + "' auth login 'prod' --token-stdin; then write this kubeconfig again with: rancher --config '" + dir + "' --profile 'prod' kubeconfig --cluster 'c-1'"
 			}},
-		{name: "the plugin login entry an entry fell back to records no owner",
+		{name: "an entry that records no user falls back to no plugin login, whatever its owner",
 			setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod-c-1": {URL: recordsURL}, "exec-login-r": plugin})), loggedIn: []string{"prod", "exec-login-r"}, unowned: true},
-			lines: 3,
-			notice: func(dir string) string {
-				return "this kubeconfig names no Rancher user: the stored login of the exec plugin's own login entry 'exec-login-r' records no owner; the exec plugin does not check the user; " +
-					"pipe an API token to: rancher --config '" + dir + "' auth login 'prod-c-1' --token-stdin; then write this kubeconfig again with: rancher --config '" + dir + "' --profile 'prod-c-1' kubeconfig --cluster 'c-1'"
-			}},
+			lines: 2},
 		{name: "a plugin login entry no entry is named for records no owner",
 			setup: recordsSetup{envURL: recordsURL, envToken: true, cfg: withReuse(config.Config{Servers: map[string]config.Server{"exec-login-r": plugin}}), loggedIn: []string{"exec-login-r"}, unowned: true},
 			lines: 3,
@@ -189,9 +185,9 @@ func TestKubeconfigRefusesANameAuthGetTokenRefuses(t *testing.T) {
 // TestKubeconfigNamesNoLoginOfAPluginLoginEntryName asserts the notice for
 // a login that records no owner never names auth login on a name in the
 // exec plugin's own login entry namespace, which auth login refuses
-// whatever the entry's provenance: an entry carrying such a name, as its
-// own login's entry or as the entry a plugin login entry answered for, is
-// removed instead.
+// whatever the entry's provenance: an entry carrying such a name, as the
+// entry with its own login or as the plugin login entry that answers a call
+// naming no entry, is removed instead.
 func TestKubeconfigNamesNoLoginOfAPluginLoginEntryName(t *testing.T) {
 	keyring.MockInit()
 	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin}
@@ -201,8 +197,8 @@ func TestKubeconfigNamesNoLoginOfAPluginLoginEntryName(t *testing.T) {
 	}{
 		{"the entry's own login", recordsSetup{cfg: config.Config{CurrentServer: "exec-login-hand", Servers: map[string]config.Server{"exec-login-hand": {URL: recordsURL}}},
 			loggedIn: []string{"exec-login-hand"}, unowned: true}},
-		{"the entry a plugin login entry answered for", recordsSetup{cfg: withReuse(config.Config{CurrentServer: "exec-login-hand", Servers: map[string]config.Server{
-			"exec-login-hand": {URL: recordsURL}, "exec-login-r": plugin}}), loggedIn: []string{"exec-login-r"}, unowned: true}},
+		{"a plugin login entry no entry is named for", recordsSetup{envURL: recordsURL, envToken: true,
+			cfg: withReuse(config.Config{Servers: map[string]config.Server{"exec-login-r": plugin}}), loggedIn: []string{"exec-login-r"}, unowned: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, lines, dir, err := runRecords(t, tc.setup)

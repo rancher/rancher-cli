@@ -48,7 +48,7 @@ const (
 func NewOperationMarker() (string, error) {
 	b := make([]byte, 6)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generating the operation marker: %w", err)
+		return "", flowErrorf("generating the operation marker: %w", err)
 	}
 	return hex.EncodeToString(b), nil
 }

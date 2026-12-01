@@ -15,10 +15,10 @@ import (
 func (tokenCmd) LiveSource() completion.Source { return tokencomplete.AuthConfigSource() }
 
 // CompletionTarget is the server and CA auth get-token would connect with
-// for the line being completed, over cfg: --server, else RANCHER_CLI_URL,
-// else the current server entry; --name only identifies the entry whose CA
-// is used. A --name that identifies an entry at another URL, or an
-// unreadable CA, gives none, as the command refuses both.
+// for the line being completed, over cfg: --server, else RANCHER_CLI_URL;
+// --name only identifies the entry whose CA is used. A --name that identifies
+// an entry at another URL, or an unreadable CA, gives none, as the command
+// refuses both.
 func (tokenCmd) CompletionTarget(cfg *config.Config, req completion.Request) (server, caPEM string, ok bool) {
 	return completionTarget(cfg, req, "cacert", false)
 }

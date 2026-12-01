@@ -42,6 +42,8 @@ func TestLookupStoredLoginOutcomes(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
 	plugin := config.Server{URL: url, Provenance: clierr.ProvenanceExecLogin}
+	pluginOfU1 := config.Server{URL: url, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"}
+	prodOfU1 := config.Server{URL: url, TokenUserID: "u-1"}
 	for _, tc := range []struct {
 		name         string
 		cfg          config.Config
@@ -62,26 +64,38 @@ func TestLookupStoredLoginOutcomes(t *testing.T) {
 			cfg:    config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}, "prod-c-1": {URL: url}}},
 			tokens: map[string]string{"prod": "t", "prod-c-1": "u"}, want: LookupAnswered, identified: "prod-c-1", entry: "prod-c-1", wantReadOnly: []string{"prod-c-1"}},
 		{name: "the plugin's own login entry, token reuse on", callName: "prod-c-1",
-			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-r": plugin}},
+			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": prodOfU1, "exec-login-r": pluginOfU1}},
 			tokens: map[string]string{"exec-login-r": "p"}, want: LookupAnswered, identified: "prod", entry: "exec-login-r", pluginEntry: true},
+		{name: "no plugin fallback for an entry that records another user", callName: "prod-c-1",
+			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url, TokenUserID: "u-2"}, "exec-login-r": pluginOfU1}},
+			tokens: map[string]string{"exec-login-r": "p"}, want: LookupNone, identified: "prod"},
+		{name: "no plugin fallback for an entry that records no user", callName: "prod-c-1",
+			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-r": pluginOfU1}},
+			tokens: map[string]string{"exec-login-r": "p"}, want: LookupNone, identified: "prod"},
 		{name: "no plugin fallback with token reuse off", callName: "prod-c-1",
 			cfg:    config.Config{Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-r": plugin}},
 			tokens: map[string]string{"exec-login-r": "p"}, want: LookupNone, identified: "prod", wantReadOnly: []string{"prod"}},
-		{name: "the ranked winner for a --name that identifies none", callName: "",
+		{name: "a --name that identifies none reads no user entry, the current server included", callName: "",
 			cfg:    config.Config{CurrentServer: "staging", Servers: map[string]config.Server{"prod": {URL: url}, "staging": {URL: url}}},
-			tokens: map[string]string{"prod": "a", "staging": "b"}, want: LookupAnswered, entry: "staging"},
+			tokens: map[string]string{"prod": "a", "staging": "b"}, want: LookupNone},
+		{name: "a --name that identifies none is answered by the one plugin login", callName: "",
+			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-r": plugin}},
+			tokens: map[string]string{"prod": "a", "exec-login-r": "p"}, want: LookupAnswered, entry: "exec-login-r", pluginEntry: true},
 		{name: "nothing stored", callName: "prod-c-1",
 			cfg:  config.Config{Servers: map[string]config.Server{"prod": {URL: url}}},
 			want: LookupNone, identified: "prod"},
 		{name: "an entry at another URL", callName: "prod-c-1",
 			cfg:  config.Config{Servers: map[string]config.Server{"prod": {URL: "https://other.example.com"}}},
 			want: LookupRefused, refusalCode: clierr.CodeConflict},
-		{name: "a tie", callName: "",
+		{name: "two user entries with logins and no --name", callName: "",
 			cfg:    config.Config{Servers: map[string]config.Server{"prod": {URL: url}, "staging": {URL: url}}},
-			tokens: map[string]string{"prod": "a", "staging": "b"}, want: LookupRefused, refusalCode: clierr.CodeAmbiguousSelection},
+			tokens: map[string]string{"prod": "a", "staging": "b"}, want: LookupNone},
 		{name: "several plugin login entries", callName: "prod-c-1",
-			cfg:  config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-a": plugin, "exec-login-b": plugin}},
+			cfg:  config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": prodOfU1, "exec-login-a": pluginOfU1, "exec-login-b": pluginOfU1}},
 			want: LookupRefused, identified: "prod", refusalCode: clierr.CodeAmbiguousSelection},
+		{name: "several plugin login entries and no --name", callName: "",
+			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-a": plugin, "exec-login-b": plugin}},
+			tokens: map[string]string{"exec-login-a": "a", "exec-login-b": "b"}, want: LookupNone},
 		{name: "a store that cannot be read", callName: "prod-c-1",
 			cfg:  config.Config{Servers: map[string]config.Server{"prod": {URL: url}}},
 			fail: map[string]error{"prod": errors.New("keychain locked")}, want: LookupReadFailed, identified: "prod"},
@@ -162,7 +176,11 @@ func TestGetTokenStoreConflictNamesTheRegenerateSteps(t *testing.T) {
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(execInfoEnv, "")
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}
+	// The shim reads only the plugin's own login entry, while token reuse is on.
+	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", TokenReuse: true, Servers: map[string]config.Server{
+		"prod":           {URL: "https://r.example.com"},
+		"exec-login-r.e": {URL: "https://r.example.com", Provenance: clierr.ProvenanceExecLogin},
+	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	t.Setenv(config.EnvCredentialStore, "keychain")
@@ -195,7 +213,12 @@ func TestGetTokenStoreConflictStepsNameTheEntryPartOfTheName(t *testing.T) {
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(execInfoEnv, "")
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"other": {URL: "https://r.example.com"}}}
+	// The call reads the plugin's own login entry, which exists, while token
+	// reuse is on.
+	cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Servers: map[string]config.Server{
+		"other":          {URL: "https://r.example.com"},
+		"exec-login-r.e": {URL: "https://r.example.com", Provenance: clierr.ProvenanceExecLogin},
+	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	t.Setenv(config.EnvCredentialStore, "keychain")

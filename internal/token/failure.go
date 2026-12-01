@@ -100,6 +100,7 @@ func primaryOf(err error) (*clierr.Error, clierr.PrimaryFailure) {
 	if !ok {
 		ce = clierr.From(err)
 	}
+	ce = withMarkersOf(ce, err)
 	return ce, clierr.PrimaryFailure{Code: ce.Code, Message: ce.Message, Hint: ce.Hint,
 		Retryable: ce.Retryable, Candidates: ce.Candidates, Details: ce.Details}
 }

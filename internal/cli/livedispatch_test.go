@@ -276,10 +276,10 @@ func idOnlyFixture(t *testing.T, srv *httptest.Server, clusters ...string) {
 	}
 	for _, c := range clusters {
 		require.NoError(t, store.SetCachedCred(
-			config.CacheKey("k8s-ctx", srv.URL, c),
+			config.CacheKey("srv", srv.URL, c),
 			"exec-token-"+c, time.Now().Add(time.Hour),
-			"k8s-ctx", srv.URL, c,
-			config.CacheBindingForSeed(dir, cfg, "k8s-ctx", srv.URL, c),
+			"srv", srv.URL, c,
+			config.CacheBindingForSeed(dir, cfg, "srv", srv.URL, c),
 		))
 	}
 	cfg.SetPath(config.FilePath(dir))

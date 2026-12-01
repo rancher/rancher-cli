@@ -86,7 +86,7 @@ func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
 		{"get-token schemeless server", "auth get-token --server {a} --cluster c-1", "", "A"},
 		{"get-token variable", "auth get-token --cluster c-1", "{A}", "A"},
 		{"get-token schemeless variable", "auth get-token --cluster c-1", "{a}", "A"},
-		{"get-token current server", "auth get-token --cluster c-1", "", "B"},
+		{"get-token never the current server", "auth get-token --cluster c-1", "", ""},
 		{"get-token typed server beats the variable", "auth get-token --server {C} --cluster c-1", "{A}", "C"},
 		{"token typed server", "token --server {A} --user kube --cluster c-1", "", "A"},
 		{"token schemeless server", "token --server {a} --user kube --cluster c-1", "", "A"},
@@ -161,7 +161,7 @@ func TestTheRecordedServerIsTheProfileTheRunNames(t *testing.T) {
 		{"auth status", "auth status --profile named", "", "C"},
 		{"kubeconfig", "kubeconfig --profile named", "", "C"},
 		{"the default when none is named", "get cluster", "", "B"},
-		{"the exec plugin ignores the variable", "auth get-token --cluster c-1", "named", "B"},
+		{"the exec plugin ignores the variable and the default", "auth get-token --cluster c-1", "named", ""},
 	}
 	f := newServerFixture(t)
 	for _, row := range rows {
@@ -173,6 +173,11 @@ func TestTheRecordedServerIsTheProfileTheRunNames(t *testing.T) {
 			runRecorded(t, newRoot(t), strings.Fields(f.expand(row.args))...)
 			evs := storedRuns(t, dir)
 			require.Len(t, evs, 1)
+			if row.want == "" {
+				assert.NotContains(t, evs[0].Fields, "io.rancher.manager.version")
+				assert.Equal(t, "no_server", evs[0].Fields["io.rancher.cli.install_id.missing_reason"])
+				return
+			}
 			assert.Equal(t, f.versions[row.want], evs[0].Fields["io.rancher.manager.version"])
 		})
 	}

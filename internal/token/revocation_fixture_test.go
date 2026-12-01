@@ -117,8 +117,17 @@ func (x *revFixture) own(entry string) config.CacheBinding {
 }
 
 // serverWide is the binding of a record of a call that identified no
-// entry for the fixture's server.
+// entry for the fixture's server. Such a record lists only plugin login
+// entries, while token reuse is on: every entry the fixture holds is made one
+// first, keeping the cache binding id it has.
 func (x *revFixture) serverWide() config.CacheBinding {
+	x.edit(func(cfg *config.Config) {
+		cfg.TokenReuse = true
+		for name, s := range cfg.Servers {
+			s.Provenance = clierr.ProvenanceExecLogin
+			cfg.Servers[name] = s
+		}
+	})
 	return config.CacheBindingForServer(config.CanonicalDir(x.dir), x.load(), x.url, false)
 }
 

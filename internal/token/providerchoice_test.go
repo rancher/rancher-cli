@@ -119,30 +119,30 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			name:      "only basic providers",
 			providers: []string{"localProvider", "openLdapProvider"},
 			code:      clierr.CodeAuth,
-			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it; to log in without a terminal, pipe an API token to: ",
+			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
 		},
 		{
 			name:       "one provider signs in without a terminal",
 			providers:  []string{"localProvider", "oktaProvider"},
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"okta"},
-			head:       "this server has several auth configs and this call has no terminal to choose one; to log in without a terminal, pipe an API token to: ",
-			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec entry's args) to sign in through okta in a browser",
+			head:       "this server has several auth configs and this call has no terminal to choose one; run kubectl once in a terminal and sign in",
+			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec block's args) to sign in through okta in a browser",
 		},
 		{
 			name:       "several providers sign in without a terminal",
 			providers:  []string{"localProvider", "oktaProvider", "azureADProvider"},
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"okta", "azuread"},
-			head:       "this server has several auth configs and this call has no terminal to choose one; to log in without a terminal, pipe an API token to: ",
-			choice:     "; or add --auth-provider with one of okta, azuread to the command (in a kubeconfig, to the exec entry's args) and sign in through it in a browser",
+			head:       "this server has several auth configs and this call has no terminal to choose one; run kubectl once in a terminal and sign in",
+			choice:     "; or add --auth-provider with one of okta, azuread to the command (in a kubeconfig, to the exec block's args) and sign in through it in a browser",
 		},
 		{
 			name:      "no-input leaves no provider that signs in",
 			providers: []string{"localProvider", "oktaProvider"},
 			prompter:  func() runtime.Prompter { return noInputWithTerminal() },
 			code:      clierr.CodeAuth,
-			head:      "interactive login required for one of the auth configs local, okta; this call has no terminal to answer it; to log in without a terminal, pipe an API token to: ",
+			head:      "interactive login required for one of the auth configs local, okta; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
 		},
 		{
 			name:       "a call for a user",
@@ -150,23 +150,23 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			extra:      map[string]string{"user-id": "u-abc12"},
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"okta"},
-			head:       "this server has several auth configs and this call has no terminal to choose one; to log in without a terminal, pipe an API token of Rancher user " + clierr.ShellQuote("u-abc12") + " to: ",
-			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec entry's args) to sign in through okta in a browser",
+			head:       "this server has several auth configs and this call has no terminal to choose one; run kubectl once in a terminal and sign in as " + clierr.ShellQuote("u-abc12"),
+			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec block's args) to sign in through okta in a browser",
 		},
 		{
 			name:       "an unsupported provider advertised",
 			providers:  []string{"localProvider", "oktaProvider", "githubProvider"},
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"okta"},
-			head:       "this server has several auth configs and this call has no terminal to choose one; to log in without a terminal, pipe an API token to: ",
-			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec entry's args) to sign in through okta in a browser",
+			head:       "this server has several auth configs and this call has no terminal to choose one; run kubectl once in a terminal and sign in",
+			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec block's args) to sign in through okta in a browser",
 			tail:       "; " + unsupportedNote([]string{"githubProvider"}),
 		},
 		{
 			name:      "an unsupported provider advertised, none that signs in",
 			providers: []string{"localProvider", "openLdapProvider", "githubProvider"},
 			code:      clierr.CodeAuth,
-			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it; to log in without a terminal, pipe an API token to: ",
+			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
 			tail:      "; " + unsupportedNote([]string{"githubProvider"}),
 		},
 		{
@@ -175,8 +175,8 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			unfinish:   true,
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"okta"},
-			head:       "this server has several auth configs and this call has no terminal to choose one; to log in without a terminal, pipe an API token to: ",
-			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec entry's args) to sign in through okta in a browser",
+			head:       "this server has several auth configs and this call has no terminal to choose one; run kubectl once in a terminal and sign in",
+			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec block's args) to sign in through okta in a browser",
 			tail:       "; a credential store change is unfinished; see it with: " + clierr.Rancher + " config status",
 		},
 	} {
@@ -240,16 +240,16 @@ func TestAProviderChoiceRemediesMatchTheLane(t *testing.T) {
 	url := config.CanonicalServerIdentity(srv.URL)
 
 	err := runProviderChoice(t, srv, "plugin login", noTerminal(), nil, false)
-	require.ErrorContains(t, err, "or run kubectl once in a terminal and sign in")
+	require.ErrorContains(t, err, "run kubectl once in a terminal and sign in")
 	assert.NotContains(t, err.Error(), "until the cached token expires")
 	ce, _ := errors.AsType[*clierr.Error](err)
 	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --url "+clierr.ShellQuote(url)+" --token-stdin", ce.Hint)
 
 	err = runProviderChoice(t, srv, "no plugin login", noTerminal(), nil, false)
-	require.ErrorContains(t, err, "or run kubectl once in a terminal and sign in, which lasts until the cached token expires")
+	require.ErrorContains(t, err, "run kubectl once in a terminal and sign in; the token it keeps lasts until it expires")
 
 	err = runProviderChoice(t, srv, "legacy shim", noTerminal(), nil, false)
-	require.ErrorContains(t, err, "<name> stands for a name of your choice; to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <name> --url "+clierr.ShellQuote(url)+" --token-stdin")
+	require.ErrorContains(t, err, "<name> stands for a name of your choice; or to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <name> --url "+clierr.ShellQuote(url)+" --token-stdin")
 	ce, _ = errors.AsType[*clierr.Error](err)
 	assert.Empty(t, ce.Hint, "the shim's slot is no name auth login accepts")
 }

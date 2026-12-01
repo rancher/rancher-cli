@@ -197,12 +197,20 @@ func TestDeleteServerLastSpanChecksTheStamp(t *testing.T) {
 	}
 }
 
-// TestDeleteServerKeepsTheRetryOfRecordsOnOtherEntries asserts that a
-// server-wide record is placed on another entry for the server before the
-// target, and keeps nextLogin there when its revoke fails, while a token
-// left on the removed entry is manual.
-func TestDeleteServerKeepsTheRetryOfRecordsOnOtherEntries(t *testing.T) {
-	r := newServerRevokeDir(t)
+// writeServerWideRecord replaces the fixture's cache record with a
+// server-wide record of the same token. A server-wide record lists only the
+// plugin login entries it read, with token reuse on, so both entries of the
+// fixture become plugin logins first; the record then names prod and dev.
+func (r *serverRevokeDir) writeServerWideRecord(t *testing.T) {
+	t.Helper()
+	r.edit(t, func(cfg *config.Config) {
+		cfg.TokenReuse = true
+		for _, name := range []string{"prod", "dev"} {
+			s := cfg.Servers[name]
+			s.Provenance = clierr.ProvenanceExecLogin
+			cfg.Servers[name] = s
+		}
+	})
 	cfg, err := config.Load(config.FilePath(r.dir))
 	require.NoError(t, err)
 	wide := config.CacheBindingForServer(config.CanonicalDir(r.dir), cfg, r.url, false).WithCreatedToken(r.cache.Ref, r.cache.UserID)
@@ -210,6 +218,15 @@ func TestDeleteServerKeepsTheRetryOfRecordsOnOtherEntries(t *testing.T) {
 	_, _, err = store.DeleteCachedCredsIfUnchanged(map[string]string{"prod-c-1": r.cache.Token})
 	require.NoError(t, err)
 	require.NoError(t, store.SetCachedCred("wide", r.cache.Token, time.Now().Add(time.Hour), "kube", config.CanonicalServerIdentity(r.url), "c-1", wide))
+}
+
+// TestDeleteServerKeepsTheRetryOfRecordsOnOtherEntries asserts that a
+// server-wide record that names prod and dev, two plugin logins, is placed on
+// dev, the other entry, before the target, and keeps nextLogin there when its
+// revoke fails, while a token left on the removed entry is manual.
+func TestDeleteServerKeepsTheRetryOfRecordsOnOtherEntries(t *testing.T) {
+	r := newServerRevokeDir(t)
+	r.writeServerWideRecord(t)
 	r.f.SetDeleteMode(r.cache.Ref.Name, "fail")
 	r.f.SetDeleteMode(r.login.Ref.Name, "fail")
 	data, err := r.deleteServer(t)
@@ -297,13 +314,7 @@ func TestUpdateServerRecordsTheOldServersTokensAndSendsNothing(t *testing.T) {
 // there, notAttempted, with nextLogin when that entry records its owner.
 func TestUpdateServerLeavesTokensOnAnotherEntryForItsLogin(t *testing.T) {
 	r := newServerRevokeDir(t)
-	cfg, err := config.Load(config.FilePath(r.dir))
-	require.NoError(t, err)
-	wide := config.CacheBindingForServer(config.CanonicalDir(r.dir), cfg, r.url, false).WithCreatedToken(r.cache.Ref, r.cache.UserID)
-	store := config.NewFileStore(r.dir)
-	_, _, err = store.DeleteCachedCredsIfUnchanged(map[string]string{"prod-c-1": r.cache.Token})
-	require.NoError(t, err)
-	require.NoError(t, store.SetCachedCred("wide", r.cache.Token, time.Now().Add(time.Hour), "kube", config.CanonicalServerIdentity(r.url), "c-1", wide))
+	r.writeServerWideRecord(t)
 	res, err := newUpdateServerCmd(r.dir).Execute(t.Context(), cmdtest.Input{Str: map[string]string{"url": "https://moved.example.com"}, Pos: []string{"prod"}}, nil)
 	require.NoError(t, err)
 	var wideItem token.NotRevokedToken

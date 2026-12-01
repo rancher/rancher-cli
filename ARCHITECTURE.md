@@ -890,12 +890,13 @@ identifies an entry - the plugin's login entry answering for it, the plugin-crea
 an interactive sign-in - is bound to that entry, to the setting and, while it is on,
 exactly to the URL's plugin login entries - and none is written or served while the URL
 has more than one, which that lookup refuses for an identified user entry; the record of a
-call that identifies none is bound exactly to every entry for its URL, to the current
-server (its name when it is one of them, else none; not for the legacy `token` shim, which
-ignores it) and to the setting. For a call with `--user-id` the plugin login entries of the
-identified call's list are those that record the user, and the record of a call that
-identifies none is the owner record: bound exactly to the entries for the URL that record
-the user, to the current server among them and to the setting. With an auth config both lists
+call that identifies none is bound exactly to the URL's plugin login entries (none while
+the setting is off; no user entry is read) and to the setting, and its current-server
+field is empty (the legacy `token` shim's records leave it unset). A record with a
+non-empty field, or whose list names a user entry, is a miss. For a call with `--user-id`
+the plugin login entries of the identified call's list are those that record the user, and
+the record of a call that identifies none is the owner record: bound exactly to the
+entries for the URL that record the user and to the setting. With an auth config both lists
 hold the entries that recorded it and the ones that recorded none, never one that recorded
 another, each listed with the auth config it recorded, which a hit compares beside the name and
 the id: an entry that has recorded an auth config since ends the record
@@ -942,7 +943,7 @@ with the config it loaded holds two halves from different moments, so it re-anch
 current stamp, loads once more and judges again. That costs exactly one extra load, and
 only then a miss. A config write advances the stamp when it changes which entries exist,
 an entry's canonical URL, an entry's `cacheBindingId`, an entry's recorded owner, the
-current server or the token-reuse setting - evaluated by comparing the inputs being written against the ones
+current server (no record is bound to it) or the token-reuse setting - evaluated by comparing the inputs being written against the ones
 loaded, not by a list of writers - and writes the
 stamp file before `config.yaml`. A crash between the two leaves them permanently
 disagreeing: every reader pays the reload and misses, on every invocation, until the next
@@ -1359,6 +1360,48 @@ since the token may belong to a user the profile does not name. An `auth login` 
 names no profile of its own and takes the chosen one is refused when the entry records
 a user and the login is for another user or for a user the CLI cannot identify, and the
 token it created is revoked.
+
+**The exec plugin uses a stored login only when the exec block names it.**
+`rancher auth get-token` and `rancher token` use a login stored with `rancher auth
+login` only when the exec block's `--name` identifies that server entry or its
+`--user-id` names the login's user. The default profile is never an input, and the
+server comes from `--server` or `RANCHER_CLI_URL`. A call for a cluster that has no
+`--user-id` and no `--name` that identifies an entry is answered by the server's
+single plugin login (the login the exec plugin saves for itself) while token reuse
+is on. With token reuse on and no plugin login, it
+signs in and saves one. With several plugin logins, or with token reuse off, it signs
+in and keeps only the cluster token. A sign-in under a named entry is checked against
+the user the entry records, and against the auth config it records, when it records
+one. A sign-in as another user is refused and the tokens it created are revoked. A
+login or a change of the default profile in another shell must never change which
+user kubectl signs in as. The cost: Rancher's default exec block signs in per cluster
+at each expiry, and a stored login reaches kubectl through a kubeconfig that `rancher
+kubeconfig` writes.
+
+**A cache record lists exactly the entries its lookup chose from, and a logout of a
+server entry leaves the tokens that belong to no server entry.** A record of the
+exec-credential cache carries no current server, and a record written under earlier
+rules misses once: the call creates a new token. An owner record is the record of a
+call with `--user-id` whose `--name` identifies no entry; it lists the entries at the
+server that record that user. A record whose list is empty belongs to no server
+entry, unless it is an owner record whose user a usable entry records now. `auth
+logout <name>` leaves a record that belongs to no server entry and lists its key in
+`leftCache` with the `rancher auth delete-token` command that deletes it, while `auth
+logout --all` and `auth delete-token` revoke its token, with its own bearer, through
+an entry at the record's server. An owner record whose user a usable entry records is
+revoked through that entry.
+
+**Every refusal of the exec plugin says first what to do in kubectl or the kubeconfig,
+when such a fix exists and the refusal is not reachable only after `rancher auth
+login`.** Each error that leaves `auth get-token` or `token` passes one function that
+gives it a class when its cause names one, out of three: a change in kubectl or the
+kubeconfig answers it; no such change answers it; or it is reachable only after
+`rancher auth login` stored a login, and may name a `rancher` command first. The class
+comes from the error's cause, either its Go type or a marker set where the refusal is
+built. A test hook checks every error at the command's exit. It fails an error with no
+class. It also fails an error whose class says no change in kubectl or the kubeconfig
+answers it, unless a row of the test's allowlist covers it. A new refusal gets a class
+where it is built. The class is for the tests only and never reaches the output.
 
 **Deferred `ClusterClientFactory` (once-only identity).** `engine.ClusterClientFactory`
 is a port; the concrete `clientFactory` (in `internal/cli`) loads config and computes the

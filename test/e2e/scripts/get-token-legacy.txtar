@@ -1,7 +1,7 @@
 # This script's facade instance runs in legacy mode (harness_test.go's
 # legacyScripts table, keyed by this file's name) - the ext.cattle.io token create
-# route 404s, so cold get-token falls back to the raw stored login token,
-# cached for the bounded legacyTokenTTL. Cache-hit assertion is
+# route 404s. Cold get-token then falls back to the raw stored login token of
+# the entry its --name identifies, cached for the bounded legacyTokenTTL. Cache-hit assertion is
 # via stderr, not a counter: the cold call emits the legacy-caching notice
 # and the warm call emits nothing.
 stdin token.txt
@@ -11,12 +11,12 @@ exists $RANCHER_CLI_CONFIG_DIR/config.yaml
 exec rancher auth delete-token --all -o json
 jsonquery stdout 'data.deleted.#' 0
 
-exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name ex
+exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e-c-test
 cp stdout execcred1.json
 jsonquery execcred1.json kind ExecCredential
 stderr 'caching the stored login token for 15m0s'
 
-exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name ex
+exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e-c-test
 cp stdout execcred2.json
 jsonquery execcred2.json kind ExecCredential
 ! stderr .

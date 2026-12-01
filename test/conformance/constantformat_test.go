@@ -220,6 +220,7 @@ func TestNoFormatIsBuiltFromTheRemedyMarker(t *testing.T) {
 		"internal/clierr.Sprintf",
 		"internal/telemetry.w",
 		"internal/telemetry.w",
+		"internal/token.flowErrorf",
 	}, byShape)
 }
 

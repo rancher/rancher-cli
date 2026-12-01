@@ -43,7 +43,7 @@ func TestPluginLoginEntryIsNamedForTheServerAndTheUser(t *testing.T) {
 
 	y := newOwnerFixture(t, true, testrancher.Options{})
 	y.entry("prod", "", "", false)
-	_, err = y.call("prod-c-test", "", "carol", nil)
+	_, err = y.call("kube-c-test", "", "carol", nil)
 	require.NoError(t, err)
 	_, host := y.stored(y.pluginEntry())
 	assert.Equal(t, "user-carol", host.TokenUserID, "a call without --user-id makes the entry named for the server alone")

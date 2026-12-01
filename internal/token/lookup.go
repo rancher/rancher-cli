@@ -24,7 +24,7 @@ const (
 	LookupAnswered
 	// LookupRefused: the plugin refuses the call - the entry its --name
 	// identifies is registered at another URL or holds another user's
-	// login, several entries tie, or several plugin login entries answer.
+	// login, or several plugin login entries answer for the entry's user.
 	// StoredLogin.Err is the refusal.
 	LookupRefused
 	// LookupReadFailed: a store read failed, so the plugin fails with it
@@ -54,6 +54,16 @@ type StoredLogin struct {
 	// identifiedErr: the identification refused the call, before any
 	// credential was read.
 	identifiedErr bool
+	// entryUser and entryAuthConfig are the user and the auth config the
+	// identified entry records, "" for none, when the call identifies no
+	// entry, and for a plugin login entry while token reuse is off: the call's
+	// tokens are checked against them.
+	entryUser, entryAuthConfig string
+	// noPluginLogin says the call is signed in without keeping a plugin
+	// login: it names no user and reaches several plugin logins, or its user
+	// entry records no user, so a login saved for it would answer every call
+	// that names none.
+	noPluginLogin bool
 }
 
 // errLookupRefused marks the lookup's own refusals, so the outcome can
@@ -75,9 +85,10 @@ func LookupStoredLogin(cfg *config.Config, store CredentialReader, server, name,
 // identification that differs now means the file changed under the call,
 // which is refused before any credential is read. user is the call's
 // --user-id: the entry the call's --name identifies refuses the call
-// before any request when its login records another owner, and a call
-// that identifies no entry chooses among the entries that record the
-// user.
+// before any request when it records another owner, and a call that
+// identifies no entry chooses among the entries that record the user. A
+// call that names no user reads no stored login of a user entry: only the
+// plugin's own login entries, and only while token reuse is on.
 func lookupStoredLogin(cfg *config.Config, store CredentialReader, server, name, clusterID string, shim bool, resolved entryChoice, user userCheck) StoredLogin {
 	identified, err := identifyEntry(cfg, server, name, clusterID, shim)
 	if err != nil {
@@ -86,12 +97,17 @@ func lookupStoredLogin(cfg *config.Config, store CredentialReader, server, name,
 	if resolved.known && resolved.name != identified {
 		return StoredLogin{Outcome: LookupRefused, Err: configChangedError(resolved.name, identified), identifiedErr: true}
 	}
-	sc, ok, err := storedTokenForServer(cfg, store, server, identified, clusterID, shim, user)
+	// A plugin login entry records the user it holds the login of, like any
+	// named entry, but is read only while token reuse is on.
+	if s, found := cfg.Servers[identified]; found && identified != "" && (s.Provenance != clierr.ProvenanceExecLogin || cfg.TokenReuse) {
+		user.entry, user.entryUser, user.entryAuthConfig = identified, s.TokenUserID, s.TokenAuthConfig
+	}
+	sc, ok, noPlugin, err := storedTokenForServer(cfg, store, server, identified, user)
 	switch {
 	case errors.Is(err, errLookupRefused):
-		return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: err}
+		return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: err, entryUser: user.entryUser, entryAuthConfig: user.entryAuthConfig}
 	case err != nil:
-		return StoredLogin{Outcome: LookupReadFailed, Identified: identified, Err: err}
+		return StoredLogin{Outcome: LookupReadFailed, Identified: identified, Err: err, entryUser: user.entryUser, entryAuthConfig: user.entryAuthConfig}
 	case !ok:
 		// A plugin login entry the --name identifies has no fallback, and
 		// the plugin-created login would write it: one that records
@@ -111,7 +127,7 @@ func lookupStoredLogin(cfg *config.Config, store CredentialReader, server, name,
 			// call goes on to that entry's sign-in.
 			return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: unusableEntryError(cfg, n, server, clusterID, false)}
 		}
-		return StoredLogin{Outcome: LookupNone, Identified: identified}
+		return StoredLogin{Outcome: LookupNone, Identified: identified, entryUser: user.entryUser, entryAuthConfig: user.entryAuthConfig, noPluginLogin: noPlugin}
 	}
 	plugin := sc.entry.Provenance == clierr.ProvenanceExecLogin
 	// Only the identified entry's own credential can come with another
@@ -124,5 +140,5 @@ func lookupStoredLogin(cfg *config.Config, store CredentialReader, server, name,
 	if recorded := sc.entry.TokenAuthConfig; user.otherAuthConfig(recorded) {
 		return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: user.entryAuthConfigRefused(cfg, sc.name, recorded, plugin, true)}
 	}
-	return StoredLogin{Outcome: LookupAnswered, Identified: identified, Entry: sc.name, PluginEntry: plugin, cred: sc}
+	return StoredLogin{Outcome: LookupAnswered, Identified: identified, Entry: sc.name, PluginEntry: plugin, cred: sc, entryUser: user.entryUser, entryAuthConfig: user.entryAuthConfig}
 }

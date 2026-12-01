@@ -654,10 +654,12 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 		// invocation's own --output value is trusted directly.
 		if ce := checkFlagValues(d.Flags, rawArgv, completionActive(), d.SecretInput); ce != nil {
 			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
+			noteExecExit("flag value", c, ce)
 			return exit(ce)
 		}
 		if ce := profileUsageError(d, in); ce != nil {
 			runtime.WriteError(c.Root().ErrWriter, in.String("output"), ce, errStyle(c, in.String("color")), "")
+			noteExecExit("profile flag", c, ce)
 			return exit(ce)
 		}
 		return nil
@@ -666,6 +668,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 		io := buildIO(c, in)
 		if ce := emptyConfigFlag(in); ce != nil {
 			runtime.WriteError(c.Root().ErrWriter, io.Format, ce, errStyle(c, io.Color), "")
+			noteExecExit("empty config flag", c, ce)
 			return exit(ce)
 		}
 		var cmd runtime.Command
@@ -726,6 +729,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 		addExperimentNotices(&io, d.Name)
 		status, ce := runtime.Run(ctx, cmd, in, io, b)
 		if ce != nil {
+			noteExecExit("run", c, ce)
 			return exit(ce)
 		}
 		if status != 0 {

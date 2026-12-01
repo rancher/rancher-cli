@@ -174,12 +174,12 @@ func TestTheSignInOfAnAuthConfigRemedyIsLeftOutForAValueThatCannotBePrinted(t *t
 	}
 }
 
-// TestTheCreateKubeconfigClauseOfTheNoTerminalRefusalIsLeftOutForAClusterThatCannotBePrinted
-// asserts the no-terminal refusal of a call whose current login serves it
-// keeps the login and the sign-in remedies and drops the clause that offers
-// create kubeconfig when the cluster id cannot be printed, with the note
-// once, and keeps the clause for a plain cluster id.
-func TestTheCreateKubeconfigClauseOfTheNoTerminalRefusalIsLeftOutForAClusterThatCannotBePrinted(t *testing.T) {
+// TestTheNoTerminalRefusalNamesNoCreateKubeconfigForAnyClusterId asserts the
+// no-terminal refusal of a call whose current server holds a login keeps the
+// login and the sign-in remedies, never offers create kubeconfig, and adds no
+// note about a left-out command, for a plain cluster id and for one that
+// cannot be printed.
+func TestTheNoTerminalRefusalNamesNoCreateKubeconfigForAnyClusterId(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
 	refuse := func(t *testing.T, clusterID string) string {
@@ -192,15 +192,18 @@ func TestTheCreateKubeconfigClauseOfTheNoTerminalRefusalIsLeftOutForAClusterThat
 		require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: url}, "id:secret"))
 		err := tokenCmd{dir: dir, store: store}.withNoTerminalRemedies(interactiveLoginRequired("local", false), noTerminalCall{name: "prod-c-1", clusterID: clusterID, serverURL: url})
 		_, msg := refusal(t, err)
-		return msg
+		return clierr.ExpandRemedies(msg, "")
 	}
-	assert.Contains(t, refuse(t, "c-1"), "; for a kubeconfig that carries its own token, run: rancher create kubeconfig --clusters 'c-1' --apply --yes")
+	text := refuse(t, "c-1")
+	assert.Contains(t, text, "to log in without a terminal, pipe an API token")
+	assert.NotContains(t, text, "create kubeconfig")
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assertLeftOutClause(t, refuse(t, tc.value),
-				[]string{"to log in without a terminal, pipe an API token", "or run kubectl once in a terminal and sign in, which lasts until the cached token expires"},
-				[]string{"create kubeconfig", "--clusters"})
+			text := refuse(t, tc.value)
+			assert.Contains(t, text, "to log in without a terminal, pipe an API token")
+			assert.NotContains(t, text, "create kubeconfig")
+			assert.NotContains(t, text, clierr.LeftOutNote)
 		})
 	}
 }
@@ -290,7 +293,7 @@ func TestTheLoginOfTheRouteToANamedEntryThatCannotBePrintedIsLeftOutWhenItIsTheC
 			noEntryHere := &config.Config{CurrentServer: tc.value, Servers: map[string]config.Server{tc.value: {URL: other}}}
 			ce := entryOnOtherServerError(noEntryHere, tc.value, url, "c-1")
 			assertLeftOutClause(t, ce.Message,
-				[]string{"the exec entry names server entry " + quoted, "but this call runs for " + url + " and no entry is registered there", "regenerate the kubeconfig from " + quoted},
+				[]string{"the exec block names server entry " + quoted, "but this call runs for " + url + " and no entry is registered there", "regenerate the kubeconfig from " + quoted},
 				[]string{"auth login", "kubeconfig --cluster", "regenerate the kubeconfig from " + quoted + ":"})
 
 			entryHere := &config.Config{CurrentServer: tc.value, Servers: map[string]config.Server{tc.value: {URL: other}, "prod": {URL: url}}}

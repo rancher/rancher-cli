@@ -1,29 +1,77 @@
-# Two server entries for one server, both logged in with `auth login --url`
-# and no --default: no entry is the default; an `exec` block that names no
-# entry and no user matches both logins and the call is refused as ambiguous,
-# listing both. Making the first login the default (--default)
-# makes the plugin use that login.
+# A call that names neither an entry (--name) nor a user (--user-id) uses no
+# login stored with `auth login`: not the only one, not either of two, not the
+# default's, with token reuse off or on. The calls here have no terminal.
+# Each one fails with the refusal to sign in without one, and the check after
+# the script asserts that no request of those calls carried the stored
+# login's token: the only requests that did are the logins' own.
+#
+# The calls are `auth get-token` with no --name, `auth get-token` with a
+# --name that identifies no entry, and the legacy `token`.
+env RANCHER_CLI_CACERT=$TEST_RANCHER_CACERT
+
+# One login, no default.
 stdin token.txt
 exec rancher auth login one --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
-stdin token.txt
-exec rancher auth login two --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
-
 exec rancher config status -o json
 jsonquery stdout data.currentServer ''
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
+stderr 'no terminal'
+! stderr 'more than one server entry'
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name nosuch
+stderr 'no terminal'
+! exec rancher token --server $TEST_RANCHER_URL --user c-test
+stderr 'no terminal'
+exec rancher config set-token-reuse on
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
+stderr 'no terminal'
+! stderr 'more than one server entry'
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name nosuch
+stderr 'no terminal'
+! exec rancher token --server $TEST_RANCHER_URL --user c-test
+stderr 'no terminal'
 
-! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test
-stderr 'AMBIGUOUS_SELECTION'
-stderr 'more than one server entry'
-stderr '''one'', ''two'''
+# Two logins, no default: the call is no longer refused as ambiguous between
+# the two logins, because it reads neither.
+exec rancher config set-token-reuse off
+stdin token.txt
+exec rancher auth login two --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
+stderr 'no terminal'
+! stderr 'more than one server entry'
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name nosuch
+stderr 'no terminal'
+! exec rancher token --server $TEST_RANCHER_URL --user c-test
+stderr 'no terminal'
+exec rancher config set-token-reuse on
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
+stderr 'no terminal'
+! stderr 'more than one server entry'
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name nosuch
+stderr 'no terminal'
+! exec rancher token --server $TEST_RANCHER_URL --user c-test
+stderr 'no terminal'
 
+# A default: making the first login the default does not make the call use it.
 stdin token.txt
 exec rancher auth login one --token-stdin --default
 exec rancher config status -o json
 jsonquery stdout data.currentServer one
-
-exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test
-cp stdout execcred.json
-jsonquery execcred.json kind ExecCredential
+exec rancher config set-token-reuse off
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
+stderr 'no terminal'
+! stderr 'more than one server entry'
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name nosuch
+stderr 'no terminal'
+! exec rancher token --server $TEST_RANCHER_URL --user c-test
+stderr 'no terminal'
+exec rancher config set-token-reuse on
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
+stderr 'no terminal'
+! stderr 'more than one server entry'
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name nosuch
+stderr 'no terminal'
+! exec rancher token --server $TEST_RANCHER_URL --user c-test
+stderr 'no terminal'
 
 -- token.txt --
 e2e:secret

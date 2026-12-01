@@ -140,7 +140,14 @@ func TestConfigDeleteServerUnknownNameIsNotFoundWithCandidates(t *testing.T) {
 
 func TestConfigDeleteServerDeletesExecCredentialCache(t *testing.T) {
 	dir, store := seedDeleteServer(t, "", []string{"acme"})
-	require.NoError(t, store.SetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), "tok", time.Time{}, "kubeuser", "acme.ex", "c-1", config.CacheBindingForTest(dir, "", "")))
+	cfg, err := config.Load(config.FilePath(dir))
+	require.NoError(t, err)
+	// A record of acme's own credential is in acme's delete scope. A record
+	// bound to no entry (a cluster token kubectl got by signing in by
+	// itself) is in no entry's scope and stays.
+	require.NoError(t, store.SetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), "tok", time.Time{}, "kubeuser", "acme.ex", "c-1", config.CacheBindingFor(config.CanonicalDir(dir), cfg, "acme")))
+	unbound := config.CacheKey("signedin", "acme.ex", "c-2")
+	require.NoError(t, store.SetCachedCred(unbound, "tok2", time.Time{}, "signedin", "acme.ex", "c-2", config.CacheBindingForTest(dir, "", "")))
 
 	res, err := NewConfigDeleteServer(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"acme"}}, ui.Discard())
 	require.NoError(t, err)
@@ -155,7 +162,9 @@ func TestConfigDeleteServerDeletesExecCredentialCache(t *testing.T) {
 		"    not revoked cluster token with no name recorded (unproven)\n", res.Text)
 
 	_, _, err = store.GetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), cmdtest.CacheAnchor(t, dir))
-	assert.ErrorIs(t, err, config.ErrNoToken)
+	require.ErrorIs(t, err, config.ErrNoToken)
+	_, _, err = store.GetCachedCred(unbound, cmdtest.CacheAnchor(t, dir))
+	assert.NoError(t, err, "a record bound to no entry is left in place")
 }
 
 // TestConfigDeleteServerWritesNoCredstorePin is SUPPLEMENTARY coverage of

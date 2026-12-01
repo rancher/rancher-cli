@@ -50,26 +50,28 @@ func TestExecLoginEntryNameForNamesTheServerAndTheUser(t *testing.T) {
 
 // TestTheOwnerRecordIsBoundToTheEntriesRecordingTheUser asserts the record
 // of a call with --user-id and no --name: bound exactly to the entries for
-// the URL that record the user, each with its id, to the current server
-// among them and to the setting, and carrying the user id; an entry of
-// another user or with no owner is not in it.
+// the URL that record the user, each with its id, and to the setting, and
+// carrying the user id and an empty current server field; an entry of another
+// user or with no owner is not in it.
 func TestTheOwnerRecordIsBoundToTheEntriesRecordingTheUser(t *testing.T) {
 	t.Parallel()
 	cfg := ownerConfig()
 	on := true
 	got := CacheBindingForOwner("/d", cfg, "https://r.ex", "u-alice", "").record("tok", time.Time{}, "", "https://r.ex", "c-1")
-	current := "prod"
+	current := ""
 	assert.Equal(t, cachedCred{
 		Token: "tok", Server: "https://r.ex", Cluster: "c-1", Version: cacheRecordVersion, Dir: "/d", Kind: recordOwner, UserID: "u-alice",
 		Entries:       &[]cachedEntry{{Name: "exec-login-r.ex", BindingID: "b-plugin"}, {Name: "prod", BindingID: "b-prod"}, {Name: "staging", BindingID: "b-staging"}},
 		CurrentServer: &current, TokenReuse: &on,
 	}, got)
 
-	noCurrent := ownerConfig()
-	noCurrent.CurrentServer = "bobs"
-	got = CacheBindingForOwner("/d", noCurrent, "https://r.ex", "u-alice", "").record("tok", time.Time{}, "", "https://r.ex", "c-1")
-	require.NotNil(t, got.CurrentServer)
-	assert.Empty(t, *got.CurrentServer, "the current server is bound only when it is one of the user's entries")
+	for _, name := range []string{"prod", "staging", "bobs"} {
+		moved := ownerConfig()
+		moved.CurrentServer = name
+		got = CacheBindingForOwner("/d", moved, "https://r.ex", "u-alice", "").record("tok", time.Time{}, "", "https://r.ex", "c-1")
+		require.NotNil(t, got.CurrentServer)
+		assert.Empty(t, *got.CurrentServer, "the current server is no input, whichever entry it is: %s", name)
+	}
 
 	assert.False(t, CacheBindingForOwner("/d", nil, "https://r.ex", "u-alice", "").built, "no config gives no binding")
 	assert.False(t, CacheBindingForOwner("/d", cfg, "https://r.ex", "", "").built, "and no user")
@@ -81,9 +83,9 @@ func TestTheOwnerRecordIsBoundToTheEntriesRecordingTheUser(t *testing.T) {
 // TestAnOwnerRecordIsServedOnlyWhileTheUsersEntriesAreAsTheyWere asserts
 // each part of the owner record's binding is needed: the list of names,
 // each entry's id, the exactness of the list (an entry that records the
-// user appears, becomes the user's, or goes), the current server among the
-// entries, the setting and the user id; and that a change of another
-// user's entry leaves the record served.
+// user appears, becomes the user's, or goes), the setting and the user id;
+// and that a change of another
+// user's entry, or of the current server, leaves the record served.
 func TestAnOwnerRecordIsServedOnlyWhileTheUsersEntriesAreAsTheyWere(t *testing.T) {
 	t.Parallel()
 	const server = "https://r.ex"
@@ -117,8 +119,8 @@ func TestAnOwnerRecordIsServedOnlyWhileTheUsersEntriesAreAsTheyWere(t *testing.T
 		{"an entry with no owner becomes the user's", func(c *Config) { s := c.Servers["unowned"]; s.TokenUserID = "u-alice"; c.Servers["unowned"] = s }, false},
 		{"another user's entry becomes the user's", func(c *Config) { s := c.Servers["bobs"]; s.TokenUserID = "u-alice"; c.Servers["bobs"] = s }, false},
 		{"an entry of the user's becomes another user's", func(c *Config) { s := c.Servers["staging"]; s.TokenUserID = "u-bob"; c.Servers["staging"] = s }, false},
-		{"the current server moves to another of the user's", func(c *Config) { c.CurrentServer = "staging" }, false},
-		{"the current server moves off the user's entries", func(c *Config) { c.CurrentServer = "bobs" }, false},
+		{"the current server moves to another of the user's", func(c *Config) { c.CurrentServer = "staging" }, true},
+		{"the current server moves off the user's entries", func(c *Config) { c.CurrentServer = "bobs" }, true},
 		{"token reuse is turned off", func(c *Config) { c.TokenReuse = false }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -154,7 +156,8 @@ func TestAnOwnerRecordIsServedOnlyWhileTheUsersEntriesAreAsTheyWere(t *testing.T
 // asserts the exact list of an identified call's record, for a call with
 // --user-id, holds the plugin login entries that record that user, so
 // another user's plugin login entry changing leaves it served and the
-// user's own ends it; without --user-id it holds them all.
+// user's own ends it; without --user-id it holds the ones that record the
+// user the identified entry records, and none for an entry that records none.
 func TestTheIdentifiedRecordListsOnlyThePluginLoginEntriesRecordingTheUser(t *testing.T) {
 	t.Parallel()
 	const server = "https://r.ex"
@@ -166,7 +169,21 @@ func TestTheIdentifiedRecordListsOnlyThePluginLoginEntriesRecordingTheUser(t *te
 	assert.Equal(t, "u-alice", alice.UserID)
 	require.NotNil(t, alice.Entries)
 	assert.Equal(t, []cachedEntry{{Name: "exec-login-r.ex", BindingID: "b-plugin"}}, *alice.Entries)
-	assert.True(t, CacheBindingForIdentified("/d", ownerConfig(), server, "prod", "", "").Refused(), "without --user-id two plugin login entries refuse the fallback")
+	fromEntry := CacheBindingForIdentified("/d", ownerConfig(), server, "prod", "", "")
+	assert.False(t, fromEntry.Refused(), "without --user-id the user prod records picks one plugin login entry")
+	entryAlice := fromEntry.record("tok", time.Time{}, "prod", server, "c-1")
+	assert.Empty(t, entryAlice.UserID, "the recorded user is no typed --user-id")
+	require.NotNil(t, entryAlice.Entries)
+	assert.Equal(t, []cachedEntry{{Name: "exec-login-r.ex", BindingID: "b-plugin"}}, *entryAlice.Entries)
+	bobs := CacheBindingForIdentified("/d", ownerConfig(), server, "bobs", "", "").record("tok", time.Time{}, "bobs", server, "c-1")
+	require.NotNil(t, bobs.Entries)
+	assert.Equal(t, []cachedEntry{{Name: "exec-login-r.ex-b", BindingID: "b-plugin-bob"}}, *bobs.Entries)
+	unowned := CacheBindingForIdentified("/d", ownerConfig(), server, "unowned", "", "").record("tok", time.Time{}, "unowned", server, "c-1")
+	require.NotNil(t, unowned.Entries)
+	assert.Empty(t, *unowned.Entries, "an entry that records no user falls back to no plugin login")
+	withUser := CacheBindingForIdentified("/d", ownerConfig(), server, "unowned", "u-bob", "").record("tok", time.Time{}, "unowned", server, "c-1")
+	require.NotNil(t, withUser.Entries)
+	assert.Equal(t, []cachedEntry{{Name: "exec-login-r.ex-b", BindingID: "b-plugin-bob"}}, *withUser.Entries, "a typed --user-id picks the plugin login of that user")
 
 	assert.True(t, anchorFor(ownerConfig()).valid(alice))
 	other := ownerConfig()
@@ -182,6 +199,45 @@ func TestTheIdentifiedRecordListsOnlyThePluginLoginEntriesRecordingTheUser(t *te
 	second := ownerConfig()
 	second.Servers["exec-login-two"] = Server{URL: server, TokenUserID: "u-alice", CacheBindingID: "b2", Provenance: clierr.ProvenanceExecLogin}
 	assert.False(t, anchorFor(second).valid(alice), "a second entry of the user's refuses the fallback")
+}
+
+// TestTheFallbackFiltersByTheAuthConfigTheEntryRecords asserts a call that
+// names an entry recording a user and an auth config, and gives neither,
+// falls back to the plugin logins of that user, the ones that recorded the
+// entry's auth config before the ones that recorded none; a typed auth config
+// takes the place of the entry's; and the record of that call is bound to the
+// auth config of each listed entry, so a listed entry recording one later
+// ends it.
+func TestTheFallbackFiltersByTheAuthConfigTheEntryRecords(t *testing.T) {
+	t.Parallel()
+	const server = "https://r.ex"
+	build := func() *Config {
+		return &Config{TokenReuse: true, Servers: map[string]Server{
+			"prod":          {URL: server, CacheBindingID: "b-prod", TokenUserID: "u-alice", TokenAuthConfig: "ldap"},
+			"plain":         {URL: server, CacheBindingID: "b-plain", TokenUserID: "u-alice"},
+			"exec-login-a":  {URL: server, CacheBindingID: "b-a", TokenUserID: "u-alice", TokenAuthConfig: "ldap", Provenance: clierr.ProvenanceExecLogin},
+			"exec-login-b":  {URL: server, CacheBindingID: "b-b", TokenUserID: "u-alice", TokenAuthConfig: "github", Provenance: clierr.ProvenanceExecLogin},
+			"exec-login-c":  {URL: server, CacheBindingID: "b-c", TokenUserID: "u-alice", Provenance: clierr.ProvenanceExecLogin},
+			"exec-login-bo": {URL: server, CacheBindingID: "b-bo", TokenUserID: "u-bob", TokenAuthConfig: "ldap", Provenance: clierr.ProvenanceExecLogin},
+		}}
+	}
+	cfg := build()
+	assert.Equal(t, []string{"exec-login-a"}, cfg.AnsweringFallbackPluginEntries(server, "prod", "", ""), "the entry's auth config, then the user's logins that recorded it")
+	assert.Equal(t, []string{"exec-login-b"}, cfg.AnsweringFallbackPluginEntries(server, "prod", "", "github"), "a typed auth config takes its place")
+	assert.Equal(t, []string{"exec-login-a", "exec-login-b", "exec-login-c"}, cfg.AnsweringFallbackPluginEntries(server, "plain", "", ""), "an entry that records no auth config filters by the user alone")
+	assert.Equal(t, []string{"exec-login-a", "exec-login-c"}, cfg.fallbackPluginEntries(server, "prod", "", ""), "the list holds the entries that recorded it and those that recorded none")
+
+	rec := CacheBindingForIdentified("/d", cfg, server, "prod", "", "").record("tok", time.Time{}, "prod", server, "c-1")
+	require.NotNil(t, rec.Entries)
+	assert.Equal(t, []cachedEntry{{Name: "exec-login-a", BindingID: "b-a", AuthConfig: "ldap"}, {Name: "exec-login-c", BindingID: "b-c"}}, *rec.Entries)
+	assert.Empty(t, rec.AuthConfig, "the entry's auth config is no typed --auth-provider")
+	anchorFor := func(c *Config) *CacheAnchor { return &CacheAnchor{Dir: "/d", Stamp: "s", Cfg: stamped(c, "s")} }
+	assert.True(t, anchorFor(build()).valid(rec))
+	later := build()
+	c := later.Servers["exec-login-c"]
+	c.TokenAuthConfig = "ldap"
+	later.Servers["exec-login-c"] = c
+	assert.False(t, anchorFor(later).valid(rec), "a listed entry that recorded an auth config since ends the record")
 }
 
 // TestARecordIsServedOnlyUnderTheKeyOfItsUser asserts a record carries the

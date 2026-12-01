@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -390,13 +391,12 @@ func TestAuthSetDefaultProfileWithProfileFlagAndVariable(t *testing.T) {
 	assert.NotContains(t, stderr, "no profile named", "a variable that names no entry is ignored beside --clear")
 }
 
-// TestAuthGetTokenWithNoNameAndTwoLoginsAndNoDefaultIsRefusedAsAmbiguous
-// asserts what auth get-token does with a directory where two --url logins
-// were made without --default: with no default both entries of one server get
-// the same rank; an auth get-token call that names no entry and no user is then
-// AMBIGUOUS_SELECTION listing both; with --default on the first login that
-// login is the default and is used for the call.
-func TestAuthGetTokenWithNoNameAndTwoLoginsAndNoDefaultIsRefusedAsAmbiguous(t *testing.T) {
+// TestAuthGetTokenWithNoNameAndTwoLoginsUsesNeitherLogin asserts what auth
+// get-token does with a directory where two --url logins were made: a call
+// that names no entry and no user uses no stored login, with no default and
+// with one set, and is not refused as ambiguous: with no terminal it fails
+// before any token is created.
+func TestAuthGetTokenWithNoNameAndTwoLoginsUsesNeitherLogin(t *testing.T) {
 	restoreRawArgv(t)
 	f := bareProfileFixture(t)
 	for _, name := range []string{"one", "two"} {
@@ -404,14 +404,17 @@ func TestAuthGetTokenWithNoNameAndTwoLoginsAndNoDefaultIsRefusedAsAmbiguous(t *t
 		require.Zero(t, code, stderr)
 	}
 	call := []string{"auth", "get-token", "--server", f.url, "--cluster", "c-abc", "--no-input"}
-	_, stderr, code := runCaptured(t, mustBuildRoot(t), call)
-	assert.Equal(t, 2, code, stderr)
-	assert.Contains(t, stderr, "AMBIGUOUS_SELECTION")
-	assert.Contains(t, stderr, "'one', 'two'")
-
-	_, stderr, code = runCaptured(t, mustBuildRoot(t), []string{"auth", "set-default-profile", "one"})
-	require.Zero(t, code, stderr)
-	f.srv.take()
-	_, stderr, _ = runCaptured(t, mustBuildRoot(t), call)
-	assert.NotContains(t, stderr, "AMBIGUOUS_SELECTION", "with a default the first login is used for the call")
+	for _, step := range []string{"no default", "default one"} {
+		if step == "default one" {
+			_, stderr, code := runCaptured(t, mustBuildRoot(t), []string{"auth", "set-default-profile", "one"})
+			require.Zero(t, code, stderr)
+		}
+		f.srv.take()
+		_, stderr, code := runCaptured(t, mustBuildRoot(t), call)
+		assert.NotZero(t, code, "%s: %s", step, stderr)
+		assert.NotContains(t, stderr, "AMBIGUOUS_SELECTION", step)
+		for _, q := range f.srv.take() {
+			assert.False(t, q.method == http.MethodPost && strings.Contains(q.path, "/tokens"), "%s: a stored login creates no token: %s", step, q)
+		}
+	}
 }

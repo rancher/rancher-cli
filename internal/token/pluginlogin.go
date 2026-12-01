@@ -87,10 +87,12 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		// it: every sign-in that follows in the call verifies the server.
 		verifiedRejection = in.rejectedOverVerified
 	)
+	ran := false
 	err := config.WithPluginLoginLock(ctx, t.dir, in.serverID, func() error {
+		ran = true
 		cfg, err := config.Load(config.FilePath(t.dir))
 		if err != nil {
-			return err
+			return fromBelow(err)
 		}
 		if !cfg.TokenReuse {
 			// Turned off while this invocation waited: the caller's
@@ -103,7 +105,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		// the credential goes is this login's own decision below.
 		fresh, err := t.storeOpener()(cfg, t.dir)
 		if err != nil {
-			return err
+			return fromBelow(err)
 		}
 		// This load's binding is the one the login's record takes: it was
 		// made before the reads below found no credential, so an entry that
@@ -156,7 +158,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		// Decided for the entry the login will write, suffix included.
 		decision, disclosure, derr := storeDecision(t.dir, cfg, target)
 		if derr != nil {
-			return derr
+			return fromBelow(derr)
 		}
 		// A sign-in after the server rejected a stored login sent over a
 		// verified connection, by either read, verifies the server too. Any
@@ -218,7 +220,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 			return FailLogin(freshCredentialError(err), clierr.StageClusterToken, st, cred, entry)
 		}
 		owner := cred.UserID
-		if t.user.userID != "" {
+		if want := t.user.want(); want != "" {
 			// Both creates must name the call's user where they name an
 			// owner, and one of them must: nothing is stored otherwise.
 			switch {
@@ -229,10 +231,10 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 				st.ClusterToken = clusterTokenFate(ctx, ct, cred)
 				return FailLogin(t.user.pluginSignInRefused(""), clierr.StageClusterToken, st, cred, entry)
 			}
-			owner = t.user.userID
+			owner = want
 			// Each create that names an auth config must name the call's, and
 			// one of them must name it.
-			if t.user.authConfig != "" {
+			if t.user.wantAuthConfig() != "" {
 				named := cred.AuthConfig
 				if named == "" {
 					named = ct.AuthConfig
@@ -261,15 +263,15 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		st.Warnings = append(st.Warnings, out.Warnings...)
 		st.Config, st.Commit, st.ConfigRecovery, st.CompensationError = out.ConfigState, out.Commit, out.ConfigRecovery, out.CompensationError
 		if perr != nil {
-			primary := perr
+			primary := fromBelow(perr)
 			switch {
 			case out.Aborted != "":
-				primary = clierr.New(clierr.CodeConflict, out.Aborted).WithCause(perr)
+				primary = withMarker(clierr.New(clierr.CodeConflict, out.Aborted).WithCause(perr), errNoFixInKubeconfig)
 			case errors.Is(perr, config.ErrTokenStoreUnsupported):
-				primary = clierr.New(clierr.CodeGeneric,
+				primary = withMarker(clierr.New(clierr.CodeGeneric,
 					clierr.Text(fmt.Sprintf("the credential store (policy %s) cannot store a login credential (%v), and one cannot be reused across clusters; fix the store, or turn the setting off", decision.Policy, perr),
 						clierr.Lead(" with: "), clierr.NewCommand(config.TokenReuseOffWords))).
-					WithCause(perr)
+					WithCause(perr), errNoFixInKubeconfig)
 			}
 			if cerr := ctx.Err(); cerr != nil {
 				primary = cerr
@@ -302,6 +304,9 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		err = &rejectedOverVerified{err: err}
 	}
 	if err != nil {
+		if !ran {
+			err = fromBelow(err)
+		}
 		return Token{}, nil, err
 	}
 	if acquired && len(records) > 0 {
@@ -332,7 +337,7 @@ func (u userCheck) entryNameCharacters(cfg *config.Config, p config.NameProblem)
 	if !p.InvalidUTF8 {
 		why = fmt.Sprintf("the server URL's host holds U+%04X, which is removed when a name is printed", p.Rune)
 	}
-	return clierr.New(clierr.CodeValidation, why+"; the kubectl plugin cannot create its login entry for it; <url> stands for the server's address; "+remedy)
+	return withMarker(clierr.New(clierr.CodeValidation, why+"; the kubectl plugin cannot create its login entry for it; <url> stands for the server's address; "+remedy), errNoFixInKubeconfig)
 }
 
 // freshCredentialError names a rejection of the credential this login just
@@ -341,9 +346,9 @@ func (u userCheck) entryNameCharacters(cfg *config.Config, p config.NameProblem)
 func freshCredentialError(err error) error {
 	switch {
 	case errors.Is(err, errCredentialUnauthorized):
-		return clierr.New(clierr.CodeAuth, "the server rejected the login credential it just issued: "+clierr.From(err).Message).WithCause(err)
+		return withMarker(clierr.New(clierr.CodeAuth, "the server rejected the login credential it just issued: "+clierr.From(err).Message).WithCause(err), errNoFixInKubeconfig)
 	case errors.Is(err, errCredentialForbidden):
-		return clierr.New(clierr.CodeRBAC, "the login credential cannot create tokens: "+clierr.From(err).Message).WithCause(err)
+		return withMarker(clierr.New(clierr.CodeRBAC, "the login credential cannot create tokens: "+clierr.From(err).Message).WithCause(err), errNoFixInKubeconfig)
 	}
 	return err
 }

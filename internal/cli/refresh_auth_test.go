@@ -487,9 +487,9 @@ func TestTheFirstLoginDecisionSaysYesForTheThreeCommands(t *testing.T) {
 	root := newRoot(t)
 	fresh := recordingState{dir: dir, on: true}
 	lineOf := func(name string) keptLine {
-		if name == "token" {
-			// The legacy command reads only a typed --server; kubectl always
-			// passes one.
+		if name == "token" || name == "auth get-token" {
+			// The exec plugin commands take the server from --server or the
+			// variable, never from an entry; kubectl always passes one.
 			name += " --server " + server
 		}
 		return keptLine{line: parseLine(root, strings.Fields(name)), parsed: true}

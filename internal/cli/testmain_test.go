@@ -80,8 +80,10 @@ func TestMain(m *testing.M) {
 	cleanup := cmdtest.IsolateConfigDir()
 	since := cmdtest.NewFiles()
 	restore := testtransport.GuardDefaultTransport()
+	execErrorHook = judgeExecExit
 	code := m.Run()
 	code = testrancher.FailOnWritesWithoutFieldManager(code, os.Stderr)
+	code = failOnExecExitViolations(code, os.Stderr)
 	if err := restore(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		code = 1

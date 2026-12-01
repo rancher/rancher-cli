@@ -176,7 +176,8 @@ func TestTheExecPluginAndKubeconfigRemediesNameTheirDirectory(t *testing.T) {
 }
 
 // TestTheLegacyTokenCommandNamesItsDirectory asserts the error of the legacy
-// token command, run with a relative --config, names that directory,
+// token command for an entry whose URL cannot be used, run with a relative
+// --config, names that directory,
 // absolute and shell-quoted, in every command it prints: kubectl runs it
 // from an exec entry the shell that pastes a remedy does not carry.
 func TestTheLegacyTokenCommandNamesItsDirectory(t *testing.T) {
@@ -187,13 +188,11 @@ func TestTheLegacyTokenCommandNamesItsDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
 	realWD, err := os.Getwd()
 	require.NoError(t, err)
-	writeRemedyConfig(t, "acct", &config.Config{Servers: map[string]config.Server{
-		"prod": {URL: "https://r.example.com"}, "staging": {URL: "https://r.example.com"}}})
-	store := config.NewFileStore("acct")
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: "https://r.example.com"}, "tok-a"))
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "staging", URL: "https://r.example.com"}, "tok-b"))
+	// The only entry at the server holds a URL that cannot be used, so the
+	// call is refused with the command that changes it.
+	writeRemedyConfig(t, "acct", &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://u:p@r.example.com"}}})
 	got := runRemedyCLI(t, "--config", "acct", "token", "--server", "https://r.example.com", "--user", "alice")
-	assert.Contains(t, got, "error (AMBIGUOUS_SELECTION)")
+	assert.Contains(t, got, "config update-server")
 	assertEveryCommandNames(t, got, " --config '"+filepath.Join(realWD, "acct")+"'")
 }
 

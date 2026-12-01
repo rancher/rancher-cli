@@ -136,6 +136,7 @@ var serverURLRouteAllowed = map[string]requestAllowance{
 	"internal/commands/auth/login.go:authenticateAndStore":         {1, "the login's verify connection, built from the target's URL, which entryLoginTarget or CanonicalizeServerURL checked; rows auth login"},
 	"internal/commands/auth/login.go:nameCollisionError":           {1, "the check of the stored URL of the entry a name collides with, so the refusal names the entry and never shows the URL; rows auth login x with another URL"},
 	"internal/commands/auth/logintarget.go:entryLoginTarget":       {1, "the check of a stored entry's URL; rows auth login x"},
+	"internal/config/cacherevoke.go:RecordsOwnerOf":                {1, "the check of an entry's URL, which keeps an entry that cannot be used out of an owner record's delete scope"},
 	"internal/config/cachebinding.go:usableEntryNames":             {1, "the check of the entries a record is bound to, which the lookups leave out when unusable; TestAnEntryWithAnAtSignAfterTheHostDoesNotStopTheCacheOfAUsableEntry"},
 	"internal/token/revocationplan.go:retry":                       {1, "the entry's URL checked so a record of an entry that cannot be used is not retried at its next login"},
 	"internal/token/revocationplan.go:manualWarning":               {1, "the entry's URL checked so the warning names the delete route when no login can revoke the token"},
@@ -174,7 +175,8 @@ var serverURLRouteAllowed = map[string]requestAllowance{
 	"internal/token/token.go:checkServerOrigin":                    {1, "the exec plugin's and the shim's check of the URL they connect to; rows auth get-token and token"},
 	"internal/token/token.go:connectionTarget":                     {2, "reads the connection's URL and the variable that names its source; rows auth get-token and token"},
 	"internal/token/token.go:runWithParams":                        {1, "canonicalizes the checked server for the cache key; its error holds no part of the URL"},
-	"internal/token/userid.go:RecordedUserIDs":                     {1, "completion of --user-id; returns nothing for a refused URL"},
+	"internal/token/token.go:serverNeededError":                    {1, "the name of the variable in the refusal of a call with no server; no URL is shown"},
+	"internal/token/userid.go:RecordedUserIDs":                     {2, "completion of --user-id: reads the variable and checks its URL; returns nothing for a refused URL"},
 }
 
 // TestEveryServerURLRouteHasARowOrAnAllowlistEntry asserts every production

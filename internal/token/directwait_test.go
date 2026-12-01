@@ -522,7 +522,11 @@ func TestGetTokenCancelledDuringWaitRevokesEveryProducersChild(t *testing.T) {
 					cancel()
 				}()
 				before := len(x.f.DeleteRequests())
-				_, err := x.command(x.store).Execute(ctx, x.input("local", "kc"), localPrompter())
+				name := "kc"
+				if tc.stored {
+					name = "stored"
+				}
+				_, err := x.command(x.store).Execute(ctx, x.input("local", name), localPrompter())
 				require.ErrorIs(t, err, context.Canceled)
 				require.ErrorContains(t, err, "was revoked")
 

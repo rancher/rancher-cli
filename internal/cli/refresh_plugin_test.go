@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/telemetry"
 )
 
@@ -37,19 +38,21 @@ func TestTheExecPluginsCachedCredentialSendsNoFactsRequest(t *testing.T) {
 		name   string
 		argv   func(srv *factsServer) []string
 		direct bool
+		// variable gives the server through RANCHER_CLI_URL, the resolved path.
+		variable bool
 	}{
 		{"the flag fast path", func(s *factsServer) []string {
 			return []string{"auth", "get-token", "--server", s.URL, "--name", "prod", "--cluster", "c-1"}
-		}, false},
+		}, false, false},
 		{"the resolved path", func(*factsServer) []string {
 			return []string{"auth", "get-token", "--name", "prod", "--cluster", "c-1"}
-		}, false},
+		}, false, true},
 		{"the resolved path with a direct endpoint on the Rancher host", func(*factsServer) []string {
 			return []string{"auth", "get-token", "--name", "prod", "--cluster", "c-1"}
-		}, true},
+		}, true, true},
 		{"the legacy token command", func(s *factsServer) []string {
 			return []string{"token", "--server", s.URL, "--user", "kube", "--cluster", "c-1"}
-		}, false},
+		}, false, false},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -57,6 +60,9 @@ func TestTheExecPluginsCachedCredentialSendsNoFactsRequest(t *testing.T) {
 			dir := recordingEnv(t)
 			srv := newFactsServer(t)
 			seedCachedHit(t, dir, srv.URL)
+			if row.variable {
+				t.Setenv(config.EnvURL, srv.URL)
+			}
 			if row.direct {
 				t.Setenv("KUBERNETES_EXEC_INFO", execInfoFor(t, srv.URL+"/k8s/clusters/c-other", srv.ca))
 			}

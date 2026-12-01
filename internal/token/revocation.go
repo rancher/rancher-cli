@@ -122,6 +122,12 @@ type Deletion struct {
 	// Kept lists the cache keys whose record was rewritten between the
 	// holds, which the compare left in place.
 	Kept []string
+	// LeftCache lists, under auth logout of a profile, the keys (as auth
+	// delete-token takes them) of the unexpired cache records at the profile's
+	// server that no entry's logout selects: the records with an empty list,
+	// which belong to no server entry, and the owner records whose owner no usable
+	// entry records.
+	LeftCache []string
 	// Notices are the delete's notices for the command's warnings.
 	Notices []string
 	// CacheUnreadable is set when the cache file could not be read: no
