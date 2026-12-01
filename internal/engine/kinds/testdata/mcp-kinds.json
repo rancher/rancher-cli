@@ -1,5 +1,5 @@
 {
-  "commit": "a733a69073448f10345dd749544bec6e80a2175f",
+  "commit": "5830495e1010eaf521ef4a5ac5562d07563c1915",
   "kinds": {
     "aiagentconfig": {
       "group": "ai.cattle.io",
@@ -250,6 +250,11 @@
       "group": "management.cattle.io",
       "version": "v3",
       "resource": "clusters"
+    },
+    "managementnode": {
+      "group": "management.cattle.io",
+      "version": "v3",
+      "resource": "nodes"
     },
     "mutatingwebhookconfiguration": {
       "group": "admissionregistration.k8s.io",

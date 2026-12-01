@@ -25,7 +25,6 @@ var cliOnlyKinds = map[string]bool{
 	"harvesterconfig": true, "vmwarevsphereconfig": true,
 	"clusterregistrationtoken": true,
 	"managementtoken":          true, // deprecated legacy v3 Token; no MCP tool counterpart
-	"managementnode":           true, // no rancher-ai-mcp counterpart
 	"token":                    true, // no rancher-ai-mcp counterpart
 
 	"etcdsnapshotsave":      true, // no rancher-ai-mcp counterpart
