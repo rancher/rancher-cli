@@ -2,17 +2,13 @@ package cli
 
 import (
 	"bytes"
-	"encoding/pem"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/clierr"
-	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,29 +33,28 @@ func FuzzCompletionCandidatesParse(f *testing.F) {
 		blob, has := fuzzJoin(words)
 		f.Add(blob, has, current)
 	}
-	dir := fuzzHermetic(f)
-
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(fuzzCandidatesBody))
-	}))
-	f.Cleanup(srv.Close)
-	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
-	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL, CA: ca}},
-		Completion:    config.CompletionConfig{Network: true},
-	}
-	cfg.SetPath(config.FilePath(dir))
-	require.NoError(f, cfg.Write())
-	f.Setenv(config.EnvToken, "fuzz-token")
-	anchor := config.NewCacheAnchor(dir)
-	setStoredConfig(cfg, dir)
-	config.SetProcessCacheAnchor(anchor.WithConfig(cfg))
-	f.Cleanup(func() {
-		config.SetProcessCacheAnchor(nil)
-		setStoredConfig(nil, "")
-	})
+	// A flag with no name: the command refuses "--=" with any value. Completion offers nothing.
+	blob, has := fuzzJoin([]string{"get", "oidcclient"})
+	f.Add(blob, has, "--=")
+	// A bool flag given a value that is not a bool, before the word to complete: the command
+	// refuses the line. Completion offers nothing.
+	blob, has = fuzzJoin([]string{"-h=2"})
+	f.Add(blob, has, "a")
+	// A value flag given a blank value, before the word to complete: the command refuses the
+	// line. Completion offers nothing.
+	blob, has = fuzzJoin([]string{" -c", ""})
+	f.Add(blob, has, "c")
+	blob, has = fuzzJoin([]string{"--profile", ""})
+	f.Add(blob, has, "c")
+	// A value flag with no value, before the word to complete: the command reads that word as the
+	// flag's value, and it names no flag. Completion offers no flag name.
+	blob, has = fuzzJoin([]string{"patch", "project", "-o"})
+	f.Add(blob, has, "-")
+	// A value flag followed by a flag the command knows, before the word to complete: the command
+	// refuses the line. Completion offers nothing.
+	blob, has = fuzzJoin([]string{"-o", "-o", "get"})
+	f.Add(blob, has, "a")
+	srv, _ := fuzzCompletionServer(f)
 
 	completionRoot, err := BuildRoot("v-fuzz")
 	require.NoError(f, err)

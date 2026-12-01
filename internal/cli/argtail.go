@@ -162,38 +162,30 @@ func noCompletionAfterDoubleDash(next func(context.Context, *Command, *Input)) f
 	}
 }
 
+// emptyFlagNameSite reports whether site is the value of a flag with no name
+// written in the equals form, as in "--=" or "--=x". The command refuses the
+// word whatever follows the "=". No source can offer a value for it. A single
+// "-" before the "=" gives false: the command reads "-=x" as a plain word.
+func emptyFlagNameSite(site CompletionSite) bool {
+	return site.Kind == SiteFlagValue && site.EqualsForm && site.FlagName == "" &&
+		classifyWord(site.FlagSpelling+"=").class == wordFlag
+}
+
 // ParseArgTail determines the TAB completion site from the leaf's arg tail.
 //
 // currentWord was extracted from the --rancher-completion-cur= field by
-// CaptureArgv; args contains only words-before-cursor. currentWord is
-// classified FIRST:
+// CaptureArgv; args contains only words-before-cursor. When the last word of
+// args is a value-taking flag with no value, the command reads the current
+// word as its value whatever it starts with. The site is then a space-form
+// SiteFlagValue with Partial=currentWord. Otherwise currentWord is classified:
 //   - contains '=' with '-' prefix  → equals-form SiteFlagValue
 //   - starts with '-' without '='   → SiteNameLike (partial flag name)
-//   - otherwise (non-flag or empty) → parse args to find if the last meaningful
-//     word is a value-taking flag; if so → space-form SiteFlagValue with
-//     Partial=currentWord; else → SitePositional with Partial=currentWord.
+//   - otherwise (non-flag or empty) → SitePositional with Partial=currentWord.
 func ParseArgTail(args []string, currentWord string, leaf runtime.Descriptor, globals []runtime.ArgSpec) CompletionSite {
 	all := append(append([]runtime.ArgSpec{}, leaf.Flags...), globals...)
 
-	// Equals-form: e.g. "--by=n" or "--cluster=prod" in currentWord.
-	if strings.HasPrefix(currentWord, "-") {
-		if eq := strings.Index(currentWord, "="); eq > 0 {
-			spelling := currentWord[:eq]
-			canonical := resolveFlagCanonical(spelling, all)
-			return CompletionSite{
-				Kind:         SiteFlagValue,
-				FlagName:     canonical,
-				FlagSpelling: spelling,
-				EqualsForm:   true,
-				Partial:      currentWord[eq+1:],
-			}
-		}
-		// Partial flag name (e.g. "--cl") → SiteNameLike.
-		return CompletionSite{Kind: SiteNameLike}
-	}
-
-	// Non-flag currentWord (or empty): scan args to determine context.
-	// Track the last value-taking flag word in args (if any is the last meaningful word).
+	// Scan args to determine context. Track the last value-taking flag word in
+	// args (if any is the last meaningful word).
 	positional := 0
 	var typed []string
 	lastFlagSpelling := ""
@@ -239,6 +231,23 @@ func ParseArgTail(args []string, currentWord string, leaf runtime.Descriptor, gl
 			EqualsForm:   false,
 			Partial:      currentWord,
 		}
+	}
+
+	// Equals-form: e.g. "--by=n" or "--cluster=prod" in currentWord.
+	if strings.HasPrefix(currentWord, "-") {
+		if eq := strings.Index(currentWord, "="); eq > 0 {
+			spelling := currentWord[:eq]
+			canonical := resolveFlagCanonical(spelling, all)
+			return CompletionSite{
+				Kind:         SiteFlagValue,
+				FlagName:     canonical,
+				FlagSpelling: spelling,
+				EqualsForm:   true,
+				Partial:      currentWord[eq+1:],
+			}
+		}
+		// Partial flag name (e.g. "--cl") → SiteNameLike.
+		return CompletionSite{Kind: SiteNameLike}
 	}
 	return CompletionSite{Kind: SitePositional, Index: positional, Partial: currentWord, Args: typed}
 }

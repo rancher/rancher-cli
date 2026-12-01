@@ -278,6 +278,9 @@ func dispatchSite(
 	lc completion.Completer,
 	tail []string,
 ) []string {
+	if emptyFlagNameSite(site) {
+		return nil
+	}
 	// Layer 1: enum static, for flag values AND positionals. A flag the
 	// command's live completer lists in LiveEnumFlags is not answered here: its
 	// values depend on what the line names, and only the live layer answers it.

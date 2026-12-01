@@ -2,10 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/config"
@@ -44,6 +48,39 @@ func fuzzHermetic(tb testing.TB) (configDir string) {
 	tb.Setenv(telemetry.EnvTelemetry, "false")
 	keyring.MockInit()
 	return configDir
+}
+
+// fuzzCompletionServer gives a test the environment of fuzzHermetic with network completion on
+// against a fake TLS server on this host: a stored config that names the server, a token, and the
+// cache anchor. The server answers every request with fuzzCandidatesBody. It returns the server
+// and the number of requests it got.
+func fuzzCompletionServer(tb testing.TB) (srv *httptest.Server, requests *atomic.Int64) {
+	tb.Helper()
+	dir := fuzzHermetic(tb)
+	requests = new(atomic.Int64)
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(fuzzCandidatesBody))
+	}))
+	tb.Cleanup(srv.Close)
+	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	cfg := &config.Config{
+		CurrentServer: "srv",
+		Servers:       map[string]config.Server{"srv": {URL: srv.URL, CA: ca}},
+		Completion:    config.CompletionConfig{Network: true},
+	}
+	cfg.SetPath(config.FilePath(dir))
+	require.NoError(tb, cfg.Write())
+	tb.Setenv(config.EnvToken, "fuzz-token")
+	anchor := config.NewCacheAnchor(dir)
+	setStoredConfig(cfg, dir)
+	config.SetProcessCacheAnchor(anchor.WithConfig(cfg))
+	tb.Cleanup(func() {
+		config.SetProcessCacheAnchor(nil)
+		setStoredConfig(nil, "")
+	})
+	return srv, requests
 }
 
 // fuzzNoStoredConfig clears the config that completion reads, so no input sends a live request,
@@ -128,12 +165,22 @@ func fuzzJoin(words []string) (argsBlob string, hasArgs bool) {
 	return strings.Join(words, "\x00"), words != nil
 }
 
-// fuzzHasConfigWord reports whether a word is a spelling of --config, which names a directory
-// the command would read or write.
+// fuzzHasConfigWord reports whether a word is a spelling of --config that the command could take a
+// directory from, which it would then read or write. Each word is read as the parser reads it:
+// whitespace around it is cut and one or two dashes count. A --config with a blank value, joined
+// with "=" or in the next word, is refused before the command reads anything. It is not a spelling
+// of --config that names a directory.
 func fuzzHasConfigWord(words []string) bool {
-	for _, w := range words {
-		name, _, _ := strings.Cut(w, "=")
-		if name == "--config" || name == "-config" || name == "-c" {
+	for i, w := range words {
+		c := classifyWord(w)
+		if c.class != wordFlag || (c.name != "config" && c.name != "c") {
+			continue
+		}
+		value, given := c.value, c.joined
+		if !c.joined && i+1 < len(words) {
+			value, given = words[i+1], true
+		}
+		if !given || strings.TrimSpace(value) != "" {
 			return true
 		}
 	}

@@ -786,6 +786,15 @@ func sameDirectory(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
+// blankGlobalFlagRefused reports whether the command line holds a blank value
+// that the run refuses before it reads anything: a blank --config or a blank
+// --profile. Completion reads it to offer nothing on such a line. A command
+// that is not known yet, as at the root or a group, is described by an empty
+// descriptor: every command refuses a blank --profile.
+func blankGlobalFlagRefused(in *Input) bool {
+	return emptyConfigFlag(in) != nil || profileUsageError(runtime.Descriptor{}, in) != nil
+}
+
 // emptyConfigFlag refuses a blank --config. The flag also reads
 // RANCHER_CLI_CONFIG_DIR: a variable set to "" is the shell's way to unset
 // it, so a blank value with the variable set to "" is not refused (a typed

@@ -216,7 +216,10 @@ func usageErrorOutcome(c *Command, ue usageError) outcome {
 // root down to the command it reaches and then that command's Complete. A
 // completion request with a help or version flag before a command name gets
 // no candidates: the shell would read a help page or the version as
-// candidates.
+// candidates. A completion request whose earlier words end on a flag error (a
+// bool flag given a value that is not true or false, or a flag typed twice that
+// may be typed once) or hold a blank --config or --profile also gets no
+// candidates: the command refuses the line whatever is completed next.
 func (c *Command) complete(ctx context.Context) outcome {
 	p := parseCompletion(c, completionWords(rawArgv))
 	last := p.end.level
@@ -224,8 +227,9 @@ func (c *Command) complete(ctx context.Context) outcome {
 	if err := runBefore(ctx, &p, last); err != nil {
 		return outcome{kind: outcomeBeforeFailed, cmd: reached, err: err}
 	}
-	if !p.helpOrVersionBeforeCommand && reached.Complete != nil {
-		reached.Complete(ctx, reached, &Input{p: &p, level: last})
+	in := &Input{p: &p, level: last}
+	if !p.helpOrVersionBeforeCommand && p.end.kind != lineError && !blankGlobalFlagRefused(in) && reached.Complete != nil {
+		reached.Complete(ctx, reached, in)
 	}
 	return outcome{kind: outcomeCompletion, cmd: reached}
 }

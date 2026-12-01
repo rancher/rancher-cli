@@ -592,7 +592,12 @@ func completeCurrentWord(ctx context.Context, cmd *Command, bareWord func(w io.W
 		return
 	}
 	w := cmd.Root().Writer
-	if strings.HasPrefix(rawCurrentWord, "-") {
+	tail := stripRoutingPrefixByCmd(rawArgv, cmd)
+	site := ParseArgTail(tail, rawCurrentWord, runtime.Descriptor{}, globalArgSpecs)
+	// A value-taking flag with no value typed last takes the current word as its
+	// value, whatever the word starts with: it names no flag.
+	awaitingValue := site.Kind == SiteFlagValue && !site.EqualsForm
+	if strings.HasPrefix(rawCurrentWord, "-") && !awaitingValue {
 		if eq := strings.Index(rawCurrentWord, "="); eq > 0 {
 			// Equals-form flag value (e.g. --output=json<TAB>): the static enum
 			// values, as the leaf path offers - but only for a recognized global
@@ -628,8 +633,7 @@ func completeCurrentWord(ctx context.Context, cmd *Command, bareWord func(w io.W
 	// word is its partial value - offer its static enum values, the same as
 	// the leaf path does, and skip the bare-word branch. An empty Descriptor
 	// is sufficient; the enum falls back to globalArgSpecs for global flags.
-	tail := stripRoutingPrefixByCmd(rawArgv, cmd)
-	if site := ParseArgTail(tail, rawCurrentWord, runtime.Descriptor{}, globalArgSpecs); site.Kind == SiteFlagValue {
+	if site.Kind == SiteFlagValue {
 		for _, cand := range enumCandidates(site, runtime.Descriptor{}) {
 			_, _ = fmt.Fprintln(w, cand)
 		}
@@ -648,12 +652,13 @@ func completeCurrentWord(ctx context.Context, cmd *Command, bareWord func(w io.W
 // Anywhere on the command line: a bool flag typed with "=" and an empty value
 // (`--dry-run=`) or one of only whitespace, which lineRefusal refuses, a
 // second typing of a flag that may be typed once (the run fails with
-// "may be given once"), and a bare "-": a command line with an argument
-// after it is refused before the command runs, and the argument being
-// completed would be that argument. maxWords is 0 at the root or a group (an
-// argument that names a subcommand enters it, so no argument names none) and
-// the number of positional arguments a leaf declares. A rejected command line
-// gets no candidates, and no request is made for it.
+// "may be given once"), a flag that takes a value followed by a flag spelling
+// the command knows (checkFlagValues refuses it, as for a run), and a bare "-":
+// a command line with an argument after it is refused before the command runs,
+// and the argument being completed would be that argument. maxWords is 0 at the
+// root or a group, where an argument either names a subcommand and enters it or
+// is refused, and the number of positional arguments a leaf declares. A rejected
+// command line gets no candidates, and no request is made for it.
 func lineRejected(cmd *Command, argv []string, maxWords int) bool {
 	words, _, undefined := tailWords(stripRoutingPrefixByCmd(argv, cmd), levelFlags(cmd))
 	if undefined || len(words) > maxWords {
@@ -664,6 +669,14 @@ func lineRejected(cmd *Command, argv []string, maxWords int) bool {
 		return true
 	}
 	if hasBareDash(head) || hasBareDash(typed) {
+		return true
+	}
+	var flags []runtime.ArgSpec
+	d, described := commandDescriptor(cmd)
+	if described {
+		flags = d.Flags
+	}
+	if checkFlagValues(flags, argv, false, described && d.SecretInput) != nil {
 		return true
 	}
 	once := onceFlagNames(cmd)
