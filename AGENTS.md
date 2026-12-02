@@ -291,16 +291,21 @@ Gotchas:
 
 ## Knowledge graph (graphify)
 
-The repo carries a local knowledge graph at `graphify-out/` (gitignored,
-per-machine) with god nodes, community structure, and cross-file
-relationships.
+The repo can carry a local knowledge graph at `graphify-out/` (gitignored,
+per-machine). It is optional; grep and Read are the first tools for code
+questions.
 
-- For codebase questions, first run `graphify query "<question>"` when
-  `graphify-out/graph.json` exists. Use `graphify path "<A>" "<B>"` for
-  relationships and `graphify explain "<concept>"` for focused concepts -
-  these return a scoped subgraph, much smaller than raw grep output.
-- Read `graphify-out/GRAPH_REPORT.md` only for broad architecture review or
-  when query/path/explain do not surface enough context.
+- To list the callers of one named function, run
+  `graphify explain "<exact symbol>"` when `graphify-out/graph.json`
+  exists; it answers quickly. The list also includes test callers and
+  misses calls made through a function value; confirm it with grep
+  before a change relies on it.
+- For other code questions grep and Read give the same answers,
+  faster. Free-text `graphify query` and `graphify path` are not
+  recommended: `query` returns mostly test files, and `path` found no
+  route in the cases tried.
+- `graphify-out/GRAPH_REPORT.md` is optional reading for a broad view of the
+  architecture.
 - After modifying code, run `graphify update .` to keep the graph current
   (AST-only, no API cost).
 
