@@ -43,7 +43,7 @@ var zeroSelectionCallers = map[string]string{
 // variable for a line that is not a run.
 var selectionBuilders = map[string]string{
 	"internal/cli/profileselect.go buildProfileRun":   "builds the selection of a run of a command that is not the exec plugin",
-	"internal/cli/profileselect.go profileUsageError": "checks that a typed --profile is not empty, before any directory is read",
+	"internal/cli/profileselect.go profileUsageError": "refuses a typed --profile the command cannot take or that is empty, and an empty profile name argument, before the command takes the lock or opens the credential store",
 	"internal/cli/complete.go completionSelection":    "the profile the line being completed names, as the run would",
 	"internal/cli/record.go recordedServer":           "the profile of the line, for the server a usage fact records; never for the exec plugin",
 }

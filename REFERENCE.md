@@ -927,6 +927,10 @@ A command name the CLI does not know is reported as `unknown command` whatever
 you typed after it; a wrong name never shows up as a flag error. An empty name
 (`rancher get ""`, an unset variable) is also reported as `unknown command`.
 
+A profile name argument that is empty or only white space (`rancher auth logout ""`,
+an unset variable in quotes) is refused with `VALIDATION` by `auth login`,
+`auth logout` and `auth set-default-profile`.
+
 ## Kinds & verbs
 
 Every command that takes `--namespace` also takes `-n`, as kubectl does. For a

@@ -285,6 +285,23 @@ var profileNameCommands = map[CommandWord]bool{
 	"auth login": true, "auth logout": true, "auth set-default-profile": true,
 }
 
+// TakesProfileName reports whether the command named by words takes a profile
+// name as its argument.
+func TakesProfileName(words string) bool {
+	return profileNameCommands[CommandWord(words)]
+}
+
+// ProfileNameCommandWords returns the commands that take a profile name, in
+// sorted order.
+func ProfileNameCommandWords() []string {
+	out := make([]string, 0, len(profileNameCommands))
+	for w := range profileNameCommands {
+		out = append(out, string(w))
+	}
+	slices.Sort(out)
+	return out
+}
+
 // opener is what starts the command text: the plain word, or the marker of a
 // remedy the invocation never gives a profile of its own.
 func (c Command) opener() string {

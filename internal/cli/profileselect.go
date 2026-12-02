@@ -70,10 +70,24 @@ func profileClassOf(d runtime.Descriptor) profileClass {
 	return profileWarned
 }
 
-// profileUsageError is the refusal of a --profile the command cannot take: a
-// typed --profile on an exec plugin command, a typed empty one anywhere else.
-// It runs before any directory is read.
+// profileUsageError refuses a line the command cannot take: a typed
+// --profile on an exec plugin command, an empty --profile anywhere else,
+// and an empty or white-space-only profile name argument on a command that takes
+// one (the command would read it as no name and act on the selected or
+// default profile, or on every profile). It runs before the command takes
+// the config lock, reads the config a second time, opens the credential
+// store or sends a request.
 func profileUsageError(d runtime.Descriptor, in *Input) *clierr.Error {
+	// The empty test is the one a typed --profile gets: an empty value or
+	// only white space.
+	if clierr.TakesProfileName(d.Name) && len(d.Args) > 0 {
+		if args := in.Args(); len(args) > 0 {
+			if _, blank := config.NewSelection(args[0], true); blank {
+				return clierr.New(clierr.CodeValidation, fmt.Sprintf("%s: argument <%s> is empty; pass a profile name", d.Name, d.Args[0].Name)).
+					WithHint(clierr.DirectoryFree(d.Name + " --help"))
+			}
+		}
+	}
 	if !in.IsSet("profile") {
 		return nil
 	}
