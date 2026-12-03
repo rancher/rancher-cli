@@ -202,6 +202,33 @@ func TestCommandReceiverStaysUnchanged(t *testing.T) {
 	assert.Equal(t, "rancher get users 'x' --two", plain(d.String()))
 }
 
+// TestFlagKeyValue asserts that FlagKeyValue writes the key and the value as
+// one quoted word after the flag, and leaves the command out for every value
+// FlagValue refuses.
+func TestFlagKeyValue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, value, want string
+	}{
+		{"a label selector", "7YXODNMUMUZIDEKEWJOE3ZDEG4", "rancher get token --selector 'cli.rancher.io/request-id=7YXODNMUMUZIDEKEWJOE3ZDEG4' -o yaml"},
+		{"a value with a space", "a b", "rancher get token --selector 'cli.rancher.io/request-id=a b' -o yaml"},
+		{"a value starting with a dash", "-x", "rancher get token --selector 'cli.rancher.io/request-id=-x' -o yaml"},
+		{"a single quote", "o'b", LeftOutNote},
+		{"a double quote", `o"b`, LeftOutNote},
+		{"a hidden rune", "abc\u200b", LeftOutNote},
+		{"an empty value", "", LeftOutNote},
+		{"a final backslash", `C:\`, LeftOutNote},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := NewCommand("get token").FlagKeyValue("--selector", "cli.rancher.io/request-id", tc.value).FlagText(" -o yaml")
+			assert.Equal(t, NotQuotable(tc.value), !c.OK(), "the same refusal as FlagValue")
+			assert.Equal(t, NewCommand("get token").FlagValue("--selector", tc.value).OK(), c.OK())
+			assert.Equal(t, tc.want, plain(c.String()))
+		})
+	}
+}
+
 // TestCommandRefusedValueInEveryPosition asserts a refused value leaves the
 // command out wherever it sits.
 func TestCommandRefusedValueInEveryPosition(t *testing.T) {

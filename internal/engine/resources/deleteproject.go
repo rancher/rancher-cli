@@ -490,6 +490,7 @@ func (c *deleteProjectCmd) execDeleteNamespaces(eff safety.Effect, run namespace
 		nsKind, _ := kinds.Lookup(namespaceKind)
 		rw := &runWaits{timeout: run.w.timeout, waited: map[waitKey]bool{}}
 		var failure error
+		var read clierr.Command
 		for i := range objs {
 			o := &objs[i]
 			if failure != nil {
@@ -510,12 +511,13 @@ func (c *deleteProjectCmd) execDeleteNamespaces(eff safety.Effect, run namespace
 				o.Outcome = safety.OutcomeAlreadyGone
 			default:
 				ce := clierr.From(err)
-				o.Outcome, o.Code, o.Message = safety.OutcomeFailed, ce.Code, ce.Message
+				o.Outcome, o.Code, o.Message = failedOutcome(ce), ce.Code, ce.Message
 				failure = ce
+				read = kinds.ReadCommand(nsKind, "", o.Name, eff.Cluster)
 			}
 		}
 		if failure != nil {
-			return runtime.Result{}, namespaceFailure(failure, objs)
+			return runtime.Result{}, namespaceFailure(failure, objs, read)
 		}
 		end := deleteEnd{waited: run.w.mode == waitOn}
 		if run.w.mode == waitOn {
@@ -574,9 +576,23 @@ func afterProjectDelete(err error, objs []safety.Object) error {
 	return withProjectOutcome(err, objs)
 }
 
+// failedOutcome is the outcome of an object whose delete ended with ce:
+// unknown when the request was sent and the server did not say whether it
+// deleted the object, failed otherwise.
+func failedOutcome(ce *clierr.Error) string {
+	if ce.OutcomeUnknown {
+		return safety.OutcomeUnknown
+	}
+	return safety.OutcomeFailed
+}
+
 // namespaceFailure is the error for a namespace delete that failed: the
-// failing call's code, every object's outcome in the details.
-func namespaceFailure(failure error, objs []safety.Object) error {
+// failing call's code, every object's outcome in the details. A delete whose
+// result is unknown is not counted as started, and the message does not call
+// it failed: the error is GENERIC with OutcomeUnknown set, the message says
+// the namespace may be deleted and ends with read, the get of that namespace,
+// which is also the hint.
+func namespaceFailure(failure error, objs []safety.Object, read clierr.Command) error {
 	ce := clierr.From(failure)
 	var started, notAttempted int
 	var failed string
@@ -587,9 +603,19 @@ func namespaceFailure(failure error, objs []safety.Object) error {
 			started++
 		case o.Outcome == safety.OutcomeNotAttempted:
 			notAttempted++
-		case o.Outcome == safety.OutcomeFailed:
+		case o.Outcome == safety.OutcomeFailed, o.Outcome == safety.OutcomeUnknown:
 			failed = o.Name
 		}
+	}
+	if ce.OutcomeUnknown {
+		out := clierr.New(clierr.CodeGeneric, clierr.Text(fmt.Sprintf(
+			"delete project stopped: deletion started for %d namespaces, %d not attempted, and whether the server deleted namespace %s is unknown; the project was kept; before you run the same command again, which reads the project's current namespaces, read the namespace",
+			started, notAttempted, failed), clierr.Lead(" with: "), read)).
+			WithHintCommand(read).
+			WithCause(failure).
+			WithDetails(DeleteProjectPartialFailure{Objects: objs})
+		out.OutcomeUnknown = true
+		return out
 	}
 	return clierr.New(ce.Code, fmt.Sprintf(
 		"delete project partially applied: deletion started for %d namespaces, failed on %s, %d not attempted; the project was kept; run the same command again, which reads the project's current namespaces",
@@ -664,7 +690,7 @@ func (c *deleteProjectCmd) deleteProject(ctx context.Context, local engine.Clust
 
 func (c *deleteProjectCmd) projectFailed(item *safety.Object, err error) error {
 	ce := clierr.From(err)
-	item.Outcome, item.Code, item.Message = safety.OutcomeFailed, ce.Code, ce.Message
+	item.Outcome, item.Code, item.Message = failedOutcome(ce), ce.Code, ce.Message
 	return ce
 }
 

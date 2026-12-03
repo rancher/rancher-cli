@@ -37,8 +37,8 @@ func TestRecoveryTextsLeaveOutACommandForAnUnprintableName(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(again, clierr.LeftOutNote), "%q", name)
 		assert.True(t, strings.HasPrefix(again, "once the controller is healthy, rotate the same secret again"), "%q", name)
 
-		check := checkRecovery(recoveryCommand(name), "if a new key landed")
+		check := checkRecovery(recoveryCommand(name), "if Rancher added a new client secret")
 		assert.NotContains(t, check, "get oidcclient", "%q", name)
-		assert.Equal(t, "if a new key landed; "+clierr.LeftOutNote, check, "%q", name)
+		assert.Equal(t, "if Rancher added a new client secret; "+clierr.LeftOutNote, check, "%q", name)
 	}
 }

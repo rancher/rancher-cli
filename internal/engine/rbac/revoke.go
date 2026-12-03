@@ -21,10 +21,13 @@ import (
 
 // RevokeFailure identifies the single delete that failed a multi-binding
 // revoke, with the underlying failure's structured code preserved.
+// OutcomeUnknown is true when the delete's request was sent and the server
+// did not say whether it deleted the binding: the binding may be gone.
 type RevokeFailure struct {
-	Name    string `json:"name"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Name           string `json:"name"`
+	Code           string `json:"code"`
+	Message        string `json:"message"`
+	OutcomeUnknown bool   `json:"outcomeUnknown,omitempty"`
 }
 
 // RevokePartialFailure is revoke's execute-phase details payload: what
@@ -39,21 +42,27 @@ type RevokePartialFailure struct {
 // TextDetails projects what this run actually deleted, the binding it failed
 // on, and what it never attempted, onto indented lines, closing with the
 // standing recovery note: a partial revoke never undoes what already
-// succeeded, so a re-run only needs to reach the rest.
+// succeeded: a re-run only needs to reach the rest. A binding whose delete
+// has an unknown result is listed as unknown, and the note says to read the
+// bindings first.
 func (p RevokePartialFailure) TextDetails() []clierr.DetailLine {
 	var lines []clierr.DetailLine
 	if len(p.Deleted) > 0 {
 		lines = append(lines, clierr.Line(clierr.ListParts("deleted: ", p.Deleted)...))
 	}
+	label, note := "failed: ", "bindings already deleted stay deleted; run the same revoke command again to delete the rest"
+	if p.Failed.OutcomeUnknown {
+		label, note = "unknown: ", "bindings already deleted stay deleted; read the bindings before you run the same revoke command again"
+	}
 	lines = append(lines, clierr.Line(
-		clierr.ValuePart("failed: ", p.Failed.Name),
+		clierr.ValuePart(label, p.Failed.Name),
 		clierr.ValuePart(" (", p.Failed.Code),
 		clierr.ValuePart(": ", p.Failed.Message),
 		clierr.LabelPart(")")))
 	if len(p.Unattempted) > 0 {
 		lines = append(lines, clierr.Line(clierr.ListParts("not attempted: ", p.Unattempted)...))
 	}
-	lines = append(lines, clierr.Line(clierr.LabelPart("bindings already deleted stay deleted; run the same revoke command again to delete the rest")))
+	lines = append(lines, clierr.Line(clierr.LabelPart(note)))
 	return lines
 }
 
@@ -184,21 +193,7 @@ func (c revokeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 				heldCands = append(heldCands, clierr.Candidate{ID: r, Name: r})
 			}
 		} else {
-			// bindKind.Name, NOT bindKind.GVR.Resource: kinds.Lookup
-			// matches Name/Key/Aliases only, and the plural GVR
-			// resource string is not among them for prtb/crtb - a
-			// GVR-based hint would name a command that doesn't exist.
-			// Scope the hint so it returns the same binding set revoke
-			// was searching; without a scope the get falls back to an
-			// all-namespaces/all-clusters list.
-			switch scope.Kind {
-			case ScopeProject:
-				hint = clierr.NewCommand("get").Word(bindKind.Word()).FlagValue("--namespace", scope.NS).FlagText(" -o json")
-			case ScopeCluster:
-				hint = clierr.NewCommand("get").Word(bindKind.Word()).FlagValue("--cluster", scope.Cluster).FlagText(" -o json")
-			default: // ScopeGlobal - no namespace qualifier needed
-				hint = clierr.NewCommand("get").Word(bindKind.Word()).FlagText(" -o json")
-			}
+			hint = bindingsCommand(scope, bindKind)
 			hinted = true
 		}
 		e := clierr.New(clierr.CodeNotFound, msg)
@@ -252,7 +247,7 @@ func (c revokeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 		var text clierr.Builder
 		for i, name := range names {
 			if err := client.Delete(ctx, bindKind.GVR, scope.NS, name, rvByName[name], false); err != nil {
-				return runtime.Result{}, partialFailure(err, name, deleted, names[i+1:])
+				return runtime.Result{}, partialFailure(err, name, deleted, names[i+1:], bindingsCommand(scope, bindKind))
 			}
 			deleted = append(deleted, name)
 			text.Write(clierr.Plain(runtime.MutationText(bindKind.Name, name, "deleted").Text))
@@ -268,12 +263,35 @@ func (c revokeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 	return eff, exec, nil
 }
 
+// bindingsCommand is the get command that lists the bindings of the kind at
+// the scope, as JSON. It uses bindKind.Name, not bindKind.GVR.Resource:
+// kinds.Lookup matches Name/Key/Aliases only, and the plural GVR resource
+// string is not among them for prtb/crtb - a command built from the GVR would
+// name a kind the CLI does not have. The scope makes it return the same
+// binding set revoke searches; without a scope the get falls back to an
+// all-namespaces/all-clusters list.
+func bindingsCommand(scope Scope, bindKind kinds.Kind) clierr.Command {
+	switch scope.Kind {
+	case ScopeProject:
+		return clierr.NewCommand("get").Word(bindKind.Word()).FlagValue("--namespace", scope.NS).FlagText(" -o json")
+	case ScopeCluster:
+		return clierr.NewCommand("get").Word(bindKind.Word()).FlagValue("--cluster", scope.Cluster).FlagText(" -o json")
+	default: // ScopeGlobal - no namespace qualifier needed
+		return clierr.NewCommand("get").Word(bindKind.Word()).FlagText(" -o json")
+	}
+}
+
 // partialFailure wraps a mid-sequence delete failure with the
 // deleted/failed/unattempted split, preserving the underlying failure's
-// code and retryability on the top-level error.
-func partialFailure(err error, failedName string, deleted, unattempted []string) error {
+// code and retryability on the top-level error. A delete whose result is
+// unknown is not counted as deleted: details.failed carries the binding with
+// OutcomeUnknown, the error is GENERIC with OutcomeUnknown set, the message
+// says it is unknown whether the server deleted it, and the hint is bindings,
+// the command that lists the bindings at the scope.
+func partialFailure(err error, failedName string, deleted, unattempted []string, bindings clierr.Command) error {
 	code, msg, retryable := clierr.CodeGeneric, err.Error(), false
-	if ce, ok := errors.AsType[*clierr.Error](err); ok {
+	ce, ok := errors.AsType[*clierr.Error](err)
+	if ok {
 		code, msg, retryable = ce.Code, ce.Message, ce.Retryable
 	}
 	if deleted == nil {
@@ -282,14 +300,27 @@ func partialFailure(err error, failedName string, deleted, unattempted []string)
 	if unattempted == nil {
 		unattempted = []string{}
 	}
+	details := RevokePartialFailure{
+		Deleted:     deleted,
+		Failed:      RevokeFailure{Name: failedName, Code: code, Message: msg},
+		Unattempted: append([]string{}, unattempted...),
+	}
+	if ok && ce.OutcomeUnknown {
+		details.Failed.OutcomeUnknown = true
+		out := clierr.New(clierr.CodeGeneric, clierr.Text(
+			fmt.Sprintf("revoke stopped: %d deleted, %d not attempted, and whether the server deleted %q is unknown",
+				len(deleted), len(unattempted), failedName),
+			clierr.Lead("; read the bindings before you run the same revoke command again: "), bindings)).
+			WithCause(err).
+			WithHintCommand(bindings).
+			WithDetails(details)
+		out.OutcomeUnknown = true
+		return out
+	}
 	return clierr.New(code,
 		fmt.Sprintf("revoke partially applied: %d deleted, failed on %q, %d not attempted"+
 			"; run the same revoke command again to delete the remaining bindings",
 			len(deleted), failedName, len(unattempted))).
 		WithRetryable(retryable).
-		WithDetails(RevokePartialFailure{
-			Deleted:     deleted,
-			Failed:      RevokeFailure{Name: failedName, Code: code, Message: msg},
-			Unattempted: append([]string{}, unattempted...),
-		})
+		WithDetails(details)
 }

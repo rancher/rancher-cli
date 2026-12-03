@@ -30,6 +30,9 @@ type fakeOIDCClient struct {
 	createErr   error
 	createCalls int
 
+	// updateErr is the error of every update that is not a dry run.
+	updateErr error
+
 	pollResponses []*unstructured.Unstructured
 	pollErrs      []error
 	pollCalls     int
@@ -79,7 +82,10 @@ func (f *fakeOIDCClient) List(context.Context, schema.GroupVersionResource, stri
 func (f *fakeOIDCClient) Logs(context.Context, string, string, engine.LogOptions) (string, error) {
 	return "", nil
 }
-func (f *fakeOIDCClient) Update(context.Context, schema.GroupVersionResource, string, *unstructured.Unstructured, bool) (*unstructured.Unstructured, error) {
+func (f *fakeOIDCClient) Update(_ context.Context, _ schema.GroupVersionResource, _ string, _ *unstructured.Unstructured, dryRun bool) (*unstructured.Unstructured, error) {
+	if !dryRun && f.updateErr != nil {
+		return nil, f.updateErr
+	}
 	return nil, nil
 }
 func (f *fakeOIDCClient) Delete(context.Context, schema.GroupVersionResource, string, string, string, bool) error {

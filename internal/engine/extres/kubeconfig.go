@@ -2,6 +2,7 @@ package extres
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"math"
 	"slices"
@@ -123,10 +124,11 @@ func (c createKubeconfigCmd) Plan(ctx context.Context, in runtime.Input) (safety
 		return safety.Effect{}, nil, err
 	}
 
+	requestID := rand.Text()
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "ext.cattle.io/v1",
 		"kind":       "Kubeconfig",
-		"metadata":   map[string]any{},
+		"metadata":   map[string]any{"labels": map[string]any{requestIDLabel: requestID}},
 		"spec":       map[string]any{},
 	}}
 	if len(clusterList) > 0 {
@@ -158,10 +160,11 @@ func (c createKubeconfigCmd) Plan(ctx context.Context, in runtime.Input) (safety
 		return safety.Effect{}, nil, refuseUnsupportedTokenLookup(ctx, c.clients, err)
 	}
 
+	list := clierr.NewCommand("get kubeconfig").FlagKeyValue("--selector", requestIDLabel, requestID).FlagText(" -o yaml")
 	exec := func(ctx context.Context) (runtime.Result, error) {
 		created, err := client.Create(ctx, kubeconfigKind.GVR, "", obj, false)
 		if err != nil {
-			return runtime.Result{}, refuseUnsupportedTokenLookup(ctx, c.clients, err)
+			return runtime.Result{}, noteLostCreate(refuseUnsupportedTokenLookup(ctx, c.clients, err), kubeconfigLost(list), list)
 		}
 		name := created.GetName()
 		recovery := kubeconfigRecovery(name)
@@ -179,6 +182,18 @@ func (c createKubeconfigCmd) Plan(ctx context.Context, in runtime.Input) (safety
 		}, nil
 	}
 	return eff, exec, nil
+}
+
+// kubeconfigLost says, for a create of a kubeconfig whose response was lost,
+// that a kubeconfig the request created, whose content was never shown and
+// cannot be read later, and names list, the get of the kubeconfigs whose
+// request-id label has the value the request sent, which finds exactly that
+// kubeconfig. The server names the kubeconfig, and the response that held the
+// name was lost: the delete command shows the placeholder <name> in its place.
+func kubeconfigLost(list clierr.Command) string {
+	return clierr.Text("if the request created a kubeconfig, its content was never shown and cannot be read later",
+		clierr.Lead("; list it with: "), list,
+		"; <name> is the name that list shows, and to delete the kubeconfig add --apply --yes after reading the preview of: "+clierr.Rancher+" delete kubeconfig <name> --dry-run")
 }
 
 // kubeconfigHeader returns the two comment lines that start the file. The

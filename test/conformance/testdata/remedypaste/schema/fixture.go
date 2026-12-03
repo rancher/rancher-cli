@@ -16,8 +16,10 @@ func texts() []string {
 		"to ask, run: rancher get users --nope",        // hit
 		clierr.NewCommand("get pod").Arg(name()).FlagValue("--cluster", name()).String(),
 		clierr.NewCommand("get pod").Arg(name()).FlagValue("--nope", name()).String(), // hit
-		clierr.NewCommand("inspekt cluster").Arg(name()),                              // hit
-		clierr.NewCommand("auth set-server-ca"),                                       // hit
+		clierr.NewCommand("get token").FlagKeyValue("--selector", "k", name()).String(),
+		clierr.NewCommand("get token").FlagKeyValue("--nope", "k", name()).String(), // hit
+		clierr.NewCommand("inspekt cluster").Arg(name()),                            // hit
+		clierr.NewCommand("auth set-server-ca"),                                     // hit
 		clierr.NewCommand("auth set-server-ca").Arg(name()).FlagText(" --clear-cacert"),
 		clierr.Text("to ask", clierr.Lead(", run: "), clierr.NewCommand("get nothing-here")), // hit
 		"to ask, run: rancher get nothing-here",                                              // hit

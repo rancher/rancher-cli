@@ -88,9 +88,17 @@ func (c *addSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effec
 	return eff, exec, nil
 }
 
+// newKeyNeverShown is what an add-secret leaves when the command cannot tell
+// whether the controller added a key: the update's response was lost, or the
+// wait for the new key ended.
+func newKeyNeverShown() string {
+	return clierr.Text("if Rancher added a new client secret, its value was never shown - rotate it by name (<client> is the oidc-client and <secret> the new client secret's name) and add --apply --yes after reading the preview",
+		clierr.Lead(": "), clierr.NewCommand("oidc-client rotate-secret").Placeholder("<client>").Placeholder("<secret>").FlagText(" --dry-run"))
+}
+
 func (c *addSecretCmd) execute(ctx context.Context, client engine.ClusterClient, k kinds.Kind, patched *unstructured.Unstructured, clientID, clientName string, baseline map[string]bool, timeout time.Duration) (runtime.Result, error) {
 	if _, err := client.Update(ctx, k.GVR, "", patched, false); err != nil {
-		return runtime.Result{}, err
+		return runtime.Result{}, engine.NoteLostValue(err, newKeyNeverShown())
 	}
 	getRecovery := recoveryHint(clientName)
 
@@ -112,8 +120,7 @@ func (c *addSecretCmd) execute(ctx context.Context, client engine.ClusterClient,
 	}
 	// A new key may have landed before the wait ended, so the timeout and
 	// an aborted wait share the recovery that says how to find and rotate it.
-	recovery := checkRecovery(recoveryCommand(clientName), "if a new key landed its value was never shown - rotate that key by name (<client> is the oidc-client and <secret> the new key's name) and add --apply --yes after reading the preview: "+
-		clierr.Rancher+" oidc-client rotate-secret <client> <secret> --dry-run")
+	recovery := checkRecovery(recoveryCommand(clientName), newKeyNeverShown())
 	secretName, err := waitForOIDCClient(ctx, client, k.GVR, clientName, timeout, check,
 		func(last *unstructured.Unstructured) *clierr.Error {
 			msg := fmt.Sprintf("timed out waiting for oidc-client %s to add a secret", clientName)

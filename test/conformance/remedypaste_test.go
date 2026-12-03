@@ -433,7 +433,7 @@ func (r *pasteReader) readCommand(e ast.Expr) (string, bool) {
 			values.WriteString(" " + r.read(c.Args[0]))
 		case "Flag":
 			flags.WriteString(" " + r.read(c.Args[0]))
-		case "FlagValue":
+		case "FlagValue", "FlagKeyValue":
 			flags.WriteString(" " + r.read(c.Args[0]) + " '" + unresolved + "'")
 		case "FlagText":
 			flags.WriteString(r.read(c.Args[0]))

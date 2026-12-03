@@ -103,9 +103,19 @@ func (c *rotateSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Ef
 	return eff, exec, nil
 }
 
+// rotateLost says, for a rotate of secretName on clientName whose response
+// was lost, that the client secret may have a new value that was never shown,
+// and that its old value may have stopped working: rotating it again shows a
+// new one.
+func rotateLost(clientName, secretName string) string {
+	return clierr.Text("if Rancher regenerated the client secret, its new value was never shown and its old value may have stopped working",
+		clierr.Lead(": rotate it again by adding --apply --yes after reading the preview of: "),
+		clierr.NewCommand("oidc-client rotate-secret").Arg(clientName, secretName).FlagText(" --dry-run"))
+}
+
 func (c *rotateSecretCmd) execute(ctx context.Context, client engine.ClusterClient, k kinds.Kind, patched *unstructured.Unstructured, clientID, clientName, secretName, oldValue string, timeout time.Duration) (runtime.Result, error) {
 	if _, err := client.Update(ctx, k.GVR, "", patched, false); err != nil {
-		return runtime.Result{}, err
+		return runtime.Result{}, engine.NoteLostValue(err, rotateLost(clientName, secretName))
 	}
 	getRecovery := recoveryHint(clientName)
 

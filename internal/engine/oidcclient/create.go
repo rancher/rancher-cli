@@ -157,7 +157,7 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 func (c *createCmd) execute(ctx context.Context, client engine.ClusterClient, k kinds.Kind, obj *unstructured.Unstructured, timeout time.Duration) (runtime.Result, error) {
 	created, err := client.Create(ctx, k.GVR, "", obj, false)
 	if err != nil {
-		return runtime.Result{}, err
+		return runtime.Result{}, engine.NoteLostValue(err, createLost(obj.GetName()))
 	}
 	name := created.GetName()
 	recovery := recoveryHint(name)
@@ -317,6 +317,18 @@ func impossibleCreateShape(name string, secrets map[string]any) *clierr.Error {
 			Committed: true, ResourceKind: "OIDCClient", ResourceName: name,
 			Recovery: recoveryHint(name),
 		})
+}
+
+// createLost says, for a create of the client name whose response was lost,
+// that a client the request created has a client secret that was never
+// shown, and the two ways out: rotate that secret, which shows the new value,
+// or delete the client before it is created again.
+func createLost(name string) string {
+	return clierr.Text("if the request created the client, its client secret was never shown",
+		clierr.Lead(": rotate it by adding --apply --yes after reading the preview of: "),
+		clierr.NewCommand("oidc-client rotate-secret").Arg(name).FlagText(" --dry-run"),
+		clierr.Lead("; or delete the client before you create it again by adding --apply --yes after reading the preview of: "),
+		clierr.NewCommand("delete oidcclient").Arg(name).FlagText(" --dry-run"))
 }
 
 // createTimeoutError builds create's timeout error: NON-RETRYABLE (a

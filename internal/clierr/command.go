@@ -143,6 +143,17 @@ func (c Command) FlagValue(spelling CommandWord, value string) Command {
 	return c
 }
 
+// FlagKeyValue adds " <spelling> '<key>=<value>'": a constant key and a
+// value as one quoted word, such as a label selector. A value NotQuotable
+// reports true leaves the command out.
+func (c Command) FlagKeyValue(spelling, key CommandWord, value string) Command {
+	if NotQuotable(value) {
+		c.leftOut = true
+	}
+	c.flags = slices.Concat(c.flags, []string{" " + string(spelling) + " " + quoteExact(string(key)+"="+value)})
+	return c
+}
+
 // Flag adds a flag with no value, written as its spelling ("--apply").
 func (c Command) Flag(spelling CommandWord) Command {
 	c.flags = slices.Concat(c.flags, []string{" " + string(spelling)})

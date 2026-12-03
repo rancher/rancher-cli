@@ -1365,8 +1365,9 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
   `already gone` (the namespace was gone when the delete was sent), `not
   deleted`, `being deleted` (a namespace that was already Terminating: the
   command does not delete it again and waits for it; the result still says
-  `being deleted` after it is gone), `failed` and `not attempted`; the project
-  comes last in the list. If a namespace delete fails, the command stops and
+  `being deleted` after it is gone), `failed`, `unknown` (the delete was sent
+  and the server did not say whether it applied it) and `not attempted`; the
+  project comes last in the list. If a namespace delete fails, the command stops and
   does not delete the project: the error carries the failing call's code and
   `data.error.details.objects` holds every item with its outcome. If the wait
   for a namespace ends with an error (a timeout, an interrupt, `AUTH` or
@@ -1475,7 +1476,13 @@ kubectl falls back to reading the CRD schema for validation, which requires list
 permission that most users lack. The CLI adds authentication with your stored
 login (or `RANCHER_CLI_TOKEN`), the conversion of `--ttl` (a duration) to the
 unit of `spec.ttl` (milliseconds for a token, seconds for a kubeconfig), and
-showing the created secret only once.
+showing the created secret only once. `create token` and `create kubeconfig`
+set the label `cli.rancher.io/request-id` on the object they send, with a
+random value made for each run and shown in the preview. It is there for one
+case: after a create whose response was lost, the error names the `get
+--selector` list that finds exactly that object. The label is not proof that the CLI created
+an object: anyone who can create a token or a kubeconfig can set it, and the
+CLI never reads it.
 
 `oidcclient` (Rancher's `management.cattle.io/v3` OIDCClient - the server side
 of the embedded OIDC provider) is the first generated kind that requires a
@@ -4068,10 +4075,25 @@ not be allowed to run. The field is set on the writes of the commands that
 create, patch or delete a resource through the Kubernetes API, and `create
 user` keeps it on an error after the user was created. `auth login`, which
 creates the derived token, and `auth logout`, which deletes it, do not set it.
-The partial-failure errors of `revoke` and `delete project`,
-which report a sequence of writes, do not carry it, and an error of those
-commands without it does not say that every write failed: read the objects
-before you run the command again. `app install`, `app upgrade`, `app
+`revoke` and `delete project --delete-namespaces`, which send a sequence of
+deletes, set it when the delete that stopped the sequence has an unknown
+result. `revoke`
+lists that binding in `details.failed` with `outcomeUnknown: true`, not in
+`details.deleted`, and the `hint` lists the bindings at the scope; read them
+before you run the same command again. `delete project --delete-namespaces`
+lists that namespace, or the project, as `unknown` in `details.objects` with
+the message of its delete, and the `hint` reads that namespace, or the
+project; after a namespace, the same command run again reads the project's
+current namespaces. The plain `delete project` returns the error of its
+delete, with the field and no `details.objects`. `create token` and `create
+kubeconfig` add to the message that the value of a token or kubeconfig the
+request created was never shown and cannot be read later, and the list that
+finds exactly that object: `get
+token` or `get kubeconfig` with `--selector` on the `cli.rancher.io/request-id`
+label the request sent, which is also their `hint`. `create oidc-client`,
+`oidc-client add-secret` and `oidc-client rotate-secret` add that a client
+secret may exist whose value was never shown, and how to rotate it (for
+`rotate-secret`, that the old value may have stopped working). `app install`, `app upgrade`, `app
 uninstall`, `extension install`, `extension upgrade`, `extension uninstall`,
 `node drain`, `node stop-drain` and the cloud credential writes say the same
 about a lost response in their message and do not carry the field. The field is

@@ -188,7 +188,12 @@ func TestCreateTokenDryRunEffectDoesNotLeak(t *testing.T) {
 	rendered, err := json.Marshal(eff)
 	require.NoError(t, err)
 	assert.NotContains(t, string(rendered), "should-not-leak")
-	assert.Equal(t, []safety.DiffEntry{{Path: "/spec/description", To: "leak-check"}}, eff.Diff)
+	id := client.created.GetLabels()[requestIDLabel]
+	require.NotEmpty(t, id, "the create sends the request-id label")
+	assert.Equal(t, []safety.DiffEntry{
+		{Path: "/metadata/labels/cli.rancher.io~1request-id", To: id},
+		{Path: "/spec/description", To: "leak-check"},
+	}, eff.Diff)
 	assert.True(t, len(client.dryRuns) >= 1 && client.dryRuns[0], "PlanCreate previews via dry-run")
 }
 

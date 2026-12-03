@@ -157,7 +157,7 @@ func waitVerbsWithTimeout(timeout string) []waitVerb {
 		{
 			name: "add-secret", skip: 1, planObj: base(), unfinished: annotated(annotationSecretCreate), finished: newKeys(),
 			finishedKind:  "OIDCClientSecretAdded",
-			abortRecovery: "check " + recoveryHint("my-app") + "; if a new key landed its value was never shown - rotate that key by name (<client> is the oidc-client and <secret> the new key's name) and add --apply --yes after reading the preview: " + clierr.Rancher + " oidc-client rotate-secret <client> <secret> --dry-run",
+			abortRecovery: "check " + recoveryHint("my-app") + "; if Rancher added a new client secret, its value was never shown - rotate it by name (<client> is the oidc-client and <secret> the new client secret's name) and add --apply --yes after reading the preview: " + clierr.Rancher + " oidc-client rotate-secret <client> <secret> --dry-run",
 			plan: func(t *testing.T, client engine.ClusterClient, c *scriptedPollClient) runtime.ExecuteFunc {
 				t.Helper()
 				c.secretResp = twoSecrets

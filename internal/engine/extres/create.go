@@ -2,6 +2,8 @@ package extres
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
@@ -71,11 +73,12 @@ func (c createTokenCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effe
 		spec["clusterName"] = id
 	}
 
+	requestID := rand.Text()
 	tokenKind, _ := kinds.Lookup("token")
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "ext.cattle.io/v1",
 		"kind":       "Token",
-		"metadata":   map[string]any{},
+		"metadata":   map[string]any{"labels": map[string]any{requestIDLabel: requestID}},
 		"spec":       spec,
 	}}
 
@@ -88,10 +91,11 @@ func (c createTokenCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effe
 		return safety.Effect{}, nil, err
 	}
 
+	list := clierr.NewCommand("get token").FlagKeyValue("--selector", requestIDLabel, requestID).FlagText(" -o yaml")
 	exec := func(ctx context.Context) (runtime.Result, error) {
 		created, err := client.Create(ctx, tokenKind.GVR, "", obj, false)
 		if err != nil {
-			return runtime.Result{}, err
+			return runtime.Result{}, noteLostCreate(err, tokenLost(list), list)
 		}
 		name := created.GetName()
 		recovery := tokenRecovery(name)
@@ -128,4 +132,29 @@ func (c createTokenCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effe
 func tokenRecovery(name string) string {
 	return clierr.Text("to create it again, delete this one first", clierr.Lead(": "),
 		clierr.Revoke(clierr.TokenRef{Kind: clierr.TokenKindExt, Name: name}))
+}
+
+// noteLostCreate is engine.NoteLostValue for create token and create
+// kubeconfig: for an error whose result is unknown, it also makes list the
+// hint, in place of the list of every object of the kind; list is the get of
+// the objects whose request-id label has the value the request sent. Any other
+// error is returned as it is.
+func noteLostCreate(err error, note string, list clierr.Command) error {
+	err = engine.NoteLostValue(err, note)
+	if ce, ok := errors.AsType[*clierr.Error](err); ok && ce.OutcomeUnknown {
+		return ce.WithHintCommand(list)
+	}
+	return err
+}
+
+// tokenLost says, for a create of a token whose response was lost, that a
+// token the request created, whose bearer token was never shown and cannot be
+// read later, and names list, the get of the tokens whose request-id label
+// has the value the request sent, which finds exactly that token. The server
+// names the token, and the response that held the name was lost: the delete
+// command shows the placeholder <name> in its place.
+func tokenLost(list clierr.Command) string {
+	return clierr.Text("if the request created a token, its bearer token was never shown and cannot be read later",
+		clierr.Lead("; list it with: "), list,
+		"; <name> is the name that list shows, and to delete the token add --apply --yes after reading the preview of: "+clierr.Rancher+" delete token <name> --dry-run")
 }

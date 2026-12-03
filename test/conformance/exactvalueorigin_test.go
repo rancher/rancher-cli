@@ -25,6 +25,7 @@ type evOriginStart struct {
 var evOriginStarts = map[string]evOriginStart{
 	"internal/clierr.Command.Arg":           {[]int{-1}, ""},
 	"internal/clierr.Command.FlagValue":     {[]int{1}, ""},
+	"internal/clierr.Command.FlagKeyValue":  {[]int{2}, ""},
 	"internal/clierr.FileCommandIn":         {[]int{0}, ""},
 	"internal/clierr.Revoke":                {[]int{0}, "Name"},
 	"internal/clierr.RevokeKubeconfig":      {[]int{0}, ""},
@@ -526,7 +527,8 @@ func evApplyOriginRows(r *evResults, sites map[evOriginSite]string, allow evAllo
 }
 
 // TestNoValueChangesBeforeTheCommandBuilder asserts guard 3a over the
-// production tree: each value argument of Arg, FlagValue, FileCommandIn's
+// production tree: each value argument of Arg, FlagValue, FlagKeyValue (its
+// value, after the constant key), FileCommandIn's
 // dir, Revoke (the Name of its TokenRef), RevokeKubeconfig,
 // FileRevokeKubeconfig, FlagFragment, FlagFragmentWord,
 // FlagFragmentAfterWord, ShellWord and TypedLine's Bare, Value and Joined

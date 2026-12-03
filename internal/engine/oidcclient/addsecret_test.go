@@ -242,7 +242,7 @@ func TestAddSecretExecTimeoutNamesTheRemovedAnnotation(t *testing.T) {
 	details, ok := ce.Details.(clierr.CommittedContextDetails)
 	require.True(t, ok)
 	assert.True(t, details.Committed)
-	assert.Contains(t, details.Recovery, "rotate that key by name")
+	assert.Contains(t, details.Recovery, "rotate it by name")
 }
 
 // TestAddSecretExecTimeoutWithoutAnObservedObject asserts that a wait whose
@@ -292,7 +292,7 @@ func TestAddSecretExecTimeoutIsNonRetryable(t *testing.T) {
 		"committed: OIDCClient my-app - the change may already be on the server",
 		"recover: " + details.Recovery,
 	}, remedytest.DetailTexts(details.TextDetails()))
-	assert.Contains(t, details.Recovery, "rotate that key by name")
+	assert.Contains(t, details.Recovery, "rotate it by name")
 }
 
 func TestAddSecretOutputPolicyRejectsNameWithZeroRequests(t *testing.T) {

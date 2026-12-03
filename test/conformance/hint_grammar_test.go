@@ -258,7 +258,7 @@ func (fl *flattener) flatten(expr ast.Expr, localAssigns map[string][]ast.Expr, 
 // methods are the chain's links.
 var (
 	builderStarts  = map[string]bool{"NewCommand": true, "FileCommand": true, "FileCommandIn": true, "Revoke": true, "RevokeKubeconfig": true, "FileRevokeKubeconfig": true}
-	builderMethods = map[string]bool{"Word": true, "Arg": true, "Placeholder": true, "FlagValue": true, "Flag": true, "FlagText": true, "With": true, "On": true}
+	builderMethods = map[string]bool{"Word": true, "Arg": true, "Placeholder": true, "FlagValue": true, "FlagKeyValue": true, "Flag": true, "FlagText": true, "With": true, "On": true}
 )
 
 // builderStart is the name of the constructor call e is, whether written
@@ -318,7 +318,7 @@ func (fl *flattener) flattenBuilder(e *ast.CallExpr, localAssigns map[string][]a
 		return joinCandidates(base, " ", arg(0)), true
 	case "FlagText":
 		return joinCandidates(base, "", arg(0)), true
-	case "FlagValue":
+	case "FlagValue", "FlagKeyValue":
 		return joinCandidates(joinCandidates(base, " ", arg(0)), " ", []string{unresolved}), true
 	case "Arg":
 		for range e.Args {
@@ -633,8 +633,8 @@ func isBuilderChain(e ast.Expr) bool {
 
 // TestHintGrammarReadsBuilderChains asserts the hint grammar reads the
 // argument of WithHintCommand through the builder chain: constant words and
-// flag text as written, values as unresolved, so a placeholder or a second
-// command in a hint fails.
+// flag text as written, values (a FlagKeyValue word with its key) as
+// unresolved: a placeholder or a second command in a hint fails.
 func TestHintGrammarReadsBuilderChains(t *testing.T) {
 	t.Parallel()
 	read := func(src string) []string {
@@ -645,6 +645,8 @@ func TestHintGrammarReadsBuilderChains(t *testing.T) {
 	}
 	require.Equal(t, []string{"rancher get users " + unresolved + " --cluster " + unresolved},
 		read(`clierr.NewCommand("get users").Arg(id).FlagValue("--cluster", cluster)`))
+	require.Equal(t, []string{"rancher get token --selector " + unresolved + " -o yaml"},
+		read(`clierr.NewCommand("get token").FlagKeyValue("--selector", "app", id).FlagText(" -o yaml")`))
 	require.Equal(t, []string{"rancher get " + unresolved + " --apply"},
 		read(`clierr.NewCommand("get").Word(k.Word()).Flag("--apply")`))
 	for _, src := range []string{

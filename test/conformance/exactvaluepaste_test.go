@@ -223,7 +223,8 @@ type pasteForm struct {
 func typedLine(l clierr.TypedLine) (string, bool) { return l.Field(), l.OK() }
 
 // pasteForms are every builder form that prints a value: a positional
-// argument, a flag value, a value joined to its flag, a flag value that joins
+// argument, a flag value, a constant key and a value as one flag value, a
+// value joined to its flag, a flag value that joins
 // a bare word to a quoted one, a bare word through ShellWord and through
 // TypedLine.Bare, and a command that starts with a --config directory.
 var pasteForms = []pasteForm{
@@ -234,6 +235,13 @@ var pasteForms = []pasteForm{
 			return c.String(), c.OK()
 		},
 		func(v string) []string { return []string{"get", "users", "--flag", v} },
+		clierr.LeftOutNote},
+	{"key and value",
+		func(v string) (string, bool) {
+			c := clierr.FileCommand("get users").FlagKeyValue("--flag", "key", v)
+			return c.String(), c.OK()
+		},
+		func(v string) []string { return []string{"get", "users", "--flag", "key=" + v} },
 		clierr.LeftOutNote},
 	{"joined value",
 		func(v string) (string, bool) {

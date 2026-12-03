@@ -163,6 +163,9 @@ type serverOpts struct {
 
 	// set true to 409 the second non-dry-run DELETE on PRTBs
 	failSecondRealDelete bool
+	// set true to delete on the second non-dry-run DELETE on PRTBs and
+	// close the connection before the response
+	loseSecondRealDelete bool
 
 	// output counters (non-dry-run only)
 	realCreates atomic.Int32
@@ -291,6 +294,13 @@ func grHandler(opts *serverOpts) http.Handler {
 		n := opts.realDeletes.Add(1)
 		if opts.failSecondRealDelete && n == 2 {
 			grWriteStatus(w, http.StatusConflict, "Conflict", "resourceVersion conflict")
+			return
+		}
+		if opts.loseSecondRealDelete && n == 2 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
 			return
 		}
 		grWriteJSON(w, map[string]any{"apiVersion": "v1", "kind": "Status", "status": "Success"})
