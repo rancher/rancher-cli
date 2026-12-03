@@ -33,15 +33,15 @@ func cacheListSeed(t *testing.T, dir string, srv string, fill func(string) strin
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
 	cfg.TokenReuse = reuse
-	for n, e := range cfg.Servers {
-		e.TokenUserID = cacheListOwner
-		cfg.Servers[n] = e
+	for n, e := range cfg.Entries() {
+		e.User = config.UserByID(cacheListOwner)
+		setEntry(cfg, n, e)
 	}
 	if reuse {
-		cfg.Servers["y"] = config.Server{URL: srv, TokenUserID: cacheListOwner}
-		cfg.Servers["exec-login-x"] = config.Server{URL: srv + "/pq@x", Provenance: clierr.ProvenanceExecLogin, TokenUserID: cacheListOwner}
+		setEntry(cfg, "y", config.Server{URL: srv, User: config.UserByID(cacheListOwner), CacheBindingID: "b-y"})
+		setEntry(cfg, "exec-login-x", config.Server{URL: srv + "/pq@x", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID(cacheListOwner), CacheBindingID: "b-exec-login-x"})
 	} else {
-		cfg.Servers["x"] = config.Server{URL: srv + "/pq@x", TokenUserID: cacheListOwner}
+		setEntry(cfg, "x", config.Server{URL: srv + "/pq@x", User: config.UserByID(cacheListOwner), CacheBindingID: "b-x"})
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -147,9 +147,9 @@ func TestATokenRecordedOnAnEntryThatCannotBeUsedIsKeptWhenNoUsableEntryIsAtTheSe
 	assert.True(t, found, "the token is listed as not revoked: %s", stdout)
 	warnings := withoutRunDirectory(strings.Join(envelopeWarnings(t, stdout), "\n"))
 	assert.Contains(t, warnings, "token-cch02")
-	assert.Contains(t, warnings, "change the entry's URL with rancher config update-server 'x' --url <url>")
+	assert.Contains(t, warnings, "<url> is the server's address; move the profile to it with: rancher auth delete-profile 'x'; then rancher auth login 'x' --url <url>")
 	assert.Contains(t, warnings, "delete token 'token-cch02' --apply --yes")
-	assert.NotContains(t, warnings, "auth login 'x'", "the login of an entry that cannot be used is refused")
+	assert.NotContains(t, strings.ReplaceAll(warnings, "rancher auth login 'x' --url <url>", ""), "auth login 'x'", "the login of an entry that cannot be used is refused")
 	assert.NotContains(t, warnings, "revoked by the next login")
 
 	// The record stays on the entry; a second logout --all says the same, and

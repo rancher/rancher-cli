@@ -356,7 +356,7 @@ func TestTheFirstLoginThatDoesNotSucceedOrIsNotRecordedWritesNothing(t *testing.
 		got := loginTo(t, srv)
 		assert.Equal(t, 3, got.res.code, got.stderr)
 		assert.Equal(t, []string{versionPath, reviewPath}, srv.paths())
-		assert.DirExists(t, dir, "the entry's commit created the config directory")
+		assert.NoFileExists(t, config.FilePath(dir), "a failed first login writes no profile")
 		assert.NoDirExists(t, filepath.Join(dir, "telemetry"))
 	})
 	t.Run("--no-verify", func(t *testing.T) {
@@ -480,7 +480,7 @@ func TestTheFirstLoginReadsAndWritesTheFactsFileAndNothingElse(t *testing.T) {
 func TestTheFirstLoginDecisionSaysYesForTheThreeCommands(t *testing.T) {
 	dir := recordingEnv(t)
 	const server = "https://rancher.example.com"
-	withServer := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: server}}}
+	withServer := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: server}}}
 	setStoredConfigForTest(t, withServer, dir)
 	wr, err := buildWiredRegistry("v-test")
 	require.NoError(t, err)
@@ -517,7 +517,7 @@ func TestTheFirstLoginDecisionSaysYesForTheThreeCommands(t *testing.T) {
 	assert.Equal(t, refreshInput{}, firstLoginRefresh(keptLine{line: login.line}, fresh, runResult{}), "no parse")
 	assert.Equal(t, refreshInput{}, firstLoginRefresh(login, fresh, runResult{code: 1}), "the run failed")
 	assert.Equal(t, refreshInput{}, firstLoginRefresh(login, recordingState{dir: filepath.Join(dir, "absent"), on: true}, runResult{}), "the directory is still missing")
-	setStoredConfigForTest(t, &config.Config{Servers: map[string]config.Server{"prod": {URL: server}}}, dir)
+	setStoredConfigForTest(t, &config.Config{Profiles: map[string]config.Server{"prod": {URL: server}}}, dir)
 	assert.Equal(t, refreshInput{}, firstLoginRefresh(lineOf("auth login"), fresh, runResult{}), "no server")
 }
 

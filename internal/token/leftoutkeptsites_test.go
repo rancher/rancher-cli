@@ -23,7 +23,7 @@ func TestTheTextsOfAnUnusableEntryLeaveOutTheDeleteOfATokenNameThatCannotBePrint
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ref := TokenRef{Kind: TokenKindExt, Name: tc.value}
-			cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url + "/p@x"}}}
+			cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url + "/p@x"}}}
 			d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
 			it := &revocationItem{source: sourceCache, ref: &ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: "prod", reason: reasonFailed}
 			assertDeleteLeftOut(t, d.manualWarning(it), TokenKindExt)
@@ -57,7 +57,7 @@ func TestTheRefusalOfAKeyThatMatchesSeveralRecordsLeavesOutTheDeleteOfANameThatC
 func TestTheRegenerateRouteOfAnUnusableEntryIsLeftOutForAClusterThatCannotBePrinted(t *testing.T) {
 	t.Parallel()
 	const server = "https://r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{"x": {URL: server + "/p@x"}, "y": {URL: server}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"x": {URL: server + "/p@x"}, "y": {URL: server}}}
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

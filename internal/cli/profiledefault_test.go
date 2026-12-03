@@ -126,6 +126,15 @@ func TestEveryCommandThatActsWithAProfileFailsWithNoDefaultProfileOrNotLoggedIn(
 		}
 		return out
 	}
+	// cfgOf is a config whose default is def, with entries in the map of
+	// each one's kind.
+	cfgOf := func(def string, entries map[string]config.Server) config.Config {
+		c := config.Config{DefaultProfile: def}
+		for n, s := range entries {
+			setEntry(&c, n, s)
+		}
+		return c
+	}
 	many := make([]string, 0, 12)
 	for i := range 12 {
 		many = append(many, fmt.Sprintf("p%02d", i))
@@ -139,13 +148,13 @@ func TestEveryCommandThatActsWithAProfileFailsWithNoDefaultProfileOrNotLoggedIn(
 		cands   int
 	}{
 		{"no entry", config.Config{}, clierr.CodeNotLoggedIn, []string{"auth login --url <url>"}, []string{"set-default-profile"}, 0},
-		{"one exec plugin login entry", config.Config{Servers: entries(config.ExecLoginPrefix + "x")}, clierr.CodeNotLoggedIn, []string{"the exec plugin's own login entry"}, []string{"set-default-profile"}, 0},
-		{"two plugin login entries", config.Config{Servers: entries(config.ExecLoginPrefix+"x", config.ExecLoginPrefix+"y")}, clierr.CodeNotLoggedIn, []string{"every server entry is the exec plugin's own login entry", "auth login <name> --url <url>"}, []string{"set-default-profile"}, 0},
-		{"entries and no default", config.Config{Servers: entries("alpha", "beta")}, clierr.CodeNoDefaultProfile, []string{"no default profile; the profiles are the server entries alpha, beta; name one with --profile <name>", "auth set-default-profile <name>", "auth login <name> --default"}, nil, 2},
-		{"a default that names no entry", config.Config{CurrentServer: "ghost", Servers: entries("alpha", "beta")}, clierr.CodeNoDefaultProfile, []string{"the default is 'ghost', and no profile has that name", "the profiles are the server entries alpha, beta"}, nil, 2},
-		{"twelve entries", config.Config{Servers: entries(many...)}, clierr.CodeNoDefaultProfile, []string{"and 2 more"}, nil, 10},
-		{"one entry", config.Config{Servers: entries("alpha")}, clierr.CodeNoDefaultProfile, []string{"the only profile is 'alpha'; name it with --profile 'alpha'", "auth set-default-profile 'alpha'", "auth login 'alpha' --default"}, nil, 1},
-		{"one entry and a plugin login entry", config.Config{Servers: entries("alpha", config.ExecLoginPrefix+"x")}, clierr.CodeNoDefaultProfile, []string{"the only profile is 'alpha'"}, []string{config.ExecLoginPrefix + "x'"}, 1},
+		{"one exec plugin login entry", cfgOf("", entries(config.ExecLoginPrefix+"x")), clierr.CodeNotLoggedIn, []string{"is a kubectl login, and auth login does not accept its name"}, []string{"set-default-profile"}, 0},
+		{"two plugin login entries", cfgOf("", entries(config.ExecLoginPrefix+"x", config.ExecLoginPrefix+"y")), clierr.CodeNotLoggedIn, []string{"only kubectl logins, and auth login does not accept their names", "auth login <name> --url <url>"}, []string{"set-default-profile"}, 0},
+		{"entries and no default", cfgOf("", entries("alpha", "beta")), clierr.CodeNoDefaultProfile, []string{"no default profile; the profiles are alpha, beta; name one with --profile <name>", "auth set-default-profile <name>", "auth login <name> --default"}, nil, 2},
+		{"a default that names no entry", cfgOf("ghost", entries("alpha", "beta")), clierr.CodeNoDefaultProfile, []string{"the default is 'ghost', and no profile has that name", "the profiles are alpha, beta"}, nil, 2},
+		{"twelve entries", cfgOf("", entries(many...)), clierr.CodeNoDefaultProfile, []string{"and 2 more"}, nil, 10},
+		{"one entry", cfgOf("", entries("alpha")), clierr.CodeNoDefaultProfile, []string{"the only profile is 'alpha'; name it with --profile 'alpha'", "auth set-default-profile 'alpha'", "auth login 'alpha' --default"}, nil, 1},
+		{"one entry and a plugin login entry", cfgOf("", entries("alpha", config.ExecLoginPrefix+"x")), clierr.CodeNoDefaultProfile, []string{"the only profile is 'alpha'"}, []string{config.ExecLoginPrefix + "x'"}, 1},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -226,9 +235,9 @@ func TestAuthLoginWithNoNameInADirectoryOfPluginLoginEntries(t *testing.T) {
 		"none": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfg := config.Config{Servers: map[string]config.Server{}}
+			cfg := config.Config{Profiles: map[string]config.Server{}}
 			for _, n := range entries {
-				cfg.Servers[n] = config.Server{URL: srv}
+				setEntry(&cfg, n, config.Server{URL: srv})
 			}
 			noDefaultEnv(t, &cfg)
 			_, stderr, code := runCaptured(t, mustBuildRoot(t), []string{"auth", "login", "-o", "json"})
@@ -269,8 +278,8 @@ func bareProfileFixture(t *testing.T) *profileFixture {
 // auth login --default and auth set-default-profile, on a bare install and on
 // a directory with a default: a first login, a renewal and a login that
 // creates an entry, each with and without --profile or the variable and each
-// with and without --default; config add-server on a bare install; config
-// update-server after --clear; config delete-server of the default clears it.
+// with and without --default; auth set-server-ca after --clear; auth
+// delete-profile of the default clears it.
 func TestOnlyLoginDefaultAndSetDefaultProfileChangeTheDefault(t *testing.T) {
 	restoreRawArgv(t)
 	token := "t-id:t-secret\n"
@@ -336,21 +345,13 @@ func TestOnlyLoginDefaultAndSetDefaultProfileChangeTheDefault(t *testing.T) {
 		assert.Equal(t, "bob", f.currentServer(t))
 		run(t, f, []string{"auth", "set-default-profile", "--clear"}, "")
 		assert.Empty(t, f.currentServer(t))
-		run(t, f, []string{"config", "update-server", "bob", "--url", f.url, "--cacert", f.caFile}, "")
-		assert.Empty(t, f.currentServer(t), "config update-server never sets the default")
-		run(t, f, []string{"config", "add-server", "erin", "--url", f.url, "--cacert", f.caFile}, "")
-		assert.Empty(t, f.currentServer(t), "config add-server never sets the default")
+		run(t, f, []string{"auth", "set-server-ca", "bob", "--cacert", f.caFile}, "")
+		assert.Empty(t, f.currentServer(t), "auth set-server-ca never sets the default")
 	})
 
-	t.Run("config add-server on a bare install", func(t *testing.T) {
-		f := bareProfileFixture(t)
-		run(t, f, []string{"config", "add-server", "erin", "--url", f.url, "--cacert", f.caFile}, "")
-		assert.Empty(t, f.currentServer(t))
-	})
-
-	t.Run("config delete-server of the default clears it", func(t *testing.T) {
+	t.Run("auth delete-profile of the default clears it", func(t *testing.T) {
 		f := newProfileFixture(t)
-		run(t, f, []string{"config", "delete-server", "alice"}, "")
+		run(t, f, []string{"auth", "delete-profile", "alice"}, "")
 		assert.Empty(t, f.currentServer(t))
 	})
 }

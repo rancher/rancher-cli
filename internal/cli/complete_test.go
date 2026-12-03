@@ -184,9 +184,9 @@ func TestNoNetworkOnStaticSite(t *testing.T) {
 	// Network ON, valid token, server configured: live path would be reached if
 	// the enum early return in dispatchSite were removed.
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")
@@ -367,7 +367,7 @@ func TestSchemaPositionalCompletionSurfaces(t *testing.T) {
 func TestNewConfigViewSortsNames(t *testing.T) {
 	t.Parallel()
 	view := newConfigView(&config.Config{
-		Servers: map[string]config.Server{"zebra-srv": {}, "alpha-srv": {}, "mid-srv": {}},
+		Profiles: map[string]config.Server{"zebra-srv": {}, "alpha-srv": {}, "mid-srv": {}},
 	}, "")
 	assert.Equal(t, []string{"alpha-srv", "mid-srv", "zebra-srv"}, view.ServerNames())
 }

@@ -1372,8 +1372,7 @@ func checkOrphanHelperErase(t testscript.T, f *testrancher.Facade) {
 // silent second cluster's create was unmarked and used the same bearer, the
 // two sign-ins the script runs with the setting off each made one marked
 // cluster create with their own login token as bearer (a v3 session token,
-// never an ext bearer), and the recovery sequence's delete carried a dry run
-// and an execution with one resourceVersion. Those sign-ins' logins go
+// never an ext bearer). Those sign-ins' logins go
 // through /v1-public/login, recorded with the session role, so they are
 // outside the create lists.
 func checkExecTokenReuse(t testscript.T, f *testrancher.Facade) {
@@ -1388,10 +1387,10 @@ func checkExecTokenReuse(t testscript.T, f *testrancher.Facade) {
 			unmarked = append(unmarked, c)
 		}
 	}
-	// Four derived creates: the plugin login's D, prod's two logins (as
-	// e2e-user, then e2e-other) and the recovery login's D.
-	if len(derived) != 4 {
-		t.Fatal(fmt.Sprintf("expected four derived creates, got %d: %+v", len(derived), derived))
+	// Three derived creates: the plugin login's D and prod's two logins (as
+	// e2e-user, then the refused one as e2e-other, which revoked its token).
+	if len(derived) != 3 {
+		t.Fatal(fmt.Sprintf("expected three derived creates, got %d: %+v", len(derived), derived))
 	}
 	// Three marked cluster creates, in the script's order: the first
 	// sign-in's, the plugin login's, the sign-in after the setting went off.
@@ -1413,15 +1412,6 @@ func checkExecTokenReuse(t testscript.T, f *testrancher.Facade) {
 	}
 	if len(unmarked) != 1 || unmarked[0].Bearer != login.Bearer {
 		t.Fatal(fmt.Sprintf("expected one unmarked silent cluster create with the plugin login's bearer, got %+v", unmarked))
-	}
-	var attempts []testrancher.DeleteRecord
-	for _, r := range f.DeleteRequests() {
-		if r.Kind == "ext" && (r.DryRun || r.Precondition != "") {
-			attempts = append(attempts, r)
-		}
-	}
-	if len(attempts) != 2 || !attempts[0].DryRun || attempts[1].DryRun || attempts[0].Precondition == "" || attempts[0].Precondition != attempts[1].Precondition {
-		t.Fatal(fmt.Sprintf("expected the delete verb's dry run and execution with one precondition, got %+v", attempts))
 	}
 }
 

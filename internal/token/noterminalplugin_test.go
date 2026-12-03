@@ -96,8 +96,8 @@ func TestNoTerminalRemedyForAPluginLoginEntryNameWorks(t *testing.T) {
 	for _, reuse := range []bool{false, true} {
 		t.Run(map[bool]string{false: "token reuse off", true: "token reuse on"}[reuse], func(t *testing.T) {
 			dir := t.TempDir()
-			cfg := &config.Config{CredentialStore: "file", TokenReuse: reuse, Servers: map[string]config.Server{
-				plugin: {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: testrancher.SeedOwner},
+			cfg := &config.Config{CredentialStore: "file", TokenReuse: reuse, PluginLogins: map[string]config.Server{
+				plugin: {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID(testrancher.SeedOwner)},
 			}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())

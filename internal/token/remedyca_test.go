@@ -92,7 +92,7 @@ func TestNewEntryLoginRemediesRunAgainstAPrivateCA(t *testing.T) {
 				require.NoError(t, err, stderr)
 				cfg, err := config.Load(config.FilePath(dir))
 				require.NoError(t, err)
-				assert.Equal(t, testrancher.SeedOwner, cfg.Servers["fresh"].TokenUserID, "logged in, owner recorded")
+				assert.Equal(t, testrancher.SeedOwner, cfg.Entry("fresh").User.ID, "logged in, owner recorded")
 			})
 			t.Run("the CA inline", func(t *testing.T) {
 				dir := t.TempDir()
@@ -104,7 +104,7 @@ func TestNewEntryLoginRemediesRunAgainstAPrivateCA(t *testing.T) {
 				require.NoError(t, err, stderr)
 				cfg, err := config.Load(config.FilePath(dir))
 				require.NoError(t, err)
-				assert.Equal(t, testrancher.SeedOwner, cfg.Servers["fresh"].TokenUserID)
+				assert.Equal(t, testrancher.SeedOwner, cfg.Entry("fresh").User.ID)
 			})
 		})
 	}

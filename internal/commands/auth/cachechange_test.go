@@ -25,7 +25,7 @@ func logoutRaceDir(t *testing.T, url string) string {
 	t.Setenv(config.EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: url}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: url}, "alice"))
@@ -137,9 +137,9 @@ func TestALogoutPausesInItsFirstWriteAndResumesInItsLast(t *testing.T) {
 			if tc.tokenRef {
 				cfg, err := config.Load(config.FilePath(dir))
 				require.NoError(t, err)
-				e := cfg.Servers["prod"]
+				e := cfg.Entry("prod")
 				e.Provenance, e.TokenRef = clierr.ProvenanceDerived, &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t"}
-				cfg.Servers["prod"] = e
+				cmdtest.SetEntry(cfg, "prod", e)
 				require.NoError(t, cfg.Write())
 			}
 			if tc.setup != nil {
@@ -155,7 +155,7 @@ func TestALogoutPausesInItsFirstWriteAndResumesInItsLast(t *testing.T) {
 				cfg, lerr := config.Load(config.FilePath(dir))
 				require.NoError(t, lerr)
 				tok, _ := config.NewFileStore(dir).GetToken(config.ServerRef{Name: "prod", URL: "https://r.ex"})
-				at[step] = seen{cfg.Servers["prod"].CacheWritesPaused, tok}
+				at[step] = seen{cfg.Entry("prod").CacheWritesPaused, tok}
 				if tc.hook != nil {
 					return tc.hook(step)
 				}
@@ -180,8 +180,8 @@ func TestALogoutPausesInItsFirstWriteAndResumesInItsLast(t *testing.T) {
 			}
 			after, lerr := config.Load(config.FilePath(dir))
 			require.NoError(t, lerr)
-			assert.Equal(t, tc.paused, after.Servers["prod"].Paused())
-			assert.Equal(t, tc.advanced, after.Servers["prod"].CacheBindingID != before.Servers["prod"].CacheBindingID)
+			assert.Equal(t, tc.paused, after.Entry("prod").Paused())
+			assert.Equal(t, tc.advanced, after.Entry("prod").CacheBindingID != before.Entry("prod").CacheBindingID)
 			if tc.notice != "" {
 				assert.Contains(t, strings.Join(res.Warnings, "\n"), tc.notice)
 			}

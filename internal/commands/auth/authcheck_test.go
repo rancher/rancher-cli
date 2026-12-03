@@ -192,8 +192,8 @@ func TestAuthCheckHitsServerVersion(t *testing.T) {
 	cert := srv.Certificate()
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
 	cfg := &config.Config{
-		CurrentServer: "acme",
-		Servers:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(certPEM)}},
+		DefaultProfile: "acme",
+		Profiles:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(certPEM)}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -218,8 +218,8 @@ func alwaysOKVersion(context.Context, config.Effective) (string, error)   { retu
 func writeAuthCheckConfig(t *testing.T, dir string) {
 	t.Helper()
 	cfg := &config.Config{
-		CurrentServer: "acme",
-		Servers:       map[string]config.Server{"acme": {URL: "https://example.invalid"}},
+		DefaultProfile: "acme",
+		Profiles:       map[string]config.Server{"acme": {URL: "https://example.invalid"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -847,8 +847,8 @@ func seedAuthedDir(t *testing.T) string {
 	dir := t.TempDir()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.Servers = map[string]config.Server{"default": {URL: "https://rancher.test.invalid"}}
-	cfg.CurrentServer = "default"
+	cfg.Profiles, cfg.PluginLogins = map[string]config.Server{"default": {URL: "https://rancher.test.invalid"}}, nil
+	cfg.DefaultProfile = "default"
 	require.NoError(t, cfg.Write())
 	return dir
 }
@@ -863,7 +863,7 @@ func TestAuthCheckNotLoggedInNamesKnownServers(t *testing.T) {
 	dir := seedAuthedDir(t)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.CurrentServer = "" // an empty pointer (auth logout never touches it)
+	cfg.DefaultProfile = "" // an empty pointer (auth logout never touches it)
 	require.NoError(t, cfg.Write())
 
 	cmd := &authCheckCmd{dir: dir, store: config.NewFileStore(dir),
@@ -889,10 +889,10 @@ func TestAuthCheckReportsCredentialProvenance(t *testing.T) {
 	dir := seedAuthedDir(t)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	s := cfg.Servers["default"]
-	s.Provenance, s.TokenUserID, s.CredentialExpiresAt = clierr.ProvenanceExecLogin, "user-a", "2026-10-01T00:00:00Z"
+	s := cfg.Entry("default")
+	s.Provenance, s.User, s.CredentialExpiresAt = clierr.ProvenanceDerived, config.UserByID("user-a"), "2026-10-01T00:00:00Z"
 	s.TokenRef = &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}
-	cfg.Servers["default"] = s
+	cmdtest.SetEntry(cfg, "default", s)
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "default", URL: s.URL}, "ext/token-live:secretvalue"))
@@ -905,11 +905,11 @@ func TestAuthCheckReportsCredentialProvenance(t *testing.T) {
 	require.NoError(t, err)
 	cred, ok := res.Data.(map[string]any)["credential"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "execLogin", cred["provenance"])
+	assert.Equal(t, "derived", cred["provenance"])
 	assert.Equal(t, "user-a", cred["userId"])
 	assert.Equal(t, "2026-10-01T00:00:00Z", cred["expiresAt"])
 	assert.Equal(t, "token-live", cred["tokenRef"].(map[string]any)["name"])
-	assert.Contains(t, res.Text, "credential: execLogin (user user-a, token ext/token-live, expires 2026-10-01T00:00:00Z)")
+	assert.Contains(t, res.Text, "credential: derived (user user-a, token ext/token-live, expires 2026-10-01T00:00:00Z)")
 
 	// An environment token is the effective credential: the block describes
 	// the stored one and is omitted.
@@ -937,10 +937,10 @@ func TestAuthCheckReportsTheRecordedAuthConfig(t *testing.T) {
 	dir := seedAuthedDir(t)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	s := cfg.Servers["default"]
-	s.Provenance, s.TokenUserID, s.TokenAuthConfig = clierr.ProvenanceExecLogin, "user-a", "corp-ldap"
+	s := cfg.Entry("default")
+	s.Provenance, s.User, s.AuthConfig = clierr.ProvenanceDerived, config.UserByID("user-a"), "corp-ldap"
 	s.TokenRef = &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}
-	cfg.Servers["default"] = s
+	cmdtest.SetEntry(cfg, "default", s)
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "default", URL: s.URL}, "ext/token-live:secretvalue"))
@@ -955,10 +955,10 @@ func TestAuthCheckReportsTheRecordedAuthConfig(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "user-a", cred["userId"])
 	assert.Equal(t, "corp-ldap", cred["authConfig"])
-	assert.Contains(t, res.Text, "credential: execLogin (user user-a, auth config corp-ldap, token ext/token-live")
+	assert.Contains(t, res.Text, "credential: derived (user user-a, auth config corp-ldap, token ext/token-live")
 
-	s.TokenAuthConfig = ""
-	cfg.Servers["default"] = s
+	s.AuthConfig = ""
+	cmdtest.SetEntry(cfg, "default", s)
 	require.NoError(t, cfg.Write())
 	res, err = cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)

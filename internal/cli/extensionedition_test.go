@@ -49,8 +49,8 @@ func TestEditionDecodersAgree(t *testing.T) {
 			certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
 			dir := t.TempDir()
 			cfg := &config.Config{
-				CurrentServer: "acme",
-				Servers:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(certPEM)}},
+				DefaultProfile: "acme",
+				Profiles:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(certPEM)}},
 			}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())

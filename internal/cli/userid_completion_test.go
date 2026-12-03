@@ -22,15 +22,15 @@ import (
 // not asked.
 func TestUserIDCompletionOffersTheRecordedOwners(t *testing.T) {
 	cfg := &config.Config{
-		CurrentServer: "prod",
-		Completion:    config.CompletionConfig{Network: true},
-		Servers: map[string]config.Server{
-			"prod":    {URL: "https://r.ex", TokenUserID: "u-def34"},
-			"staging": {URL: "https://r.ex", TokenUserID: "u-abc12"},
-			"again":   {URL: "https://r.ex", TokenUserID: "u-abc12"},
-			"other":   {URL: "https://other.ex", TokenUserID: "u-other"},
+		DefaultProfile: "prod",
+		Completion:     config.CompletionConfig{Network: true},
+		Profiles: map[string]config.Server{
+			"prod":    {URL: "https://r.ex", User: config.UserByID("u-def34")},
+			"staging": {URL: "https://r.ex", User: config.UserByID("u-abc12")},
+			"again":   {URL: "https://r.ex", User: config.UserByID("u-abc12")},
+			"other":   {URL: "https://other.ex", User: config.UserByID("u-other")},
 			"blank":   {URL: "https://r.ex"},
-			"strange": {URL: "https://r.ex", TokenUserID: "U/1"},
+			"strange": {URL: "https://r.ex", User: config.UserByID("U/1")},
 		},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
@@ -83,9 +83,9 @@ func TestUserIDCompletionThroughTheCommandTree(t *testing.T) {
 	})
 	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{
-		"prod":    {URL: "https://r.ex", TokenUserID: "u-def34"},
-		"staging": {URL: "https://r.ex", TokenUserID: "u-abc12"},
+	cfg := &config.Config{Profiles: map[string]config.Server{
+		"prod":    {URL: "https://r.ex", User: config.UserByID("u-def34")},
+		"staging": {URL: "https://r.ex", User: config.UserByID("u-abc12")},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

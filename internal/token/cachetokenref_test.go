@@ -39,7 +39,7 @@ func newRecordFixtureOpts(t *testing.T, reuse bool, opts testrancher.Options) *r
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return &recordFixture{t: t, f: f, srv: srv, dir: dir, store: config.NewFileStore(dir)}

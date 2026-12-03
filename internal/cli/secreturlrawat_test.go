@@ -72,7 +72,7 @@ func keptForms(r secretOKRow) rowForms {
 // rawAtParityAllowlist names a row about userinfo that has no row for an @
 // after the host, by its name, with the reason.
 var rawAtParityAllowlist = map[string]string{
-	"config delete-server x, json, the entry holds user information on an ftp server and a login": "a scheme that is not http or https gives its own reason; an @ after the host is refused whatever the scheme, which the http rows assert",
+	"auth delete-profile x, json, the entry holds user information on an ftp server and a login": "a scheme that is not http or https gives its own reason; an @ after the host is refused whatever the scheme, which the http rows assert",
 }
 
 // assertRawAtParity asserts that every row whose URL has userinfo has a row of

@@ -15,17 +15,23 @@ import (
 // bindingDefaultReaders are the functions of internal/config/cachebinding.go
 // that read the default profile, each as "path function", with the reason. No
 // record is bound to the default, so no builder or check of a binding reads it.
-var bindingDefaultReaders = map[string]string{
-	"internal/config/cachebinding.go Config.recordInputs": "a write of the default still moves the binding stamp; no record depends on it",
-}
+var bindingDefaultReaders = map[string]string{}
 
 // defaultReaderNames are the selectors that read the default profile or resolve
-// a connection from it.
-var defaultReaderNames = []string{"CurrentServer", "CurrentServerEntry", "Effective", "EffectiveConnection", "EffectiveFor", "EffectiveConnectionFor"}
+// a connection from it. CurrentServer stays: it is also the field of a cache
+// record, and a plugin read of it is caught too.
+var defaultReaderNames = []string{"DefaultProfile", "DefaultProfileEntry", "CurrentServer", "CurrentServerEntry", "Effective", "EffectiveConnection", "EffectiveFor", "EffectiveConnectionFor"}
+
+// isDefaultSelector reports whether name selects the default profile itself,
+// not a resolver form.
+func isDefaultSelector(name string) bool {
+	return name == "DefaultProfile" || name == "DefaultProfileEntry" || name == "CurrentServer" || name == "CurrentServerEntry"
+}
 
 // TestThePluginReadsNoDefaultAndNoRecordIsBoundToIt asserts that no non-test
 // file under internal/token (the exec plugin and its completion) reads the
-// default profile: no selector CurrentServer or CurrentServerEntry, and no call
+// default profile: no selector DefaultProfile, DefaultProfileEntry,
+// CurrentServer or CurrentServerEntry, and no call
 // of a resolver form (Effective, EffectiveConnection, EffectiveFor,
 // EffectiveConnectionFor); and that in internal/config/cachebinding.go the
 // bindings write no current-server value (the field of a binding is never
@@ -67,7 +73,7 @@ func TestThePluginReadsNoDefaultAndNoRecordIsBoundToIt(t *testing.T) {
 						plugin = append(plugin, where)
 						return true
 					}
-					if v.Sel.Name != "CurrentServer" && v.Sel.Name != "CurrentServerEntry" {
+					if !isDefaultSelector(v.Sel.Name) {
 						return true
 					}
 					// The field of a cache record, read to judge it, is not the

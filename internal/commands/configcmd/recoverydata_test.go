@@ -81,9 +81,9 @@ func withDirectory(prefix, command string) string {
 func extRecoveryConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
 		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin,
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, TokenUserID: "user-a",
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, User: config.UserByID("user-a"),
 			SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"}}},
 	}}
 	cfg.SetPath(config.FilePath(dir))

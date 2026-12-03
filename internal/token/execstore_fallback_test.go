@@ -104,7 +104,7 @@ func TestGetTokenLegacyFallbackDoesNotPersistShortLivedHelperToken(t *testing.T)
 	dir := t.TempDir()
 	store, err := config.OpenStore("exec:fake", dir)
 	require.NoError(t, err)
-	cfg := &config.Config{CredentialStore: "exec:fake", Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{CredentialStore: "exec:fake", Profiles: map[string]config.Server{"prod": {URL: srv.URL}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -147,7 +147,7 @@ func TestGetTokenSurfacesHardHelperError(t *testing.T) {
 			dir := t.TempDir()
 			store, err := config.OpenStore("exec:fake", dir)
 			require.NoError(t, err)
-			cfg := &config.Config{CredentialStore: "exec:fake", Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+			cfg := &config.Config{CredentialStore: "exec:fake", Profiles: map[string]config.Server{"prod": {URL: srv.URL}}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 
@@ -181,8 +181,8 @@ func TestGetTokenFTPConfigServerHelperNeverInvoked(t *testing.T) {
 	require.NoError(t, err)
 	cfg := &config.Config{
 		CredentialStore: "exec:fake",
-		CurrentServer:   "prod",
-		Servers:         map[string]config.Server{"prod": {URL: "ftp://host"}},
+		DefaultProfile:  "prod",
+		Profiles:        map[string]config.Server{"prod": {URL: "ftp://host"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -224,7 +224,7 @@ func TestGetTokenHelperNotFoundFallsBackToInteractive(t *testing.T) {
 	dir := t.TempDir()
 	store, err := config.OpenStore("exec:fake", dir)
 	require.NoError(t, err)
-	cfg := &config.Config{CredentialStore: "exec:fake", Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{CredentialStore: "exec:fake", Profiles: map[string]config.Server{"prod": {URL: srv.URL}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 

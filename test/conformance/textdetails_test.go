@@ -41,6 +41,7 @@ const (
 var textDetailsAllowed = map[string]string{
 	"internal/clierr PrimeRequiredDetails":         holdsNoCommand,
 	"internal/clierr CapabilityUnsupportedDetails": holdsNoCommand,
+	"internal/clierr ConfigVersionDetails":         holdsNoCommand,
 	"internal/skillinstall Report":                 holdsNoCommand,
 	"internal/token directWaitDetails":             holdsNoCommand,
 	"internal/client/tlstrust Details":             holdsNoCommand,

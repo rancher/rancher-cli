@@ -67,14 +67,14 @@ import (
 //   - the current server is no input of any lookup, so no record is bound
 //     to it, and a config write of it, which moves no stamp, ends none;
 //   - each id comes from a load made before that entry's credential was
-//     read (for the entry a plugin-created login writes, the id its last
+//     read (for the entry a kubectl login writes, the id its last
 //     write wrote), a record is written only when none of its entries was
 //     paused there, and a config write that changes the current server or
 //     the setting moves the binding stamp;
 //   - the record of a call with --user-id and no --name is bound to every
 //     entry for the URL whose recorded owner is that user, which may
 //     neither change, appear nor go, and to the setting; such a call writes
-//     no record, and its plugin-created login stores nothing, for a
+//     no record, and its kubectl login stores nothing, for a
 //     credential whose owner is another user; and a config write that
 //     changes an entry's recorded owner moves the binding stamp;
 //   - every entry also records the auth config its credential was made
@@ -1385,9 +1385,7 @@ func modelPluginLogin(o modelOpts) modelProgram {
 	return login
 }
 
-// modelLogout is `auth logout` of the entry, and equally `config
-// update-server --url`, which advances, deletes and purges in the same
-// order and differs only in the address it writes last.
+// modelLogout is `auth logout` of the entry.
 func modelLogout(o modelOpts) modelProgram {
 	if o.p == modelIDOnly {
 		return modelProgram{name: "logout", changer: true, actions: withRelease(o,
@@ -1404,20 +1402,21 @@ func modelLogout(o modelOpts) modelProgram {
 	)}
 }
 
-// modelDeleteServer is `config delete-server`: the credential and the
-// records go first, then the entry.
-func modelDeleteServer(o modelOpts) modelProgram {
+// modelDeleteProfile is `auth delete-profile`, and equally the removal of
+// a plugin login entry (`auth logout`, then `config edit`): the credential
+// and the records go first, then the entry.
+func modelDeleteProfile(o modelOpts) modelProgram {
 	remove := stampedWrite(o, "remove the entry", func(d *modelDir, _ *modelLocals) {
 		d.e[o.x] = modelEntry{}
 	})
 	if o.p == modelIDOnly {
-		return modelProgram{name: "delete-server", changer: true, actions: withRelease(o,
+		return modelProgram{name: "delete-profile", changer: true, actions: withRelease(o,
 			one(deleteCredential(o)),
 			one(purge(o)),
 			remove,
 		)}
 	}
-	return modelProgram{name: "delete-server", changer: true, actions: withRelease(o,
+	return modelProgram{name: "delete-profile", changer: true, actions: withRelease(o,
 		advance(o),
 		one(deleteCredential(o)),
 		one(purge(o)),
@@ -1631,7 +1630,7 @@ func modelReplay(p modelProtocol) modelProgram {
 }
 
 // modelRewrite is a config write that changes no credential - a CA-only
-// `config update-server`, `config use-server`, a retirement record - and
+// `auth set-server-ca`, `auth set-default-profile`, a retirement record - and
 // rebuilds the entry as it writes it.
 func modelRewrite(p modelProtocol, x int) modelProgram {
 	return modelProgram{name: "a config rewrite", actions: []modelAction{{
@@ -2497,12 +2496,12 @@ func identificationScenarios(p modelProtocol) []modelScenario {
 }
 
 // callChanges is every change of prod or staging the call's scenarios run:
-// a login, a logout and a delete-server of each.
+// a login, a logout and a delete-profile of each.
 func callChanges(p modelProtocol, noLock bool) []modelProgram {
 	var out []modelProgram
 	for x, name := range []string{"prod", "staging"} {
 		o := modelOpts{p: p, x: x, user: modelBob, noLock: noLock}
-		for _, change := range []func(modelOpts) modelProgram{modelLogin, modelLogout, modelDeleteServer} {
+		for _, change := range []func(modelOpts) modelProgram{modelLogin, modelLogout, modelDeleteProfile} {
 			prog := change(o)
 			prog.name = prog.name + " of " + name
 			out = append(out, prog)
@@ -2521,7 +2520,7 @@ func callChanges(p modelProtocol, noLock bool) []modelProgram {
 //   - a login of prod or staging against a call that identifies no entry
 //     and signed in interactively;
 //   - a login of prod against the call's plugin-created login, and a login
-//     creating prod against a plugin-created login that creates its own
+//     creating prod against a kubectl login that creates its own
 //     entry on a directory with none (the bare install);
 //   - config use-server, a login and a logout of staging against a call
 //     that identifies prod and signed in interactively with token reuse
@@ -2565,7 +2564,7 @@ func callScenarios(p modelProtocol) []modelScenario {
 	out = append(out,
 		modelScenario{"login of prod against the call's plugin-created login", callSetup{reuse: true, owner: [3]modelUser{modelTom}}.start(p),
 			[]modelProgram{plugin, entryLogin(p, 0, "login of prod"), modelCallReader(), modelReplay(p)}},
-		modelScenario{"login creating prod against the call's plugin-created login creating its entry",
+		modelScenario{"login creating prod against the call's kubectl login creating its entry",
 			callSetup{reuse: true, current: -1, absent: [2]bool{true, true}}.start(p),
 			[]modelProgram{plugin, entryLogin(p, 0, "login creating prod"), modelCallReader(), modelReplay(p)}})
 	namedSignedIn := callSetup{cred: [3]modelUser{1: modelTom}, src: modelSignedIn, servedBy: -1}
@@ -2617,7 +2616,7 @@ func ownerCallScenario(p modelProtocol, name string, c callSetup, change modelPr
 //   - bob's prod and alice's staging, no current server, the record made
 //     from staging's: a login of prod as alice, which then joins alice's
 //     entries ahead of staging;
-//   - token reuse on, bob's prod, the call's plugin-created login of entry
+//   - token reuse on, bob's prod, the call's kubectl login of entry
 //     2, its own login entry for alice: against a login of prod as alice,
 //     with her other credential; and signed in as bob, which must store
 //     nothing;
@@ -2648,7 +2647,7 @@ func ownerScenarios(p modelProtocol) []modelScenario {
 			userLogin(p, 0, modelAlice, "login of prod as alice")),
 		{"login of prod as alice against the call by owner's plugin-created login", pluginSetup.start(p),
 			[]modelProgram{plugin(modelAlice), userLogin(p, 0, modelAliceAgain, "login of prod as alice"), modelCallReader(), modelReplay(p)}},
-		{"the call by owner's plugin-created login signed in as bob", pluginSetup.start(p),
+		{"the call by owner's kubectl login signed in as bob", pluginSetup.start(p),
 			[]modelProgram{plugin(modelBob), modelCallReader(), modelReplay(p)}},
 		ownerCallScenario(p, "login of prod as alice against the call by owner signed in interactively", signedIn,
 			userLogin(p, 0, modelAlice, "login of prod as alice")),
@@ -2722,7 +2721,7 @@ func ownerWriterReading(p modelProtocol, change modelProgram, c callSetup) model
 // The names of the scenarios of pluginTierScenarios and newEntryScenarios,
 // which the tests below pick.
 const (
-	sharedSignInScenario     = "delete-server of the second plugin login entry against the unnamed call signed in interactively"
+	sharedSignInScenario     = "removal of the second plugin login entry against the unnamed call signed in interactively"
 	pluginAloneScenario      = "login creating a second plugin login entry as bob against the unnamed call answered by staging"
 	userEntryCreatedScenario = "login creating prod against the unnamed call signed in interactively beside staging's credential"
 )
@@ -2747,8 +2746,8 @@ func pluginTierScenarios(p modelProtocol) []modelScenario {
 	scenario := func(name string, c callSetup, change modelProgram) modelScenario {
 		return modelScenario{name, c.start(p), []modelProgram{change, modelOwnerCallWriter(p), modelCallReader(), modelReplay(p)}}
 	}
-	removed := modelDeleteServer(modelOpts{p: p, x: 2})
-	removed.name = "delete-server of the second plugin login entry"
+	removed := modelDeleteProfile(modelOpts{p: p, x: 2})
+	removed.name = "removal of the second plugin login entry"
 	return []modelScenario{
 		scenario(sharedSignInScenario, shared, removed),
 		scenario("login of the second plugin login entry as bob against the unnamed call signed in interactively", shared,
@@ -2787,7 +2786,7 @@ func modelChanges() []modelChange {
 		{modelLogin, keychainDeclared, false},
 		{modelPluginLogin, keychainDeclared, false},
 		{modelLogout, keychainDeclared, false},
-		{modelDeleteServer, keychainDeclared, false},
+		{modelDeleteProfile, keychainDeclared, false},
 		{modelDeclaredChange, keychainDeclared, true},
 		{modelPinnedChange, autoPinnedFile, true},
 		{modelDeclaredUnreadChange, keychainDeclared, true},
@@ -2875,7 +2874,7 @@ func (s modelScenario) run(firstOnly bool) (check modelCheck, states int) {
 // TestCacheModelBindingIDOnlyBreaksTheInvariant asserts that the model
 // finds a window in the binding-id-only protocol for every change it
 // models from a directory with a credential to change: a logout or
-// delete-server racing a writer that read the credential before the
+// delete-profile racing a writer that read the credential before the
 // delete, a login that crashes between its commit and its id write, and a
 // store change whose steps another command finishes after the id was
 // written. A first login on a bare directory has no previous credential,
@@ -3108,7 +3107,7 @@ func TestCacheModelIdentifiedCallRecordOutlivesOtherChanges(t *testing.T) {
 		{"config use-server staging", func(d *modelDir) { d.current = 1 }},
 		{"a login of staging", func(d *modelDir) { d.e[1].id = d.fresh() }},
 		{"a logout of staging", func(d *modelDir) { d.e[1].id, d.e[1].cred = d.fresh(), [2]modelUser{} }},
-		{"a delete-server of staging", func(d *modelDir) { d.e[1] = modelEntry{} }},
+		{"a delete-profile of staging", func(d *modelDir) { d.e[1] = modelEntry{} }},
 	} {
 		d := start
 		change.mutate(&d)
@@ -3193,7 +3192,7 @@ func TestCacheModelOwnerRecordBoundToOwnerBreaksTheInvariant(t *testing.T) {
 // exact list, by a login that creates an entry of the user's the lookup
 // reads first and by a login that makes an entry the user's; and the owner
 // check, by a login that leaves an entry recording the user beside another
-// user's credential and by a plugin-created login another user signs in
+// user's credential and by a kubectl login another user signs in
 // to; and the stamp a write of a recorded owner moves, by a login that
 // fails before its credential commits and writes the previous owner back
 // while a reader's load still shows the new one. Each weakened rule breaks
@@ -3207,7 +3206,7 @@ func TestCacheModelOwnerRecordNeedsEachPart(t *testing.T) {
 		{modelOwnerRecordNotExact, "login creating prod as alice against the call by owner answered by staging"},
 		{modelOwnerRecordNotExact, "login of prod as alice against the call by owner answered by staging"},
 		{modelOwnerCallSkipsOwnerCheck, "login of prod as bob against the call by owner answered by prod"},
-		{modelOwnerCallSkipsOwnerCheck, "the call by owner's plugin-created login signed in as bob"},
+		{modelOwnerCallSkipsOwnerCheck, "the call by owner's kubectl login signed in as bob"},
 		{modelOwnerWriteWithoutStamp, "login of prod as bob against the call by owner answered by prod"},
 		{modelOwnerLookupIgnoresOwner, "login of bob's plugin login entry as bob beside the call by owner signed in interactively"},
 		{modelOwnerLookupIgnoresOwner, "login of bob's plugin login entry as alice beside the call by owner signed in interactively"},
@@ -3240,7 +3239,7 @@ func TestCacheModelOwnerRecordOutlivesOtherUsersChanges(t *testing.T) {
 	}{
 		{"a login of prod as bob", func(d *modelDir) { d.e[0].id, d.e[0].cred[modelKeychain] = d.fresh(), modelBob }},
 		{"a logout of prod", func(d *modelDir) { d.e[0].id, d.e[0].cred = d.fresh(), [2]modelUser{} }},
-		{"a delete-server of prod", func(d *modelDir) { d.e[0] = modelEntry{} }},
+		{"a delete-profile of prod", func(d *modelDir) { d.e[0] = modelEntry{} }},
 	} {
 		d := start
 		change.mutate(&d)

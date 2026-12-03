@@ -39,8 +39,8 @@ func TestEnvCACertForAppliesTheVariableToTheServerRancherCLIURLNames(t *testing.
 // when a RANCHER_CLI_URL that names another server cleared the entry's CA.
 func TestEffectiveSaysWhereItsCAComesFrom(t *testing.T) {
 	c := &Config{
-		CurrentServer: "prod",
-		Servers: map[string]Server{
+		DefaultProfile: "prod",
+		Profiles: map[string]Server{
 			"prod":  {URL: "https://prod.example.com", CA: "PROD-CA"},
 			"plain": {URL: "https://plain.example.com"},
 		},
@@ -58,7 +58,7 @@ func TestEffectiveSaysWhereItsCAComesFrom(t *testing.T) {
 		{"a divergent URL clears the entry's CA", c, "https://staging.example.com", "", "", CASource{}, map[string]bool{"prod": true}},
 		{"a divergent URL and the variable", c, "https://staging.example.com", "ENV-CA", "ENV-CA", CASource{Kind: CASourceVariable}, map[string]bool{"prod": true}},
 		{"the same URL keeps the entry's CA", c, "https://prod.example.com/", "", "PROD-CA", CASource{Kind: CASourceEntry, Entry: "prod"}, map[string]bool{"prod": true}},
-		{"an entry with no CA", &Config{CurrentServer: "plain", Servers: c.Servers}, "", "", "", CASource{}, map[string]bool{"prod": true}},
+		{"an entry with no CA", &Config{DefaultProfile: "plain", Profiles: c.Profiles}, "", "", "", CASource{}, map[string]bool{"prod": true}},
 		{"no entries", &Config{}, "", "", "", CASource{}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,9 +77,10 @@ func TestEffectiveSaysWhereItsCAComesFrom(t *testing.T) {
 // config.yaml, or the exec entry.
 func TestInlineCAHolderNamesWhereTheInlineCAIsCarried(t *testing.T) {
 	assert.Equal(t, "RANCHER_CLI_CACERT carries the CA inline", InlineCAHolder(CASource{Kind: CASourceVariable}))
-	assert.Equal(t, "server entry 'x' carries the CA inline in config.yaml", InlineCAHolder(CASource{Kind: CASourceEntry, Entry: "x"}))
-	assert.Equal(t, "this exec entry carries the CA inline", InlineCAHolder(CASource{Kind: CASourceFlag}))
-	assert.Equal(t, "this exec entry carries the CA inline", InlineCAHolder(CASource{}))
+	assert.Equal(t, "profile 'x' carries the CA inline in config.yaml", InlineCAHolder(CASource{Kind: CASourceEntry, Entry: "x"}))
+	assert.Equal(t, "this exec block carries the CA inline", InlineCAHolder(CASource{Kind: CASourceFlag}))
+	assert.Equal(t, "the --cacert of this login carries the CA inline", InlineCAHolder(CASource{Kind: CASourceLoginFlag}))
+	assert.Equal(t, "this exec block carries the CA inline", InlineCAHolder(CASource{}))
 }
 
 // TestNotLoggedInForAPluginLoginEntryWithASavedCAAddsTheCA asserts the
@@ -93,19 +94,19 @@ func TestNotLoggedInForAPluginLoginEntryWithASavedCAAddsTheCA(t *testing.T) {
 	servers := map[string]string{entry: "https://r.ex"}
 	login := "rancher auth login 'r.ex' --url 'https://r.ex'"
 
-	withCA := ErrNotLoggedInFor(servers, map[string]bool{entry: true})
+	withCA := errNotLoggedInFor(servers, map[string]bool{entry: true})
 	assert.Equal(t, clierr.CodeNotLoggedIn, withCA.Code)
-	assert.Equal(t, "not logged in - no current server; the only server entry, '"+entry+"', is the exec plugin's own login entry, which auth login refuses; "+
-		"server entry '"+entry+"' carries the CA inline in config.yaml and --cacert needs a file; "+CAFileMeaning+"; "+
-		"log in under a server entry of your own with: rancher auth login 'r.ex' --url 'https://r.ex' --cacert <file>",
+	assert.Equal(t, "not logged in - the config directory has no profile; its only login, '"+entry+"', is a kubectl login, and auth login does not accept its name; "+
+		EntryLabel(entry)+" carries the CA inline in config.yaml and --cacert needs a file; "+CAFileMeaning+"; "+
+		"create a profile with: rancher auth login 'r.ex' --url 'https://r.ex' --cacert <file>",
 		clierr.ExpandRemedies(withCA.Message, ""))
 	assert.Empty(t, withCA.Hint, "the login needs a file, so it is no hint")
 
-	without := ErrNotLoggedInFor(servers, map[string]bool{entry: false})
+	without := errNotLoggedInFor(servers, map[string]bool{entry: false})
 	assert.NotContains(t, without.Message, "--cacert")
 	assert.Equal(t, login, clierr.ExpandRemedies(without.Hint, ""))
 
-	other := ErrNotLoggedInFor(servers, map[string]bool{"prod": true})
+	other := errNotLoggedInFor(servers, map[string]bool{"prod": true})
 	assert.NotContains(t, other.Message, "--cacert", "a saved CA of another entry is not this entry's")
 }
 
@@ -113,7 +114,7 @@ func TestNotLoggedInForAPluginLoginEntryWithASavedCAAddsTheCA(t *testing.T) {
 // reads which entries save a CA from the config.
 func TestNotLoggedInNamesTheSavedCAOfThePluginLoginEntry(t *testing.T) {
 	t.Parallel()
-	c := &Config{Servers: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex", CA: "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"}}}
+	c := &Config{PluginLogins: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex", CA: "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"}}}
 	ce := c.ErrNotLoggedIn()
 	require.Contains(t, ce.Message, "--cacert needs a file")
 	assert.Empty(t, ce.Hint)

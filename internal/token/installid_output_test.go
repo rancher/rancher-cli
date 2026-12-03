@@ -84,7 +84,7 @@ func outputOfRow(t *testing.T, row int) rowOutput {
 		dir := t.TempDir()
 		store := config.NewFileStore(dir)
 		require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 		p := newCollectedNotices(ui.Discard())

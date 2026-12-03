@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -242,17 +243,16 @@ func TestLoginRegistersTheTokenItStoredNotTheOneTheEntryHeld(t *testing.T) {
 	assert.Equal(t, "new:token", stored)
 }
 
-// TestLoginRegistersThroughACAAcceptedDuringTheRun asserts a guided-trust
-// certificate the operator accepted in this run is the CA of the registered
-// request.
+// TestLoginRegistersThroughACAAcceptedDuringTheRun asserts a certificate the
+// operator accepted in this run, on the first login to a server no profile
+// uses, is the CA of the registered request.
 func TestLoginRegistersThroughACAAcceptedDuringTheRun(t *testing.T) {
 	clearFetcherRecord(t)
 	srv, _ := pastedServer(t)
 	dir, store := cmdtest.FilePolicyDir(t)
-	seedServer(t, dir, "prod", srv.URL, "", false)
 
 	p := ui.New(&bytes.Buffer{}, newLineReader("y", "id:sec"), false, true)
-	_, err := pastedLoginCmd(dir, store).Execute(t.Context(), cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}, p)
+	_, err := pastedLoginCmd(dir, store).Execute(t.Context(), urlLoginInput("prod", srv.URL), p)
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer id:sec", requireRegistered(t, srv, true))
 	requireNotTrustedWithAnotherCertificate(t, srv)
@@ -366,7 +366,8 @@ func TestLoginRegistersNothingForATokenNoCheckAccepted(t *testing.T) {
 			seedServer(t, dir, "prod", srv.URL, fix.pem, false)
 			cmd := pastedLoginCmd(dir, unsupportedStore{})
 			_, err := cmd.Execute(t.Context(), plainLoginInput("prod"), cmdtest.StdinPrompter("id:secret\n"))
-			return err
+			requireHelperCannotStore(t, err)
+			return nil
 		}},
 		{"a commit the drift check refused", func(t *testing.T, srv *installIDServer, fix tlsFixture) error {
 			t.Helper()
@@ -375,7 +376,7 @@ func TestLoginRegistersNothingForATokenNoCheckAccepted(t *testing.T) {
 			cmd := pastedLoginCmd(dir, store)
 			cmd.beforeCommitHook = func() {
 				cfg, _ := config.Load(config.FilePath(dir))
-				cfg.Servers["prod"] = config.Server{URL: srv.URL + "/changed", CA: fix.pem}
+				cmdtest.SetEntry(cfg, "prod", config.Server{URL: srv.URL + "/changed", CA: fix.pem})
 				_ = cfg.Write()
 			}
 			_, err := cmd.Execute(t.Context(), plainLoginInput("prod"), cmdtest.StdinPrompter("id:secret\n"))
@@ -395,7 +396,8 @@ func TestLoginRegistersNothingForATokenNoCheckAccepted(t *testing.T) {
 			}
 			in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
 			_, err := cmd.Execute(t.Context(), in, menuPrompter("e2e-user", "e2e-pass"))
-			return err
+			requireHelperCannotStore(t, err)
+			return nil
 		}},
 		{"--no-verify on an http entry", func(t *testing.T, srv *installIDServer, fix tlsFixture) error {
 			t.Helper()
@@ -419,6 +421,15 @@ func TestLoginRegistersNothingForATokenNoCheckAccepted(t *testing.T) {
 	}
 }
 
+// requireHelperCannotStore asserts err is the refusal of a login whose store
+// cannot hold the credential.
+func requireHelperCannotStore(t *testing.T, err error) {
+	t.Helper()
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
+}
+
 // authedCheck builds the status command for a server entry with a stored
 // token, the connectivity check injected.
 func authedCheck(t *testing.T, url, ca string, preflight func(context.Context, config.Effective) (string, error)) *authCheckCmd {
@@ -426,8 +437,8 @@ func authedCheck(t *testing.T, url, ca string, preflight func(context.Context, c
 	dir := t.TempDir()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.Servers = map[string]config.Server{"default": {URL: url, CA: ca}}
-	cfg.CurrentServer = "default"
+	cfg.Profiles, cfg.PluginLogins = map[string]config.Server{"default": {URL: url, CA: ca}}, nil
+	cfg.DefaultProfile = "default"
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "default"}, "stored:token"))

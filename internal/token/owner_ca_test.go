@@ -49,7 +49,7 @@ func TestUserIDNewEntryLoginsCarryTheCallsCA(t *testing.T) {
 				assert.Contains(t, msg, "rancher auth login <name> --url '"+x.serverID()+"' --cacert '"+caPath+"' --token-stdin")
 				return
 			}
-			assert.Contains(t, msg, "this exec entry carries the CA inline and --cacert needs a file; ")
+			assert.Contains(t, msg, "this exec block carries the CA inline and --cacert needs a file; ")
 			assertCAFileMeaningOnce(t, msg, "--cacert", true)
 			assert.Contains(t, msg, "rancher auth login <name> --url '"+x.serverID()+"' --cacert <file> --token-stdin")
 		}
@@ -57,21 +57,21 @@ func TestUserIDNewEntryLoginsCarryTheCallsCA(t *testing.T) {
 			x := newOwnerFixture(t, true, testrancher.Options{})
 			x.entry(x.pluginEntry(), "bob", "user-bob", true)
 			_, msg := refusal(t, x.callWithCA(x.pluginEntry()+"-c-test", "user-alice", tc.ca))
-			assert.True(t, strings.HasPrefix(msg, "server entry '"+x.pluginEntry()+"', a plugin login entry, holds the login of Rancher user 'user-bob'"), msg)
+			assert.True(t, strings.HasPrefix(msg, config.EntryLabel(x.pluginEntry())+" has the login of Rancher user 'user-bob'"), msg)
 			wantCA(t, x, msg)
 		})
 		t.Run("a token created from another owner's plugin login entry, "+tc.name, func(t *testing.T) {
 			x := newOwnerFixture(t, true, testrancher.Options{})
 			x.entry(x.pluginEntry(), "bob", "", true)
 			_, msg := refusal(t, x.callWithCA(x.pluginEntry()+"-c-test", "user-alice", tc.ca))
-			assert.True(t, strings.HasPrefix(msg, "the stored login of server entry '"+x.pluginEntry()+"' belongs to Rancher user 'user-bob'"), msg)
+			assert.True(t, strings.HasPrefix(msg, "the stored login of "+config.EntryLabel(x.pluginEntry())+" belongs to Rancher user 'user-bob'"), msg)
 			wantCA(t, x, msg)
 		})
 	}
 }
 
 // TestUserIDPluginCreatedLoginChecksTheSuffixedEntryItWrites asserts the
-// owner check of the entry the plugin-created login would write is made
+// owner check of the entry the kubectl login would write is made
 // on the entry the collision rule resolves: with the call's plugin login
 // entry name taken by an entry at another URL, the URL's own is the
 // suffixed one, and when that one records another owner the call signs in
@@ -81,8 +81,8 @@ func TestUserIDPluginCreatedLoginChecksTheSuffixedEntryItWrites(t *testing.T) {
 	taken, suffixed := x.pluginEntryOf("user-carol"), x.pluginEntryOf("user-carol")+"-2"
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	cfg.Servers[taken] = config.Server{URL: "https://elsewhere.example.com", Provenance: clierr.ProvenanceExecLogin}
-	cfg.Servers[suffixed] = config.Server{URL: x.srv.URL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-bob"}
+	setEntry(cfg, taken, config.Server{URL: "https://elsewhere.example.com", Provenance: clierr.ProvenanceExecLogin})
+	setEntry(cfg, suffixed, config.Server{URL: x.srv.URL, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-bob")})
 	require.NoError(t, cfg.Write())
 	require.Equal(t, suffixed, config.CollisionFreeName(cfg, taken, x.serverID()), "the URL's own plugin login entry is the suffixed one")
 
@@ -92,16 +92,16 @@ func TestUserIDPluginCreatedLoginChecksTheSuffixedEntryItWrites(t *testing.T) {
 	assert.Equal(t, "user-carol", got, "the call signs in interactively")
 	login, s := x.stored(suffixed)
 	assert.Empty(t, login, "the other user's entry is not logged in")
-	assert.Equal(t, "user-bob", s.TokenUserID)
+	assert.Equal(t, "user-bob", s.User.ID)
 	after, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	assert.Equal(t, cfg.Servers[taken], after.Servers[taken], "the entry at the other URL is untouched")
+	assert.Equal(t, cfg.Entry(taken), after.Entry(taken), "the entry at the other URL is untouched")
 	assert.NotContains(t, notices.String(), "plaintext file", "no disclosure for a login that does not happen")
 }
 
 // TestUserIDPluginLaneWithoutATerminalNamesTheUser asserts the refusal a
 // call with --user-id gets without a terminal on its way to the
-// plugin-created login - token reuse on, its entry with no login, no
+// kubectl login - token reuse on, its entry with no login, no
 // plugin login entry yet: the login it names is a token of the call's
 // user, and the sign-in in a terminal is as that user and is kept.
 func TestUserIDPluginLaneWithoutATerminalNamesTheUser(t *testing.T) {
@@ -112,7 +112,7 @@ func TestUserIDPluginLaneWithoutATerminalNamesTheUser(t *testing.T) {
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
 	assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in as 'user-carol'; "+
 		"or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
-		"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that holds a login with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+		"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 	_, plugin := x.stored(x.pluginEntry())
 	assert.Empty(t, plugin.URL, "nothing is written")
 }
@@ -130,8 +130,8 @@ func TestTheNoTerminalRefusalNamesNoCreateKubeconfigWhateverTheCurrentLoginIs(t 
 		userID  string
 	}{
 		{"a login at the call's server", config.Server{URL: url}, true, ""},
-		{"a login recording the call's user", config.Server{URL: url, TokenUserID: "u-abc12"}, true, "u-abc12"},
-		{"a login recording another user", config.Server{URL: url, TokenUserID: "u-other"}, true, "u-abc12"},
+		{"a login recording the call's user", config.Server{URL: url, User: config.UserByID("u-abc12")}, true, "u-abc12"},
+		{"a login recording another user", config.Server{URL: url, User: config.UserByID("u-other")}, true, "u-abc12"},
 		{"a login recording no user", config.Server{URL: url}, true, "u-abc12"},
 		{"a login at another server", config.Server{URL: "https://other.example.com"}, true, ""},
 		{"no login", config.Server{URL: url}, false, ""},
@@ -139,7 +139,7 @@ func TestTheNoTerminalRefusalNamesNoCreateKubeconfigWhateverTheCurrentLoginIs(t 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": tc.current}}
+			cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": tc.current}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 			store := config.NewFileStore(dir)
@@ -166,7 +166,7 @@ func TestTheNoTerminalRefusalNamesNoCreateKubeconfigWhateverTheCurrentLoginIs(t 
 	})
 	t.Run("no store to read", func(t *testing.T) {
 		dir := t.TempDir()
-		cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}}}
+		cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: url}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 		err := tokenCmd{dir: dir}.withNoTerminalRemedies(interactiveLoginRequired("localProvider", false),
@@ -281,10 +281,12 @@ func TestUserIDOwnerRefusalsCarryTheTokensFate(t *testing.T) {
 func TestNoTerminalLoginForAPluginLoginEntryNameGoesOn(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{
-		"prod":            {URL: url},
-		"exec-login-r.ex": {URL: url, Provenance: clierr.ProvenanceExecLogin},
-	}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{
+		"prod": {URL: url},
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-r.ex": {URL: url, Provenance: clierr.ProvenanceExecLogin},
+		}}
 	const switchBack = ""
 	for _, tc := range []struct {
 		name, cluster, want string

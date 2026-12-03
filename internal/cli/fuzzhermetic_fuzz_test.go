@@ -66,9 +66,9 @@ func fuzzCompletionServer(tb testing.TB) (srv *httptest.Server, requests *atomic
 	tb.Cleanup(srv.Close)
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL, CA: ca}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL, CA: ca}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(tb, cfg.Write())

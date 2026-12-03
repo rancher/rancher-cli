@@ -37,7 +37,7 @@ func noTokenPermissionTextOf(userID, entry string, ext bool) string {
 		lead += "the user id " + clierr.ShellQuote(clierr.IDText(userID)) + " is not a Rancher user id, and the CLI prints no command for it; "
 		if entry != "" {
 			status := clierr.NewCommand("config status").FlagText(" -o json")
-			return clierr.Text(lead+"the exact id is the tokenUserId of server entry "+clierr.ShellQuote(entry), clierr.Lead(" in: "), status,
+			return clierr.Text(lead+"the exact id is the user id recorded for "+clierr.ShellQuote(entry), clierr.Lead(", shown by: "), status,
 				"; find the user's id", clierr.Lead(" with: "), users,
 				"; an administrator can grant the global role user", clierr.Lead(": add --apply --yes after reading the preview of: "), grant)
 		}

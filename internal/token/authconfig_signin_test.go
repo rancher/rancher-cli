@@ -177,8 +177,8 @@ func TestThePluginCreatedLoginIsNamedForTheServerTheUserAndTheAuthConfig(t *test
 	name := config.ExecLoginEntryNameFor(x.serverID(), "user-alice", "corp-ldap")
 	assert.Equal(t, config.ExecLoginEntryName(x.serverID())+"-user-alice-corp-ldap", name, "the name carries the host, the user and the auth config")
 	entry := x.entryNamed(name)
-	assert.Equal(t, "user-alice", entry.TokenUserID)
-	assert.Equal(t, "corp-ldap", entry.TokenAuthConfig)
+	assert.Equal(t, "user-alice", entry.User.ID)
+	assert.Equal(t, "corp-ldap", entry.AuthConfig)
 	assert.Equal(t, clierr.ProvenanceExecLogin, entry.Provenance)
 	x.forgetTraffic()
 	_, owner, err = x.callWith(authCall{cluster: "local", userID: "user-alice", authConfig: "corp-ldap"})
@@ -189,12 +189,12 @@ func TestThePluginCreatedLoginIsNamedForTheServerTheUserAndTheAuthConfig(t *test
 	y := newOwnerFixture(t, true, testrancher.Options{})
 	_, _, err = y.callWith(authCall{cluster: "c-test", userID: "user-alice", signIn: []string{"alice", "pw-alice"}})
 	require.NoError(t, err)
-	assert.Equal(t, "user-alice", y.entryNamed(config.ExecLoginEntryNameFor(y.serverID(), "user-alice", "")).TokenUserID, "without an auth config the name has the user alone")
-	assert.Equal(t, "local", y.entryNamed(config.ExecLoginEntryNameFor(y.serverID(), "user-alice", "")).TokenAuthConfig, "and records the auth config the response named, with or without one on the call")
+	assert.Equal(t, "user-alice", y.entryNamed(config.ExecLoginEntryNameFor(y.serverID(), "user-alice", "")).User.ID, "without an auth config the name has the user alone")
+	assert.Equal(t, "local", y.entryNamed(config.ExecLoginEntryNameFor(y.serverID(), "user-alice", "")).AuthConfig, "and records the auth config the response named, with or without one on the call")
 }
 
 // TestAPluginLoginEntryOfAnotherAuthConfigUnderTheNameIsNotWrittenOver
-// asserts the plugin-created login does not write over the entry under its
+// asserts the kubectl login does not write over the entry under its
 // name that recorded another auth config: the call signs in for this call
 // only, nothing is stored, and the entry is as it was.
 func TestAPluginLoginEntryOfAnotherAuthConfigUnderTheNameIsNotWrittenOver(t *testing.T) {
@@ -254,7 +254,7 @@ func TestAPluginCreatedLoginThroughAnotherAuthConfigStoresNothing(t *testing.T) 
 			assert.Contains(t, msg, tc.want)
 			cfg, lerr := config.Load(config.FilePath(x.dir))
 			require.NoError(t, lerr)
-			assert.Empty(t, cfg.Servers, "no entry was written")
+			assert.Empty(t, cfg.EntryNames(), "no entry was written")
 			assert.GreaterOrEqual(t, x.revoked(), 1)
 		})
 	}
@@ -269,7 +269,7 @@ func TestAPluginCreatedLoginThroughAnotherAuthConfigStoresNothing(t *testing.T) 
 		assert.Contains(t, msg, "the sign-in was made through auth config 'openldap', not 'okta', which this exec block names with --auth-provider; nothing was stored; on the sign-in page, select 'Okta' (auth config 'okta')")
 		cfg, lerr := config.Load(config.FilePath(x.dir))
 		require.NoError(t, lerr)
-		assert.Empty(t, cfg.Servers, "no entry was written")
+		assert.Empty(t, cfg.EntryNames(), "no entry was written")
 		assert.GreaterOrEqual(t, x.revoked(), 1)
 	})
 }
@@ -288,8 +288,8 @@ func TestAPluginLoginEntryNameThatIsTooLongNamesTheAuthConfigAndASignIn(t *testi
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	url := clierr.ShellQuote(x.serverID())
-	assert.Equal(t, "the exec plugin's login entry for this server, for Rancher user '"+user+"' through auth config '"+authConfig+"', would have a name of "+strconv.Itoa(len(name))+
-		" characters, and the credential store accepts at most 467; <name> stands for a name of your choice; to log in under a shorter name, sign in with: rancher auth login <name> --url "+url+" --auth-provider '"+authConfig+
+	assert.Equal(t, "the kubectl login for this server, for Rancher user '"+user+"' through auth config '"+authConfig+"', would have a name of "+strconv.Itoa(len(name))+
+		" characters, and the credential store accepts at most 454; <name> stands for a name of your choice; to log in under a shorter name, sign in with: rancher auth login <name> --url "+url+" --auth-provider '"+authConfig+
 		"'; or pipe an API token of '"+user+"' made through auth config '"+authConfig+"' to: rancher auth login <name> --url "+url+" --token-stdin", msg)
 	assert.NotContains(t, notices.String(), "Enter username", "no sign-in was started")
 	for _, r := range x.seen() {

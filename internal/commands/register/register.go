@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"maps"
 	neturl "net/url"
 	"slices"
 	"strings"
@@ -22,17 +21,16 @@ import (
 // TLSPreflightFunc is the shape of the every-https-path TLS preflight:
 // fatal TLS_TRUST on a classified certificate failure, warn-only on a
 // connectivity failure, harmless to call for http, and it also fetches the
-// server version the registration's min-version check runs against.
+// server version the login's min-version check runs against.
 // TLSPreflight is the production implementation; login's guided trust
 // re-runs it with a candidate certificate, and tests substitute their own.
 type TLSPreflightFunc func(ctx context.Context, serverURL, caPEM string) (string, error)
 
 // Probe is what Prepare resolves OUTSIDE any lock and the caller threads
-// into the commit: the canonicalized URL, the CA selector this registration
-// will persist, the exact bytes that selector resolved to at probe time
-// (empty for system roots; an inline PEM's bytes ARE the selector), and the
-// min-version warning, if any. The create and update commits re-verify this
-// snapshot under the lock before any write.
+// into its write: the canonicalized URL, the CA selector the login saves, the
+// exact bytes that selector resolved to at probe time (empty for system
+// roots; an inline PEM's bytes ARE the selector), and the min-version
+// warning, if any. The write re-verifies this snapshot under the lock.
 type Probe struct {
 	CanonicalURL string
 	CASelector   string
@@ -46,16 +44,15 @@ type Probe struct {
 	VersionWarning  string
 	// CAFingerprint is set only when CASelector is a guided-trust-accepted
 	// certificate: the fingerprint tlstrust.Classify already computed for
-	// the exact candidate this selector encodes. Every other registration
-	// path (add-server, update-server, an explicit --cacert) leaves it
-	// empty, and the create commit then writes no fingerprint at all - an
-	// explicit CA replacement never carries one.
+	// the exact candidate this selector encodes. An explicit --cacert leaves
+	// it empty, and the write then saves no fingerprint: an explicit CA
+	// replacement never carries one.
 	CAFingerprint string
 }
 
 // ResolveCA resolves selector to its PEM bytes for TRUST purposes: only
 // under https (a stale or unreadable stored CA must never break an http
-// registration, which never touches TLS) and only when selector names
+// login, which never touches TLS) and only when selector names
 // something (empty selector is system roots, no bytes to resolve).
 func ResolveCA(canonicalURL, selector string) (string, error) {
 	if !strings.HasPrefix(canonicalURL, "https://") || selector == "" {
@@ -64,9 +61,9 @@ func ResolveCA(canonicalURL, selector string) (string, error) {
 	return config.ResolveCA(selector)
 }
 
-// CanonicalizeServerURL canonicalizes rawURL for a registration call,
-// producing the standard invalid-URL validation error every registration
-// caller surfaces on failure. entry is "" for a URL typed with --url, or the
+// CanonicalizeServerURL canonicalizes rawURL for a login or a CA change,
+// producing the standard invalid-URL validation error every such caller
+// surfaces on failure. entry is "" for a URL typed with --url, or the
 // name of the stored entry the URL belongs to: the error names that source
 // and never the URL, which may hold a password. A URL that carries a user
 // name or password is refused. Callers thread the result into Prepare rather
@@ -86,7 +83,7 @@ func CanonicalizeServerURL(rawURL, entry string) (string, error) {
 	return canonical, nil
 }
 
-// Prepare runs every network step a registration needs OUTSIDE
+// Prepare runs every network step a login or a CA change needs OUTSIDE
 // config.WithLock: CA resolution, the TLS preflight, and the min-version
 // floor check, against an already-canonicalized URL (see
 // CanonicalizeServerURL). tlsPreflight runs for both schemes (an http server
@@ -160,31 +157,10 @@ func CAPresence(selector string) string {
 	}
 }
 
-// registrationConflict builds the CONFLICT a commit returns when the
-// re-verified state no longer matches what Prepare verified -
-// naming step identifies which side of the commit drifted, for the message
-// only. This seam is shared by add's create path and update's two
-// validations, so it cannot know which top-level command the caller ran; a
-// hint would have to guess the verb (and update's callers already have an
-// entry that exists, so an add-server suggestion would itself conflict) -
-// there is no value here the CLI can name, so guidance stays in the message
-// and no hint is emitted. cause, when non-nil, is the resolution error a
-// failed recheckBytes call carried - a transient read failure (a brief
-// permission change, an antivirus lock, an NFS hiccup) fails the same byte
-// comparison as genuine concurrent content drift, so naming it lets an
-// operator tell the two apart instead of guessing from unrelated timing.
-// No taxonomy change: CONFLICT stays the code either way.
-func registrationConflict(name, step string, cause error) *clierr.Error {
-	msg := fmt.Sprintf("server entry %q changed during registration (%s); no changes were written - re-run the command", name, step)
-	if cause != nil {
-		msg = fmt.Sprintf("server entry %q changed during registration (%s: %v); no changes were written - re-run the command", name, step, cause)
-	}
-	return clierr.New(clierr.CodeConflict, msg)
-}
-
-// CAUpdateArg is the update-server flag that would set an entry's CA to
-// selector: --clear-cacert for system roots (update-server has no --cacert
-// spelling for "no CA"), else --cacert with the selector.
+// CAUpdateArg is the auth set-server-ca flag that would set the CA of the
+// profiles at a server to selector: --clear-cacert for system roots
+// (set-server-ca has no --cacert spelling for "no CA"), else --cacert with
+// the selector.
 func CAUpdateArg(selector string) clierr.CommandOption {
 	return func(c clierr.Command) clierr.Command {
 		if selector == "" {
@@ -194,10 +170,17 @@ func CAUpdateArg(selector string) clierr.CommandOption {
 	}
 }
 
+// RecheckCA reports whether probe's CA selector still resolves to the bytes
+// the probe checked; the error is the resolution failure, if any. A caller
+// that writes the CA under the lock calls it there, before the write.
+func RecheckCA(probe Probe) (bool, error) {
+	return recheckBytes(probe.CanonicalURL, probe.CASelector, probe.CABytes)
+}
+
 // recheckBytes re-resolves selector under canonicalURL and requires the
 // result to equal want exactly - a resolution failure (rotated-away path) is
-// itself a mismatch. Both add's existing-identical baseline and update's two
-// validations funnel through this: a "verified unchanged" or "verified
+// itself a mismatch. The create's existing-identical baseline, login's
+// snapshot check and RecheckCA funnel through this: a "verified unchanged" or "verified
 // trusted" claim must rest on bytes actually re-read at commit time, never
 // the probe-time snapshot alone. The returned error is the resolution
 // failure, if any - nil on a genuine content mismatch - so a caller
@@ -205,32 +188,6 @@ func CAUpdateArg(selector string) clierr.CommandOption {
 func recheckBytes(canonicalURL, selector, want string) (bool, error) {
 	now, err := ResolveCA(canonicalURL, selector)
 	return err == nil && now == want, err
-}
-
-// CreateOutcome is the create commit's result (add-server, and login's
-// delegated add), threaded into the caller's Result envelope. Created is
-// entry-scoped: true only when this call wrote servers[name] for the first
-// time, false for an existing entry that is kept as it is. CurrentServer is the
-// default's value as the config has it: a create never changes it.
-type CreateOutcome struct {
-	Name          string
-	CanonicalURL  string
-	CASelector    string
-	Created       bool
-	CurrentServer string
-	// KeptSavedCA is true when the entry already had a CA, the caller named
-	// another one, and both hold the same certificates: the entry stays as
-	// saved, CASelector and CABytes are the saved CA's, and the caller says
-	// so in a warning.
-	KeptSavedCA bool
-	// CABytes is the PEM of CASelector as the registration resolved it (empty
-	// for system roots and under http). It is the probe's bytes, except when
-	// KeptSavedCA is true: then it is the saved selector's bytes, which the
-	// login that follows binds to the entry.
-	CABytes string
-	// Notices are the removals a login's registration made of credentials
-	// left under the name it created; empty for add-server.
-	Notices []string
 }
 
 // certificateFingerprints returns the SHA-256 fingerprints of the
@@ -282,7 +239,7 @@ func caSideOf(selector string, text func() (string, error)) caSide {
 	}
 	fingerprints := certificateFingerprints(pemText)
 	if len(fingerprints) == 0 {
-		return caSide{note: "cannot be compared: the text holds no certificate"}
+		return caSide{note: "cannot be compared: the text has no certificate"}
 	}
 	return caSide{fingerprints: fingerprints}
 }
@@ -312,338 +269,114 @@ func (s caSide) text(other caSide) string {
 	return strings.Join(missing, ", ")
 }
 
-// KeptSavedCAWarning is the warning a caller adds when the entry kept its
+// KeptSavedCAWarning is the warning a caller adds when the profile kept its
 // saved CA because the CA it was given holds the same certificates. It names
 // no flag: the given CA is a --cacert value, or a certificate accepted at
 // the trust prompt.
 func KeptSavedCAWarning(name string) string {
-	return fmt.Sprintf("server entry %q keeps its saved CA, which holds the same certificates", name)
+	return fmt.Sprintf("profile %q keeps the CA saved for its server, which has the same certificates", name)
 }
 
-// commitCreate is the commit-time half of add-server and login's delegated
-// add (never update-server, which runs commitUpdate instead): called under
-// config.WithLock immediately before any write, with the exact probe
-// Prepare produced. It re-resolves probe.CASelector's bytes and
-// requires them to still equal probe.CABytes - a path-valued CA can rotate
-// between the outside-the-lock probe and this commit, on both the
-// name-absent and the existing-identical path - then requires the name to
-// be absent, or present with the same canonical URL and a CA that holds the
-// same certificates (whether it existed when Prepare ran or was concurrently
-// created identically). Anything else is CONFLICT with no write. A commit
-// that proceeds on an absent name creates the entry; one that proceeds on an
-// existing entry is an entry no-op - servers[name] is not rewritten, even
-// when the CA selector is other text with the same certificates, such as a
-// copy on another path - but the current-server pointer is still
-// bootstrapped/repaired when empty or dangling, and cfg.Write() runs only
-// when something actually changed (the entry, the pointer, or both).
-func commitCreate(cfg *config.Config, name string, probe Probe) (CreateOutcome, error) {
-	return commitCreateWith(cfg, name, probe, nil)
+// GivenCA is the CA a login with --url connects with and binds its write to,
+// for a profile that already exists at that server.
+type GivenCA struct {
+	// Selector is the CA selector of the profile after the login: the one the
+	// login was given, or the saved one when Kept is true.
+	Selector string
+	// Bytes is the PEM of Selector as the login resolved it (empty for system
+	// roots and under http).
+	Bytes string
+	// Kept is true when the profile already had a CA, the login was given
+	// other text, and both hold the same certificates: the profile stays as
+	// saved, and the caller says so in a warning.
+	Kept bool
 }
 
-// commitCreateWith is commitCreate with beforeCreate run once the name is
-// known to be absent and every check has passed, just before the entry is
-// added; its error stops the commit with nothing written.
-func commitCreateWith(cfg *config.Config, name string, probe Probe, beforeCreate func() error) (CreateOutcome, error) {
-	if ok, rerr := recheckBytes(probe.CanonicalURL, probe.CASelector, probe.CABytes); !ok {
-		return CreateOutcome{}, registrationConflict(name, "CA content changed", rerr)
+// CheckGivenCA decides, before any sign-in and with no write, what a login
+// with --url does with the CA it was given for name, a profile that exists at
+// probe's server: the same selector is used as it is; other text that holds
+// the same certificates keeps the saved CA; any other CA is a CONFLICT whose
+// remedy changes the CA of every profile at the server, since a login never
+// stores a second CA there.
+func CheckGivenCA(name string, existing config.Server, probe Probe) (GivenCA, error) {
+	if existing.CA == probe.CASelector {
+		return GivenCA{Selector: probe.CASelector, Bytes: probe.CABytes}, nil
 	}
-
-	existing, exists := cfg.Servers[name]
-	created := false
-	keptSavedCA := false
-	caSelector, caBytes := probe.CASelector, probe.CABytes
-	switch {
-	case !exists:
-		// Before beforeCreate, which removes credentials left under the
-		// name: a refused name must not trigger that.
-		if ce := config.CheckNewEntryName(name); ce != nil {
-			return CreateOutcome{}, ce
+	// The saved CA is read once: the text compared is the text a kept
+	// profile hands back.
+	savedText, savedErr := config.ResolveCA(existing.CA)
+	saved := caSideOf(existing.CA, func() (string, error) { return savedText, savedErr })
+	given := caSideOf(probe.CASelector, func() (string, error) {
+		if strings.HasPrefix(probe.CanonicalURL, "https://") {
+			return probe.CABytes, nil
 		}
-		if beforeCreate != nil {
-			if err := beforeCreate(); err != nil {
-				return CreateOutcome{}, err
-			}
-		}
-		// A new entry starts with a cache binding id of its own, so no
-		// record an earlier entry of the same name left can match it.
-		e := config.Server{URL: probe.CanonicalURL, CA: probe.CASelector, CAFingerprint: probe.CAFingerprint}
-		if probe.CASelector == "" {
-			e.CAFromEnvironment = probe.FromEnvironment
-		}
-		if err := config.AdvanceCacheBinding(&e); err != nil {
-			return CreateOutcome{}, err
-		}
-		cfg.Servers[name] = e
-		created = true
-	case existing.URL == probe.CanonicalURL && existing.CA == probe.CASelector:
-		// Entry no-op: identical existing entry, nothing to rewrite.
-	case existing.URL != probe.CanonicalURL:
-		hint := clierr.NewCommand("config update-server").Arg(name).FlagValue("--url", probe.CanonicalURL)
-		if _, problem := credhelper.CheckServerURL(existing.URL); problem != nil {
-			// The entry's URL cannot be shown or compared: the entry is
-			// what needs the repair.
-			return CreateOutcome{}, clierr.New(clierr.CodeConflict, config.EntryOrigin(name).Text(problem)).WithHintCommand(hint)
-		}
-		return CreateOutcome{}, clierr.New(clierr.CodeConflict,
-			clierr.Text(fmt.Sprintf("server entry %q already points at %s", name, config.DisplayServerURL(existing.URL)),
-				"; to add a new server choose a different name",
-				clierr.Lead(", or to change this entry's URL run: "), hint)).
-			WithHintCommand(hint)
-	default:
-		// URL matches; only the CA selector differs as text. The saved CA is
-		// read once: the text compared is the text a kept entry hands back.
-		savedText, savedErr := config.ResolveCA(existing.CA)
-		saved := caSideOf(existing.CA, func() (string, error) { return savedText, savedErr })
-		given := caSideOf(probe.CASelector, func() (string, error) {
-			if strings.HasPrefix(probe.CanonicalURL, "https://") {
-				return probe.CABytes, nil
-			}
-			return config.ResolveCA(probe.CASelector)
-		})
-		if sameCertificates(saved, given) {
-			// The saved selector stays and the login that follows binds to
-			// its bytes (empty under http, as ResolveCA returns them), never
-			// to this call's.
-			keptSavedCA = true
-			caSelector, caBytes = existing.CA, ""
-			if strings.HasPrefix(probe.CanonicalURL, "https://") {
-				caBytes = savedText
-			}
-			break
-		}
-		hint := clierr.NewCommand("config update-server").Arg(name).With(CAUpdateArg(probe.CASelector))
-		return CreateOutcome{}, clierr.New(clierr.CodeConflict,
-			clierr.Text(fmt.Sprintf(
-				"server entry %q already exists with a different CA (saved: %s; --cacert: %s)",
-				name, saved.text(given), given.text(saved)),
-				"; to add a new server choose a different name",
-				clierr.Lead(", or to change this entry's trust run: "), hint)).
-			WithHintCommand(hint)
-	}
-
-	if created {
-		if err := cfg.Write(); err != nil {
-			return CreateOutcome{}, err
-		}
-	}
-	return CreateOutcome{
-		Name: name, CanonicalURL: probe.CanonicalURL, CASelector: caSelector, CABytes: caBytes,
-		Created: created, CurrentServer: cfg.CurrentServer, KeptSavedCA: keptSavedCA,
-	}, nil
-}
-
-// CommitCreateUnderLock is add-server's and login's delegated-add's shared
-// commit step: load the current config under config.WithLock and run
-// commitCreate against it. Kept in one place so a future change to this
-// lock/load/commit sequence (lock scope, error wrapping, load-inside-lock
-// ordering) can't drift between the two callers.
-//
-// Before a new name's entry is written, any credential left under that
-// name is removed (config.RemoveOrphanCredentials), in the same lock, from
-// the keychain, the file store and every credential helper the directory's
-// helper records name for it, and each removal comes back in Notices - on
-// an error too, carried on it. Left beside the new entry it would count as
-// the entry's credential.
-func CommitCreateUnderLock(ctx context.Context, dir, name string, probe Probe) (CreateOutcome, error) {
-	var out CreateOutcome
-	err := config.WithLock(ctx, dir, func() error {
-		cfg, err := config.Load(config.FilePath(dir))
-		if err != nil {
-			return err
-		}
-		var notices []string
-		out, err = commitCreateWith(cfg, name, probe, func() error {
-			ns, rerr := config.RemoveOrphanCredentials(ctx, dir, cfg, name)
-			notices = ns
-			return rerr
-		})
-		out.Notices = notices
-		return err
+		return config.ResolveCA(probe.CASelector)
 	})
-	return out, config.WithNotices(err, out.Notices)
-}
-
-// UpdateSource is update-server's pre-probe snapshot of the entry being
-// changed, captured by the caller before Prepare runs (the probe verifies
-// the RESULTING selector; the source snapshot is compared independently at
-// commit).
-type UpdateSource struct {
-	CanonicalURL string
-	CASelector   string
-	CABytes      string
-	// ClearCA is set by an update that asked for system roots
-	// (--clear-cacert): on an entry with no CA that records a login made
-	// with RANCHER_CLI_CACERT, that is a change, because it clears the
-	// record.
-	ClearCA bool
-}
-
-// PrepareUpdateSource snapshots existing's canonical URL, CA selector, and
-// (for a path-valued selector) resolved CA bytes, OUTSIDE any lock, before
-// Prepare resolves the RESULTING selector - the two snapshots are
-// independent and ValidateUpdate checks both.
-func PrepareUpdateSource(existing config.Server) (UpdateSource, error) {
-	caBytes, err := ResolveCA(existing.URL, existing.CA)
-	if err != nil {
-		return UpdateSource{}, clierr.New(clierr.CodeValidation, "reading stored CA: "+err.Error())
-	}
-	return UpdateSource{CanonicalURL: existing.URL, CASelector: existing.CA, CABytes: caBytes}, nil
-}
-
-// UpdateOutcome is the update commit's result. Unchanged is entry-scoped:
-// true when servers[name] was not rewritten (a same-value update).
-// ChangedFields names which of "url"/"ca" actually changed, for
-// ServerUpdated's result. CredentialsCleared is true exactly when the URL
-// changed (the caller performs the actual credential purge; this only
-// reports that one is required).
-type UpdateOutcome struct {
-	Name               string
-	CanonicalURL       string
-	CASelector         string
-	Unchanged          bool
-	ChangedFields      []string
-	CredentialsCleared bool
-	// UserinfoRemoved is true when the stored URL held a user name or
-	// password and was rewritten without it: the server is the same, so no
-	// credential is cleared and ChangedFields does not name "url" (the
-	// caller's envelope does).
-	UserinfoRemoved bool
-	CurrentServer   string
-}
-
-// UpdatePlan is the update commit's validated, not-yet-applied result: the
-// entry has not been written yet, so a caller that must purge credentials
-// on a URL change can do so BETWEEN validation and the write - delete-first
-// ordering, matching delete-server: a purge failure must never leave
-// config.yaml already pointed at the new, credential-less address.
-type UpdatePlan struct {
-	Name               string
-	CanonicalURL       string
-	CASelector         string
-	ChangedFields      []string
-	CredentialsCleared bool
-	// RewriteURL is set when the stored URL holds a user name or password
-	// and names the same server as the new URL: the entry is rewritten with
-	// the canonical URL and nothing else about the server changes.
-	RewriteURL bool
-}
-
-// storedUserinfoOnly reports whether the stored URL holds a user name or
-// password and canonicalizes to canonical: only the user information
-// differs, so the entry names the same server.
-func storedUserinfoOnly(stored, canonical string) bool {
-	u, err := neturl.Parse(stored)
-	if err != nil || u.User == nil {
-		return false
-	}
-	return config.CanonicalServerIdentity(stored) == canonical
-}
-
-// ValidateUpdate runs update-server's TWO independently named validations,
-// called under config.WithLock before any purge or write. (1) SOURCE
-// BASELINE: the entry must still exist and match src exactly - canonical
-// URL, CA selector, and (for a path-valued source selector) resolved source
-// bytes; absence, field drift, or source-byte drift is CONFLICT. (2) RESULT
-// TRUST BINDING: the resulting selector (probe) must still resolve to the
-// exact bytes the verification probe used; resolution failure or result-byte
-// drift is CONFLICT. It performs no mutation.
-func ValidateUpdate(cfg *config.Config, name string, src UpdateSource, probe Probe) (UpdatePlan, error) {
-	existing, exists := cfg.Servers[name]
-	if !exists || existing.URL != src.CanonicalURL || existing.CA != src.CASelector {
-		return UpdatePlan{}, registrationConflict(name, "source entry changed", nil)
-	}
-	if ok, rerr := recheckBytes(src.CanonicalURL, src.CASelector, src.CABytes); !ok {
-		return UpdatePlan{}, registrationConflict(name, "source CA content changed", rerr)
-	}
-	if ok, rerr := recheckBytes(probe.CanonicalURL, probe.CASelector, probe.CABytes); !ok {
-		return UpdatePlan{}, registrationConflict(name, "resulting CA content changed", rerr)
-	}
-	var changed []string
-	rewrite := existing.URL != probe.CanonicalURL && storedUserinfoOnly(existing.URL, probe.CanonicalURL)
-	if existing.URL != probe.CanonicalURL && !rewrite {
-		changed = append(changed, "url")
-	}
-	if existing.CA != probe.CASelector || (src.ClearCA && existing.CA == "" && existing.CAFromEnvironment) {
-		changed = append(changed, "ca")
-	}
-	return UpdatePlan{
-		Name: name, CanonicalURL: probe.CanonicalURL, CASelector: probe.CASelector,
-		ChangedFields: changed, CredentialsCleared: existing.URL != probe.CanonicalURL && !rewrite, RewriteURL: rewrite,
-	}, nil
-}
-
-// PlannedEntry is the entry ApplyUpdate writes for plan, from the entry e as
-// loaded. A URL change clears the entry's credentials, so the entry keeps
-// only its address, its trust and what its change's first write gave it: the
-// advanced cache binding id, the pause, which the caller has cleared when it
-// may, and the records of the tokens it left on the old server, each naming
-// that server so no login of the new address tries them. A CA-only update
-// changes no credential: every other field is kept, a pause a change left
-// included, and the fingerprint, which belonged to the certificate being
-// replaced, is cleared. When only the user information left the URL, the
-// server, its trust and every credential are the same.
-func PlannedEntry(e config.Server, plan UpdatePlan) config.Server {
-	return config.ServerAfterUpdate(e, plan.CanonicalURL, plan.CASelector, plan.CredentialsCleared, len(plan.ChangedFields) > 0)
-}
-
-// ApplyUpdate writes plan's result (only when something changed) and
-// bootstraps/repairs the pointer when empty or dangling - even on a
-// same-value update, for the same reason commitCreate's entry no-op does.
-// Callers that must purge credentials on a URL change do so between
-// ValidateUpdate and ApplyUpdate.
-func ApplyUpdate(cfg *config.Config, plan UpdatePlan) (UpdateOutcome, error) {
-	if len(plan.ChangedFields) > 0 || plan.RewriteURL {
-		cfg.Servers[plan.Name] = PlannedEntry(cfg.Servers[plan.Name], plan)
-	}
-	if len(plan.ChangedFields) > 0 || plan.RewriteURL {
-		if err := config.WriteStep("update", cfg); err != nil {
-			return UpdateOutcome{}, err
+	if sameCertificates(saved, given) {
+		// The saved selector stays and the login binds to its bytes (empty
+		// under http, as ResolveCA returns them), never to this call's.
+		out := GivenCA{Selector: existing.CA, Kept: true}
+		if strings.HasPrefix(probe.CanonicalURL, "https://") {
+			out.Bytes = savedText
 		}
+		return out, nil
 	}
-	return UpdateOutcome{
-		Name: plan.Name, CanonicalURL: plan.CanonicalURL, CASelector: plan.CASelector,
-		Unchanged: len(plan.ChangedFields) == 0 && !plan.RewriteURL, ChangedFields: plan.ChangedFields,
-		CredentialsCleared: plan.CredentialsCleared, UserinfoRemoved: plan.RewriteURL,
-		CurrentServer: cfg.CurrentServer,
-	}, nil
+	hint := clierr.NewCommand(config.SetServerCAWords).Arg(name).With(CAUpdateArg(probe.CASelector))
+	return GivenCA{}, clierr.New(clierr.CodeConflict,
+		clierr.Text(fmt.Sprintf(
+			"profile %q has a different CA saved for its server (saved: %s; --cacert: %s)",
+			name, saved.text(given), given.text(saved)),
+			"; to log in to another server, use a different profile name",
+			clierr.Lead("; to change the CA of every profile at this server, run: "), hint)).
+		WithHintCommand(hint)
 }
 
 // AuthSnapshot is what login captures immediately before starting the auth
 // flow: the exact name, canonical URL, CA selector, and resolved CA bytes
-// authentication runs under. It is compared against the CURRENT entry at
-// two points - the credential-write commit seam, and the stale-hint recheck
-// after a failed delegated login - both via SnapshotMatchesCurrent, so the
-// two can never diverge into separately-maintained comparisons.
+// authentication runs under. It is compared against the CURRENT config at
+// the credential-write commit, via SnapshotMatchesCurrent.
 type AuthSnapshot struct {
 	Name         string
 	CanonicalURL string
 	CASelector   string
 	CABytes      string
+	// New says the login creates the profile: it had no profile of that name
+	// when it started, and none may appear before its write.
+	New bool
+	// ServerTrust says a new profile's CA is the trust of the profiles at its
+	// server as the login found it (no --cacert and no certificate accepted
+	// at the prompt): ServerKnown says there were profiles there, and their
+	// CA must still be CASelector at the write. The write saves that CA for
+	// every profile at the server, which would put back a CA another command
+	// changed in the meantime.
+	ServerTrust, ServerKnown bool
 }
 
-// SnapshotMatchesCurrent reports whether name's CURRENT entry in cfg still
-// matches snap exactly: canonical URL, CA selector, and (for a path-valued
-// selector) the resolved bytes re-read right now - never the stored selector
-// string alone, which cannot see a file that rotated in place.
+// SnapshotMatchesCurrent reports whether cfg still holds what snap recorded:
+// for a profile that exists, its canonical URL and CA selector; for a new
+// one, no profile of that name and, when its CA is the server's, the same
+// trust at that server. Either way a path-valued selector's bytes are read
+// again right now - never the stored selector string alone, which cannot see
+// a file that rotated in place.
 func SnapshotMatchesCurrent(cfg *config.Config, snap AuthSnapshot) bool {
-	cur, ok := cfg.Servers[snap.Name]
-	if !ok || cur.URL != snap.CanonicalURL || cur.CA != snap.CASelector {
-		return false
+	if snap.New {
+		if _, ok := cfg.LookupEntry(snap.Name); ok {
+			return false
+		}
+		if snap.ServerTrust {
+			trust, _, ok, err := cfg.ServerTrustAt(snap.CanonicalURL)
+			if err != nil || ok != snap.ServerKnown || (ok && trust.CA != snap.CASelector) {
+				return false
+			}
+		}
+	} else {
+		cur, ok := cfg.LookupEntry(snap.Name)
+		if !ok || cur.URL != snap.CanonicalURL || cur.CA != snap.CASelector {
+			return false
+		}
 	}
 	matches, _ := recheckBytes(snap.CanonicalURL, snap.CASelector, snap.CABytes)
 	return matches
-}
-
-// commitUpdate composes ValidateUpdate and ApplyUpdate with no credential
-// purge in between - the shape callers without a URL-change side effect (and
-// tests) use directly. configUpdateServerCmd calls the two steps separately
-// so it can purge credentials between them.
-func commitUpdate(cfg *config.Config, name string, src UpdateSource, probe Probe) (UpdateOutcome, error) {
-	plan, err := ValidateUpdate(cfg, name, src, probe)
-	if err != nil {
-		return UpdateOutcome{}, err
-	}
-	return ApplyUpdate(cfg, plan)
 }
 
 // TLSPreflight performs the every-https-path TLS preflight: an
@@ -655,7 +388,7 @@ func commitUpdate(cfg *config.Config, name string, src UpdateSource, probe Probe
 // failure (DNS, connection refused, timeout - the server is unreachable for
 // reasons that have nothing to do with certificate trust) is deliberately
 // NOT surfaced as a failure here: that stays warn-only, folded into the
-// registration min-version check's "cannot determine" posture.
+// min-version check's "cannot determine" posture.
 func TLSPreflight(ctx context.Context, serverURL, caPEM string) (string, error) {
 	v, err := provider.RancherVersion(ctx, config.Effective{URL: serverURL, CA: caPEM})
 	if err != nil {
@@ -670,7 +403,7 @@ func TLSPreflight(ctx context.Context, serverURL, caPEM string) (string, error) 
 // ServerCandidates returns every configured server as a selectable
 // candidate, sorted by name.
 func ServerCandidates(cfg *config.Config) []clierr.Candidate {
-	names := slices.Sorted(maps.Keys(cfg.Servers))
+	names := cfg.EntryNames()
 	cands := make([]clierr.Candidate, 0, len(names))
 	for _, n := range names {
 		cands = append(cands, clierr.Candidate{ID: n, Name: n})
@@ -678,13 +411,12 @@ func ServerCandidates(cfg *config.Config) []clierr.Candidate {
 	return cands
 }
 
-// ServerNotFound builds the NOT_FOUND error that `config delete-server`,
-// `config update-server`, `auth set-default-profile`, `auth logout <name>` and
+// ServerNotFound builds the NOT_FOUND error that `auth logout <name>` and
 // `auth login <name>` return for an unknown server name: every currently
 // configured server offered back as a selectable candidate, from one
 // implementation.
 func ServerNotFound(cfg *config.Config, name string) *clierr.Error {
-	return clierr.New(clierr.CodeNotFound, "server not found: "+name).
+	return clierr.New(clierr.CodeNotFound, "no profile named "+clierr.ShellQuote(name)).
 		WithCandidates(ServerCandidates(cfg))
 }
 

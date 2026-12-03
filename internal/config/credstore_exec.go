@@ -55,18 +55,29 @@ type cachedShortLived struct {
 // PATH, speaking credhelper protocol v1; the exec-credential cache stays on
 // the file store. Tokens with expiresAt are cached in memory only.
 type execStore struct {
-	helper     string
-	dir        string
+	helper string
+	dir    string
+	// bound is the config the caller loaded and resolves its reads against:
+	// a get is followed by a read of the binding stamp, compared with the
+	// stamp bound carries at that moment. Config.Write keeps it current: a
+	// read after the process's own write compares with that write. Nil only
+	// where the store erases, or where the token a get returns is never sent
+	// or stored.
+	bound *Config
+	// unstamped makes a get also accept a directory with no binding stamp at
+	// all (checkBindingStampAfterGet); set only by ReadHelperCredential.
+	unstamped  bool
 	cache      CredStore
 	now        func() time.Time
 	mu         sync.Mutex
 	shortLived map[string]cachedShortLived // key: canonicalURL+"\n"+name
 }
 
-func newExecStore(helper, dir string) *execStore {
+func newExecStore(helper, dir string, bound *Config) *execStore {
 	return &execStore{
 		helper:     helper,
 		dir:        dir,
+		bound:      bound,
 		cache:      NewFileStore(dir),
 		now:        time.Now,
 		shortLived: map[string]cachedShortLived{},
@@ -140,13 +151,27 @@ func wireRequest(ref ServerRef) (credhelper.Request, error) {
 	return credhelper.Request{ServerURL: cu, Name: ref.Name}, nil
 }
 
-func (s *execStore) GetToken(ref ServerRef) (string, error) {
+// GetToken reads ref's credential and judges it against the config the store
+// was opened with.
+func (s *execStore) GetToken(ref ServerRef) (string, error) { return s.GetTokenFor(ref, s.bound) }
+
+// GetTokenFor reads ref's credential for a caller that resolved ref from cfg,
+// and judges it against cfg (see checkBindingStampAfterGet); a nil cfg means
+// the config the store was opened with, and a store opened with none judges
+// nothing.
+func (s *execStore) GetTokenFor(ref ServerRef, cfg *Config) (string, error) {
+	if cfg == nil {
+		cfg = s.bound
+	}
 	req, err := wireRequest(ref)
 	if err != nil {
 		return "", err
 	}
 	key := req.ServerURL + "\n" + req.Name
 
+	// A hit needs no stamp read: a token enters this cache only after its own
+	// get passed the stamp check, and no command reads one credential twice
+	// across a change of config.yaml in one process.
 	s.mu.Lock()
 	if c, ok := s.shortLived[key]; ok && s.now().Add(expirySkew).Before(c.expires) {
 		s.mu.Unlock()
@@ -178,6 +203,9 @@ func (s *execStore) GetToken(ref ServerRef) (string, error) {
 			return "", fmt.Errorf("credential helper %s returned expired tokens twice (expiresAt %s, then %s)",
 				s.binary(), first, resp.ExpiresAt)
 		}
+	}
+	if err := checkBindingStampAfterGet(s.dir, cfg, ref.Name, s.unstamped); err != nil {
+		return "", err
 	}
 	if resp.Token == "" {
 		return "", ErrNoToken
@@ -272,9 +300,9 @@ func (s *execStore) SetTokenWithOutcome(ref ServerRef, token string, _ PriorCred
 		if resp.Unsupported {
 			// Nothing stored - drop the intent, and persist that removal
 			// BEFORE returning the sentinel: were the removal to fail, the
-			// joined result must read as a hard error, never as clean
-			// read-only success (login would warn-and-succeed while a stale
-			// intent re-runs this helper on every future delete).
+			// joined result must read as a hard error, never as the
+			// unsupported answer alone (a stale intent would re-run this
+			// helper on every future delete).
 			st.remove(entry)
 			if perr := persistHelperRecords(s.dir, st); perr != nil {
 				out.HelperRecordRetained = true
@@ -371,3 +399,45 @@ func (s *execStore) MarkCachedCredReady(key, token, fingerprint string) (bool, e
 }
 func (s *execStore) DeleteAllCachedCreds() error                { return s.cache.DeleteAllCachedCreds() }
 func (s *execStore) ListCachedCreds() ([]CachedCredInfo, error) { return s.cache.ListCachedCreds() }
+
+// HelperExecutable is the executable of the credential helper policy names,
+// and false for a policy that names none.
+func HelperExecutable(policy string) (string, bool) {
+	name, ok := execHelperName(policy)
+	if !ok {
+		return "", false
+	}
+	return helperBinary(name), true
+}
+
+// ReadHelperCredential reads the credential the directory's credential
+// helper holds for ref, for auth login --from-helper, judged against cfg as
+// every credential helper read is: a read refused because config.yaml moved
+// is resolved once more against config.yaml as it is then. A directory with
+// no binding stamp at all, neither in config.yaml nor as a file, is accepted
+// too (checkBindingStampAfterGet). ErrNoToken means the helper holds none.
+func ReadHelperCredential(cfg *Config, dir string, ref ServerRef) (string, error) {
+	read := func(c *Config) (string, error) {
+		store, err := OpenStoreFor(c, dir)
+		if err != nil {
+			return "", err
+		}
+		if es, ok := store.(*execStore); ok {
+			es.unstamped = true
+		}
+		return GetTokenFor(store, c, ref)
+	}
+	tok, err := read(cfg)
+	if !IsConfigChangedDuringRead(err) {
+		return tok, err
+	}
+	fresh, lerr := Load(FilePath(dir))
+	if lerr != nil {
+		return "", lerr
+	}
+	tok, again := read(fresh)
+	if again != nil {
+		return "", SecondReadError(dir, err, again)
+	}
+	return tok, nil
+}

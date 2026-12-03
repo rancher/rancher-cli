@@ -9,7 +9,6 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
-	"github.com/rancher/rancher-cli/internal/config"
 )
 
 // authProviderArg is the --auth-provider the exec entry's arguments carry
@@ -29,11 +28,10 @@ func authProviderArg(t *testing.T, args []string) string {
 }
 
 // TestKubeconfigWritesTheAnsweringLoginsAuthConfig asserts the exec entry
-// names, with --auth-provider right after --user-id, the auth config the
-// login that answers the plugin's lookup recorded, and only then: not for a
-// login that recorded none, not when the recorded value is not an auth
-// config name, and not without --user-id, which a login that records no
-// owner leaves out. None of these prints a notice about the auth config.
+// of a profile's kubeconfig names, with --auth-provider right after
+// --user-id, the auth config the profile records, and only then: not for a
+// profile that recorded none, and not when the recorded value is not an auth
+// config name. None of these prints a notice about the auth config.
 func TestKubeconfigWritesTheAnsweringLoginsAuthConfig(t *testing.T) {
 	keyring.MockInit()
 	for _, tc := range []struct {
@@ -46,10 +44,6 @@ func TestKubeconfigWritesTheAnsweringLoginsAuthConfig(t *testing.T) {
 		{name: "a login that recorded an auth config", setup: recordsSetup{cfg: prodCurrent(nil), loggedIn: []string{"prod"}, authConfig: "corp-ldap"}, user: "u-prod", config: "corp-ldap", lines: 1},
 		{name: "a login that recorded none", setup: recordsSetup{cfg: prodCurrent(nil), loggedIn: []string{"prod"}}, user: "u-prod", lines: 1},
 		{name: "a recorded value that is no auth config name", setup: recordsSetup{cfg: prodCurrent(nil), loggedIn: []string{"prod"}, authConfig: "Corp LDAP"}, user: "u-prod", lines: 1},
-		{name: "a login that recorded an auth config and no owner", setup: recordsSetup{cfg: prodCurrent(nil), loggedIn: []string{"prod"}, unowned: true, authConfig: "corp-ldap"}, lines: 2},
-		{name: "an entry named <current>-<id> answers with its own", setup: recordsSetup{
-			cfg: prodCurrent(map[string]config.Server{"prod-c-1": {URL: recordsURL, TokenAuthConfig: "openldap"}}), loggedIn: []string{"prod-c-1"}, authConfig: "openldap"},
-			user: "u-prod-c-1", config: "openldap", lines: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, lines, _, err := runRecords(t, tc.setup)

@@ -217,7 +217,7 @@ func runLocalStateDelete(t *testing.T, srv *lsServer, bearer, command string, in
 	t.Cleanup(ts.Close)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "acme", Servers: map[string]config.Server{"acme": {URL: ts.URL, CA: string(certPEM)}}}
+	cfg := &config.Config{DefaultProfile: "acme", Profiles: map[string]config.Server{"acme": {URL: ts.URL, CA: string(certPEM)}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	before := lsTree(t, dir)

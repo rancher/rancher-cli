@@ -27,7 +27,7 @@ func TestWhereACacheTokenIsRecorded(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
 		x.edit(func(cfg *config.Config) { cfg.TokenReuse = true })
 		x.login("prod", "alice")
-		x.entry("exec-login-x", config.Server{Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-alice"})
+		x.entry("exec-login-x", config.Server{Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-alice")})
 		ct := x.token("alice")
 		x.cache("k", ct, config.CacheBindingForIdentified(config.CanonicalDir(x.dir), x.load(), x.url, "prod", "", ""), true)
 		_, _, err := x.run(x.req(DeleteForLogout, "prod"))
@@ -50,26 +50,26 @@ func TestWhereACacheTokenIsRecorded(t *testing.T) {
 		owner     string
 		wantEntry string
 	}{
-		{"logout: the target, whatever the owners", DeleteForLogout, "user-bob", "prod"},
-		{"delete-server: another listed entry first", DeleteForDeleteServer, "user-alice", "dev"},
-		{"delete-server: the same owner preferred", DeleteForDeleteServer, "user-carol", "qa"},
-		{"delete-server: an empty owner takes the first by name", DeleteForDeleteServer, "", "dev"},
+		{"logout: the target, whatever the owners", DeleteForLogout, "user-bob", "exec-login-prod"},
+		{"delete-server: another listed entry first", DeleteForDeleteProfile, "user-alice", "exec-login-dev"},
+		{"delete-server: the same owner preferred", DeleteForDeleteProfile, "user-carol", "exec-login-qa"},
+		{"delete-server: an empty owner takes the first by name", DeleteForDeleteProfile, "", "exec-login-dev"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newRevFixture(t, testrancher.Options{})
-			x.login("prod", "alice")
-			x.entry("dev", config.Server{TokenUserID: "user-dan"})
-			x.entry("qa", config.Server{TokenUserID: "user-carol"})
-			x.entry("moved", config.Server{TokenUserID: tc.owner})
+			x.login("exec-login-prod", "alice")
+			x.entry("exec-login-dev", config.Server{User: config.UserByID("user-dan")})
+			x.entry("exec-login-qa", config.Server{User: config.UserByID("user-carol")})
+			x.entry("exec-login-moved", config.Server{User: config.UserByID(tc.owner)})
 			ct := x.token("alice")
 			x.f.SetDeleteMode(ct.Ref.Name, "fail")
 			x.cache("k", ct, x.serverWide().WithCreatedToken(ct.Ref, tc.owner), false)
 			x.edit(func(cfg *config.Config) {
-				s := cfg.Servers["moved"]
+				s := cfg.Entry("exec-login-moved")
 				s.URL = "https://elsewhere.ex"
-				cfg.Servers["moved"] = s
+				setEntry(cfg, "exec-login-moved", s)
 			})
-			_, rep, err := x.run(x.req(tc.cmd, "prod"))
+			_, rep, err := x.run(x.req(tc.cmd, "exec-login-prod"))
 			require.NoError(t, err)
 			n := notRevoked(t, rep, ct.Ref.Name)
 			assert.Equal(t, tc.wantEntry, n.Entry)
@@ -78,13 +78,13 @@ func TestWhereACacheTokenIsRecorded(t *testing.T) {
 	}
 	t.Run("no candidate is noEntry", func(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
-		x.login("prod", "alice")
+		x.login("exec-login-prod", "alice")
 		ct := x.token("alice")
 		x.cache("k", ct, x.serverWide(), true)
 		x.edit(func(cfg *config.Config) {
-			s := cfg.Servers["prod"]
+			s := cfg.Entry("exec-login-prod")
 			s.URL = "https://elsewhere.ex"
-			cfg.Servers["prod"] = s
+			setEntry(cfg, "exec-login-prod", s)
 		})
 		// prod names another server now; delete-token picks the record.
 		req := x.req(DeleteForDeleteToken)
@@ -111,9 +111,9 @@ func TestABearerGoesOnlyToAServerAnEntryNames(t *testing.T) {
 	x.f.SetDeleteMode(ct.Ref.Name, "fail")
 	x.cache("k", ct, x.own("prod"), true)
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.URL = "https://elsewhere.ex"
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	req := x.req(DeleteForDeleteToken)
 	req.Select = func(config.CachedRecord) bool { return true }
@@ -125,7 +125,7 @@ func TestABearerGoesOnlyToAServerAnEntryNames(t *testing.T) {
 	assert.Equal(t, "prod", n.Entry)
 	assert.Equal(t, "manual", n.Retry)
 	assert.Len(t, x.f.DeleteRequests(), before, "no bearer leaves")
-	recs := x.load().Servers["prod"].SupersededTokens
+	recs := x.load().Entry("prod").SupersededTokens
 	require.Len(t, recs, 1)
 	assert.Equal(t, config.CanonicalServerIdentity(x.url), recs[0].Server)
 
@@ -134,11 +134,11 @@ func TestABearerGoesOnlyToAServerAnEntryNames(t *testing.T) {
 	ct2 := y.token("alice")
 	y.f.SetDeleteMode(ct2.Ref.Name, "fail")
 	y.cache("k", ct2, y.own("prod"), true)
-	y.entry("second", config.Server{TokenUserID: "user-alice"})
+	y.entry("second", config.Server{User: config.UserByID("user-alice")})
 	y.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.URL = "https://elsewhere.ex"
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	req = y.req(DeleteForDeleteToken)
 	req.Select = func(config.CachedRecord) bool { return true }
@@ -167,11 +167,11 @@ func TestTheTrustOfTheEntryThatNamesTheServer(t *testing.T) {
 	b := config.CacheBindingFor(config.CanonicalDir(x.dir), x.load(), "prod").WithCreatedToken(ct.Ref, "user-alice")
 	require.NoError(t, x.store.SetCachedCred("k", ct.Token, time.Now().Add(time.Hour), "k", config.CanonicalServerIdentity(tlsSrv.URL), "c-1", b))
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.URL = "https://elsewhere.ex"
-		cfg.Servers["prod"] = s
-		cfg.Servers["a-plain"] = config.Server{URL: tlsSrv.URL}
-		cfg.Servers["b-with-ca"] = config.Server{URL: tlsSrv.URL, CA: ca}
+		setEntry(cfg, "prod", s)
+		setEntry(cfg, "a-plain", config.Server{URL: tlsSrv.URL})
+		setEntry(cfg, "b-with-ca", config.Server{URL: tlsSrv.URL, CA: ca})
 	})
 	req := x.req(DeleteForDeleteToken)
 	req.Select = func(config.CachedRecord) bool { return true }
@@ -192,7 +192,7 @@ func TestEachServerUsesItsOwnCA(t *testing.T) {
 		t.Cleanup(srv.Close)
 		cred := tokenOn(t, srv, "alice")
 		creds = append(creds, cred)
-		x.entry(name, config.Server{URL: srv.URL, CA: certPEM(t, srv), Provenance: clierr.ProvenanceDerived, TokenRef: cred.Ref, TokenUserID: "user-alice"})
+		x.entry(name, config.Server{URL: srv.URL, CA: certPEM(t, srv), Provenance: clierr.ProvenanceDerived, TokenRef: cred.Ref, User: config.UserByID("user-alice")})
 		require.NoError(t, x.store.SetToken(config.ServerRef{Name: name, URL: srv.URL}, cred.Token))
 	}
 	_, rep, err := x.run(x.req(DeleteForLogoutAll, "one", "two"))
@@ -223,7 +223,7 @@ func TestAFailedRestoreAndTheRerun(t *testing.T) {
 	assert.Equal(t, "notDeleted", n.Reason)
 	assert.Equal(t, "prod", n.Entry, "the failed restore leaves the record")
 	assert.Equal(t, "manual", n.Retry)
-	s := x.load().Servers["prod"]
+	s := x.load().Entry("prod")
 	assert.Nil(t, s.TokenRef)
 	require.Len(t, s.SupersededTokens, 1)
 
@@ -245,7 +245,7 @@ func TestAFailedRestoreAndTheRerun(t *testing.T) {
 	deletes := x.f.DeleteRequests()[before:]
 	require.Len(t, deletes, 1)
 	assert.Equal(t, login.Token, deletes[0].Bearer)
-	assert.Empty(t, x.load().Servers["prod"].SupersededTokens)
+	assert.Empty(t, x.load().Entry("prod").SupersededTokens)
 }
 
 // TestLogoutAllWithAFailedLoginDelete asserts --all after one login
@@ -274,10 +274,10 @@ func TestLogoutAllWithAFailedLoginDelete(t *testing.T) {
 		assert.True(t, x.alive(cred))
 	}
 	cfg := x.load()
-	assert.Nil(t, cfg.Servers["a"].TokenRef)
-	assert.Equal(t, b.Ref, cfg.Servers["b"].TokenRef)
-	assert.Equal(t, c.Ref, cfg.Servers["c"].TokenRef)
-	assert.Empty(t, cfg.Servers["c"].LoggedOutAt)
+	assert.Nil(t, cfg.Entry("a").TokenRef)
+	assert.Equal(t, b.Ref, cfg.Entry("b").TokenRef)
+	assert.Equal(t, c.Ref, cfg.Entry("c").TokenRef)
+	assert.Empty(t, cfg.Entry("c").LoggedOutAt)
 	assert.Empty(t, x.cacheKeys())
 }
 
@@ -293,7 +293,7 @@ func TestARerunReportsTheLeftoversOnce(t *testing.T) {
 	x.f.SetDeleteMode(ct.Ref.Name, "fail")
 	_, _, err := x.run(x.req(DeleteForLogout, "prod"))
 	require.NoError(t, err)
-	first := x.load().Servers["prod"]
+	first := x.load().Entry("prod")
 
 	before := len(x.f.DeleteRequests())
 	_, rep, err := x.run(x.req(DeleteForLogout, "prod"))
@@ -302,7 +302,7 @@ func TestARerunReportsTheLeftoversOnce(t *testing.T) {
 	assert.Equal(t, "noBearer", rep.NotRevoked[0].Reason)
 	assert.Equal(t, "nextLogin", rep.NotRevoked[0].Retry)
 	assert.Len(t, x.f.DeleteRequests(), before)
-	second := x.load().Servers["prod"]
+	second := x.load().Entry("prod")
 	assert.NotEqual(t, first.CacheBindingID, second.CacheBindingID)
 	assert.Equal(t, first.SupersededTokens, second.SupersededTokens)
 }
@@ -318,18 +318,18 @@ func TestACrashAfterTheLocalDeleteConvergesAtTheNextLogin(t *testing.T) {
 	x.cache("ct", ct, x.own("prod"), true)
 	_, err := x.localDelete(x.req(DeleteForLogout, "prod"))
 	require.NoError(t, err)
-	recs := x.load().Servers["prod"].SupersededTokens
+	recs := x.load().Entry("prod").SupersededTokens
 	require.Len(t, recs, 2)
 
-	rep := RetireSuperseded(t.Context(), x.dir, "prod", x.url, UserSupplied("pasted:secret"), recs)
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, "prod", x.url, UserSupplied("pasted:secret"), recs)
 	assert.Empty(t, rep.Retired)
-	for _, r := range x.load().Servers["prod"].SupersededTokens {
+	for _, r := range x.load().Entry("prod").SupersededTokens {
 		assert.Nil(t, r.LastAttempt)
 	}
 
-	rep = RetireSuperseded(t.Context(), x.dir, "prod", x.url, x.token("alice"), recs)
+	rep = RetireSuperseded(t.Context(), config.ReadStrict, x.dir, "prod", x.url, x.token("alice"), recs)
 	assert.ElementsMatch(t, []TokenRef{*login.Ref, *ct.Ref}, rep.Retired)
-	assert.Empty(t, x.load().Servers["prod"].SupersededTokens)
+	assert.Empty(t, x.load().Entry("prod").SupersededTokens)
 }
 
 // TestARecordWithAnOlderBindingIDIsInTheNextLogoutsScope asserts that a
@@ -341,9 +341,9 @@ func TestARecordWithAnOlderBindingIDIsInTheNextLogoutsScope(t *testing.T) {
 	ct := x.token("alice")
 	x.cache("ct", ct, x.own("prod"), true)
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		require.NoError(t, config.AdvanceCacheBinding(&s))
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	_, rep, err := x.run(x.req(DeleteForLogout, "prod"))
 	require.NoError(t, err)
@@ -408,7 +408,7 @@ func TestDeleteTokenKeepsARecordRewrittenBetweenTheHolds(t *testing.T) {
 	n := notRevoked(t, rep, ct2.Ref.Name)
 	assert.Equal(t, "notDeleted", n.Reason)
 	assert.Len(t, y.f.DeleteRequests(), before)
-	assert.Empty(t, y.load().Servers["prod"].SupersededTokens, "the settle span removes what the first write added")
+	assert.Empty(t, y.load().Entry("prod").SupersededTokens, "the settle span removes what the first write added")
 	assert.Equal(t, []string{"ct"}, y.cacheKeys())
 }
 
@@ -461,61 +461,6 @@ func TestDeleteTokenAllWithAnUnreadableCache(t *testing.T) {
 	assert.True(t, os.IsNotExist(serr))
 }
 
-// TestUpdateServerRecordsTheOldServersTokens asserts update-server's
-// placement and outcome: nothing is sent; the moved entry's login and
-// records are recorded on it with the old server, otherServer and manual;
-// a token whose parent is another entry still naming the old server is
-// recorded there, notAttempted, with nextLogin when that entry records
-// its owner.
-func TestUpdateServerRecordsTheOldServersTokens(t *testing.T) {
-	x := newRevFixture(t, testrancher.Options{})
-	login := x.login("prod", "alice")
-	old := x.token("alice")
-	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
-		s.SupersededTokens = []config.SupersededToken{
-			{Ref: *old.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"},
-			{Ref: TokenRef{Kind: TokenKindExt, Name: "token-older"}, UserID: "user-alice", SupersededAt: "2026-09-01T00:00:00Z", Server: "https://older.example.com"},
-		}
-		cfg.Servers["prod"] = s
-	})
-	x.entry("dev", config.Server{TokenUserID: "user-alice"})
-	mine, devs := x.token("alice"), x.token("alice")
-	x.cache("mine", mine, x.own("prod"), true)
-	x.cache("server", devs, x.serverWide(), true)
-	before := len(x.f.DeleteRequests())
-
-	d, err := x.localDelete(x.req(DeleteForUpdateServer, "prod"))
-	require.NoError(t, err)
-	d.RevokeTokens(t.Context())
-	assert.Empty(t, d.Settle(t.Context()))
-	rep := d.Report()
-	assert.Len(t, x.f.DeleteRequests(), before, "update-server sends nothing")
-	assert.Empty(t, rep.Revoked)
-	server := config.CanonicalServerIdentity(x.url)
-	for _, name := range []string{login.Ref.Name, old.Ref.Name, mine.Ref.Name} {
-		n := notRevoked(t, rep, name)
-		assert.Equal(t, "otherServer", n.Reason, name)
-		assert.Equal(t, "prod", n.Entry, name)
-		assert.Equal(t, "manual", n.Retry, name)
-	}
-	n := notRevoked(t, rep, devs.Ref.Name)
-	assert.Equal(t, "notAttempted", n.Reason)
-	assert.Equal(t, "dev", n.Entry)
-	assert.Equal(t, "nextLogin", n.Retry)
-	cfg := x.load()
-	for _, r := range cfg.Servers["prod"].SupersededTokens {
-		want := server
-		if r.Ref.Name == "token-older" {
-			want = "https://older.example.com"
-		}
-		assert.Equal(t, want, r.Server, "a record that already names a server keeps it: %s", r.Ref.Name)
-	}
-	assert.Len(t, cfg.Servers["prod"].SupersededTokens, 4)
-	require.Len(t, cfg.Servers["dev"].SupersededTokens, 1)
-	assert.Empty(t, x.cacheKeys())
-}
-
 // TestRemovedEntryRecordsAreManual asserts delete-server's report: tokens
 // recorded on its entry keep that entry and the owner rule's retry until
 // the entry is gone (or left with no login for the rerun to remove), and
@@ -526,7 +471,7 @@ func TestRemovedEntryRecordsAreManual(t *testing.T) {
 	ct := x.token("alice")
 	x.f.SetDeleteMode(ct.Ref.Name, "fail")
 	x.cache("ct", ct, x.own("prod"), true)
-	d, rep, err := x.run(x.req(DeleteForDeleteServer, "prod"))
+	d, rep, err := x.run(x.req(DeleteForDeleteProfile, "prod"))
 	require.NoError(t, err)
 	n := notRevoked(t, rep, ct.Ref.Name)
 	assert.Equal(t, "prod", n.Entry)
@@ -548,9 +493,9 @@ func TestWarningsAndText(t *testing.T) {
 	x.f.SetDeleteMode(ct.Ref.Name, "fail")
 	x.cache("ct", ct, x.own("prod"), true)
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.SupersededTokens = []config.SupersededToken{{Ref: *bobs.Ref, UserID: "user-bob", SupersededAt: "2026-10-01T00:00:00Z"}}
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	d, _, err := x.run(x.req(DeleteForLogout, "prod"))
 	require.NoError(t, err)
@@ -572,25 +517,25 @@ func TestWarningsAndText(t *testing.T) {
 // sign-in, and an entry moved to another URL turns the token manual.
 func TestRefreshJudgesTheReportByTheConfigGiven(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
-	x.login("prod", "alice")
+	x.login("exec-login-prod", "alice")
 	ct := x.token("alice")
 	x.f.SetDeleteMode(ct.Ref.Name, "fail")
-	x.cache("ct", ct, x.own("prod"), true)
-	d, rep, err := x.run(x.req(DeleteForLogout, "prod"))
+	x.cache("ct", ct, x.own("exec-login-prod"), true)
+	d, rep, err := x.run(x.req(DeleteForLogout, "exec-login-prod"))
 	require.NoError(t, err)
 	require.Equal(t, "nextLogin", notRevoked(t, rep, ct.Ref.Name).Retry)
 
 	plugin := x.load()
-	s := plugin.Servers["prod"]
+	s := plugin.Entry("exec-login-prod")
 	s.Provenance = clierr.ProvenanceExecLogin
-	plugin.Servers["prod"] = s
+	setEntry(plugin, "exec-login-prod", s)
 	d.Refresh(plugin)
-	assert.Contains(t, d.Warnings(), "1 token(s) recorded on prod are revoked by the next kubectl sign-in through prod as user-alice")
+	assert.Contains(t, d.Warnings(), "1 token(s) recorded on exec-login-prod are revoked by the exec plugin's next sign-in through exec-login-prod as user-alice")
 
 	moved := x.load()
-	s = moved.Servers["prod"]
+	s = moved.Entry("exec-login-prod")
 	s.URL = "https://moved.ex"
-	moved.Servers["prod"] = s
+	setEntry(moved, "exec-login-prod", s)
 	d.Refresh(moved)
 	n := notRevoked(t, d.Report(), ct.Ref.Name)
 	assert.Equal(t, "manual", n.Retry)

@@ -129,11 +129,11 @@ func TestRESTConfigDefaultsAndAuth(t *testing.T) {
 		note   string
 	}{
 		{"a tokenless server while a store change is unfinished keeps the login hint and names the change",
-			"version: 1\nid: " + changeID + "\nsteps:\n- kind: pin\n  target: file\n", clierr.RancherOwnProfile + " auth login 'qa1'",
+			"version: 2\nid: " + changeID + "\nsteps:\n- kind: pin\n  target: file\n", clierr.RancherOwnProfile + " auth login 'qa1'",
 			"; a credential store change is unfinished; see it with: " + clierr.Rancher + " config status"},
 		{"a tokenless server while the change record cannot be read names the report as the hint",
 			"not: [yaml", clierr.Rancher + " config status",
-			"; the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status; after that: " + clierr.RancherOwnProfile + " auth login 'qa1'"},
+			"; the credential store change record cannot be read; every auth login, auth logout and auth delete-profile refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status; after that: " + clierr.RancherOwnProfile + " auth login 'qa1'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := RESTConfig(tokenlessWithChange(t, tc.record), "local")
@@ -227,8 +227,8 @@ func tokenlessWithChange(t *testing.T, record string) config.Effective {
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(config.EnvCACert, "")
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "qa1", CredentialTransitionID: changeID,
-		Servers: map[string]config.Server{"qa1": {URL: "https://r.ex"}}}
+	cfg := &config.Config{DefaultProfile: "qa1", CredentialTransitionID: changeID,
+		Profiles: map[string]config.Server{"qa1": {URL: "https://r.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, os.WriteFile(config.TransitionPath(dir), []byte(record), 0o600))
@@ -246,7 +246,7 @@ func TestRequireLoginForAKeychainEntryWithNoToken(t *testing.T) {
 	t.Setenv(config.EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store, _, err := config.OpenResolvedStore("keychain", dir)

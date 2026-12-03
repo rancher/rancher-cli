@@ -38,11 +38,14 @@ func (t tokenCmd) withStoreConflictSteps(err error, server, name, clusterID stri
 	if !ok || !errors.Is(err, config.ErrCredentialStoreConflict) {
 		return err
 	}
-	cfg, lerr := config.Load(config.FilePath(t.dir))
+	cfg, lerr := config.LoadForPlugin(t.dir, t.anchorStamp())
+	if config.IsConfigValidationRefusal(lerr) {
+		return fromBelow(lerr)
+	}
 	if lerr != nil {
 		cfg = nil
 	}
 	steps := RegenerateSteps(clierr.NewCommand, entryOfName(cfg, ApplyDefaultScheme(server), name, clusterID, false), clusterID)
-	return ce.WithMessage(clierr.Text(ce.Message+"; if a kubeconfig's exec entry sets it, regenerate the kubeconfig with "+config.EnvCredentialStore+" unset",
+	return ce.WithMessage(clierr.Text(ce.Message+"; if the exec block of a kubeconfig sets it, regenerate the kubeconfig with "+config.EnvCredentialStore+" unset",
 		clierr.Lead(": "), steps))
 }

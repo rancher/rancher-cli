@@ -383,7 +383,7 @@ func newCallerHarnessWith(t *testing.T, collide bool, adjust func(*testrancher.O
 	t.Setenv(config.EnvToken, "")
 	require.NoError(t, os.Unsetenv(config.EnvURL))
 	require.NoError(t, os.Unsetenv(config.EnvToken))
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "x", Servers: map[string]config.Server{"x": {URL: s.base, CA: string(pemFromServer(t, hs))}}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "x", Profiles: map[string]config.Server{"x": {URL: s.base, CA: string(pemFromServer(t, hs)), User: config.UserByID("u-member")}}}
 	cfg.SetPath(config.FilePath(cfgDir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(cfgDir).SetToken(config.ServerRef{Name: "x", URL: s.base}, callerBearer))
@@ -403,7 +403,7 @@ func (h *callerHarness) addPluginLogin(t *testing.T) {
 	cfg, err := config.Load(config.FilePath(h.cfgDir))
 	require.NoError(t, err)
 	name := config.ExecLoginEntryName(config.CanonicalServerIdentity(h.srv.base))
-	cfg.Servers[name] = config.Server{URL: h.srv.base, CA: cfg.Servers["x"].CA, Provenance: clierr.ProvenanceExecLogin}
+	setEntry(cfg, name, config.Server{URL: h.srv.base, CA: cfg.Entry("x").CA, Provenance: clierr.ProvenanceExecLogin})
 	cfg.TokenReuse = true
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(h.cfgDir).SetToken(config.ServerRef{Name: name, URL: h.srv.base}, callerBearer))

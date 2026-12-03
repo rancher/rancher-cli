@@ -122,7 +122,7 @@ func (r entryRow) run(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: r.reuse, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: r.reuse, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(dir))
 	for _, e := range r.entries {
 		url := e.url
@@ -131,7 +131,7 @@ func (r entryRow) run(t *testing.T) {
 		}
 		s := config.Server{URL: url}
 		if e.recorded != "" {
-			s.TokenUserID = "user-" + e.recorded
+			s.User = config.UserByID("user-" + e.recorded)
 		}
 		switch e.ca {
 		case "server":
@@ -142,9 +142,9 @@ func (r entryRow) run(t *testing.T) {
 		if e.plugin {
 			s.Provenance = clierr.ProvenanceExecLogin
 		}
-		cfg.Servers[e.name] = s
+		setEntry(cfg, e.name, s)
 		if e.current {
-			cfg.CurrentServer = e.name
+			cfg.DefaultProfile = e.name
 		}
 		if e.user != "" {
 			require.NoError(t, store.SetToken(config.ServerRef{Name: e.name, URL: url}, acquireFor(t, srv, e.user)))
@@ -224,7 +224,7 @@ func (r entryRow) run(t *testing.T) {
 	if r.wantPluginEntry {
 		reloaded, lerr := config.Load(config.FilePath(dir))
 		require.NoError(t, lerr)
-		s, ok := reloaded.Servers[config.ExecLoginEntryName(srv.URL)]
+		s, ok := reloaded.LookupEntry(config.ExecLoginEntryName(srv.URL))
 		require.True(t, ok, "the plugin's login entry was written")
 		assert.Equal(t, clierr.ProvenanceExecLogin, s.Provenance)
 	}
@@ -323,7 +323,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			reuse:    true,
 			flagName: "prod-eu-c-test", terminal: true,
 			wantCode: clierr.CodeAuth,
-			wantMsg:  []string{"server entry 'prod-eu'", "user-bob"},
+			wantMsg:  []string{"profile 'prod-eu'", "user-bob"},
 			mutation: "filter the plugin login fallback by --user-id alone",
 		},
 		{
@@ -502,46 +502,48 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			mutation: "drop the provenance tier; read a user entry",
 		},
 		{
-			name:     "an identified entry's CA is used, not the current server's",
-			entries:  []rowEntry{{name: "prod", user: "alice", current: true, ca: "wrong"}, {name: "prod-eu", user: "bob", ca: "server"}},
+			name:     "an identified entry's server CA is used, not the current server's",
+			entries:  []rowEntry{{name: "prod", user: "alice", current: true, ca: "server"}, {name: "prod-eu", user: "bob", ca: "server"}},
 			tls:      true,
 			flagName: "prod-eu-c-test",
 			wantUser: "bob",
 			mutation: "choose the CA of the current server or the first entry by name, whatever the call names",
 		},
 		{
-			name:      "an identified entry's CA is used even when another entry on the URL has one that would connect",
-			entries:   []rowEntry{{name: "prod", user: "alice", current: true, ca: "server"}, {name: "prod-eu", user: "bob", ca: "wrong"}},
+			name:      "an identified entry at a server whose profiles hold two CAs is refused before any request",
+			entries:   []rowEntry{{name: "prod", user: "alice", current: true, ca: "wrong"}, {name: "prod-eu", user: "bob", ca: "server"}},
 			tls:       true,
 			flagName:  "prod-eu-c-test",
-			wantCode:  clierr.CodeTLSTrust,
-			wantMsg:   []string{"certificate"},
+			wantCode:  clierr.CodeValidation,
+			wantMsg:   []string{"have different CAs", "auth set-server-ca"},
 			noNetwork: true,
-			mutation:  "choose the CA of the current server or the first entry by name, whatever the call names",
+			mutation:  "connect with the identified entry's CA when the profiles at its server hold two",
 		},
 		{
-			name:     "a call naming no entry takes the CA of the first entry by name, not the default's",
+			name:     "a call naming no entry at a server whose profiles hold two CAs is refused before any request",
 			entries:  []rowEntry{{name: "prod", user: "alice", ca: "server"}, {name: "prod-eu", user: "bob", current: true, ca: "wrong"}},
 			tls:      true,
 			flagName: "kube-c-test", terminal: true,
-			wantUser: "carol",
-			mutation: "restore the current-server preference in the CA choice",
+			wantCode:  clierr.CodeValidation,
+			wantMsg:   []string{"have different CAs"},
+			noNetwork: true,
+			mutation:  "connect with the first entry's CA by name when the profiles at the server hold two",
 		},
 		{
-			name:      "with RANCHER_CLI_URL and no --server, an identified entry's CA is used: its CA does not connect, the default's would",
+			name:      "with RANCHER_CLI_URL and no --server, an identified entry at a server whose profiles hold two CAs is refused",
 			entries:   []rowEntry{{name: "prod", user: "alice", current: true, ca: "server"}, {name: "prod-eu", user: "bob", ca: "wrong"}},
 			tls:       true,
 			noServer:  true,
 			envURL:    true,
 			flagName:  "prod-eu-c-test",
-			wantCode:  clierr.CodeTLSTrust,
-			wantMsg:   []string{"certificate"},
+			wantCode:  clierr.CodeValidation,
+			wantMsg:   []string{"have different CAs"},
 			noNetwork: true,
-			mutation:  "take the default entry's CA when --server is absent, whatever the call names",
+			mutation:  "take the identified entry's CA when --server is absent and the profiles at the server hold two",
 		},
 		{
-			name:     "with RANCHER_CLI_URL and no --server, an identified entry's CA is used: it connects, the default's would not",
-			entries:  []rowEntry{{name: "prod", user: "alice", current: true, ca: "wrong"}, {name: "prod-eu", user: "bob", ca: "server"}},
+			name:     "with RANCHER_CLI_URL and no --server, an identified entry's server CA is used",
+			entries:  []rowEntry{{name: "prod", user: "alice", current: true, ca: "server"}, {name: "prod-eu", user: "bob", ca: "server"}},
 			tls:      true,
 			noServer: true,
 			envURL:   true,
@@ -571,8 +573,8 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			mutation:  "identify only when --server is given",
 		},
 		{
-			name:     "with RANCHER_CLI_URL and no --server and no entry identified, the first entry's CA by name is used",
-			entries:  []rowEntry{{name: "prod", user: "alice", ca: "server"}, {name: "prod-eu", current: true, ca: "wrong"}},
+			name:     "with RANCHER_CLI_URL and no --server and no entry identified, the CA of the profiles at the server is used",
+			entries:  []rowEntry{{name: "prod", user: "alice", ca: "server"}, {name: "prod-eu", current: true, ca: "server"}},
 			tls:      true,
 			noServer: true,
 			envURL:   true,
@@ -610,7 +612,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:    []rowEntry{{name: "prod-eu", url: otherServerURL, user: "bob", current: true}},
 			flagName:   "prod-eu-c-test",
 			wantCode:   clierr.CodeConflict,
-			wantMsg:    []string{"no entry is registered there", "regenerate the kubeconfig from 'prod-eu': if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'; then " + clierr.RancherOwnProfile + " --profile 'prod-eu' kubeconfig --cluster 'c-test'"},
+			wantMsg:    []string{"no profile or kubectl login is at that server", "regenerate the kubeconfig from 'prod-eu': if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'; then " + clierr.RancherOwnProfile + " --profile 'prod-eu' kubeconfig --cluster 'c-test'"},
 			wantNotMsg: []string{"use-server", "switch back"},
 			noNetwork:  true,
 			mutation:   "offer the switch to the entry that is already the current server; leave out the login step",
@@ -620,7 +622,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:   []rowEntry{{name: "prod-eu", url: otherServerURL, user: "bob"}, {name: "staging", url: "https://third.example", current: true}},
 			flagName:  "prod-eu-c-test",
 			wantCode:  clierr.CodeConflict,
-			wantMsg:   []string{"no entry is registered there", "if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'; then " + clierr.RancherOwnProfile + " --profile 'prod-eu' kubeconfig --cluster 'c-test'"},
+			wantMsg:   []string{"no profile or kubectl login is at that server", "if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'; then " + clierr.RancherOwnProfile + " --profile 'prod-eu' kubeconfig --cluster 'c-test'"},
 			noNetwork: true,
 			mutation:  "leave out the switch for an entry that is not the current server",
 		},
@@ -629,7 +631,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:   []rowEntry{prod, {name: "prod-eu", url: otherServerURL, user: "bob"}},
 			flagName:  "prod-eu-c-test",
 			wantCode:  clierr.CodeConflict,
-			wantMsg:   []string{"to use 'prod-eu', regenerate the kubeconfig from it: if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'", "regenerate it from an entry registered there with: " + clierr.RancherOwnProfile + " --profile <entry> kubeconfig --cluster 'c-test'"},
+			wantMsg:   []string{"to use 'prod-eu', regenerate the kubeconfig from it: if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'", "regenerate it from a profile or kubectl login at that server with: " + clierr.RancherOwnProfile + " --profile <entry> kubeconfig --cluster 'c-test'"},
 			noNetwork: true,
 			mutation:  "offer only the route through an entry at the call's URL",
 		},
@@ -663,7 +665,7 @@ func lookupStored(cfg *config.Config, store config.CredStore, server, wantName, 
 // other entries.
 func TestIdentifyEntry(t *testing.T) {
 	t.Parallel()
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod":       {URL: "https://r.ex"},
 		"prod-elsew": {URL: "https://elsewhere.ex"},
 	}}
@@ -694,11 +696,13 @@ func TestStoredTokenForServerIdentifiedEntryFailuresAreNotMasked(t *testing.T) {
 	unreachable := errors.New(`keyring get "prod-eu": dbus: no session bus`)
 	identity := clierr.New(clierr.CodeCredentialReplaced, "the stored credential for 'prod-eu' was replaced").WithCause(config.ErrCredentialIdentity)
 	newCfg := func() *config.Config {
-		return &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-			"prod":            {URL: "https://r.ex"},
-			"prod-eu":         {URL: "https://r.ex", TokenUserID: "u-1"},
-			"exec-login-seed": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"},
-		}}
+		return &config.Config{TokenReuse: true, Profiles: map[string]config.Server{
+			"prod":    {URL: "https://r.ex"},
+			"prod-eu": {URL: "https://r.ex", User: config.UserByID("u-1")},
+		},
+			PluginLogins: map[string]config.Server{
+				"exec-login-seed": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("u-1")},
+			}}
 	}
 	cases := []struct {
 		name  string
@@ -737,7 +741,7 @@ func TestCacheRecordIsAnchoredToTheIdentifiedEntry(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]config.Server{
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{
 		"prod":    {URL: srv.URL, CacheBindingID: "b-prod"},
 		"prod-eu": {URL: srv.URL, CacheBindingID: "b-eu"},
 	}}
@@ -760,35 +764,33 @@ func TestCacheRecordIsAnchoredToTheIdentifiedEntry(t *testing.T) {
 
 	loaded, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	other := loaded.Servers["prod"]
+	other := loaded.Entry("prod")
 	other.CacheBindingID = "b-prod-2"
-	loaded.Servers["prod"] = other
+	setEntry(loaded, "prod", other)
 	require.NoError(t, loaded.Write())
 	assert.True(t, probe(), "another entry's login changing leaves the record served")
 
-	named := loaded.Servers["prod-eu"]
+	named := loaded.Entry("prod-eu")
 	named.CacheBindingID = "b-eu-2"
-	loaded.Servers["prod-eu"] = named
+	setEntry(loaded, "prod-eu", named)
 	require.NoError(t, loaded.Write())
 	assert.False(t, probe(), "the named entry's login changing makes it a miss")
 }
 
 // TestResolveConnCAFollowsTheIdentifiedEntry asserts which CA a call
 // connects with when RANCHER_CLI_CACERT is unset: an explicit --cacert
-// first, then the identified entry's own CA (none if it has none, never
-// another entry's), else the first entry by name, whichever entry is the
-// current server. With no --server the server is RANCHER_CLI_URL, and with no
-// variable either the call is refused.
+// first, then the CA of the profiles at the server, which every profile there
+// holds, whichever profile is the default. With no --server the server is
+// RANCHER_CLI_URL, and with no variable either the call is refused.
 // An identified entry at another URL stops the call.
 func TestResolveConnCAFollowsTheIdentifiedEntry(t *testing.T) {
 	caProd := selfSignedCAPEM(t)
-	caEU := selfSignedCAPEM(t)
+	caElsewhere := selfSignedCAPEM(t)
 	caFlag := selfSignedCAPEM(t)
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{
+	cfg := &config.Config{DefaultProfile: "prod-elsew", Profiles: map[string]config.Server{
 		"prod":       {URL: "https://r.ex", CA: caProd},
-		"prod-eu":    {URL: "https://r.ex", CA: caEU},
-		"prod-plain": {URL: "https://r.ex"},
-		"prod-elsew": {URL: "https://elsewhere.ex", CA: caEU},
+		"prod-eu":    {URL: "https://r.ex", CA: caProd},
+		"prod-elsew": {URL: "https://elsewhere.ex", CA: caElsewhere},
 	}}
 	dir := t.TempDir()
 	cfg.SetPath(config.FilePath(dir))
@@ -801,19 +803,18 @@ func TestResolveConnCAFollowsTheIdentifiedEntry(t *testing.T) {
 		want                   string
 		wantCode               string
 	}{
-		{name: "the identified entry's CA, not the current server's", wantName: "prod-eu-c-1", want: caEU},
-		{name: "an exact entry name", wantName: "prod-eu", want: caEU},
+		{name: "the CA of the identified entry's server, not the default profile's", wantName: "prod-eu-c-1", want: caProd},
+		{name: "an exact entry name", wantName: "prod-eu", want: caProd},
 		{name: "an explicit --cacert wins", wantName: "prod-eu-c-1", cacert: caFlag, want: caFlag},
-		{name: "an identified entry with no CA borrows none", wantName: "prod-plain-c-1", want: ""},
-		{name: "no name: the first entry's CA by name", want: caProd},
-		{name: "a name that identifies nothing: the first entry's CA by name", wantName: "kube-c-1", want: caProd},
-		{name: "the shim: first entry by name, whatever its user is called", wantName: "prod-eu", shim: true, want: caProd},
+		{name: "no name: the CA of the server", want: caProd},
+		{name: "a name that identifies nothing: the CA of the server", wantName: "kube-c-1", want: caProd},
+		{name: "the shim: the CA of the server, whatever its user is called", wantName: "prod-eu", shim: true, want: caProd},
 		{name: "an identified entry at another URL", wantName: "prod-elsew-c-1", wantCode: clierr.CodeConflict},
-		{name: "RANCHER_CLI_URL: the identified entry's CA, not the current server's", wantName: "prod-eu-c-1", noServer: true, want: caEU},
+		{name: "RANCHER_CLI_URL: the CA of the identified entry's server", wantName: "prod-eu-c-1", noServer: true, want: caProd},
 		{name: "RANCHER_CLI_URL: an explicit --cacert wins", wantName: "prod-eu-c-1", cacert: caFlag, noServer: true, want: caFlag},
-		{name: "RANCHER_CLI_URL, nothing identified: the first entry's CA by name", wantName: "kube-c-1", noServer: true, want: caProd},
+		{name: "RANCHER_CLI_URL, nothing identified: the CA of the server", wantName: "kube-c-1", noServer: true, want: caProd},
 		{name: "RANCHER_CLI_URL: an identified entry at another URL", wantName: "prod-elsew-c-1", noServer: true, wantCode: clierr.CodeConflict},
-		{name: "no --server and no RANCHER_CLI_URL: the server is required, whatever the current server is", wantName: "prod-eu-c-1", noServer: true, noVariable: true, wantCode: clierr.CodeValidation},
+		{name: "no --server and no RANCHER_CLI_URL: the server is required, whatever the default profile is", wantName: "prod-eu-c-1", noServer: true, noVariable: true, wantCode: clierr.CodeValidation},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -839,6 +840,54 @@ func TestResolveConnCAFollowsTheIdentifiedEntry(t *testing.T) {
 	}
 }
 
+// TestThePluginRefusesAServerWhoseProfilesHoldTwoCAs asserts that a plugin
+// call whose CA would come from the profiles at a server that hold two CAs
+// (a hand edit) is refused with VALIDATION, names auth set-server-ca and is
+// marked as no change inside the kubeconfig, whichever profile the call
+// identifies; a CA from --cacert or RANCHER_CLI_CACERT is not refused, and a
+// server whose profiles hold one CA works. Mutation: drop the refusal from
+// connectionTarget (the refused rows connect with one of the two CAs).
+func TestThePluginRefusesAServerWhoseProfilesHoldTwoCAs(t *testing.T) {
+	caA, caB, caFlag := selfSignedCAPEM(t), selfSignedCAPEM(t), selfSignedCAPEM(t)
+	cfg := &config.Config{Profiles: map[string]config.Server{
+		"prod":    {URL: "https://r.ex", CA: caA},
+		"prod-eu": {URL: "https://r.ex", CA: caB},
+		"other":   {URL: "https://other.ex", CA: caA},
+	}}
+	dir := t.TempDir()
+	cfg.SetPath(config.FilePath(dir))
+	require.NoError(t, cfg.Write())
+
+	for _, tc := range []struct {
+		name, server, wantName, cacert, variable string
+		want                                     string
+		refused                                  bool
+	}{
+		{name: "an identified profile", server: "https://r.ex", wantName: "prod-eu-c-1", refused: true},
+		{name: "nothing identified", server: "https://r.ex", refused: true},
+		{name: "--cacert", server: "https://r.ex", wantName: "prod-eu-c-1", cacert: caFlag, want: caFlag},
+		{name: "RANCHER_CLI_CACERT", server: "https://r.ex", wantName: "prod-eu-c-1", variable: caFlag, want: caFlag},
+		{name: "a server whose profiles hold one CA", server: "https://other.ex", want: caA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(config.EnvCACert, tc.variable)
+			cmd := tokenCmd{dir: dir, store: config.NewFileStore(dir)}
+			_, _, _, source, _, _, err := cmd.resolveConnWithCA(tc.server, "c-1", tc.cacert, tc.wantName, "", false)
+			if !tc.refused {
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, source)
+				return
+			}
+			ce, ok := errors.AsType[*clierr.Error](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			require.ErrorContains(t, ce, "have different CAs")
+			require.ErrorContains(t, ce, "auth set-server-ca")
+			assert.ErrorIs(t, err, errNoFixInKubeconfig)
+		})
+	}
+}
+
 // TestStoredCredTokenStopsWhenConfigChangedUnderTheCall asserts the two reads
 // of config.yaml in one call agree on the entry: the connection was set up
 // (its CA chosen) for one identification, and if the credential lookup
@@ -848,7 +897,7 @@ func TestResolveConnCAFollowsTheIdentifiedEntry(t *testing.T) {
 func TestStoredCredTokenStopsWhenConfigChangedUnderTheCall(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod":    {URL: "https://r.ex"},
 		"prod-eu": {URL: "https://r.ex"},
 	}}
@@ -880,16 +929,18 @@ func TestStoredCredTokenStopsWhenConfigChangedUnderTheCall(t *testing.T) {
 // whichever entry is the default.
 func TestCandidateRankerPutsUserEntriesBeforePluginLogins(t *testing.T) {
 	t.Parallel()
-	cfg := &config.Config{Servers: map[string]config.Server{
-		"user-a":   {URL: "https://r.ex"},
-		"user-b":   {URL: "https://r.ex"},
-		"plugin-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
-	}}
-	for _, current := range []string{"user-a", "user-b", "plugin-a"} {
-		cfg.CurrentServer = current
+	cfg := &config.Config{Profiles: map[string]config.Server{
+		"user-a": {URL: "https://r.ex"},
+		"user-b": {URL: "https://r.ex"},
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-plugin-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
+		}}
+	for _, current := range []string{"user-a", "user-b", "exec-login-plugin-a"} {
+		cfg.DefaultProfile = current
 		rankOf := candidateRanker(cfg)
 		assert.Equal(t, rankOf("user-a"), rankOf("user-b"), "the default is no rank: %s", current)
-		assert.Less(t, rankOf("user-a"), rankOf("plugin-a"), "the default is no rank: %s", current)
+		assert.Less(t, rankOf("user-a"), rankOf("exec-login-plugin-a"), "the default is no rank: %s", current)
 	}
 }
 
@@ -911,7 +962,7 @@ func TestCallStopsWhenConfigChangesBetweenItsTwoReads(t *testing.T) {
 	t.Setenv(execInfoEnv, "")
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod":    {URL: "https://r.ex"},
 		"prod-eu": {URL: "https://r.ex"},
 	}}
@@ -924,7 +975,7 @@ func TestCallStopsWhenConfigChangesBetweenItsTwoReads(t *testing.T) {
 		// The client is built between the two reads of config.yaml.
 		changed, err := config.Load(config.FilePath(dir))
 		require.NoError(t, err)
-		changed.Servers["prod-eu-c-test"] = config.Server{URL: "https://r.ex"}
+		setEntry(changed, "prod-eu-c-test", config.Server{URL: "https://r.ex"})
 		require.NoError(t, changed.Write())
 		return &http.Client{Transport: failingTransport{t}}, nil
 	})
@@ -956,15 +1007,15 @@ func TestCallStopsWhenConfigCannotBeReadAtTheSecondRead(t *testing.T) {
 		text   string
 		absent string
 	}{
-		{"the entry is identified when the connection is set up", false, "the exec block's --name names server entry 'prod-eu'", "passes --name"},
+		{"the entry is identified when the connection is set up", false, "the exec block's --name names profile 'prod-eu'", "passes --name"},
 		{"a --cacert and nothing read config.yaml before", true, "the exec block passes --name 'prod-eu-c-test'", "names server entry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(execInfoEnv, "")
 			dir := t.TempDir()
 			store := config.NewFileStore(dir)
-			cfg := &config.Config{Servers: map[string]config.Server{
-				"prod-eu": {URL: "https://r.ex", TokenUserID: "u-alice"},
+			cfg := &config.Config{Profiles: map[string]config.Server{
+				"prod-eu": {URL: "https://r.ex", User: config.UserByID("u-alice")},
 			}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())

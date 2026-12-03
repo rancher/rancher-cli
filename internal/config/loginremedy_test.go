@@ -90,7 +90,7 @@ func TestNoLoginRemedyNamesAPluginLoginEntry(t *testing.T) {
 		"RefusedLoginHint": func(*testing.T) []string {
 			var out []string
 			for _, p := range []clierr.Provenance{"", clierr.ProvenanceUserSupplied, clierr.ProvenanceDerived, clierr.ProvenanceLegacySession} {
-				if login, ok := RefusedLoginHint(name, Server{Provenance: p, TokenAuthConfig: "corp"}); ok {
+				if login, ok := RefusedLoginHint(name, Server{Provenance: p, AuthConfig: "corp"}); ok {
 					out = append(out, login.String())
 				}
 			}
@@ -100,8 +100,8 @@ func TestNoLoginRemedyNamesAPluginLoginEntry(t *testing.T) {
 			return textOf(withLoginHint(clierr.New(clierr.CodeGeneric, "failed"), name))
 		},
 		"ErrNoServerFor": func(*testing.T) []string {
-			return append(textOf(ErrNotLoggedInFor(map[string]string{name: "https://r.ex"}, nil)),
-				textOf(ErrNotLoggedInFor(map[string]string{name: "https://r.ex", "prod": "https://r.ex"}, nil))...)
+			return append(textOf(errNotLoggedInFor(map[string]string{name: "https://r.ex"}, nil)),
+				textOf(errNotLoggedInFor(map[string]string{name: "https://r.ex", "prod": "https://r.ex"}, nil))...)
 		},
 		"errNoDefaultProfile": func(*testing.T) []string {
 			return append(textOf(errNoDefaultProfile([]string{"prod"}, "")), textOf(errNoDefaultProfile([]string{"prod", "staging"}, name))...)
@@ -112,13 +112,22 @@ func TestNoLoginRemedyNamesAPluginLoginEntry(t *testing.T) {
 			sel := Selection{Name: name, Source: SelectedByFlag}
 			return textOf((&Config{}).ErrUnknownProfile(sel))
 		},
+		"bindingStampMismatchError": func(*testing.T) []string {
+			// A kubectl login's read gets the login with a placeholder.
+			return textOf(bindingStampMismatchError(dir, name))
+		},
 		"credentialReplacedError": func(*testing.T) []string { return textOf(credentialReplacedError(name)) },
 		"loginIncompleteError":    func(*testing.T) []string { return textOf(loginIncompleteError(name)) },
 		"identityError":           func(*testing.T) []string { return textOf(identityError(dir, name, "unreadable")) },
 		"identityListError":       func(*testing.T) []string { return textOf(identityListError(dir, name, "is unreadable")) },
 		"identityDirError":        func(*testing.T) []string { return textOf(identityDirError(dir, "unreadable")) },
 		"fileStoreAlternative": func(*testing.T) []string {
-			return []string{fileStoreAlternative(&Config{Servers: map[string]Server{name: {URL: "https://r.ex"}}}, name)}
+			return []string{fileStoreAlternative(&Config{Profiles: map[string]Server{name: {URL: "https://r.ex"}}}, name)}
+		},
+		"Text": func(*testing.T) []string {
+			// The refusal of a kubectl login's unusable URL removes the
+			// login; only a profile's moves it with a login.
+			return []string{EntryOrigin(name).Text(ErrServerURLScheme)}
 		},
 		"TextLines": func(*testing.T) []string {
 			// Prose naming the command, with no entry name in it.
@@ -178,10 +187,10 @@ func TestNotLoggedInWithOnlyAPluginLoginEntryNamesALoginOfANewEntry(t *testing.T
 	} {
 		t.Run(tc.url, func(t *testing.T) {
 			t.Parallel()
-			ce := ErrNotLoggedInFor(map[string]string{tc.entry: tc.url}, nil)
+			ce := errNotLoggedInFor(map[string]string{tc.entry: tc.url}, nil)
 			assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
-			assert.Equal(t, "not logged in - no current server; the only server entry, '"+tc.entry+"', is the exec plugin's own login entry, which auth login refuses; "+
-				"log in under a server entry of your own with: "+tc.login, clierr.ExpandRemedies(ce.Message, ""))
+			assert.Equal(t, "not logged in - the config directory has no profile; its only login, '"+tc.entry+"', is a kubectl login, and auth login does not accept its name; "+
+				"create a profile with: "+tc.login, clierr.ExpandRemedies(ce.Message, ""))
 			assert.Equal(t, tc.login, clierr.ExpandRemedies(ce.Hint, ""))
 		})
 	}
@@ -190,7 +199,7 @@ func TestNotLoggedInWithOnlyAPluginLoginEntryNamesALoginOfANewEntry(t *testing.T
 	prod, ok := LoginHintFor("prod")
 	assert.True(t, ok)
 	assert.Equal(t, "rancher auth login 'prod'", clierr.ExpandRemedies(prod.String(), ""))
-	noDefault := ErrNotLoggedInFor(map[string]string{"prod": "https://r.ex"}, nil)
+	noDefault := errNotLoggedInFor(map[string]string{"prod": "https://r.ex"}, nil)
 	assert.Equal(t, clierr.CodeNoDefaultProfile, noDefault.Code)
 	assert.Empty(t, noDefault.Hint, "a hint would contain auth set-default-profile, which agents never run")
 }

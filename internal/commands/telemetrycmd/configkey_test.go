@@ -51,7 +51,7 @@ func TestTheTelemetryKeyLoadsAsExactTexts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newDir(t)
-			writeConfig(t, dir, "currentServer: prod\n"+tc.line+"\ntokenReuse: true\n")
+			writeConfig(t, dir, "defaultProfile: prod\n"+tc.line+"\ntokenReuse: true\n")
 			cfg, err := config.Load(config.FilePath(dir))
 			if tc.loadErr {
 				require.Error(t, err)
@@ -60,7 +60,7 @@ func TestTheTelemetryKeyLoadsAsExactTexts(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.key, cfg.Telemetry)
 			assert.Equal(t, tc.setting, telemetry.ConfigSettingOf(cfg.Telemetry))
-			assert.Equal(t, "prod", cfg.CurrentServer, "the rest of the file loads")
+			assert.Equal(t, "prod", cfg.DefaultProfile, "the rest of the file loads")
 			assert.True(t, cfg.TokenReuse)
 		})
 	}

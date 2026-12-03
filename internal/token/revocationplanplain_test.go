@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/remedytest"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 )
@@ -29,14 +30,14 @@ func TestAReportedCertificateFailureKeepsTheMarkerOfItsCommands(t *testing.T) {
 	cert := tlsCert(t, "private-ca")
 	d, rep := x.runSeeded(x.req(DeleteForLogout, "prod"), "prod", false, tlsFailure(unknownAuthorityFailure(cert)), tlsFailure(unknownAuthorityFailure(cert)), nil)
 	n := notRevoked(t, rep, login.Ref.Name)
-	assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), "rancher config update-server 'prod' --cacert <file>")
+	assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), plainSaveServerCACommand("prod"))
 	for name, text := range map[string]string{
 		"the message":      n.Error,
 		"the text details": strings.Join(remedytest.DetailTexts(rep.TextDetails()), "\n"),
 		"the text lines":   strings.Join(d.TextLines(), "\n"),
 	} {
 		assert.True(t, clierr.HasRemedy(text), "%s holds a marked command: %q", name, text)
-		assert.NotContains(t, strings.ReplaceAll(text, clierr.Rancher, ""), "\u2063", name)
+		assert.NotContains(t, strings.NewReplacer(clierr.Rancher, "", clierr.RancherOwnProfile, "").Replace(text), "\u2063", name)
 	}
 }
 
@@ -59,9 +60,9 @@ func TestACertificateFailureOfARevokeNamesItsCommandsWithTheMarker(t *testing.T)
 				_, rep := x.runSeeded(req, "prod", fromVariable, tlsFailure(unknownAuthorityFailure(cert)), tlsFailure(unknownAuthorityFailure(cert)), nil)
 				n := notRevoked(t, rep, token)
 				text := strings.Join(remedytest.DetailTexts(rep.TextDetails()), "\n")
-				if strings.Contains(want, "rancher config update-server") {
-					assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), "rancher config update-server", "the message holds the command")
-					assert.Contains(t, clierr.ExpandRemedies(text, " --config '/d'"), "rancher --config '/d' config update-server", "the report text holds the command")
+				if setServerCA := "rancher " + string(config.SetServerCAWords); strings.Contains(want, setServerCA) {
+					assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), setServerCA, "the message holds the command")
+					assert.Contains(t, clierr.ExpandRemedies(text, " --config '/d'"), "rancher --config '/d' "+string(config.SetServerCAWords), "the report text holds the command")
 					assert.True(t, clierr.HasRemedy(n.Error))
 					assert.True(t, clierr.HasRemedy(text))
 				}

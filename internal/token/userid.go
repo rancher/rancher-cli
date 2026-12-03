@@ -100,10 +100,10 @@ func RecordedUserIDs(cfg *config.Config, server, name, clusterID string) []strin
 		if id.OtherURL {
 			return nil
 		}
-		owners = []string{cfg.Servers[id.Entry].TokenUserID}
+		owners = []string{cfg.Entry(id.Entry).User.ID}
 	} else {
 		for _, n := range cfg.MatchingServerNames(server) {
-			owners = append(owners, cfg.Servers[n].TokenUserID)
+			owners = append(owners, cfg.Entry(n).User.ID)
 		}
 	}
 	owners = slices.DeleteFunc(owners, func(o string) bool { return !ValidUserID(o) })

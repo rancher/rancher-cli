@@ -254,7 +254,7 @@ func deleteKeychainCredential(ctx context.Context, dir string, ref ServerRef, de
 			// try, because the record says something is there; it must not
 			// fail the logout of the store it does declare. The record
 			// stays for the next attempt.
-			notices = append(notices, fmt.Sprintf("keyring get %q: %v - keychain unreachable, the credential identity record was kept", ref.Name, gerr))
+			notices = append(notices, fmt.Sprintf("keyring get %q: %v - keychain unreachable, the identity record was kept", ref.Name, gerr))
 			return deleted, notices, nil
 		case credentialFingerprint(c.id, stored) != c.fingerprint:
 			mismatch = true
@@ -266,7 +266,7 @@ func deleteKeychainCredential(ctx context.Context, dir string, ref ServerRef, de
 			if declared {
 				return deleted, notices, keychainError("delete", ref.Name, derr, pinHint)
 			}
-			notices = append(notices, fmt.Sprintf("keyring delete %q: %v - the credential identity record was kept", ref.Name, derr))
+			notices = append(notices, fmt.Sprintf("keyring delete %q: %v - the identity record was kept", ref.Name, derr))
 			return deleted, notices, nil
 		}
 		deleted = true

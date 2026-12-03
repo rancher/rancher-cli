@@ -117,7 +117,7 @@ func TestTheLegacyTokenCommandServesACachedCredentialOpeningNoStore(t *testing.T
 	require.NoError(t, json.Unmarshal([]byte(got.stdout), &credential))
 	assert.Equal(t, "ExecCredential", credential.Kind)
 	assert.Equal(t, "cached-tok", credential.Status.Token)
-	assert.Equal(t, []string{"stampread", "configload", "stampread"}, identityOps)
+	assert.Equal(t, []string{"stampread", "configload", "versionread", "stampread"}, identityOps)
 	assert.Empty(t, keyringOps)
 	assert.Equal(t, before, directoryDigest(t, dir))
 }

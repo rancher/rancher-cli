@@ -144,7 +144,7 @@ var authConfigNames = []string{"corp-ldap", "local"}
 // NOT parallel: the environment and the stored config are process-wide.
 func TestAuthProviderCandidatesCarryNoDescription(t *testing.T) {
 	srv := newAuthListServer(t, false)
-	cfg := &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: srv.srv.URL}}}
+	cfg := &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: srv.srv.URL}}}
 	stdout, _ := completeAuthProviderOutput(t, cfg, nil, "auth", "get-token", "--server", srv.srv.URL)
 	assert.Equal(t, "corp-ldap\nlocal\n", stdout)
 
@@ -182,7 +182,7 @@ func TestAuthProviderCompletionOffersNoUnsupportedProviderType(t *testing.T) {
 	}
 	srv := newAuthListServerOf(t, false, entries)
 	cfg := func() *config.Config {
-		return &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: srv.srv.URL}}}
+		return &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: srv.srv.URL}}}
 	}
 	for name, words := range map[string][]string{
 		"auth get-token": {"auth", "get-token", "--server", srv.srv.URL},
@@ -207,7 +207,7 @@ func TestAuthProviderCompletionOffersNoUnsupportedProviderType(t *testing.T) {
 func TestGetTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	t.Run("--server", func(t *testing.T) {
 		current, named := newAuthListServer(t, false), newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
+		got, _ := completeAuthProvider(t, &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
 			"auth", "get-token", "--server", named.srv.URL)
 		assert.Equal(t, authConfigNames, got)
 		assert.Equal(t, []string{"/v1-public/authproviders"}, named.served())
@@ -215,7 +215,7 @@ func TestGetTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	})
 	t.Run("RANCHER_CLI_URL over the current server entry", func(t *testing.T) {
 		current, fromEnv := newAuthListServer(t, false), newAuthListServer(t, false)
-		cfg := &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}
+		cfg := &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}
 		got, _ := completeAuthProvider(t, cfg, map[string]string{config.EnvURL: fromEnv.srv.URL}, "auth", "get-token")
 		assert.Equal(t, authConfigNames, got)
 		assert.Equal(t, []string{"/v1-public/authproviders"}, fromEnv.served())
@@ -223,24 +223,24 @@ func TestGetTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	})
 	t.Run("never the current server entry", func(t *testing.T) {
 		current := newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
+		got, _ := completeAuthProvider(t, &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
 			"auth", "get-token")
 		assert.Empty(t, got)
 		assert.Empty(t, current.served())
 	})
 	t.Run("--name takes the CA of its entry and not its server", func(t *testing.T) {
 		tlsServer := newAuthListServer(t, true)
-		cfg := &config.Config{CurrentServer: "n", Servers: map[string]config.Server{"n": {URL: tlsServer.srv.URL, CA: tlsServer.caPEM()}}}
+		cfg := &config.Config{DefaultProfile: "n", Profiles: map[string]config.Server{"n": {URL: tlsServer.srv.URL, CA: tlsServer.caPEM()}}}
 		got, _ := completeAuthProvider(t, cfg, nil, "auth", "get-token", "--server", tlsServer.srv.URL, "--name", "n", "--cluster", "c-1")
 		assert.Equal(t, authConfigNames, got, "the entry's CA is trusted")
 
-		bare := &config.Config{CurrentServer: "n", Servers: map[string]config.Server{"n": {URL: tlsServer.srv.URL}}}
+		bare := &config.Config{DefaultProfile: "n", Profiles: map[string]config.Server{"n": {URL: tlsServer.srv.URL}}}
 		got, _ = completeAuthProvider(t, bare, nil, "auth", "get-token", "--server", tlsServer.srv.URL, "--name", "n", "--cluster", "c-1")
 		assert.Empty(t, got, "no CA: the server's certificate is not trusted")
 	})
 	t.Run("--name of an entry at another URL gives nothing", func(t *testing.T) {
 		named, other := newAuthListServer(t, false), newAuthListServer(t, false)
-		cfg := &config.Config{CurrentServer: "n", Servers: map[string]config.Server{"n": {URL: other.srv.URL}}}
+		cfg := &config.Config{DefaultProfile: "n", Profiles: map[string]config.Server{"n": {URL: other.srv.URL}}}
 		got, trace := completeAuthProvider(t, cfg, nil, "auth", "get-token", "--server", named.srv.URL, "--name", "n", "--cluster", "c-1")
 		assert.Empty(t, got)
 		assert.Empty(t, named.served())
@@ -267,7 +267,7 @@ func TestGetTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 func TestAuthLoginCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	t.Run("--url", func(t *testing.T) {
 		current, url := newAuthListServer(t, false), newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
+		got, _ := completeAuthProvider(t, &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
 			"auth", "login", "--url", url.srv.URL)
 		assert.Equal(t, authConfigNames, got)
 		assert.Equal(t, []string{"/v1-public/authproviders"}, url.served())
@@ -275,7 +275,7 @@ func TestAuthLoginCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	})
 	t.Run("the entry named", func(t *testing.T) {
 		current, named := newAuthListServer(t, false), newAuthListServer(t, false)
-		cfg := &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}, "prod": {URL: named.srv.URL}}}
+		cfg := &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}, "prod": {URL: named.srv.URL}}}
 		got, _ := completeAuthProvider(t, cfg, nil, "auth", "login", "prod")
 		assert.Equal(t, authConfigNames, got)
 		assert.Equal(t, []string{"/v1-public/authproviders"}, named.served())
@@ -283,25 +283,25 @@ func TestAuthLoginCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	})
 	t.Run("the current entry", func(t *testing.T) {
 		current := newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil, "auth", "login")
+		got, _ := completeAuthProvider(t, &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil, "auth", "login")
 		assert.Equal(t, authConfigNames, got)
 		assert.Equal(t, []string{"/v1-public/authproviders"}, current.served())
 	})
 	t.Run("no current entry and one entry gives nothing", func(t *testing.T) {
 		only := newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{Servers: map[string]config.Server{"only": {URL: only.srv.URL}}}, nil, "auth", "login")
+		got, _ := completeAuthProvider(t, &config.Config{Profiles: map[string]config.Server{"only": {URL: only.srv.URL}}}, nil, "auth", "login")
 		assert.Empty(t, got, "the command refuses it: login never selects an entry implicitly")
 		assert.Empty(t, only.served())
 	})
 	t.Run("an unknown entry gives nothing", func(t *testing.T) {
 		current := newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil, "auth", "login", "nope")
+		got, _ := completeAuthProvider(t, &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil, "auth", "login", "nope")
 		assert.Empty(t, got)
 		assert.Empty(t, current.served())
 	})
 	t.Run("the CA of the entry named, and of --cacert", func(t *testing.T) {
 		tlsServer := newAuthListServer(t, true)
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: tlsServer.srv.URL, CA: tlsServer.caPEM()}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: tlsServer.srv.URL, CA: tlsServer.caPEM()}}}
 		got, _ := completeAuthProvider(t, cfg, nil, "auth", "login", "prod")
 		assert.Equal(t, authConfigNames, got, "the entry's own CA")
 
@@ -313,7 +313,7 @@ func TestAuthLoginCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	})
 	t.Run("RANCHER_CLI_CACERT for the entry named", func(t *testing.T) {
 		tlsServer := newAuthListServer(t, true)
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: tlsServer.srv.URL}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: tlsServer.srv.URL}}}
 		got, _ := completeAuthProvider(t, cfg, map[string]string{config.EnvCACert: tlsServer.caFile(t)}, "auth", "login", "prod")
 		assert.Equal(t, authConfigNames, got, "the variable's CA, as the login itself uses it for an entry with none saved")
 	})
@@ -327,7 +327,7 @@ func TestAuthLoginCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 func TestLegacyTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	t.Run("--server", func(t *testing.T) {
 		current, named := newAuthListServer(t, false), newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
+		got, _ := completeAuthProvider(t, &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil,
 			"token", "--server", named.srv.URL, "--user", "alice")
 		assert.Equal(t, authConfigNames, got)
 		assert.Equal(t, []string{"/v1-public/authproviders"}, named.served())
@@ -335,7 +335,7 @@ func TestLegacyTokenCompletesAuthProviderFromItsOwnTarget(t *testing.T) {
 	})
 	t.Run("no --server gives nothing even with a current entry", func(t *testing.T) {
 		current := newAuthListServer(t, false)
-		got, _ := completeAuthProvider(t, &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil, "token", "--user", "alice")
+		got, _ := completeAuthProvider(t, &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{"cur": {URL: current.srv.URL}}}, nil, "token", "--user", "alice")
 		assert.Empty(t, got)
 		assert.Empty(t, current.served())
 	})

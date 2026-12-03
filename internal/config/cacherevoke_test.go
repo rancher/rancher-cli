@@ -20,13 +20,15 @@ import (
 func revokeFixture(t *testing.T) (string, *Config) {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := &Config{TokenReuse: true, Servers: map[string]Server{
-		"prod":                {URL: "https://r.ex", CacheBindingID: "p1", TokenUserID: "u-1"},
-		"dev":                 {URL: "https://r.ex", CacheBindingID: "d1"},
-		"exec-login-r.ex":     {URL: "https://r.ex", CacheBindingID: "x1", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"},
-		"elsewhere":           {URL: "https://other.ex", CacheBindingID: "e1"},
-		"exec-login-other.ex": {URL: "https://other.ex", CacheBindingID: "o1", Provenance: clierr.ProvenanceExecLogin},
-	}}
+	cfg := &Config{TokenReuse: true, Profiles: map[string]Server{
+		"prod":      {URL: "https://r.ex", CacheBindingID: "p1", User: UserByID("u-1")},
+		"dev":       {URL: "https://r.ex", CacheBindingID: "d1"},
+		"elsewhere": {URL: "https://other.ex", CacheBindingID: "e1"},
+	},
+		PluginLogins: map[string]Server{
+			"exec-login-r.ex":     {URL: "https://r.ex", CacheBindingID: "x1", Provenance: clierr.ProvenanceExecLogin, User: UserByID("u-1")},
+			"exec-login-other.ex": {URL: "https://other.ex", CacheBindingID: "o1", Provenance: clierr.ProvenanceExecLogin},
+		}}
 	canon := CanonicalDir(dir)
 	store := NewFileStore(dir)
 	exp := time.Now().Add(time.Hour)
@@ -117,7 +119,7 @@ func TestEveryStoreForwardsTheRevocationHolds(t *testing.T) {
 	keyring.MockInit()
 	for name, open := range map[string]func(dir string) CredStore{
 		"keychain": func(dir string) CredStore { return newPinnedKeyringStore(dir, false) },
-		"helper":   func(dir string) CredStore { return newExecStore("fake", dir) },
+		"helper":   func(dir string) CredStore { return newExecStore("fake", dir, nil) },
 		"lazy": func(dir string) CredStore {
 			lazy, err := NewLazyStore(&Config{CredentialStore: "file"}, dir, false)
 			require.NoError(t, err)

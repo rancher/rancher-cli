@@ -47,10 +47,10 @@ func newSignInFixture(t *testing.T) *signInFixture {
 // no server when it is empty.
 func (f *signInFixture) setConfig(t *testing.T, server string) {
 	t.Helper()
-	cfg := &config.Config{Servers: map[string]config.Server{}}
+	cfg := &config.Config{Profiles: map[string]config.Server{}}
 	if server != "" {
-		cfg.CurrentServer = "prod"
-		cfg.Servers["prod"] = config.Server{URL: server}
+		cfg.DefaultProfile = "prod"
+		setEntry(cfg, "prod", config.Server{URL: server})
 	}
 	setStoredConfigForTest(t, cfg, f.dir)
 }

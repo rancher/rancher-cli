@@ -27,12 +27,12 @@ func notLoggedInTexts(t *testing.T) []struct{ text, fact string } {
 		require.True(t, clierr.HasRemedy(ce.Message), "%q", ce.Message)
 		out = append(out, struct{ text, fact string }{ce.Message, fact})
 	}
-	add(ErrNotLoggedInFor(nil, nil), "<url> is the address of your Rancher server")
-	add(ErrNotLoggedInFor(map[string]string{entry: url}, nil), "which auth login refuses")
-	add(ErrNotLoggedInFor(map[string]string{entry: url}, map[string]bool{entry: true}), "carries the CA inline in config.yaml and --cacert needs a file")
-	add(ErrNotLoggedInFor(map[string]string{"prod": url, "staging": url}, nil), "no default profile; the profiles are the server entries prod, staging")
-	add(ErrNotLoggedInFor(map[string]string{"prod": url}, nil), "no default profile; the only profile is 'prod'")
-	add(ErrNotLoggedInFor(map[string]string{entry: url, entry + "-2": url}, nil), "every server entry is the exec plugin's own login entry")
+	add(errNotLoggedInFor(nil, nil), "<url> is the address of your Rancher server")
+	add(errNotLoggedInFor(map[string]string{entry: url}, nil), "and auth login does not accept its name")
+	add(errNotLoggedInFor(map[string]string{entry: url}, map[string]bool{entry: true}), "carries the CA inline in config.yaml and --cacert needs a file")
+	add(errNotLoggedInFor(map[string]string{"prod": url, "staging": url}, nil), "no default profile; the profiles are prod, staging")
+	add(errNotLoggedInFor(map[string]string{"prod": url}, nil), "no default profile; the only profile is 'prod'")
+	add(errNotLoggedInFor(map[string]string{entry: url, entry + "-2": url}, nil), "only kubectl logins, and auth login does not accept their names")
 	return out
 }
 

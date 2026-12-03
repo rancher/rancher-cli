@@ -93,7 +93,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			login: clierr.RancherOwnProfile + " auth login 'prod-c-1' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true,
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
-				cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"prod-c-1": {URL: url}}}
+				cfg := &config.Config{CredentialStore: "file", Profiles: map[string]config.Server{"prod-c-1": {URL: url}}}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
@@ -101,7 +101,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			login: clierr.RancherOwnProfile + " auth login 'prod' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true,
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
-				cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"prod": {URL: url}}}
+				cfg := &config.Config{CredentialStore: "file", Profiles: map[string]config.Server{"prod": {URL: url}}}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
@@ -109,7 +109,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			login: clierr.RancherOwnProfile + " auth login 'prod' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true,
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
-				cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"prod": {URL: url, CA: caPEM}}}
+				cfg := &config.Config{CredentialStore: "file", Profiles: map[string]config.Server{"prod": {URL: url, CA: caPEM}}}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
@@ -117,7 +117,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			login: clierr.RancherOwnProfile + " auth login 'prod' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true, reuse: true, perCluster: true,
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
-				cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}}}
+				cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Profiles: map[string]config.Server{"prod": {URL: url}}}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
@@ -137,8 +137,8 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 				t.Helper()
 				const id = "0123456789abcdef0123456789abcdef"
 				require.NoError(t, os.MkdirAll(dir, 0o700))
-				require.NoError(t, os.WriteFile(config.TransitionPath(dir), []byte("version: 1\nid: "+id+"\nsteps:\n- kind: pin\n  target: file\n"), 0o600))
-				cfg := &config.Config{CredentialStore: "file", CredentialTransitionID: id, Servers: map[string]config.Server{"other": {URL: "https://other.ex"}}}
+				require.NoError(t, os.WriteFile(config.TransitionPath(dir), []byte("version: 2\nid: "+id+"\nsteps:\n- kind: pin\n  target: file\n"), 0o600))
+				cfg := &config.Config{CredentialStore: "file", CredentialTransitionID: id, Profiles: map[string]config.Server{"other": {URL: "https://other.ex"}}}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
@@ -166,7 +166,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 				t.Helper()
 				// The login the message names is a new entry, so it
 				// carries the CA.
-				cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{config.ExecLoginPrefix + "x": {URL: url}}}
+				cfg := &config.Config{CredentialStore: "file", PluginLogins: map[string]config.Server{config.ExecLoginPrefix + "x": {URL: url}}}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
@@ -174,7 +174,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			login: clierr.RancherOwnProfile + " auth login 'prod' --url " + clierr.ShellQuote(url) + " --cacert " + clierr.ShellQuote(caPath) + " --token-stdin", hint: true,
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
-				cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"other": {URL: url, CA: caPath}}}
+				cfg := &config.Config{CredentialStore: "file", Profiles: map[string]config.Server{"other": {URL: url, CA: caPath}}}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 			}},
@@ -224,7 +224,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 				require.ErrorContains(t, err, "the credential store change record cannot be read")
 				assert.Equal(t, 1, strings.Count(err.Error(), tc.login), "a remedy the message already names is not added again")
 			case tc.inlineCA:
-				require.ErrorContains(t, err, "this exec entry carries the CA inline and --cacert needs a file; "+config.CAFileMeaning+"; or to log in without a terminal")
+				require.ErrorContains(t, err, "this exec block carries the CA inline and --cacert needs a file; "+config.CAFileMeaning+"; or to log in without a terminal")
 				assert.Empty(t, ce.Hint, "the login needs a file only the operator can name")
 			case tc.hint:
 				assert.Equal(t, tc.login, ce.Hint, "the login runs as written")
@@ -248,7 +248,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 func registeredHere(url, ca string) func(t *testing.T, dir string) {
 	return func(t *testing.T, dir string) {
 		t.Helper()
-		cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"prod-c-1": {URL: url, CA: ca}}}
+		cfg := &config.Config{CredentialStore: "file", Profiles: map[string]config.Server{"prod-c-1": {URL: url, CA: ca}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 	}
@@ -270,7 +270,7 @@ func TestTheLegacyShimNamesTheRemediesWithoutATerminal(t *testing.T) {
 		reuse bool
 	}{
 		{name: "a bare install"},
-		// With no cluster the plugin-created login does not run, so a
+		// With no cluster the kubectl login does not run, so a
 		// terminal sign-in keeps only the cluster token, as with reuse off.
 		{name: "token reuse on, no --cluster", reuse: true},
 	} {
@@ -306,6 +306,18 @@ func TestAuthLoginKeepsItsOwnNoTerminalRemedy(t *testing.T) {
 	assert.NotContains(t, err.Error(), "create kubeconfig")
 	_, ok := errors.AsType[*needsTerminal](err)
 	assert.True(t, ok)
+}
+
+// TestAuthLoginRemedyNamesItsOwnInlineCA asserts the remedy of a failed
+// first login given an inline CA says that the --cacert of this login
+// carries it, never an exec entry, and names <file> in the login it repeats.
+func TestAuthLoginRemedyNamesItsOwnInlineCA(t *testing.T) {
+	t.Parallel()
+	inline := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+	err := AuthLoginRemedy(interactiveLoginRequired("local", true), nil, "prod", "https://r.example.com", inline)
+	require.ErrorContains(t, err, "the --cacert of this login carries the CA inline and --cacert needs a file; "+config.CAFileMeaning)
+	require.ErrorContains(t, err, " auth login 'prod' --url 'https://r.example.com' --cacert <file> --token-stdin")
+	assert.NotContains(t, err.Error(), "exec entry")
 }
 
 // TestEverySignInPromptSaysItNeedsATerminal asserts each of the four
@@ -365,7 +377,7 @@ func (usernameOnly) NoInput() bool                            { return false }
 // this reaches the builder directly.
 func TestNoTerminalRemedyDoesNotSuggestANameRegisteredElsewhere(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"prod-c-1": {URL: "https://elsewhere.ex"}}}
+	cfg := &config.Config{CredentialStore: "file", Profiles: map[string]config.Server{"prod-c-1": {URL: "https://elsewhere.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 

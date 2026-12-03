@@ -6,7 +6,11 @@
 [!unix] skip 'ttyin (real pty) is unix-only'
 env RANCHER_CLI_CREDENTIAL_STORE=file
 
-exec rancher config add-server prod --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT -o json
+# The prod profile has the test server's URL and CA and no stored login token.
+mkdir $RANCHER_CLI_CONFIG_DIR
+exec sh -c 'printf "version: 2\nprofiles:\n  prod:\n    url: %s\n" "$1" > "$RANCHER_CLI_CONFIG_DIR/config.yaml"' sh $TEST_RANCHER_URL
+exec rancher auth set-server-ca prod --cacert $TEST_RANCHER_CACERT -o json
+jsonquery stdout data.profile prod
 ttyin -stdin creds.txt
 exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name prod --auth-provider localProvider
 jsonquery stdout kind ExecCredential

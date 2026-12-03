@@ -27,8 +27,8 @@ func entryFrom(name string) config.CASource {
 
 // TestResolveConnCAOrderWithTheVariable asserts the order of the CA a call
 // connects with: --cacert, then RANCHER_CLI_CACERT, then the saved CA of the
-// identified or matching entry, then the current entry's, and what it
-// returns as the CA's source. The variable wins over an identified entry's
+// identified or matching entry (every profile at one server holds the same
+// CA), and what it returns as the CA's source. The variable wins over an identified entry's
 // CA and over a matching entry's, with or without --server; the shim reads
 // it unless --skip-verify; RANCHER_CLI_URL naming another server skips it.
 // The entry identification is the same with and without the variable.
@@ -37,10 +37,9 @@ func TestResolveConnCAOrderWithTheVariable(t *testing.T) {
 	caEU := selfSignedCAPEM(t)
 	caFlag := selfSignedCAPEM(t)
 	caVar := selfSignedCAPEM(t)
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{
 		"prod":       {URL: "https://r.ex", CA: caProd},
-		"prod-eu":    {URL: "https://r.ex", CA: caEU},
-		"prod-plain": {URL: "https://r.ex"},
+		"prod-eu":    {URL: "https://r.ex", CA: caProd},
 		"prod-elsew": {URL: "https://elsewhere.ex", CA: caEU},
 	}}
 	dir := t.TempDir()
@@ -63,10 +62,9 @@ func TestResolveConnCAOrderWithTheVariable(t *testing.T) {
 		{name: "RANCHER_CLI_URL is the server: the first entry by name gives the CA", noServer: true, rancherURL: "https://r.ex", withVariable: caVar,
 			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caProd, fromWithout: entryFrom("prod")},
 		{name: "RANCHER_CLI_URL is the server, a --name that identifies an entry", noServer: true, rancherURL: "https://r.ex", wantName: "prod-eu-c-1", withVariable: caVar,
-			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caEU, fromWithout: entryFrom("prod-eu")},
+			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caProd, fromWithout: entryFrom("prod-eu")},
 		{name: "a server named, a --name that identifies an entry", wantName: "prod-eu-c-1", withVariable: caVar,
-			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caEU, fromWithout: entryFrom("prod-eu")},
-		{name: "an identified entry with no CA", wantName: "prod-plain-c-1", withVariable: caVar, fromWith: config.CASource{Kind: config.CASourceVariable}},
+			fromWith: config.CASource{Kind: config.CASourceVariable}, withoutVariable: caProd, fromWithout: entryFrom("prod-eu")},
 		{name: "--cacert beats the variable", cacert: caFlag, withVariable: caFlag, fromWith: config.CASource{Kind: config.CASourceFlag},
 			withoutVariable: caFlag, fromWithout: config.CASource{Kind: config.CASourceFlag}},
 		{name: "--cacert with no server named", noServer: true, cacert: caFlag, wantCode: clierr.CodeValidation},
@@ -128,7 +126,7 @@ func clierrOf(err error) (*clierr.Error, bool) {
 // is resolved like --cacert's: a file path is read, a PEM is used as is.
 func TestResolveConnCAReadsTheVariableAsAPathOrAPEM(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex"}}, CurrentServer: "prod"}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex"}}, DefaultProfile: "prod"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	ca := selfSignedCAPEM(t)
@@ -147,16 +145,16 @@ func TestResolveConnCAReadsTheVariableAsAPathOrAPEM(t *testing.T) {
 
 // TestResolveConnCANamesTheSourceOfAnUnreadableCA asserts the read error
 // names where the CA came from: --cacert, --cacerts for the legacy shim,
-// RANCHER_CLI_CACERT, or the server entry that saves it. The first three are
+// RANCHER_CLI_CACERT, or the profile that saves it. The first three are
 // values the exec block or kubectl's environment supplies, so a change there
-// answers them; the entry's saved path is in config.yaml, which none does.
+// answers them; the profile's saved path is in config.yaml, which none does.
 func TestResolveConnCANamesTheSourceOfAnUnreadableCA(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.pem")
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod": {URL: "https://r.ex", CA: missing},
 		"bare": {URL: "https://bare.ex"},
-	}, CurrentServer: "prod"}
+	}, DefaultProfile: "prod"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	for _, tc := range []struct {
@@ -169,8 +167,8 @@ func TestResolveConnCANamesTheSourceOfAnUnreadableCA(t *testing.T) {
 		{"the shim's flag", "https://r.ex", missing, "", true, "reading --cacerts: ", clierr.ClassFixInKubeconfig},
 		{"the variable", "https://bare.ex", "", missing, false, "reading RANCHER_CLI_CACERT: ", clierr.ClassFixInKubeconfig},
 		{"the variable, for the shim", "https://bare.ex", "", missing, true, "reading RANCHER_CLI_CACERT: ", clierr.ClassFixInKubeconfig},
-		{"a server entry's saved CA", "https://r.ex", "", "", false, "reading the CA of server entry 'prod': ", clierr.ClassNoFixInKubeconfig},
-		{"a server entry's saved CA, for the shim", "https://r.ex", "", "", true, "reading the CA of server entry 'prod': ", clierr.ClassNoFixInKubeconfig},
+		{"a profile's saved CA", "https://r.ex", "", "", false, "reading the CA of profile 'prod': ", clierr.ClassNoFixInKubeconfig},
+		{"a profile's saved CA, for the shim", "https://r.ex", "", "", true, "reading the CA of profile 'prod': ", clierr.ClassNoFixInKubeconfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(config.EnvCACert, tc.variable)
@@ -201,7 +199,7 @@ func TestTheChosenCAIsTheOneTheConnectionTrusts(t *testing.T) {
 	reach := func(t *testing.T, savedCA, variable string) error {
 		t.Helper()
 		dir := t.TempDir()
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL, CA: savedCA}}, CurrentServer: "prod"}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CA: savedCA}}, DefaultProfile: "prod"}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 		t.Setenv(config.EnvCACert, variable)
@@ -228,7 +226,7 @@ func TestTheChosenCAIsTheOneTheConnectionTrusts(t *testing.T) {
 // it reads the cache; the flag fast path never reads the variable.
 func TestAResolvedPathHitWithTheVariableSetIsServedFromTheCache(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
@@ -258,7 +256,7 @@ func TestAResolvedPathHitWithTheVariableSetIsServedFromTheCache(t *testing.T) {
 			ops, res, err := run(t, v, anchorFor(dir))
 			require.NoError(t, err)
 			assert.Equal(t, "cached-tok", res.Data.(*execCredential).Status.Token)
-			assert.Equal(t, map[string]int{"configload": 1, "stampread": 1}, ops)
+			assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "versionread": 1}, ops)
 		})
 	}
 	t.Run("an unreadable path fails the hit", func(t *testing.T) {
@@ -339,8 +337,8 @@ func TestNoTerminalLoginNamesWhereAnInlineCAIsCarried(t *testing.T) {
 		want string
 	}{
 		{"the variable", inline, config.CASource{Kind: config.CASourceVariable}, "RANCHER_CLI_CACERT carries the CA inline and --cacert needs a file"},
-		{"a server entry", inline, entryFrom("other"), "server entry 'other' carries the CA inline in config.yaml and --cacert needs a file"},
-		{"the flag", inline, config.CASource{Kind: config.CASourceFlag}, "this exec entry carries the CA inline and --cacert needs a file"},
+		{"a server entry", inline, entryFrom("other"), "profile 'other' carries the CA inline in config.yaml and --cacert needs a file"},
+		{"the flag", inline, config.CASource{Kind: config.CASourceFlag}, "this exec block carries the CA inline and --cacert needs a file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := NoTerminalLogin(nil, "", "c-1", url, tc.ca, tc.from, false)
@@ -356,7 +354,7 @@ func TestNoTerminalLoginNamesWhereAnInlineCAIsCarried(t *testing.T) {
 		assert.Contains(t, l.command.String(), " --cacert '/etc/ca.pem'")
 	})
 	t.Run("an entry registered here names no CA", func(t *testing.T) {
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 		l := NoTerminalLogin(cfg, "prod-c-1", "c-1", url, inline, config.CASource{Kind: config.CASourceVariable}, false)
 		assert.False(t, l.InlineCA)
 		assert.NotContains(t, l.command.String(), "--cacert")
@@ -387,7 +385,7 @@ func TestNoTerminalErrorNamesTheVariableThatCarriesTheCA(t *testing.T) {
 	}
 	err := call(t, ca)
 	require.ErrorContains(t, err, "RANCHER_CLI_CACERT carries the CA inline and --cacert needs a file")
-	assert.NotContains(t, err.Error(), "this exec entry carries the CA inline")
+	assert.NotContains(t, err.Error(), "this exec block carries the CA inline")
 
 	err = call(t, caPath)
 	require.ErrorContains(t, err, " --cacert "+clierr.ShellQuote(caPath))

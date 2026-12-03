@@ -41,7 +41,7 @@ func assertLeftOutClause(t *testing.T, text string, present, absent []string) {
 // server. cert is the certificate failure of the token's revoke, or nil.
 func nextLoginDeletion(entry string, cert *tlstrust.Details) (*Deletion, *revocationItem) {
 	const url = "https://r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{entry: {URL: url, TokenUserID: "u-abc12"}}}
+	cfg := withEntries(&config.Config{}, map[string]config.Server{entry: {URL: url, User: config.UserByID("u-abc12")}})
 	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc12"}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12",
 		entry: entry, trust: entry, reason: reasonFailed, cert: cert}
@@ -52,7 +52,7 @@ func nextLoginDeletion(entry string, cert *tlstrust.Details) (*Deletion, *revoca
 // TestTheCertificateRemedyOfARevokeLeavesOutTheSaveForAnEntryThatCannotBePrinted
 // asserts the CA clause of a certificate failure of a revoke that the next
 // login of an entry retries keeps the words that name the entry and what
-// <file> stands for, and leaves out the config update-server command and its
+// <file> stands for, and leaves out the auth set-server-ca command and its
 // lead-in, whether the CA came from the variable or not, with the note once.
 func TestTheCertificateRemedyOfARevokeLeavesOutTheSaveForAnEntryThatCannotBePrinted(t *testing.T) {
 	t.Parallel()
@@ -69,8 +69,8 @@ func TestTheCertificateRemedyOfARevokeLeavesOutTheSaveForAnEntryThatCannotBePrin
 				require.Equal(t, retryNextLogin, d.retry(it))
 				remedy := d.revokeTLSRemedy(it)
 				assertLeftOutClause(t, remedy.CA,
-					[]string{config.CAFileMeaning, "entry " + clierr.ShellQuote(tc.value)},
-					[]string{"update-server", ", run:", " with: "})
+					[]string{config.CAFileMeaning, "the server of profile " + clierr.ShellQuote(tc.value)},
+					[]string{string(config.SetServerCAWords), ", run:", " with: "})
 			})
 		}
 	}
@@ -80,7 +80,7 @@ func TestTheCertificateRemedyOfARevokeLeavesOutTheSaveForAnEntryThatCannotBePrin
 // asserts the warning line of an entry whose next login revokes its tokens
 // keeps the count, the entry and the words about the certificate when the
 // entry name cannot be printed, leaving out the auth login and, for a
-// certificate failure, the config update-server commands, with the note once.
+// certificate failure, the auth set-server-ca commands, with the note once.
 func TestTheWarningOfTokensThatTheNextLoginRevokesLeavesOutTheCommandsForAnEntryThatCannotBePrinted(t *testing.T) {
 	t.Parallel()
 	for _, tc := range refusedNames {
@@ -100,7 +100,7 @@ func TestTheWarningOfTokensThatTheNextLoginRevokesLeavesOutTheCommandsForAnEntry
 			require.Len(t, warnings, 1)
 			assertLeftOutClause(t, warnings[0],
 				[]string{"1 token(s) recorded on " + tc.value + " are revoked by the next login of " + tc.value, "its revoke failed on the server's certificate", "first save the server's CA"},
-				[]string{"auth login", "update-server", "run it with", " with: "})
+				[]string{"auth login", string(config.SetServerCAWords), "run it with", " with: "})
 		})
 	}
 }
@@ -140,7 +140,7 @@ func TestTheRemovalOfAPluginLoginEntryThatCannotBePrintedIsLeftOutOfTheRelogin(t
 			assert.False(t, hint.OK() && hint.Field() != "")
 			assertLeftOutClause(t, text,
 				[]string{"remove " + clierr.ShellQuote(tc.value), "the next call signs in as 'u-abc12' in a terminal"},
-				[]string{"auth logout", "delete-server", "remove " + clierr.ShellQuote(tc.value) + " with"})
+				[]string{"auth logout", string(config.EditWords), "remove " + clierr.ShellQuote(tc.value) + " with"})
 		})
 	}
 }
@@ -185,7 +185,7 @@ func TestTheNoTerminalRefusalNamesNoCreateKubeconfigForAnyClusterId(t *testing.T
 	refuse := func(t *testing.T, clusterID string) string {
 		t.Helper()
 		dir := t.TempDir()
-		cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}}}
+		cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: url}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 		store := config.NewFileStore(dir)
@@ -290,16 +290,16 @@ func TestTheLoginOfTheRouteToANamedEntryThatCannotBePrintedIsLeftOutWhenItIsTheC
 			assert.Nil(t, steps.Lines())
 
 			quoted := clierr.ShellQuote(tc.value)
-			noEntryHere := &config.Config{CurrentServer: tc.value, Servers: map[string]config.Server{tc.value: {URL: other}}}
+			noEntryHere := withEntries(&config.Config{DefaultProfile: tc.value}, map[string]config.Server{tc.value: {URL: other}})
 			ce := entryOnOtherServerError(noEntryHere, tc.value, url, "c-1")
 			assertLeftOutClause(t, ce.Message,
-				[]string{"the exec block names server entry " + quoted, "but this call runs for " + url + " and no entry is registered there", "regenerate the kubeconfig from " + quoted},
+				[]string{"the exec block names profile " + quoted, "but this call runs for " + url + " and no profile or kubectl login is at that server", "regenerate the kubeconfig from " + quoted},
 				[]string{"auth login", "kubeconfig --cluster", "regenerate the kubeconfig from " + quoted + ":"})
 
-			entryHere := &config.Config{CurrentServer: tc.value, Servers: map[string]config.Server{tc.value: {URL: other}, "prod": {URL: url}}}
+			entryHere := &config.Config{DefaultProfile: tc.value, Profiles: map[string]config.Server{tc.value: {URL: other}, "prod": {URL: url}}}
 			ce = entryOnOtherServerError(entryHere, tc.value, url, "c-1")
 			assertLeftOutClause(t, ce.Message,
-				[]string{"to use " + quoted + ", regenerate the kubeconfig from it", "to use " + url + ", regenerate it from an entry registered there"},
+				[]string{"to use " + quoted + ", regenerate the kubeconfig from it", "to use " + url + ", regenerate it from a profile or kubectl login at that server"},
 				[]string{"auth login", "from it:"})
 		})
 	}

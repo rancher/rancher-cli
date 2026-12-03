@@ -147,19 +147,21 @@ func ReadOnlyCachedCred(dir, key string, anchor *CacheAnchor) (token string, exp
 	return cred.Token, cred.Expiry, notice, nil
 }
 
-// ReadFileTokenSilent reads the login token for serverName from credentials.yaml
-// WITHOUT calling warnLoosePerm. Used only on completion paths
-// where any stderr output would appear as a TAB candidate.
+// ReadFileTokenSilent reads the login token of profile serverName from
+// credentials.yaml WITHOUT calling warnLoosePerm. Used only on completion
+// paths where any stderr output would appear as a TAB candidate. Only the
+// profiles of a file of this version are read; anything else is no token.
 func ReadFileTokenSilent(dir, serverName string) string {
-	b, err := readFile(filepath.Join(dir, "credentials.yaml"))
+	path := CredentialsFilePath(dir)
+	b, err := readFile(path)
+	if err != nil || IsExecLoginEntryName(serverName) {
+		return ""
+	}
+	c, err := parseCredentialsFile(path, b)
 	if err != nil {
 		return ""
 	}
-	var m map[string]string
-	if err := yaml.Unmarshal(b, &m); err != nil {
-		return ""
-	}
-	return m[serverName]
+	return c.Profiles[serverName]
 }
 
 // CachedCredEntry is CachedCredInfo with the bearer token included.

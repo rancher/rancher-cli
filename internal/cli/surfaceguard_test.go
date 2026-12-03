@@ -553,7 +553,7 @@ func TestSurfaceGuardsReportPlantedDepartures(t *testing.T) {
 		clean := plantedManifest(nil,
 			plantedCommand("get pod", runtime.ReadOnly, nil),
 			plantedCommand("create cluster", runtime.Mutating, nil),
-			plantedCommand("config list-servers", runtime.Local, nil),
+			plantedCommand("auth list-tokens", runtime.Local, nil),
 			plantedCommand("config use-server", runtime.Local, nil),
 			plantedCommand("cluster set-autoscaling", runtime.Mutating, nil),
 			plantedCommand("cluster scale", runtime.Mutating, nil),

@@ -5,15 +5,11 @@ USAGE:
    rancher config [command] [flags]
 
 COMMANDS:
-   add-server:       Add a Rancher server entry
-   delete-server:    Delete a configured server and its stored credentials
    edit:             Edit the config file in $VISUAL or $EDITOR (needs a TTY)
-   list-servers:     List configured servers
    path:             Print the resolved config file path
    set-completion:   Configure live shell completion (network on/off, timeout)
    set-token-reuse:  Let the kubectl exec plugin reuse one login credential per server (on|off)
    status:           Print config diagnostics: file path and effective credential store
-   update-server:    Change a configured server's URL or CA
 
 FLAGS:
    --help, -h  show help
@@ -24,4 +20,4 @@ GLOBAL FLAGS:
    --debug                     print telemetry upload details on stderr (development builds)
    --no-input                  never prompt; fail with an error when the input is ambiguous
    --output string, -o string  table|wide|json|yaml|name|template=<go-template>
-   --profile string            the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too
+   --profile string            the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too

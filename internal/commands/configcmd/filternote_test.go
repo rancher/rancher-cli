@@ -8,15 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestServerDeletesPrintNoFilterNote asserts config delete-server and config
-// update-server, whose text has the lines of a certificate failure with
-// their hidden characters removed, print no line about removed characters.
-func TestServerDeletesPrintNoFilterNote(t *testing.T) {
-	t.Parallel()
-	assert.True(t, configDeleteServerCmd{}.Describe().NoFilterNote)
-	assert.True(t, configUpdateServerCmd{}.Describe().NoFilterNote)
-}
-
 // TestProjectFieldsKeepsOneKeyForTwoFilteredKeys asserts that two keys that
 // differ only by a character the filter removed are one key of the json
 // projection, the later value winning, with no mark in a key or a value, and

@@ -25,7 +25,7 @@ func TestTrustPromptLabelPrintsUnchangedBesideAHiddenCertificateCharacter(t *tes
 	var errw bytes.Buffer
 	confirmTrust(t.Context(), ui.New(&errw, newLineReader("n"), false, true), d, "")
 	got := errw.String()
-	assert.True(t, strings.HasSuffix(got, "\ntrust this certificate for this server entry? [y/N]: "), got)
+	assert.True(t, strings.HasSuffix(got, "\ntrust this certificate for this server? [y/N]: "), got)
 	assert.NotContains(t, got, `"`)
 	assert.NotContains(t, got, "\u200b")
 	assert.NotContains(t, got, `\u200b`)

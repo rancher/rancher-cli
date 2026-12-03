@@ -40,9 +40,9 @@ func TestFullCallbackCatalogNames(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

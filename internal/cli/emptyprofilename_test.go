@@ -20,8 +20,9 @@ import (
 var emptyProfileNames = []string{"", " ", "\t", " \t ", "\u00a0"}
 
 // emptyNameForm is one way to type an empty profile name on a command: the
-// words with {name} in place of the profile name and {url} in place of the
-// server URL, and the process environment of the run.
+// words with {name} in place of the profile name, {url} in place of the
+// server URL and {cacert} in place of a CA file of the server, and the
+// process environment of the run.
 type emptyNameForm struct {
 	label string
 	words []string
@@ -58,11 +59,27 @@ var emptyNameForms = map[string][]emptyNameForm{
 		{label: "with --profile", words: []string{"auth", "set-default-profile", "--profile", "alice", "{name}"}},
 		{label: "with the profile variable", words: []string{"auth", "set-default-profile", "{name}"}, env: map[string]string{config.EnvProfile: "alice"}},
 	},
+	"auth delete-profile": {
+		{label: "bare", words: []string{"auth", "delete-profile", "{name}"}},
+		{label: "name after --", words: []string{"auth", "delete-profile", "--", "{name}"}},
+		{label: "with --profile", words: []string{"auth", "delete-profile", "--profile", "alice", "{name}"}},
+		{label: "with the profile variable", words: []string{"auth", "delete-profile", "{name}"}, env: map[string]string{config.EnvProfile: "alice"}},
+	},
+	"auth set-server-ca": {
+		{label: "bare", words: []string{"auth", "set-server-ca", "{name}"}},
+		{label: "name before --cacert", words: []string{"auth", "set-server-ca", "{name}", "--cacert", "{cacert}"}},
+		{label: "name after --cacert", words: []string{"auth", "set-server-ca", "--cacert", "{cacert}", "{name}"}},
+		{label: "name before --clear-cacert", words: []string{"auth", "set-server-ca", "{name}", "--clear-cacert"}},
+		{label: "name after --clear-cacert", words: []string{"auth", "set-server-ca", "--clear-cacert", "{name}"}},
+		{label: "name after --", words: []string{"auth", "set-server-ca", "--clear-cacert", "--", "{name}"}},
+		{label: "with --profile", words: []string{"auth", "set-server-ca", "--profile", "alice", "{name}", "--clear-cacert"}},
+		{label: "with the profile variable", words: []string{"auth", "set-server-ca", "{name}", "--clear-cacert"}, env: map[string]string{config.EnvProfile: "alice"}},
+	},
 }
 
-// argv is the form's command line with name and url filled in. -o json comes
-// first: after -- it would be two more arguments.
-func (f emptyNameForm) argv(name, url string) []string {
+// argv is the form's command line with name, url and cacert filled in. -o
+// json comes first: after -- it would be two more arguments.
+func (f emptyNameForm) argv(name, url, cacert string) []string {
 	out := []string{"-o", "json"}
 	for _, w := range f.words {
 		switch w {
@@ -70,6 +87,8 @@ func (f emptyNameForm) argv(name, url string) []string {
 			w = name
 		case "{url}":
 			w = url
+		case "{cacert}":
+			w = cacert
 		}
 		out = append(out, w)
 	}
@@ -118,8 +137,10 @@ func TestAnEmptyProfileNameArgumentIsRefused(t *testing.T) {
 					for k, v := range form.env {
 						t.Setenv(k, v)
 					}
-					requireEmptyNameRefused(t, f, command, form.argv(empty, f.url))
-					assert.Equal(t, "alice", f.currentServer(t))
+					requireEmptyNameRefused(t, f, command, form.argv(empty, f.url, f.caFile))
+					cfg, err := config.Load(config.FilePath(f.dir))
+					require.NoError(t, err)
+					assert.Equal(t, "alice", cfg.DefaultProfile)
 					store := config.NewFileStore(f.dir)
 					for name, want := range map[string]string{"alice": aliceToken, "bob": bobToken} {
 						got, err := store.GetToken(config.ServerRef{Name: name, URL: f.url})
@@ -143,8 +164,8 @@ func TestAnEmptyProfileNameIsRefusedBeforeTheConfigIsRead(t *testing.T) {
 		for _, empty := range []string{"", "  "} {
 			t.Run(fmt.Sprintf("%s/%q", command, empty), func(t *testing.T) {
 				f := newProfileFixture(t)
-				require.NoError(t, os.WriteFile(config.FilePath(f.dir), []byte("servers: [unclosed\n\t: :"), 0o600))
-				requireEmptyNameRefused(t, f, command, forms[0].argv(empty, f.url))
+				require.NoError(t, os.WriteFile(config.FilePath(f.dir), []byte("version: 2\nprofiles: [unclosed\n\t: :"), 0o600))
+				requireEmptyNameRefused(t, f, command, forms[0].argv(empty, f.url, f.caFile))
 			})
 		}
 	}
@@ -187,7 +208,11 @@ func TestAProfileNameThatIsNotEmptyIsNotRefusedAsEmpty(t *testing.T) {
 	}
 
 	t.Run("a profile of the directory", func(t *testing.T) {
-		for _, argv := range [][]string{{"auth", "logout", "bob"}, {"auth", "set-default-profile", "bob"}} {
+		for _, argv := range [][]string{
+			{"auth", "logout", "bob"},
+			{"auth", "set-default-profile", "bob"},
+			{"auth", "delete-profile", "bob"},
+		} {
 			ce, code := run(t, argv...)
 			assert.Zero(t, code, "rancher %q: %+v", argv, ce)
 		}
@@ -204,8 +229,11 @@ func TestAProfileNameThatIsNotEmptyIsNotRefusedAsEmpty(t *testing.T) {
 		for _, command := range clierr.ProfileNameCommandWords() {
 			for _, name := range []string{" bob", "bob ", " bob "} {
 				argv := slices.Concat(strings.Fields(command), []string{name})
-				if command == "auth login" {
+				switch command {
+				case "auth login":
 					argv = append(argv, "--no-input")
+				case "auth set-server-ca":
+					argv = append(argv, "--clear-cacert")
 				}
 				ce, code := run(t, argv...)
 				assert.Equal(t, 4, code, "rancher %q: %+v", argv, ce)
@@ -220,10 +248,7 @@ func TestAProfileNameThatIsNotEmptyIsNotRefusedAsEmpty(t *testing.T) {
 // a profile name but is not one, each with what it names. A row that matches no
 // command is an error.
 var profileNameArgumentNotes = map[string]string{
-	"config add-server":    "names a server entry to create, change or remove; it does not choose a profile to act as",
-	"config delete-server": "names a server entry to create, change or remove; it does not choose a profile to act as",
-	"config update-server": "names a server entry to create, change or remove; it does not choose a profile to act as",
-	"auth delete-token":    "names an exec-credential cache record",
+	"auth delete-token": "names an exec-credential cache record",
 }
 
 // canNameAProfile reports whether the command has an argument that can name a

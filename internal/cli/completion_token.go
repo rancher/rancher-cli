@@ -63,11 +63,11 @@ func resolveCompletionConnection() completionConnection {
 				completionDebugf("stop: the line names a profile the run would refuse: %v", err)
 				return conn
 			}
-			srv := cfg.Servers[sel.Name]
+			srv := cfg.Entry(sel.Name)
 			conn.ServerURL = srv.URL
 			conn.CACert = srv.CA
 		default:
-			if _, srv, err := cfg.CurrentServerEntry(); err == nil {
+			if _, srv, err := cfg.DefaultProfileEntry(); err == nil {
 				conn.ServerURL = srv.URL
 				conn.CACert = srv.CA
 			}
@@ -223,7 +223,7 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 		// whose kubectl token is cached for the same server and cluster, and
 		// with no profile no record answers.
 		cfg := storedConfigSnapshot()
-		if !profileOK || cfg == nil || !e.BelongsToProfile(profile, cfg.Servers[profile].TokenUserID) {
+		if !profileOK || cfg == nil || !e.BelongsToProfile(profile, cfg.Entry(profile).User.ID) {
 			continue
 		}
 		native = append(native, e)
@@ -251,7 +251,7 @@ func completionCacheProfile(sel config.Selection, serverURL string) (string, boo
 		return sel.Name, true
 	}
 	if cfg := storedConfigSnapshot(); cfg != nil {
-		if name, entry, err := cfg.CurrentServerEntry(); err == nil && config.SameServerURL(entry.URL, serverURL) {
+		if name, entry, err := cfg.DefaultProfileEntry(); err == nil && config.SameServerURL(entry.URL, serverURL) {
 			return name, true
 		}
 	}
@@ -320,9 +320,9 @@ func fileStoreTokenSilentFor(dir, effectiveURL string, sel config.Selection) str
 	// the token of another entry that shares the URL, because completion runs
 	// silently and an unexpected identity could not be noticed or corrected
 	// the way an interactive command's output allows.
-	name, cur, err := cfg.CurrentServerEntry()
+	name, cur, err := cfg.DefaultProfileEntry()
 	if sel.Selected() {
-		name, cur, err = sel.Name, cfg.Servers[sel.Name], nil
+		name, cur, err = sel.Name, cfg.Entry(sel.Name), nil
 	}
 	if err == nil && config.SameServerURL(cur.URL, effectiveURL) {
 		tok := config.ReadFileTokenSilent(dir, name)
@@ -336,7 +336,7 @@ func fileStoreTokenSilentFor(dir, effectiveURL string, sel config.Selection) str
 	// If no stored server matches unambiguously, skip the file token (the effective
 	// URL is pointing at a different server than any stored context).
 	var matchName string
-	for name, srv := range cfg.Servers {
+	for name, srv := range cfg.Entries() {
 		if config.SameServerURL(srv.URL, effectiveURL) {
 			if matchName != "" {
 				// Ambiguous: two stored servers share the same URL - skip.

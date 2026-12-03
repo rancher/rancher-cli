@@ -17,7 +17,7 @@ func bindingIDs(t *testing.T, dir string, names ...string) map[string]string {
 	require.NoError(t, err)
 	out := make(map[string]string, len(names))
 	for _, n := range names {
-		out[n] = cfg.Servers[n].CacheBindingID
+		out[n] = cfg.Entry(n).CacheBindingID
 	}
 	return out
 }
@@ -39,9 +39,9 @@ func TestLogoutAdvancesTheCacheBindingBeforeDeleting(t *testing.T) {
 
 	seed, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	entry := seed.Servers["acme"]
+	entry := seed.Entry("acme")
 	require.NoError(t, config.AdvanceCacheBinding(&entry))
-	seed.Servers["acme"] = entry
+	cmdtest.SetEntry(seed, "acme", entry)
 	seed.SetPath(config.FilePath(dir))
 	require.NoError(t, seed.Write())
 	before := bindingIDs(t, dir, "acme")
@@ -69,7 +69,7 @@ func TestLogoutAdvancesTheCacheBindingBeforeDeleting(t *testing.T) {
 		if what == "config.yaml" && pausedAfterFirstWrite == "" {
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			pausedAfterFirstWrite = cfg.Servers["acme"].CacheWritesPaused + "."
+			pausedAfterFirstWrite = cfg.Entry("acme").CacheWritesPaused + "."
 		}
 	})
 	t.Cleanup(restoreAfter)
@@ -83,7 +83,7 @@ func TestLogoutAdvancesTheCacheBindingBeforeDeleting(t *testing.T) {
 	assert.NotEmpty(t, after["acme"])
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.False(t, cfg.Servers["acme"].Paused(), "and the last write resumes them")
+	assert.False(t, cfg.Entry("acme").Paused(), "and the last write resumes them")
 	_, gerr := store.GetToken(ref)
 	require.ErrorIs(t, gerr, config.ErrNoToken, "and the credential is gone afterwards")
 }
@@ -108,6 +108,6 @@ func TestLogoutAllAdvancesEveryTargetsCacheBinding(t *testing.T) {
 	for _, n := range []string{"acme", "acme2"} {
 		assert.NotEmpty(t, after[n], "%s has a binding", n)
 		assert.NotEqual(t, before[n], after[n], "%s advanced", n)
-		assert.False(t, cfg.Servers[n].Paused(), "%s resumed by the last write", n)
+		assert.False(t, cfg.Entry(n).Paused(), "%s resumed by the last write", n)
 	}
 }

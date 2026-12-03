@@ -119,7 +119,7 @@ func TestLoginPlainExistingEntryRejectsUntrustedCert(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, tlstrust.KindUnknownAuthority, details.Kind)
 	assert.Empty(t, ce.Hint, "the new CA path is unknown - remediation belongs in the body, never a hint")
-	assert.Contains(t, ce.Message, "rancher config update-server 'prod' --cacert")
+	assert.Contains(t, ce.Message, "rancher auth set-server-ca 'prod' --cacert")
 
 	_, tokErr := store.GetToken(config.ServerRef{Name: "prod"})
 	assert.Error(t, tokErr, "the token must never be persisted")
@@ -201,9 +201,9 @@ func TestLoginProviderFlowReloginUsesStoredCAWithoutCacert(t *testing.T) {
 }
 
 // TestLoginPlainStoredCAPathMissingNamesEntry asserts the stored-path arm: once
-// a CA path stored with an entry disappears from disk, plain login is a hard
-// local error naming the entry and the exact repair command - never a
-// silent system-roots fallback.
+// a CA path saved for a profile's server disappears from disk, plain login is
+// a hard local error naming the profile and the command that saves another CA
+// for the profiles at that server - never a silent system-roots fallback.
 func TestLoginPlainStoredCAPathMissingNamesEntry(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
@@ -214,9 +214,9 @@ func TestLoginPlainStoredCAPathMissingNamesEntry(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Contains(t, ce.Message, `"prod"`)
-	assert.Contains(t, ce.Message, "rancher config delete-server 'prod'")
-	assert.Empty(t, ce.Hint, "no name-appropriate single command exists - restore the file, or delete-server - so no hint is emitted")
+	assert.Contains(t, ce.Message, "profile 'prod'")
+	assert.Contains(t, ce.Message, clierr.NewCommand(config.SetServerCAWords).Arg("prod").FlagText(config.CAFileFlag).String())
+	assert.Empty(t, ce.Hint, "the command needs a file the CLI cannot name, so no hint is emitted")
 }
 
 func TestLoginHostnameMismatchNeverSuggestsCacert(t *testing.T) {
@@ -344,7 +344,7 @@ func TestLoginConflictWhenExplicitCacertFileContentRotatesDuringDelegatedLogin(t
 
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.NotContains(t, cfg.Servers, "prod", "registration itself conflicted; no entry, no auth attempt")
+	assert.NotContains(t, cfg.EntryNames(), "prod", "registration itself conflicted; no entry, no auth attempt")
 }
 
 // TestServerLabelMatchesOriginSpelling asserts that the preflight names the

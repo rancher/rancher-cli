@@ -197,12 +197,16 @@ func yamlWalkJSON(t *testing.T, node any, path string, tags map[string]bool, mar
 // yamlWriter describes one writer and its reader for the reflection test.
 type yamlWriter[T any] struct {
 	name string
+	// onDisk is the value the writer marshals for v, when it is not v
+	// itself; nil for v.
+	onDisk func(v *T) any
 	// exempt lists the Go paths of fields the reader requires in a fixed
 	// form, each with the reason; jsonExempt lists the same fields by their
 	// json path.
 	exempt     map[string]string
 	jsonExempt map[string]string
-	// fix sets the exempt fields to a valid form.
+	// fix sets the exempt fields, and the map keys the reader requires in a
+	// form, to a valid form.
 	fix func(*T)
 	// refuse runs the reader's validation on a value and returns its error;
 	// a writer with exempt fields has one.
@@ -255,7 +259,11 @@ func (w yamlWriter[T]) roundTrip(t *testing.T, marker string, ordinary bool) (ma
 		assert.False(t, bytes.ContainsRune(raw, r), "%s: %U is written raw", w.name, r)
 	}
 	if ordinary {
-		want, err := sigsyaml.Marshal(&v)
+		var lib any = &v
+		if w.onDisk != nil {
+			lib = w.onDisk(&v)
+		}
+		want, err := sigsyaml.Marshal(lib)
 		require.NoError(t, err)
 		assert.Equal(t, want, raw, "%s: the bytes differ from the library's", w.name)
 	}
@@ -340,6 +348,18 @@ func (w yamlWriter[T]) run(t *testing.T) {
 
 func yamlHex(n int) string { return strings.Repeat("a", n) }
 
+// prefixedKeys is m with ExecLoginPrefix before every key.
+func prefixedKeys[V any](m map[string]V) map[string]V {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]V, len(m))
+	for k, v := range m {
+		out[ExecLoginPrefix+k] = v
+	}
+	return out
+}
+
 // TestYAMLWritersReadBackEveryRefusedCharacter asserts each writer type, with
 // every string field and map key filled with the 35 refused characters and
 // their neighbours (and again with each of the 35 alone), is written by the
@@ -351,7 +371,8 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 	t.Run("config.yaml", func(t *testing.T) {
 		yamlWriter[Config]{
 			name: "Config.Write",
-			fix:  func(*Config) {},
+			// A plugin login's name starts with ExecLoginPrefix.
+			fix:  func(c *Config) { c.PluginLogins = prefixedKeys(c.PluginLogins) },
 			file: func(dir string, _ *Config) string { return FilePath(dir) },
 			write: func(dir string, v *Config) error {
 				v.SetPath(FilePath(dir))
@@ -368,21 +389,22 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 		}.run(t)
 	})
 	t.Run("credentials.yaml", func(t *testing.T) {
-		yamlWriter[map[string]string]{
+		yamlWriter[credentialsFile]{
 			name: "fileStore.write",
-			fix:  func(*map[string]string) {},
-			file: func(dir string, _ *map[string]string) string { return CredentialsFilePath(dir) },
-			write: func(dir string, v *map[string]string) error {
-				return newFileStore(dir, &noticeBuffer{}).write(*v)
+			// A plugin login's name starts with ExecLoginPrefix.
+			fix:  func(c *credentialsFile) { c.PluginLogins = prefixedKeys(c.PluginLogins) },
+			file: func(dir string, _ *credentialsFile) string { return CredentialsFilePath(dir) },
+			write: func(dir string, v *credentialsFile) error {
+				return newFileStore(dir, &noticeBuffer{}).write(v)
 			},
-			read: func(t *testing.T, dir string, _ *map[string]string) *map[string]string {
+			read: func(t *testing.T, dir string, _ *credentialsFile) *credentialsFile {
 				t.Helper()
-				m, err := newFileStore(dir, &noticeBuffer{}).read()
+				c, err := newFileStore(dir, &noticeBuffer{}).readFile()
 				require.NoError(t, err)
-				for k, val := range m {
+				for k, val := range c.Profiles {
 					assert.Equal(t, val, ReadFileTokenSilent(dir, k), "ReadFileTokenSilent")
 				}
-				return &m
+				return c
 			},
 		}.run(t)
 	})
@@ -423,8 +445,15 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 				"prior.id":          "the reader requires lower-case hex of a fixed length",
 				"prior.fingerprint": "the reader requires lower-case hex of a fixed length",
 			},
+			onDisk: func(v *identityRecord) any {
+				r := *v
+				r.Entry = credentialKey(v.Entry)
+				return &r
+			},
 			refuse: func(dir string, v *identityRecord) error {
-				data, err := yamlwrite.Marshal(*v)
+				r := *v
+				r.Entry = credentialKey(v.Entry)
+				data, err := yamlwrite.Marshal(r)
 				if err != nil {
 					return err
 				}
@@ -459,6 +488,7 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 				"Version":                  "the reader accepts one version",
 				"ID":                       "the reader requires lower-case hex of a fixed length",
 				"Steps[].Kind":             "the reader accepts two kinds",
+				"Steps[].EntryKind":        "the reader requires the kind of the step's entry",
 				"Steps[].Source":           "the reader accepts the file backend, the keychain or a helper",
 				"Steps[].VerificationID":   "the reader requires lower-case hex of a fixed length",
 				"Steps[].CredentialDigest": "the reader requires lower-case hex of a fixed length",
@@ -466,6 +496,7 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 			jsonExempt: map[string]string{
 				"id":                       "the reader requires lower-case hex of a fixed length",
 				"steps[].kind":             "the reader accepts two kinds",
+				"steps[].entryKind":        "the reader requires the kind of the step's entry",
 				"steps[].source":           "the reader accepts the file backend, the keychain or a helper",
 				"steps[].verificationId":   "the reader requires lower-case hex of a fixed length",
 				"steps[].credentialDigest": "the reader requires lower-case hex of a fixed length",
@@ -475,6 +506,7 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 				m.Version = transitionVersion
 				m.ID = yamlHex(transitionIDLen)
 				m.Steps[0].Kind = transitionDelete
+				m.Steps[0].EntryKind = stepEntryKind(m.Steps[0].Entry)
 				m.Steps[0].Source = backendFile
 				m.Steps[0].VerificationID = yamlHex(transitionIDLen)
 				m.Steps[0].CredentialDigest = yamlHex(identityFingerprintLen)
@@ -526,7 +558,7 @@ func yamlConfigRow(field string, set func(c *Config, marker string), get func(c 
 	return yamlRow{"Config.Write", field, func(t *testing.T, marker string) {
 		t.Helper()
 		dir := t.TempDir()
-		c := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+		c := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 		set(c, marker)
 		c.SetPath(FilePath(dir))
 		require.NoError(t, c.Write())
@@ -537,7 +569,7 @@ func yamlConfigRow(field string, set func(c *Config, marker string), get func(c 
 }
 
 func yamlOnlyServer(c *Config) Server {
-	for _, s := range c.Servers {
+	for _, s := range c.Entries() {
 		return s
 	}
 	return Server{}
@@ -548,10 +580,11 @@ func yamlStepRow(field string, set func(s *transitionStep, marker string), get f
 		t.Helper()
 		dir := t.TempDir()
 		step := transitionStep{
-			Kind: transitionDelete, Entry: "e", Source: backendFile,
+			Kind: transitionDelete, Entry: "e", EntryKind: stepEntryKind("e"), Source: backendFile,
 			VerificationID: yamlHex(transitionIDLen), CredentialDigest: yamlHex(identityFingerprintLen),
 		}
 		set(&step, marker)
+		step.EntryKind = stepEntryKind(step.Entry)
 		require.NoError(t, writeTransition(dir, transitionManifest{Version: transitionVersion, ID: yamlHex(transitionIDLen), Steps: []transitionStep{step}}))
 		m, err := readTransition(dir)
 		require.NoError(t, err)
@@ -596,23 +629,23 @@ func yamlHelperRow(field string, set func(r *HelperRecord, marker string), get f
 // refused character comes back exactly from the file its writer wrote.
 func TestYAMLWritersReadBackNamedFields(t *testing.T) {
 	setServer := func(c *Config, change func(s *Server)) {
-		s := c.Servers["prod"]
+		s := c.Entry("prod")
 		change(&s)
-		c.Servers["prod"] = s
+		c.SetEntry("prod", s)
 	}
 	rows := []yamlRow{
 		yamlConfigRow("servers key", func(c *Config, m string) {
-			c.Servers = map[string]Server{m: {URL: "https://r.ex"}}
+			c.Profiles = map[string]Server{m: {URL: "https://r.ex"}}
 		}, func(c *Config) string {
-			for k := range c.Servers {
+			for k := range c.Entries() {
 				return k
 			}
 			return ""
 		}),
-		yamlConfigRow("currentServer", func(c *Config, m string) { c.CurrentServer = m }, func(c *Config) string { return c.CurrentServer }),
+		yamlConfigRow("currentServer", func(c *Config, m string) { c.DefaultProfile = m }, func(c *Config) string { return c.DefaultProfile }),
 		yamlConfigRow("servers.<n>.url", func(c *Config, m string) { setServer(c, func(s *Server) { s.URL = m }) }, func(c *Config) string { return yamlOnlyServer(c).URL }),
-		yamlConfigRow("servers.<n>.tokenAuthConfig", func(c *Config, m string) { setServer(c, func(s *Server) { s.TokenAuthConfig = m }) }, func(c *Config) string { return yamlOnlyServer(c).TokenAuthConfig }),
-		yamlConfigRow("servers.<n>.tokenUserId", func(c *Config, m string) { setServer(c, func(s *Server) { s.TokenUserID = m }) }, func(c *Config) string { return yamlOnlyServer(c).TokenUserID }),
+		yamlConfigRow("servers.<n>.tokenAuthConfig", func(c *Config, m string) { setServer(c, func(s *Server) { s.AuthConfig = m }) }, func(c *Config) string { return yamlOnlyServer(c).AuthConfig }),
+		yamlConfigRow("servers.<n>.tokenUserId", func(c *Config, m string) { setServer(c, func(s *Server) { s.User = UserByID(m) }) }, func(c *Config) string { return yamlOnlyServer(c).User.ID }),
 		yamlConfigRow("servers.<n>.tokenRef.name", func(c *Config, m string) {
 			setServer(c, func(s *Server) { s.TokenRef = &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: m} })
 		}, func(c *Config) string { return yamlOnlyServer(c).TokenRef.Name }),
@@ -631,7 +664,7 @@ func TestYAMLWritersReadBackNamedFields(t *testing.T) {
 			t.Helper()
 			dir := t.TempDir()
 			f := newFileStore(dir, &noticeBuffer{})
-			require.NoError(t, f.write(map[string]string{"prod": marker}))
+			require.NoError(t, f.write(&credentialsFile{Profiles: map[string]string{"prod": marker}}))
 			m, err := f.read()
 			require.NoError(t, err)
 			assert.Equal(t, marker, m["prod"])
@@ -641,7 +674,7 @@ func TestYAMLWritersReadBackNamedFields(t *testing.T) {
 			t.Helper()
 			dir := t.TempDir()
 			f := newFileStore(dir, &noticeBuffer{})
-			require.NoError(t, f.write(map[string]string{marker: "tok"}))
+			require.NoError(t, f.write(&credentialsFile{Profiles: map[string]string{marker: "tok"}}))
 			m, err := f.read()
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{marker: "tok"}, m)
@@ -693,13 +726,13 @@ func TestYAMLWritersReadBackNamedFields(t *testing.T) {
 // write fail and leaves an existing config.yaml as it was.
 func TestConfigWriteLeavesTheFileAloneWhenAKeyIsTooLong(t *testing.T) {
 	dir := t.TempDir()
-	c := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	c := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	c.SetPath(FilePath(dir))
 	require.NoError(t, c.Write())
 	before, err := os.ReadFile(FilePath(dir))
 	require.NoError(t, err)
 
-	long := &Config{Servers: map[string]Server{strings.Repeat("\u007f", 171): {URL: "https://r.ex"}}}
+	long := &Config{Profiles: map[string]Server{strings.Repeat("\u007f", 171): {URL: "https://r.ex"}}}
 	long.SetPath(FilePath(dir))
 	require.Error(t, long.Write())
 
@@ -734,8 +767,8 @@ func TestLoginWithRefusedCharactersIsStoredAndReadBack(t *testing.T) {
 
 			cfg, err := Load(FilePath(dir))
 			require.NoError(t, err)
-			names := make([]string, 0, len(cfg.Servers))
-			for n := range cfg.Servers {
+			names := make([]string, 0, cfg.EntryCount())
+			for n := range cfg.Entries() {
 				names = append(names, n)
 			}
 			require.True(t, slices.Contains(names, tc.entry), "the config holds %q, not %q", names, tc.entry)

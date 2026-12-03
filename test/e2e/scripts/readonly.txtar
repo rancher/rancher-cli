@@ -41,4 +41,5 @@ stderr 'config path is a local command'
 env RANCHER_CLI_READONLY=
 
 -- ro-config/config.yaml --
+version: 2
 readOnly: true

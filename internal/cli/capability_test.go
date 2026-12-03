@@ -125,8 +125,8 @@ func checkerFor(t *testing.T, srv *httptest.Server) *capabilityChecker {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "acme",
-		Servers:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(pemFromServer(t, srv))}},
+		DefaultProfile: "acme",
+		Profiles:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(pemFromServer(t, srv))}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

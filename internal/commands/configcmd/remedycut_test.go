@@ -33,7 +33,7 @@ func cutRows(t *testing.T) map[string]cutRow {
 	const server = "https://r.example.test"
 	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}
 	v3 := clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}
-	entry := config.Server{URL: server, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a",
+	entry := config.Server{URL: server, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"),
 		SupersededTokens: []config.SupersededToken{
 			{Ref: ext, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"},
 			{Ref: v3, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"},

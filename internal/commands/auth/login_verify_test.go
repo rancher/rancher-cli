@@ -116,7 +116,7 @@ func TestLoginRecordsThePastedTokensOwner(t *testing.T) {
 		assert.Equal(t, want, res.Data.(map[string]any)["tokenUserId"])
 		cfg, lerr := config.Load(config.FilePath(dir))
 		require.NoError(t, lerr)
-		assert.Equal(t, want, cfg.Servers["prod"].TokenUserID)
+		assert.Equal(t, want, cfg.Entry("prod").User.ID)
 		assert.Equal(t, wantRequests, requests)
 	}
 }
@@ -214,9 +214,8 @@ func TestLoginProviderFlowSkipsVerifyEvenWhenWired(t *testing.T) {
 }
 
 // TestLoginDelegatedVerifiesTokenBeforeStoring asserts that the verification
-// round-trip also runs on the --url (delegated) path, immediately after this
-// login's own registration commits - not only for an already-registered
-// entry.
+// round-trip also runs on the --url path of a new name, not only for a
+// profile that exists.
 func TestLoginDelegatedVerifiesTokenBeforeStoring(t *testing.T) {
 	t.Parallel()
 	srv := newVerifyFake(t, "id:sec")
@@ -227,16 +226,12 @@ func TestLoginDelegatedVerifiesTokenBeforeStoring(t *testing.T) {
 	assert.True(t, strings.HasPrefix(res.Text, "logged in to prod ("+srv.URL+")"))
 }
 
-// TestLoginDelegatedVerifyFailureGetsUndoGuidanceNotNoVerifyHint asserts that a
-// verify failure on the --url (delegated) path is decorated exactly like any
-// other delegated auth failure: the message keeps the undo-the-registration
-// guidance and the hint stays the retry command, not the --no-verify hint a
-// plain (already-registered) login's verify failure gets - an orphaned
-// registration is the bigger problem, so undoing it is the safe default
-// action, not silently storing a token against a server the operator just
-// failed to reach. --no-verify still gets mentioned, but only in the message
-// body, as a secondary option.
-func TestLoginDelegatedVerifyFailureGetsUndoGuidanceNotNoVerifyHint(t *testing.T) {
+// TestLoginDelegatedVerifyFailureWritesNoProfile asserts a verify failure on
+// the first login of a new name with --url: the message mentions --no-verify,
+// names no removal of a profile, no profile is written and the token that
+// failed verification is never stored. The hint is not the login of the name
+// alone, which would be refused with no profile of that name.
+func TestLoginDelegatedVerifyFailureWritesNoProfile(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
 	cmd := verifyLoginCmd(dir, store)
@@ -244,14 +239,13 @@ func TestLoginDelegatedVerifyFailureGetsUndoGuidanceNotNoVerifyHint(t *testing.T
 	_, err := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'fresh'", ce.Hint, "the hint stays the undo-registration retry command, not --no-verify")
-	assert.Contains(t, ce.Message, "delete-server", "the message keeps the undo-the-registration guidance")
-	assert.Contains(t, ce.Message, "--no-verify", "the message also mentions --no-verify as a secondary option")
+	assert.NotEqual(t, clierr.RancherOwnProfile+" auth login 'fresh'", ce.Hint)
+	assert.NotContains(t, ce.Message, "delete-profile")
+	assert.Contains(t, ce.Message, "--no-verify")
 
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	_, ok := cfg.Servers["fresh"]
-	assert.True(t, ok, "registration committed before the verify attempt; a failed verify does not roll it back")
+	assert.False(t, cfg.HasProfile("fresh"), "no profile is written before the sign-in succeeds")
 
 	_, terr := store.GetToken(config.ServerRef{Name: "fresh"})
 	assert.Error(t, terr, "a token that failed verification must never be persisted")

@@ -56,7 +56,7 @@ type Unpinned struct {
 // credentials file it cannot read is an error, never "nothing".
 func UnpinnedStoreOf(dir string, cfg *Config) (Unpinned, error) {
 	u := Unpinned{dir: dir, cfg: cfg}
-	if cfg == nil || len(cfg.Servers) == 0 {
+	if cfg == nil || cfg.EntryCount() == 0 {
 		return u, nil
 	}
 	records, err := identityRecordNames(dir)
@@ -67,7 +67,7 @@ func UnpinnedStoreOf(dir string, cfg *Config) (Unpinned, error) {
 	if err != nil {
 		return u, unreadableCredentialsFile(dir, err)
 	}
-	for name := range cfg.Servers {
+	for name := range cfg.Entries() {
 		if records[identityFileName(name)] {
 			u.KeychainEntries = append(u.KeychainEntries, name)
 		}
@@ -131,9 +131,9 @@ func (u Unpinned) Err() error {
 		logouts = append(logouts, LogoutHintFor(e))
 	}
 	prose := fmt.Sprintf(
-		"this config directory has credentials in the keychain (%s) and in the plaintext file %s (%s), and nothing records which of the two is current; neither is read; log out the entries in the store you do not want to keep, then run this command again; a keychain entry's logout needs the keychain reachable; or use a different --config",
+		"this config directory has credentials in the keychain (%s) and in the plaintext file %s (%s), and nothing records which of the two is current; neither is read; log out the profiles and kubectl logins in the store you do not want to keep, then run this command again; the logout of a profile or kubectl login in the keychain needs the keychain reachable; or use a different --config",
 		strings.Join(u.KeychainEntries, ", "), CredentialsFilePath(u.dir), strings.Join(u.FileEntries, ", "))
-	msg := clierr.Text(slices.Concat([]any{prose}, commandListParts("; to keep the keychain, which holds no plaintext, run: ", logouts))...)
+	msg := clierr.Text(slices.Concat([]any{prose}, commandListParts("; to keep the keychain, which has no plaintext, run: ", logouts))...)
 	err := clierr.New(clierr.CodeValidation, msg).WithCause(errCredentialsInBothStores)
 	if len(logouts) == 1 {
 		err = err.WithHintCommand(logouts[0])

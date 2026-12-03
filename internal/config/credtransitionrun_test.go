@@ -24,7 +24,7 @@ func activeTransition(t *testing.T, dir string, steps ...transitionStep) *Config
 	}))
 	cfg := &Config{
 		CredentialTransitionID: id,
-		Servers:                map[string]Server{"prod": {URL: "https://r.ex"}, "staging": {URL: "https://s.ex"}},
+		Profiles:               map[string]Server{"prod": {URL: "https://r.ex"}, "staging": {URL: "https://s.ex"}},
 	}
 	cfg.SetPath(FilePath(dir))
 	return cfg
@@ -38,7 +38,7 @@ func fileDeleteStep(t *testing.T, dir, entry, url, token string) transitionStep 
 	require.NoError(t, err)
 	require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: entry, URL: url}, token))
 	return transitionStep{
-		Kind: transitionDelete, Entry: entry, Source: backendFile,
+		Kind: transitionDelete, Entry: entry, EntryKind: stepEntryKind(entry), Source: backendFile,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, token),
 	}
 }
@@ -51,7 +51,7 @@ func unreachableDeleteStep(t *testing.T, entry string) transitionStep {
 	vid, err := newTransitionID()
 	require.NoError(t, err)
 	return transitionStep{
-		Kind: transitionDelete, Entry: entry, Source: backendKeychain,
+		Kind: transitionDelete, Entry: entry, EntryKind: stepEntryKind(entry), Source: backendKeychain,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "old"),
 		SourceAccountID: mustAccount(t),
 	}
@@ -211,7 +211,7 @@ func TestUnfinishedChangeNoteNamesTheStatusCommand(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
 	assert.Equal(t, clierr.Rancher+" config status", ce.Hint)
-	assert.Equal(t, `not logged in to "prod"; the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside; see it with: `+clierr.Rancher+` config status; after that: `+clierr.RancherOwnProfile+` auth login 'prod'`, ce.Message,
+	assert.Equal(t, `not logged in to "prod"; the credential store change record cannot be read; every auth login, auth logout and auth delete-profile refuses until it is restored or moved aside; see it with: `+clierr.Rancher+` config status; after that: `+clierr.RancherOwnProfile+` auth login 'prod'`, ce.Message,
 		"the login stays in the message, as what to run once the record is restored")
 
 	require.NoError(t, os.Remove(TransitionPath(dir)))
@@ -236,7 +236,7 @@ func TestALogoutFinishesWhileAStepCannot(t *testing.T) {
 	defer restore()
 
 	cfg := activeTransition(t, dir, transitionStep{
-		Kind: transitionDelete, Entry: "prod", Source: backendKeychain,
+		Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendKeychain,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "old"),
 		SourceAccountID: acct,
 	})
@@ -269,7 +269,7 @@ func TestAStoreChangeIsStillRefusedWhileAStepCannot(t *testing.T) {
 	defer restore()
 
 	cfg := activeTransition(t, dir, transitionStep{
-		Kind: transitionDelete, Entry: "prod", Source: backendKeychain,
+		Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendKeychain,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "old"),
 		SourceAccountID: acct,
 	})
@@ -341,7 +341,7 @@ func TestATerminalStepDoesNotRefuseAnotherCommand(t *testing.T) {
 func TestStepErrorKeepsATerminalVerdict(t *testing.T) {
 	t.Parallel()
 	terminal := stepError(transitionStep{
-		Kind: transitionDelete, Entry: "prod", Terminal: true,
+		Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Terminal: true,
 		LastError: "retiring the credential identity for prod: the record is a symlink",
 	})
 	ce, ok := errorsAsClierr(terminal)
@@ -352,7 +352,7 @@ func TestStepErrorKeepsATerminalVerdict(t *testing.T) {
 	require.ErrorContains(t, terminal, "cannot finish for prod")
 	require.ErrorContains(t, terminal, "the record is a symlink")
 
-	retained := stepError(transitionStep{Kind: transitionDelete, Entry: "prod", LastError: "the keychain is locked"})
+	retained := stepError(transitionStep{Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), LastError: "the keychain is locked"})
 	rce, rok := errorsAsClierr(retained)
 	require.True(t, rok)
 	assert.Equal(t, clierr.CodeCredentialTransitionIncomplete, rce.Code)

@@ -42,7 +42,7 @@ func newRevFixture(t *testing.T, opts testrancher.Options) *revFixture {
 	t.Cleanup(srv.Close)
 	x := &revFixture{t: t, f: f, srv: srv, url: srv.URL, dir: t.TempDir()}
 	x.store = config.NewFileStore(x.dir)
-	cfg := &config.Config{Servers: map[string]config.Server{}, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(x.dir))
 	require.NoError(t, cfg.Write())
 	return x
@@ -87,7 +87,7 @@ func (x *revFixture) entry(name string, s config.Server) {
 	}
 	x.edit(func(cfg *config.Config) {
 		require.NoError(x.t, config.AdvanceCacheBinding(&s))
-		cfg.Servers[name] = s
+		setEntry(cfg, name, s)
 	})
 }
 
@@ -96,7 +96,7 @@ func (x *revFixture) entry(name string, s config.Server) {
 func (x *revFixture) login(name, user string) LoginCredential {
 	x.t.Helper()
 	cred := x.token(user)
-	x.entry(name, config.Server{Provenance: clierr.ProvenanceDerived, TokenRef: cred.Ref, TokenUserID: cred.UserID, CredentialExpiresAt: cred.ExpiresAt})
+	x.entry(name, config.Server{Provenance: clierr.ProvenanceDerived, TokenRef: cred.Ref, User: config.UserByID(cred.UserID), CredentialExpiresAt: cred.ExpiresAt})
 	require.NoError(x.t, x.store.SetToken(config.ServerRef{Name: name, URL: x.url}, cred.Token))
 	return cred
 }
@@ -119,13 +119,16 @@ func (x *revFixture) own(entry string) config.CacheBinding {
 // serverWide is the binding of a record of a call that identified no
 // entry for the fixture's server. Such a record lists only plugin login
 // entries, while token reuse is on: every entry the fixture holds is made one
-// first, keeping the cache binding id it has.
+// first, keeping its name and the cache binding id it has. Its tests name
+// every entry under exec-login-, as a plugin login is named: a file with
+// another name under pluginLogins is refused when it is read.
 func (x *revFixture) serverWide() config.CacheBinding {
 	x.edit(func(cfg *config.Config) {
 		cfg.TokenReuse = true
-		for name, s := range cfg.Servers {
+		for _, name := range cfg.EntryNames() {
+			s := cfg.Entry(name)
 			s.Provenance = clierr.ProvenanceExecLogin
-			cfg.Servers[name] = s
+			setEntry(cfg, name, s)
 		}
 	})
 	return config.CacheBindingForServer(config.CanonicalDir(x.dir), x.load(), x.url, false)

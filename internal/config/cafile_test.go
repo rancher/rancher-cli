@@ -26,8 +26,8 @@ func TestCAFileHelpersWriteThePlaceholderAndItsMeaning(t *testing.T) {
 // CA of the exec plugin's own login entry.
 func TestCAFileMeaningComesOnceBeforeTheCommandInTheMessagesOfConfig(t *testing.T) {
 	cfg := &Config{
-		CurrentServer: "prod",
-		Servers:       map[string]Server{"prod": {URL: "https://prod.example.com", CA: "PROD-CA"}},
+		DefaultProfile: "prod",
+		Profiles:       map[string]Server{"prod": {URL: "https://prod.example.com", CA: "PROD-CA"}},
 	}
 	arg := CAFileArg("--cacert")
 	for _, tc := range []struct {
@@ -46,7 +46,7 @@ func TestCAFileMeaningComesOnceBeforeTheCommandInTheMessagesOfConfig(t *testing.
 
 	t.Run("the plugin login entry with a saved CA", func(t *testing.T) {
 		const entry = ExecLoginPrefix + "r.example.test"
-		ce := ErrNotLoggedInFor(map[string]string{entry: "https://r.example.test"}, map[string]bool{entry: true})
+		ce := errNotLoggedInFor(map[string]string{entry: "https://r.example.test"}, map[string]bool{entry: true})
 		require.NotNil(t, ce)
 		remedytest.AssertClauseOnce(t, ce.Message, CAFileMeaning, arg, true)
 	})

@@ -12,7 +12,7 @@ import (
 
 func TestExecStoreRoundTrip(t *testing.T) {
 	statePath := useFakeHelper(t, "ok")
-	st, err := OpenStore("exec:fake", t.TempDir())
+	st, err := OpenStore("exec:fake", stampedDir(t))
 	require.NoError(t, err)
 	require.NoError(t, st.SetToken(execRef(), "id:secret"))
 	tok, err := st.GetToken(execRef())
@@ -27,7 +27,7 @@ func TestExecStoreRoundTrip(t *testing.T) {
 
 func TestExecStoreNotFound(t *testing.T) {
 	useFakeHelper(t, "notfound")
-	st, err := OpenStore("exec:fake", t.TempDir())
+	st, err := OpenStore("exec:fake", stampedDir(t))
 	require.NoError(t, err)
 	_, err = st.GetToken(execRef())
 	assert.ErrorIs(t, err, ErrNoToken)
@@ -116,7 +116,7 @@ func TestExecStoreExpiryCaching(t *testing.T) {
 	useFakeHelper(t, "expiresat")
 	t.Setenv("FAKEHELPER_EXPIRESAT", exp.Format(time.RFC3339))
 	clock := base
-	st := newExecStore("fake", t.TempDir())
+	st := newExecStore("fake", t.TempDir(), nil)
 	st.now = func() time.Time { return clock }
 
 	tok, err := st.GetToken(execRef())
@@ -138,7 +138,7 @@ func TestExecStoreExpiryCaching(t *testing.T) {
 
 func TestExecStoreMalformedExpiresAt(t *testing.T) {
 	useFakeHelper(t, "badexpiry")
-	st := newExecStore("fake", t.TempDir())
+	st := newExecStore("fake", t.TempDir(), nil)
 	_, err := st.GetToken(execRef())
 	require.Error(t, err)
 	require.ErrorContains(t, err, "malformed expiresAt")
@@ -147,7 +147,7 @@ func TestExecStoreMalformedExpiresAt(t *testing.T) {
 
 func TestExecStoreRepeatedlyExpired(t *testing.T) {
 	useFakeHelper(t, "expired")
-	st := newExecStore("fake", t.TempDir())
+	st := newExecStore("fake", t.TempDir(), nil)
 	_, err := st.GetToken(execRef())
 	require.Error(t, err, "one retry then hard error, no loop")
 	assert.ErrorContains(t, err, "expired")
@@ -159,7 +159,7 @@ func TestExecStoreShortLivedToLongLivedTransitionClearsExpiry(t *testing.T) {
 	statePath := useFakeHelper(t, "expiresat")
 	t.Setenv("FAKEHELPER_EXPIRESAT", exp.Format(time.RFC3339))
 	clock := base
-	st := newExecStore("fake", t.TempDir())
+	st := newExecStore("fake", t.TempDir(), nil)
 	st.now = func() time.Time { return clock }
 
 	// First get: short-lived token, in-memory expiry recorded.
@@ -201,7 +201,7 @@ type noNoticeStore struct{ CredStore }
 // via DrainNotices exactly once, and a cache that is not a NoticeSource
 // yields nil.
 func TestExecStoreDrainNoticesDrainsWrappedCache(t *testing.T) {
-	s := newExecStore("fake", t.TempDir())
+	s := newExecStore("fake", t.TempDir(), nil)
 	s.cache.(*fileStore).notices.record("token-cache.yaml is group/world-readable")
 	assert.Equal(t, []string{"token-cache.yaml is group/world-readable"}, s.DrainNotices())
 	assert.Empty(t, s.DrainNotices(), "drain is destructive; a notice surfaces exactly once")

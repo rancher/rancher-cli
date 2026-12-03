@@ -30,7 +30,7 @@ var (
 func TestTheNoticesOfTheKubeconfigCommandRunInTheCommandTree(t *testing.T) {
 	testfs.SkipOnWindows(t, "the words are split by a POSIX shell, the one the remedies are quoted for")
 	t.Setenv(config.EnvCredentialStore, "file")
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}
 	for _, tc := range []struct {
 		name string
 		text func() string
@@ -48,7 +48,7 @@ func TestTheNoticesOfTheKubeconfigCommandRunInTheCommandTree(t *testing.T) {
 			text := rt.IO{RemedyDir: dir}.ExpandText(tc.text())
 			var ran []string
 			for _, line := range noticeCommandRE.FindAllString(text, -1) {
-				words := noOwnerShellWords(t, noticePlaceholders.Replace(line))
+				words := shellWords(t, noticePlaceholders.Replace(line))
 				name, configDir := runInTree(t, words)
 				assert.Equal(t, dir, configDir, line)
 				ran = append(ran, name)

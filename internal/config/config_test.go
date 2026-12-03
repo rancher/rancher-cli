@@ -17,9 +17,9 @@ func TestWriteThenLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := FilePath(dir)
 	c := &Config{
-		CurrentServer: "acme",
-		Servers:       map[string]Server{"acme": {URL: "https://rancher.example.com", CA: "PEM"}},
-		path:          path,
+		DefaultProfile: "acme",
+		Profiles:       map[string]Server{"acme": {URL: "https://rancher.example.com", CA: "PEM"}},
+		path:           path,
 	}
 	require.NoError(t, c.Write())
 
@@ -35,14 +35,14 @@ func TestWriteThenLoadRoundTrip(t *testing.T) {
 
 	got, err := Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, "acme", got.CurrentServer)
-	assert.Equal(t, "https://rancher.example.com", got.Servers["acme"].URL)
+	assert.Equal(t, "acme", got.DefaultProfile)
+	assert.Equal(t, "https://rancher.example.com", got.Entry("acme").URL)
 }
 
 func TestReadOnlyFieldRoundTrips(t *testing.T) {
 	dir := t.TempDir()
 	path := FilePath(dir)
-	c := &Config{ReadOnly: true, Servers: map[string]Server{}, path: path}
+	c := &Config{ReadOnly: true, Profiles: map[string]Server{}, path: path}
 	require.NoError(t, c.Write())
 
 	got, err := Load(path)
@@ -53,11 +53,12 @@ func TestReadOnlyFieldRoundTrips(t *testing.T) {
 func TestLoadMissingFileReturnsEmpty(t *testing.T) {
 	got, err := Load(filepath.Join(t.TempDir(), "nope.yaml"))
 	require.NoError(t, err)
-	assert.Empty(t, got.Servers)
+	assert.Empty(t, got.Profiles)
+	assert.Empty(t, got.PluginLogins)
 }
 
 func TestCurrentServerEntryUnsetIsNotLoggedIn(t *testing.T) {
-	_, _, err := (&Config{}).CurrentServerEntry()
+	_, _, err := (&Config{}).DefaultProfileEntry()
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code)
@@ -133,31 +134,40 @@ func TestResolveDirPrecedence(t *testing.T) {
 func TestServerMetadataRoundTrips(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cfg := &Config{Servers: map[string]Server{
+	cfg := &Config{Profiles: map[string]Server{
 		"plain": {URL: "https://a.ex"},
-		"exec-login-b.ex": {URL: "https://b.ex", Provenance: clierr.ProvenanceExecLogin,
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-h2qcs"}, TokenUserID: "user-tx66l",
-			CredentialExpiresAt: "2026-09-25T10:00:00Z", LoggedOutAt: "2026-09-26T00:00:00Z",
-			SupersededTokens: []SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-2ww4s"},
-				UserID: "user-tx66l", ExpiresAt: "2026-09-20T08:00:00Z", SupersededAt: "2026-09-04T18:00:00Z",
-				LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "503 from the server"}}}},
-	}, TokenReuse: true}
+	},
+		PluginLogins: map[string]Server{
+			"exec-login-b.ex": {URL: "https://b.ex", Provenance: clierr.ProvenanceExecLogin,
+				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-h2qcs"}, User: UserByID("user-tx66l"),
+				CredentialExpiresAt: "2026-09-25T10:00:00Z", LoggedOutAt: "2026-09-26T00:00:00Z",
+				SupersededTokens: []SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-2ww4s"},
+					UserID: "user-tx66l", ExpiresAt: "2026-09-20T08:00:00Z", SupersededAt: "2026-09-04T18:00:00Z",
+					LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "503 from the server"}}}},
+		}, TokenReuse: true}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 
 	got, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, cfg.Servers["exec-login-b.ex"], got.Servers["exec-login-b.ex"])
-	assert.Equal(t, Server{URL: "https://a.ex"}, got.Servers["plain"])
+	assert.Equal(t, cfg.Entry("exec-login-b.ex"), got.Entry("exec-login-b.ex"))
+	assert.Equal(t, Server{URL: "https://a.ex"}, got.Entry("plain"))
 	assert.True(t, got.TokenReuse)
 
 	raw, err := os.ReadFile(FilePath(dir))
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "tokenUserId: user-tx66l")
+	var doc struct {
+		PluginLogins map[string]struct {
+			User map[string]string `json:"user"`
+		} `json:"pluginLogins"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	assert.Equal(t, map[string]string{"kind": "user", "id": "user-tx66l"}, doc.PluginLogins["exec-login-b.ex"].User,
+		"the owner is written as user: {kind, id}")
 	assert.Contains(t, string(raw), "lastAttempt:")
 	assert.NotContains(t, string(raw), "provenance: \"\"", "absent metadata is omitted, never written empty")
 
-	off := &Config{Servers: map[string]Server{}}
+	off := &Config{Profiles: map[string]Server{}}
 	off.SetPath(FilePath(t.TempDir()))
 	require.NoError(t, off.Write())
 	raw, err = os.ReadFile(off.Path())
@@ -243,7 +253,7 @@ func TestTelemetryKeyWrites(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := FilePath(t.TempDir())
-			c := &Config{Telemetry: tc.value, TokenReuse: true, Servers: map[string]Server{}, path: path}
+			c := &Config{Telemetry: tc.value, TokenReuse: true, Profiles: map[string]Server{}, path: path}
 			require.NoError(t, c.Write())
 
 			raw, err := os.ReadFile(path)
@@ -271,4 +281,21 @@ func TestTelemetryKeyWrites(t *testing.T) {
 			assert.Equal(t, tc.want, *again.Telemetry, "a second write keeps the text")
 		})
 	}
+}
+
+// errNotLoggedInFor is ErrNotLoggedInFor over one name→URL map, split by
+// name: a name under ExecLoginPrefix is a plugin login, any other a profile.
+func errNotLoggedInFor(servers map[string]string, withCA map[string]bool) *clierr.Error {
+	var profiles, pluginLogins map[string]string
+	for n, u := range servers {
+		m := &profiles
+		if IsExecLoginEntryName(n) {
+			m = &pluginLogins
+		}
+		if *m == nil {
+			*m = map[string]string{}
+		}
+		(*m)[n] = u
+	}
+	return ErrNotLoggedInFor(profiles, pluginLogins, withCA)
 }

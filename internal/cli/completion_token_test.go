@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,8 +20,8 @@ func TestResolveCompletionTokenEnvWins(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvToken, "mytoken")
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b-srv"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -41,8 +39,8 @@ func TestResolveCompletionTokenExecCredIDOnly(t *testing.T) {
 	// No env token, no file store token (CredentialStore not set to "file").
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b-srv"}},
 	}
 	require.NoError(t, store.SetCachedCred(
 		config.CacheKey("srv", "https://rancher.example.com", "c-abc"),
@@ -65,8 +63,8 @@ func TestResolveCompletionTokenAmbiguousExecCredYieldsEmpty(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", TokenUserID: "user-srv"}},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", User: config.UserByID("user-srv"), CacheBindingID: "b-srv"}},
 	}
 	// Two records of the default profile's user for the same server+cluster
 	// → ambiguous.
@@ -114,8 +112,8 @@ func TestResolveCompletionTokenInvalidServerURLYieldsEmpty(t *testing.T) {
 			require.NoError(t, fileStore.SetToken(config.ServerRef{Name: "bad"}, "should-not-surface"))
 
 			cfg := &config.Config{
-				CurrentServer:   "bad",
-				Servers:         map[string]config.Server{"bad": {URL: tc.serverURL}},
+				DefaultProfile:  "bad",
+				Profiles:        map[string]config.Server{"bad": {URL: tc.serverURL, CacheBindingID: "b-bad"}},
 				CredentialStore: "file",
 			}
 			// Seed an exec-cache entry under the bad URL's identity.
@@ -150,8 +148,8 @@ func TestResolveCompletionTokenShimEntryPlusNativeResolvesNative(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b-srv"}},
 	}
 	// Native entry, the default profile's own ("srv").
 	require.NoError(t, store.SetCachedCred(
@@ -187,8 +185,8 @@ func TestResolveCompletionTokenShimOnlyYieldsEmpty(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b-srv"}},
 	}
 	// Only a shim entry - no native entry.
 	require.NoError(t, store.SetCachedCred(
@@ -214,8 +212,8 @@ func TestFileStoreTokenCrossServerURLOverride(t *testing.T) {
 	dir := t.TempDir()
 	// Config current server is server A (rancher-a.example.com).
 	cfg := &config.Config{
-		CurrentServer:   "srv-a",
-		Servers:         map[string]config.Server{"srv-a": {URL: "https://rancher-a.example.com"}},
+		DefaultProfile:  "srv-a",
+		Profiles:        map[string]config.Server{"srv-a": {URL: "https://rancher-a.example.com", CacheBindingID: "b-srv-a"}},
 		CredentialStore: "file",
 	}
 	cfg.SetPath(config.FilePath(dir))
@@ -257,13 +255,13 @@ func TestResolveCompletionTokenFileStoreSameURLServers(t *testing.T) {
 		require.NoError(t, store.SetToken(config.ServerRef{Name: "delta"}, "delta-token"))
 		// epsilon shares the URL but has no stored login token.
 		cfg := &config.Config{
-			CurrentServer: current,
-			Servers: map[string]config.Server{
-				"alpha":   {URL: sharedURL},
-				"beta":    {URL: sharedURL},
-				"gamma":   {URL: otherURL},
-				"delta":   {URL: otherURL},
-				"epsilon": {URL: sharedURL},
+			DefaultProfile: current,
+			Profiles: map[string]config.Server{
+				"alpha":   {URL: sharedURL, CacheBindingID: "b-alpha"},
+				"beta":    {URL: sharedURL, CacheBindingID: "b-beta"},
+				"gamma":   {URL: otherURL, CacheBindingID: "b-gamma"},
+				"delta":   {URL: otherURL, CacheBindingID: "b-delta"},
+				"epsilon": {URL: sharedURL, CacheBindingID: "b-epsilon"},
 			},
 		}
 		cfg.SetPath(config.FilePath(dir))
@@ -311,8 +309,8 @@ func TestFileStoreTokenSilentRefusesAStoreConflict(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "file",
-		CurrentServer:   "srv",
-		Servers:         map[string]config.Server{"srv": {URL: "https://rancher.example.com"}},
+		DefaultProfile:  "srv",
+		Profiles:        map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b-srv"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -350,10 +348,10 @@ func TestFileStoreTokenSilentOnAnUnpinnedDirectory(t *testing.T) {
 			t.Setenv(config.EnvCredentialStore, "")
 			dir := t.TempDir()
 			cfg := &config.Config{
-				CurrentServer: "srv",
-				Servers: map[string]config.Server{
-					"srv":   {URL: "https://rancher.example.com"},
-					"other": {URL: "https://other.example.com"},
+				DefaultProfile: "srv",
+				Profiles: map[string]config.Server{
+					"srv":   {URL: "https://rancher.example.com", CacheBindingID: "b-srv"},
+					"other": {URL: "https://other.example.com", CacheBindingID: "b-other"},
 				},
 			}
 			cfg.SetPath(config.FilePath(dir))
@@ -364,8 +362,7 @@ func TestFileStoreTokenSilentOnAnUnpinnedDirectory(t *testing.T) {
 				// A record names a keychain credential; its content is
 				// never read to answer where the directory keeps them.
 				require.NoError(t, os.MkdirAll(filepath.Join(dir, "credstore-id"), 0o700))
-				sum := sha256.Sum256([]byte("other"))
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "credstore-id", hex.EncodeToString(sum[:])), []byte("x"), 0o600))
+				require.NoError(t, os.WriteFile(config.IdentityRecordPath(dir, "other"), []byte("x"), 0o600))
 			}
 			setStoredConfigForTest(t, cfg, dir)
 
@@ -409,7 +406,7 @@ func TestResolveCompletionTokenWithoutADirectoryReadsNoFile(t *testing.T) {
 	// that did look there would find a usable record.
 	cwd := t.TempDir()
 	store := config.NewFileStore(cwd)
-	seen := &config.Config{Servers: map[string]config.Server{"srv": {URL: "https://rancher.example.com"}}}
+	seen := &config.Config{Profiles: map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b-srv"}}}
 	require.NoError(t, store.SetCachedCred(
 		config.CacheKey("srv", "https://rancher.example.com", "c-abc"),
 		"loose-token", time.Now().Add(time.Hour),
@@ -428,7 +425,7 @@ func TestResolveCompletionTokenWithoutADirectoryReadsNoFile(t *testing.T) {
 	})
 
 	t.Run("no directory", func(t *testing.T) {
-		cfg := &config.Config{Servers: map[string]config.Server{"srv": {URL: "https://rancher.example.com"}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b-srv"}}}
 		setStoredConfig(cfg, "")
 		config.SetProcessCacheAnchor(nil)
 		t.Cleanup(func() { setStoredConfig(nil, "") })
@@ -451,8 +448,8 @@ func TestResolveCompletionTokenObeysTheCacheBinding(t *testing.T) {
 	seed := func(t *testing.T, dir string) *config.Config {
 		t.Helper()
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b1"}},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b1"}},
 		}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
@@ -518,9 +515,9 @@ func TestResolveCompletionTokenObeysTheCacheBinding(t *testing.T) {
 
 		// What a logout or a re-login leaves behind: the same entry,
 		// a new cache binding id.
-		entry := cfg.Servers["srv"]
+		entry := cfg.Entry("srv")
 		require.NoError(t, config.AdvanceCacheBinding(&entry))
-		cfg.Servers["srv"] = entry
+		setEntry(cfg, "srv", entry)
 		require.NoError(t, cfg.Write())
 		reloaded, lerr := config.Load(config.FilePath(dir))
 		require.NoError(t, lerr)
@@ -545,8 +542,8 @@ func TestLiveCompletionOperationCounts(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b1"}},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", CacheBindingID: "b1"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

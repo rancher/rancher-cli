@@ -54,7 +54,7 @@ func TestTheStatusReportSeesWhatThePreludeSees(t *testing.T) {
 		}, s.Remaining)
 		assert.True(t, s.Unfinished())
 		assert.Equal(t, []string{
-			"state: active - unfinished; the next auth login, auth logout, config delete-server or config update-server --url retries the work left",
+			"state: active - unfinished; the next auth login, auth logout or auth delete-profile retries the work left",
 			"id: " + cfg.CredentialTransitionID,
 			"file: " + TransitionPath(dir),
 			"remaining:",
@@ -75,7 +75,7 @@ func TestTheStatusReportSeesWhatThePreludeSees(t *testing.T) {
 		assert.Equal(t, m.ID, s.ID)
 		assert.Empty(t, s.Named)
 		assert.False(t, s.Unfinished(), "nothing it records was ever done")
-		assert.Equal(t, "state: abandoned - a change that never started; the next auth login, auth logout, config delete-server or config update-server --url removes it", s.TextLines()[0])
+		assert.Equal(t, "state: abandoned - a change that never started; the next auth login, auth logout or auth delete-profile removes it", s.TextLines()[0])
 	})
 
 	for _, tc := range []struct {
@@ -133,7 +133,7 @@ func TestEffectiveCarriesTheUnfinishedChangeNote(t *testing.T) {
 	t.Setenv(EnvCACert, "")
 	dir := t.TempDir()
 	cfg := activeTransition(t, dir, fileDeleteStep(t, dir, "staging", "https://s.ex", "staging-old"))
-	cfg.CurrentServer = "prod"
+	cfg.DefaultProfile = "prod"
 	require.NoError(t, cfg.Write())
 	loaded, err := Load(FilePath(dir))
 	require.NoError(t, err)

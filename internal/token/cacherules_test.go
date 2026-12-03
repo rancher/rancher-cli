@@ -10,42 +10,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTheNextLoginOfTheEntryARecordIsOnRetiresItOrLeavesItThere asserts the
-// step the rule for update-server relies on: update-server sends nothing and
-// records the token of a cache record on the other entry at the server, for
-// that entry's next login. A login the CLI created, as the same owner,
-// retires the token with one DELETE and drops its record; a pasted login
-// sends nothing and the token stays recorded on the entry, with its warning.
+// TestTheNextLoginOfTheEntryARecordIsOnRetiresItOrLeavesItThere asserts that
+// a token recorded on an entry waits for that entry's next login. A login
+// the CLI created, as the same owner, retires the token with one DELETE and
+// drops its record; a pasted login sends nothing and the token stays
+// recorded on the entry, with its warning.
 func TestTheNextLoginOfTheEntryARecordIsOnRetiresItOrLeavesItThere(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
-	x.login("prod", "alice")
-	x.entry("dev", config.Server{TokenUserID: "user-alice"})
+	x.entry("exec-login-dev", config.Server{User: config.UserByID("user-alice")})
 	devs := x.token("alice")
-	x.cache("server", devs, x.serverWide(), true)
+	x.edit(func(cfg *config.Config) {
+		s := cfg.Entry("exec-login-dev")
+		s.SupersededTokens = []config.SupersededToken{{Ref: *devs.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z",
+			Server: config.CanonicalServerIdentity(x.url)}}
+		setEntry(cfg, "exec-login-dev", s)
+	})
 
-	d, err := x.localDelete(x.req(DeleteForUpdateServer, "prod"))
-	require.NoError(t, err)
-	d.RevokeTokens(t.Context())
-	require.Empty(t, d.Settle(t.Context()))
-	n := notRevoked(t, d.Report(), devs.Ref.Name)
-	assert.Equal(t, "notAttempted", n.Reason)
-	assert.Equal(t, "dev", n.Entry)
-	assert.Equal(t, "nextLogin", n.Retry)
-	require.Len(t, x.load().Servers["dev"].SupersededTokens, 1)
-	require.True(t, x.alive(devs), "update-server sent nothing")
-
-	pasted := RetireSuperseded(t.Context(), x.dir, "dev", x.url, UserSupplied("pasted:secret"), x.load().Servers["dev"].SupersededTokens)
+	pasted := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, "exec-login-dev", x.url, UserSupplied("pasted:secret"), x.load().Entry("exec-login-dev").SupersededTokens)
 	assert.Len(t, pasted.Kept, 1, "a pasted login leaves the token recorded")
 	assert.NotEmpty(t, pasted.Warnings)
 	assert.True(t, x.alive(devs), "a pasted login sends nothing")
 
 	fresh := x.token("alice")
 	before := len(x.f.DeleteRequests())
-	rep := RetireSuperseded(t.Context(), x.dir, "dev", x.url, fresh, x.load().Servers["dev"].SupersededTokens)
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, "exec-login-dev", x.url, fresh, x.load().Entry("exec-login-dev").SupersededTokens)
 	assert.Len(t, rep.Retired, 1)
 	assert.Len(t, x.f.DeleteRequests(), before+1, "one DELETE of the token")
 	assert.False(t, x.alive(devs), "the login the CLI created retired it")
-	assert.Empty(t, x.load().Servers["dev"].SupersededTokens, "its record is dropped")
+	assert.Empty(t, x.load().Entry("exec-login-dev").SupersededTokens, "its record is dropped")
 }
 
 // TestAKeptRecordMovedTwiceIsOneItemOfTheRevokePlan asserts that a record
@@ -54,8 +46,8 @@ func TestTheNextLoginOfTheEntryARecordIsOnRetiresItOrLeavesItThere(t *testing.T)
 // DELETE of the token.
 func TestAKeptRecordMovedTwiceIsOneItemOfTheRevokePlan(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
-	x.login("y", "alice")
-	x.entry("x", config.Server{TokenUserID: "user-alice"})
+	x.login("exec-login-y", "alice")
+	x.entry("exec-login-x", config.Server{User: config.UserByID("user-alice")})
 	ct := x.token("alice")
 	const key = "server@c-1"
 	write := func(token LoginCredential, named bool) {
@@ -63,9 +55,9 @@ func TestAKeptRecordMovedTwiceIsOneItemOfTheRevokePlan(t *testing.T) {
 	}
 	setX := func(path string) {
 		x.edit(func(cfg *config.Config) {
-			e := cfg.Servers["x"]
+			e := cfg.Entry("exec-login-x")
 			e.URL = x.url + path
-			cfg.Servers["x"] = e
+			setEntry(cfg, "exec-login-x", e)
 		})
 	}
 	for range 2 {

@@ -159,7 +159,7 @@ func TestEveryRefusalToPromptNamesOnlyFlagsOfTheCommandThatShowsIt(t *testing.T)
 
 	t.Run("auth login", func(t *testing.T) {
 		x := newOwnerFixture(t, false, opts)
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: x.serverID()}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: x.serverID()}}}
 		for _, site := range refusalSites {
 			t.Run(site.name, func(t *testing.T) {
 				p := site.recorded()

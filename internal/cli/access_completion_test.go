@@ -98,9 +98,9 @@ func storeAccessConfig(t *testing.T, f *accessFixture, network bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: f.srv.URL}},
-		Completion:    config.CompletionConfig{Network: network},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: f.srv.URL}},
+		Completion:     config.CompletionConfig{Network: network},
 	}
 	setStoredConfigForTest(t, cfg, dir)
 	t.Setenv(config.EnvToken, "mgmt-token")

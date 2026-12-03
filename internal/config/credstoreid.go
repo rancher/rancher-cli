@@ -11,7 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
+	yamlv3 "gopkg.in/yaml.v3"
 	"sigs.k8s.io/yaml"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -76,6 +78,30 @@ func SetIdentityWriteHookForTest(fn func() error) (restore func()) {
 	return func() { identityWriteHook = prev }
 }
 
+// WriteIdentityRecordFileForTest writes data as the file name in dir's
+// identity record directory, created the way every record write creates
+// both: on Windows the directory gets its owner-only access list on each
+// write, and the file one of its own, which a file written with
+// os.WriteFile into that directory would lose to the directory's
+// hardening. It returns the file's path. For tests that place a record no
+// write of this build makes.
+func WriteIdentityRecordFileForTest(dir, name string, data []byte) (string, error) {
+	root, err := createIdentityRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := createFileHook(root, name, identityFilePerm)
+	if err != nil {
+		return "", err
+	}
+	_, werr := f.Write(data)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		return "", err
+	}
+	return filepath.Join(identityDirPath(dir), name), nil
+}
+
 func observeIdentity(op string) {
 	if identityObserverFn != nil {
 		identityObserverFn(op)
@@ -89,7 +115,7 @@ func observeIdentity(op string) {
 // parse is an error before any keychain access rather than a reason to
 // create a new one.
 type identityRecord struct {
-	Version     int            `json:"version"`
+	Version     FileVersion    `json:"version"`
 	Entry       string         `json:"entry"`
 	State       identityState  `json:"state"`
 	ID          string         `json:"id"`
@@ -122,12 +148,54 @@ func (r identityRecord) PriorAccount() string {
 // this copy of the directory to accounts in this machine's keychain.
 func identityDirPath(dir string) string { return filepath.Join(dir, identityDirName) }
 
+// The kind prefixes of the names a credential is stored under in the
+// keychain and in its identity record: a profile's, and a plugin login's
+// (whose name starts with ExecLoginPrefix). An earlier version stored a
+// credential under the name alone; this build never computes such a name.
+const (
+	profileKeyPrefix     = "profile:"
+	pluginLoginKeyPrefix = "plugin-login:"
+)
+
+// keyPrefix is the kind prefix of entry's credential.
+func keyPrefix(entry string) string {
+	if IsExecLoginEntryName(entry) {
+		return pluginLoginKeyPrefix
+	}
+	return profileKeyPrefix
+}
+
+// credentialKey is the name entry's identity record carries and is filed
+// under: the kind prefix, then the name.
+func credentialKey(entry string) string { return keyPrefix(entry) + entry }
+
+// entryOfCredentialKey is the profile or plugin login a record's key names,
+// and false for a key with no kind prefix of this build or whose prefix is
+// not the kind of the name after it.
+func entryOfCredentialKey(key string) (string, bool) {
+	for _, prefix := range []string{profileKeyPrefix, pluginLoginKeyPrefix} {
+		if name, ok := strings.CutPrefix(key, prefix); ok && name != "" && keyPrefix(name) == prefix {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 // identityFileName is the record file name for an entry: the lower-case hex
-// SHA-256 of the entry name. Entry names are free positionals, so a
+// SHA-256 of its credential key. Entry names are free positionals, so a
 // name-derived file name would collide on a case-insensitive filesystem,
 // could nest or traverse, and could name an alternate data stream.
-func identityFileName(entry string) string {
-	sum := sha256.Sum256([]byte(entry))
+func identityFileName(entry string) string { return keyFileName(credentialKey(entry)) }
+
+// IdentityRecordPath is the path of the identity record of the profile or
+// plugin login entry in dir.
+func IdentityRecordPath(dir, entry string) string {
+	return filepath.Join(identityDirPath(dir), identityFileName(entry))
+}
+
+// keyFileName is the record file name of a credential key.
+func keyFileName(key string) string {
+	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -136,15 +204,21 @@ func identityFileName(entry string) string {
 // and leaves room in the 4096-byte command macOS's security tool takes.
 const maxKeychainAccount = 500
 
-// MaxEntryNameLength is the longest server entry name whose credential can
-// be stored under every operating system: the account is the entry's
-// identity, a colon and the name.
-const MaxEntryNameLength = maxKeychainAccount - identityIDLen - len(":")
+// MaxEntryNameLength is the longest profile or plugin login name whose
+// credential can be stored under every operating system: the account is the
+// longer kind prefix, the entry's identity, a colon and the name.
+const MaxEntryNameLength = maxKeychainAccount - len(pluginLoginKeyPrefix) - identityIDLen - len(":")
+
+// MaxProfileNameLength is the longest profile name whose credential can be
+// stored under every operating system: the account is the profile prefix,
+// the profile's identity, a colon and the name.
+const MaxProfileNameLength = maxKeychainAccount - len(profileKeyPrefix) - identityIDLen - len(":")
 
 // keychainAccount is the keychain user field for an entry's credential:
-// the entry's identity, then the entry name. One constructor, so every raw
-// keyring call in this package spells the account the same way.
-func keychainAccount(id, entry string) string { return id + ":" + entry }
+// the kind prefix, the entry's identity, a colon and the entry name. It is
+// the one constructor: every raw keyring call in this package spells the
+// account the same way.
+func keychainAccount(id, entry string) string { return keyPrefix(entry) + id + ":" + entry }
 
 // randomHex returns n random bytes in lower-case hex.
 func randomHex(n int) (string, error) {
@@ -193,7 +267,7 @@ func isLowerHex(s string, n int) bool {
 // opposite verdicts at a credential read: the second may be retried
 // against another candidate, the first must not be, because the next
 // candidate is a different user.
-var ErrCredentialIdentity = errors.New("the credential identity for this entry cannot be read")
+var ErrCredentialIdentity = errors.New("the identity record for this profile or kubectl login cannot be read")
 
 // IsCredentialIdentityError reports whether err came from the identity
 // layer. Callers outside this package branch on it rather than on an
@@ -204,14 +278,19 @@ func IsCredentialIdentityError(err error) bool { return errors.Is(err, ErrCreden
 // identityError renders a broken identity state. The remedy names the
 // keychain step before the file step because the file is the only place
 // the id is written: once it is gone, no command can address the accounts
-// it named.
+// it named. It spells the account as keychainAccount builds it, with the id
+// left for the operator to fill in from the file.
 func identityError(dir, entry, problem string) error {
 	path := filepath.Join(identityDirPath(dir), identityFileName(entry))
 	err := clierr.New(clierr.CodeValidation, fmt.Sprintf(
-		"the credential identity record for %s is %s: %s; note the id it holds, delete any %s keychain entry whose account name starts with that id, then delete the file and log in again",
-		clierr.ShellQuote(entry), problem, path, keyringService))
+		"the identity record for %s is %s: %s; note the id in it, delete the %s keychain entry whose account name is %s, then delete the file and log in again",
+		clierr.ShellQuote(entry), problem, path, keyringService, keychainAccount(identityIDPlaceholder, entry)))
 	return withLoginHint(err, entry).WithCause(ErrCredentialIdentity)
 }
+
+// identityIDPlaceholder stands for the id of a record in the account name an
+// identity record refusal names.
+const identityIDPlaceholder = "<that id>"
 
 // identityListError renders a file in credstore-id/ that is named like a
 // record and cannot be read as one. The enumerator is what `logout --all`
@@ -219,7 +298,7 @@ func identityError(dir, entry, problem string) error {
 // directory rather than leaving a credential nothing else names.
 func identityListError(dir, name, problem string) error {
 	return clierr.New(clierr.CodeValidation, fmt.Sprintf(
-		"the credential identity record %s %s; move it aside and log in again - until then no server in this directory can be logged out",
+		"the identity record %s %s; move it aside and log in again - until then no profile or kubectl login in this directory can be logged out",
 		filepath.Join(identityDirPath(dir), name), problem)).
 		WithHintCommand(clierr.NewCommand(LoginWords)).
 		WithCause(ErrCredentialIdentity)
@@ -309,23 +388,91 @@ func createIdentityRoot(dir string) (*os.Root, error) {
 	return openIdentityRoot(dir)
 }
 
+// ErrIdentityRecordVersion marks the refusal of an identity record that
+// another version of the CLI wrote. It is an ErrCredentialIdentity and an
+// ErrCredentialFileVersion too.
+var ErrIdentityRecordVersion = fmt.Errorf("%w: %w", ErrCredentialIdentity, ErrCredentialFileVersion)
+
+// IsIdentityRecordVersionError reports whether err is the CONFIG_VERSION
+// refusal of an identity record another version of the CLI wrote.
+func IsIdentityRecordVersionError(err error) bool { return errors.Is(err, ErrIdentityRecordVersion) }
+
+// identityVersionError is the CONFIG_VERSION refusal of the identity record
+// file name in dir's credstore-id, which holds the version found (nil for
+// none). The file's name is a hash: the message also names the profile or
+// plugin login the record is for, when entry names one.
+func identityVersionError(dir, name, entry string, found *int64) error {
+	path := filepath.Join(identityDirPath(dir), name)
+	subject := "the identity record " + path
+	if entry != "" {
+		kind := "profile"
+		if IsExecLoginEntryName(entry) {
+			kind = "kubectl login"
+		}
+		subject = fmt.Sprintf("the identity record of %s %s (%s)", kind, clierr.ShellQuote(entry), path)
+	}
+	return configVersionError(subject, path, dir, found, identityVersion).WithCause(ErrIdentityRecordVersion)
+}
+
+// recordVersionProblem is why the version of a record cannot be read.
+type recordVersionProblem int
+
+const (
+	// recordVersionRead is a record whose version was read.
+	recordVersionRead recordVersionProblem = iota
+	// recordNotMapping is a record whose bytes are not a YAML mapping.
+	recordNotMapping
+	// recordVersionNotInteger is a record whose version is not an integer.
+	recordVersionNotInteger
+)
+
+// identityRecordVersion judges the version of a record's bytes before its
+// body, the way config.yaml's is judged: a record another version wrote is
+// refused even when the rest of it does not decode. It returns the refusal
+// of another version (a record with no version is the earlier side), or the
+// problem of a record whose version cannot be read, or neither for a record
+// of this version.
+func identityRecordVersion(dir, name, entry string, data []byte) (recordVersionProblem, error) {
+	dv, perr := ReadDocumentVersion(data)
+	switch {
+	case perr != nil, dv.Null, dv.NotMapping:
+		return recordNotMapping, nil
+	case dv.NotInteger:
+		return recordVersionNotInteger, nil
+	case !dv.Present:
+		return recordVersionRead, identityVersionError(dir, name, entry, nil)
+	case dv.Version != identityVersion:
+		found := dv.Version
+		return recordVersionRead, identityVersionError(dir, name, entry, &found)
+	}
+	return recordVersionRead, nil
+}
+
 // parseIdentityRecord validates raw record bytes for the entry whose file
-// they came from. Every state that is not a valid version-1 record for that
-// entry is an error, never a reason to write a fresh one.
+// they came from. The version is judged first (identityRecordVersion); every
+// other state that is not a valid version-1 record for that entry is an
+// error, never a reason to write a fresh one.
 func parseIdentityRecord(dir, entry string, data []byte) (*identityRecord, error) {
 	if len(data) == 0 {
 		return nil, identityError(dir, entry, "empty")
+	}
+	switch problem, err := identityRecordVersion(dir, identityFileName(entry), entry, data); {
+	case err != nil:
+		return nil, err
+	case problem == recordNotMapping:
+		return nil, identityError(dir, entry, "unreadable")
+	case problem == recordVersionNotInteger:
+		return nil, identityError(dir, entry, "carrying a version that is not an integer")
 	}
 	var rec identityRecord
 	if err := yaml.Unmarshal(data, &rec); err != nil {
 		return nil, identityError(dir, entry, "unreadable")
 	}
-	if rec.Version != identityVersion {
-		return nil, identityError(dir, entry, fmt.Sprintf("version %d, which this release does not understand", rec.Version))
+	rec.Version = identityVersion
+	if rec.Entry != credentialKey(entry) {
+		return nil, identityError(dir, entry, "a record for another profile or kubectl login")
 	}
-	if rec.Entry != entry {
-		return nil, identityError(dir, entry, "a record for another entry")
-	}
+	rec.Entry = entry
 	if rec.State != identityActive && rec.State != identityPending {
 		return nil, identityError(dir, entry, "in no known state")
 	}
@@ -445,20 +592,56 @@ func listIdentityRecords(dir string) ([]identityRecord, error) {
 		if err != nil {
 			return nil, identityListError(dir, name, fmt.Sprintf("is unreadable: %v", err))
 		}
+		// The version is judged before the body: a record another version
+		// wrote stops the enumeration with that version's refusal, even when
+		// its body does not decode.
+		switch problem, err := identityRecordVersion(dir, name, recordEntryName(data, name), data); {
+		case err != nil:
+			return nil, err
+		case problem == recordNotMapping:
+			return nil, identityListError(dir, name, "does not parse")
+		case problem == recordVersionNotInteger:
+			return nil, identityListError(dir, name, "has a version that is not an integer")
+		}
 		var probe identityRecord
 		if err := yaml.Unmarshal(data, &probe); err != nil {
 			return nil, identityListError(dir, name, "does not parse")
 		}
-		if identityFileName(probe.Entry) != name {
-			return nil, identityListError(dir, name, "names an entry it is not the record for")
+		// A record filed under its own key, a key with no kind prefix of this
+		// build, is not a profile's or a plugin login's: an earlier version
+		// wrote it, under an account this build never computes. Any other
+		// record whose key is not its file name's - a prefixed entry's file
+		// holding an unprefixed key or none - is refused, as the reader of
+		// that entry refuses it.
+		entry, ok := entryOfCredentialKey(probe.Entry)
+		if !ok && keyFileName(probe.Entry) == name {
+			continue
 		}
-		rec, err := parseIdentityRecord(dir, probe.Entry, data)
+		if !ok || keyFileName(probe.Entry) != name {
+			return nil, identityListError(dir, name, "names a profile or kubectl login it is not the record for")
+		}
+		rec, err := parseIdentityRecord(dir, entry, data)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, *rec)
 	}
 	return out, nil
+}
+
+// recordEntryName is the profile or plugin login a record's bytes name,
+// read as YAML alone, when the record file name is that entry's; ""
+// otherwise. It lets the refusal of a record another version wrote name the
+// entry even when the rest of the record does not decode.
+func recordEntryName(data []byte, name string) string {
+	var v struct {
+		Entry string `yaml:"entry"`
+	}
+	if yamlv3.Unmarshal(data, &v) != nil || keyFileName(v.Entry) != name {
+		return ""
+	}
+	entry, _ := entryOfCredentialKey(v.Entry)
+	return entry
 }
 
 // writeIdentityRecord writes the entry's record atomically inside the
@@ -472,7 +655,9 @@ func writeIdentityRecord(dir string, rec identityRecord) error {
 			return err
 		}
 	}
-	data, err := yamlwrite.Marshal(rec)
+	onDisk := rec
+	onDisk.Entry = credentialKey(rec.Entry)
+	data, err := yamlwrite.Marshal(onDisk)
 	if err != nil {
 		return err
 	}

@@ -16,29 +16,29 @@ func TestValidate(t *testing.T) {
 		{
 			name: "valid config",
 			cfg: &Config{
-				CurrentServer:   "acme",
-				Servers:         map[string]Server{"acme": {URL: "https://acme.ex"}},
+				DefaultProfile:  "acme",
+				Profiles:        map[string]Server{"acme": {URL: "https://acme.ex"}},
 				CredentialStore: "file",
 			},
 		},
 		{
 			name: "valid config with unset credentialStore",
 			cfg: &Config{
-				Servers: map[string]Server{"acme": {URL: "https://acme.ex"}},
+				Profiles: map[string]Server{"acme": {URL: "https://acme.ex"}},
 			},
 		},
 		{
-			name: "dangling currentServer",
+			name: "dangling defaultProfile",
 			cfg: &Config{
-				CurrentServer: "ghost",
-				Servers:       map[string]Server{"acme": {URL: "https://acme.ex"}},
+				DefaultProfile: "ghost",
+				Profiles:       map[string]Server{"acme": {URL: "https://acme.ex"}},
 			},
-			wantErr: `currentServer "ghost" is not a defined server`,
+			wantErr: `defaultProfile "ghost" names no profile`,
 		},
 		{
 			name: "illegal credentialStore value",
 			cfg: &Config{
-				Servers:         map[string]Server{"acme": {URL: "https://acme.ex"}},
+				Profiles:        map[string]Server{"acme": {URL: "https://acme.ex"}},
 				CredentialStore: "vault",
 			},
 			wantErr: `credentialStore: unknown credential store "vault" (valid: keychain, file, auto, exec:<name>)`,
@@ -46,21 +46,21 @@ func TestValidate(t *testing.T) {
 		{
 			name: "auto and keychain are legal credentialStore values",
 			cfg: &Config{
-				Servers:         map[string]Server{"acme": {URL: "https://acme.ex"}},
+				Profiles:        map[string]Server{"acme": {URL: "https://acme.ex"}},
 				CredentialStore: "auto",
 			},
 		},
 		{
 			name: "exec helper is a legal credentialStore value",
 			cfg: &Config{
-				Servers:         map[string]Server{"acme": {URL: "https://acme.ex"}},
+				Profiles:        map[string]Server{"acme": {URL: "https://acme.ex"}},
 				CredentialStore: "exec:vault",
 			},
 		},
 		{
 			name: "exec helper with invalid name is rejected",
 			cfg: &Config{
-				Servers:         map[string]Server{"acme": {URL: "https://acme.ex"}},
+				Profiles:        map[string]Server{"acme": {URL: "https://acme.ex"}},
 				CredentialStore: "exec:Not_Valid",
 			},
 			wantErr: `invalid credential helper name "Not_Valid"`,

@@ -3,8 +3,6 @@ package cli
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/config"
@@ -41,8 +39,8 @@ func TestServerBaseURLEnvOverride(t *testing.T) {
 // be preserved, never upgraded/assumed https.
 func TestServerBaseURLHTTP(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-		"currentServer: acme\nservers:\n  acme:\n    url: http://127.0.0.1:9999\n"), 0o600))
+	writeConfig(t, dir,
+		"defaultProfile: acme\nprofiles:\n  acme:\n    url: http://127.0.0.1:9999\n")
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "token-abc:secret"))
 	f := newClientFactory(dir, store)

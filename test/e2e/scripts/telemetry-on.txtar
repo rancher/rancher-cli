@@ -9,6 +9,7 @@ jsonquery stdout data.state on
 jsonquery stdout data.decidedBy config
 exists $RANCHER_CLI_CONFIG_DIR/config.yaml
 grep 'telemetry: "true"' $RANCHER_CLI_CONFIG_DIR/config.yaml
+grep '^version: 2$' $RANCHER_CLI_CONFIG_DIR/config.yaml
 
 exec rancher telemetry status -o json
 jsonquery stdout data.configKey true

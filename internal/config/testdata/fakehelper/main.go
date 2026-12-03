@@ -8,17 +8,21 @@
 // slow-ok (behaves like ok, but every call first waits FAKEHELPER_DELAY, a
 // Go duration, so a test can tell an answer that is late from one that
 // never comes).
-// FAKEHELPER_STATE points at a JSON state file.
+// FAKEHELPER_STATE points at a JSON state file; FAKEHELPER_LOG, when set,
+// names a file each call appends its verb to. FAKEHELPER_ON_GET, when set,
+// names a JSON file of steps (onGetStep), each the writes a get makes before
+// it answers, the way another process writes the config directory while the
+// CLI waits for the helper. FAKEHELPER_STATE_EXPIRESAT, when set, is the
+// expiresAt (RFC 3339) a get that answers from the state file gives its
+// token, as a helper that issues short-lived tokens does.
 package main
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -123,15 +127,12 @@ func main() {
 				return err
 			}
 			loaded := "loaded"
-			for _, name := range slices.Sorted(maps.Keys(cfg.Servers)) {
+			for _, name := range cfg.EntryNames() {
 				loaded += " " + name
 			}
 			fmt.Println(loaded)
 			pollFor("release", filepath.Join(dir, "release"))
-			if cfg.Servers == nil {
-				cfg.Servers = map[string]config.Server{}
-			}
-			cfg.Servers[serverName] = config.Server{URL: "https://" + serverName + ".example"}
+			cfg.SetEntry(serverName, config.Server{URL: "https://" + serverName + ".example"})
 			if err := cfg.Write(); err != nil {
 				return err
 			}
@@ -152,6 +153,22 @@ func main() {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+
+	// FAKEHELPER_LOG, when set, names a file each call appends its verb to,
+	// so a test can assert which verbs the CLI asked for.
+	if p := envVal("LOG"); p != "" && len(os.Args) > 1 {
+		if f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_, _ = fmt.Fprintln(f, os.Args[1])
+			_ = f.Close()
+		}
+	}
+
+	if p := envVal("ON_GET"); p != "" && len(os.Args) > 1 && os.Args[1] == "get" {
+		if err := runOnGet(p); err != nil {
+			fmt.Fprintln(os.Stderr, "fakehelper: on get:", err)
+			os.Exit(1)
+		}
 	}
 
 	mode := envVal("MODE")
@@ -234,7 +251,13 @@ func (h handler) Get(u, n string) (*credhelper.Credentials, error) {
 	h.log(s, "get", u, n)
 	defer func() { _ = h.save(s) }()
 	if tok, ok := s.Creds[u+"\n"+n]; ok {
-		return &credhelper.Credentials{Token: tok}, nil
+		c := &credhelper.Credentials{Token: tok}
+		if v := os.Getenv("FAKEHELPER_STATE_EXPIRESAT"); v != "" {
+			if c.ExpiresAt, err = time.Parse(time.RFC3339, v); err != nil {
+				return nil, err
+			}
+		}
+		return c, nil
 	}
 	return nil, nil
 }
@@ -279,4 +302,55 @@ func (h handler) Erase(u, n string) (credhelper.EraseOutcome, error) {
 	}
 	delete(s.Creds, u+"\n"+n)
 	return outcome, h.save(s)
+}
+
+// onGetStep is one step of the FAKEHELPER_ON_GET file: writes made in order,
+// each the content of a file or its removal, and whether the step stays for
+// the next get. The file is a JSON array of steps; each get makes the first,
+// and a step that does not repeat is then removed from the file.
+type onGetStep struct {
+	Repeat bool `json:"repeat"`
+	Writes []struct {
+		Path   string `json:"path"`
+		Data   string `json:"data"`
+		Remove bool   `json:"remove"`
+	} `json:"writes"`
+}
+
+// runOnGet makes the first step of the file at p. A missing file, or one with
+// no step left, makes nothing.
+func runOnGet(p string) error {
+	b, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var steps []onGetStep
+	if err := json.Unmarshal(b, &steps); err != nil {
+		return err
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	for _, w := range steps[0].Writes {
+		if w.Remove {
+			if err := os.Remove(w.Path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
+		if err := os.WriteFile(w.Path, []byte(w.Data), 0o600); err != nil {
+			return err
+		}
+	}
+	if steps[0].Repeat {
+		return nil
+	}
+	rest, err := json.Marshal(steps[1:])
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, rest, 0o600)
 }

@@ -50,11 +50,11 @@ func TestTheNoTerminalErrorSaysToLogInWithoutATerminalAfterItsFacts(t *testing.T
 		{"no clause", noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url}, ""},
 		{"a name of the operator's choice", noTerminalCall{clusterID: "c-1", serverURL: url}, placeholder + "; "},
 		{"an inline CA of the exec entry", noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url, caCert: pem, caFrom: config.CASource{Kind: config.CASourceFlag}},
-			inlineFacts("this exec entry carries the CA inline") + "; "},
+			inlineFacts("this exec block carries the CA inline") + "; "},
 		{"an inline CA of the variable", noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url, caCert: pem, caFrom: config.CASource{Kind: config.CASourceVariable}},
 			inlineFacts("RANCHER_CLI_CACERT carries the CA inline") + "; "},
 		{"an inline CA of a server entry", noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url, caCert: pem, caFrom: entryFrom("other")},
-			inlineFacts("server entry 'other' carries the CA inline in config.yaml") + "; "},
+			inlineFacts("profile 'other' carries the CA inline in config.yaml") + "; "},
 		{"a name of the operator's choice and an inline CA", noTerminalCall{clusterID: "c-1", serverURL: url, caCert: pem, caFrom: config.CASource{Kind: config.CASourceVariable}},
 			placeholder + "; " + inlineFacts("RANCHER_CLI_CACERT carries the CA inline") + "; "},
 	}

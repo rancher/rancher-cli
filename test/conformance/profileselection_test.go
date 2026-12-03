@@ -19,6 +19,8 @@ var profileVariableFiles = map[string]string{
 	"internal/config/env.go":                      "the constant that names it",
 	"internal/runtime/registry.go":                "the documentation literal of the schema manifest",
 	"internal/commands/auth/setdefaultprofile.go": "the description of the command names the variable",
+	"internal/commands/auth/setserverca.go":       "the description of the command says it ignores the variable",
+	"internal/commands/auth/deleteprofile.go":     "the description of the command says it ignores the variable",
 	"internal/cli/adapter.go":                     "the usage of the flag names the variable",
 	"internal/commands/auth/login.go":             "the text of the --default and no-default lines names the variable",
 	"internal/clierr/clierr.go":                   "the description of NO_DEFAULT_PROFILE names the variable",
@@ -57,7 +59,7 @@ var selectionBuilders = map[string]string{
 // call of buildProfileRun is inside an if whose condition calls
 // profileClassOf (the exec plugin builds no profile run); and that every
 // caller of the forms of the resolver that take no selection (Effective,
-// EffectiveConnection, CurrentServerEntry) outside internal/config is in
+// EffectiveConnection, DefaultProfileEntry) outside internal/config is in
 // zeroSelectionCallers.
 func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 	t.Parallel()
@@ -130,7 +132,7 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 							}
 							usedBuilders[key] = true
 						}
-					case "Effective", "EffectiveConnection", "CurrentServerEntry":
+					case "Effective", "EffectiveConnection", "DefaultProfileEntry":
 						if _, call := parentIsCall(file, v); call && !inConfig {
 							if _, ok := zeroSelectionCallers[key]; !ok {
 								zero = append(zero, fset.Position(v.Pos()).String()+": ."+v.Sel.Name)

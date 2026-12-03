@@ -36,11 +36,12 @@ func TestRemedyTextsPutDoubleDashBeforeADashedName(t *testing.T) {
 		clierr.Rancher+" delete token --apply --yes -- '-x'", noServerText(ref, ""))
 	assert.Contains(t, recordServerText(ref, errors.New("bad"), ""), "delete it there as its owner or an administrator while signed in to that server: "+
 		clierr.Rancher+" delete token --apply --yes -- '-x'")
-	assert.Contains(t, EntryOrigin("-x").Text(ErrServerURLScheme), "change the entry's URL with "+
-		clierr.Rancher+" config update-server --url <url> -- '-x'")
+	assert.Contains(t, EntryOrigin("-x").Text(ErrServerURLScheme), "<url> is the server's address; move the profile to it with: "+
+		clierr.RancherOwnProfile+" "+string(DeleteProfileWords)+" -- '-x'; then "+
+		clierr.RancherOwnProfile+" auth login --url <url> -- '-x'")
 	assert.Equal(t, ", or keep its credential in a plaintext file on purpose with: "+clierr.RancherOwnProfile+" auth login --credential-store file -- '-x'",
-		fileStoreAlternative(&Config{Servers: map[string]Server{"-x": {URL: "https://x.example.com"}}}, "-x"))
-	cfg := &Config{CurrentServer: "-x", Servers: map[string]Server{"-x": {URL: "https://x.example.com"}}}
-	assert.Equal(t, "; <file> is a file that holds the server's CA certificate; save it for this entry with: "+
-		clierr.Rancher+" config update-server --cacert <file> -- '-x'", cfg.EffectiveConnection().TLSRemedy.CA)
+		fileStoreAlternative(&Config{Profiles: map[string]Server{"-x": {URL: "https://x.example.com"}}}, "-x"))
+	cfg := &Config{DefaultProfile: "-x", Profiles: map[string]Server{"-x": {URL: "https://x.example.com"}}}
+	assert.Equal(t, "; <file> is a file that holds the server's CA certificate; save it for the profiles at this server with: "+
+		clierr.RancherOwnProfile+" "+string(SetServerCAWords)+" --cacert <file> -- '-x'", cfg.EffectiveConnection().TLSRemedy.CA)
 }

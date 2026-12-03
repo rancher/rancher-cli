@@ -13,9 +13,9 @@ import (
 // full, the lead and the remedy that storedLoginRefusal writes for a call
 // with --skip-verify: one text for each source of the call's CA (the
 // variable, the flag with and without the variable set for the server, a
-// server entry, none), the entry each text names when the refused entry, the
+// profile, none), the profile each text names when the refused entry, the
 // entry the CA came from and the entry the call reads differ, and the
-// command that deletes a plugin login entry whose login did not come from a
+// commands that remove a kubectl login whose login did not come from a
 // sign-in that skipped verification.
 func TestStoredLoginRefusalNamesTheEntryAndTheRemedyOfEachCASource(t *testing.T) {
 	const (
@@ -24,16 +24,16 @@ func TestStoredLoginRefusalNamesTheEntryAndTheRemedyOfEachCASource(t *testing.T)
 		fromCA  = "staging"
 		read    = "other"
 
-		wantLead     = "the stored login of server entry 'prod' is sent only over a connection that verifies the server, and --skip-verify does not change that; "
+		wantLead     = "the stored login of profile 'prod' is sent only over a connection that verifies the server, and --skip-verify does not change that; "
 		flagBase     = " and pass it with --cacerts"
 		variableBase = "; the CA came from RANCHER_CLI_CACERT - pass --cacerts <file>, or unset RANCHER_CLI_CACERT, or set it to the server's CA; " +
 			"<file> is a file that holds the server's CA certificate"
 		meaning      = "; <file> is a file that holds the server's CA certificate"
-		deleteClause = "; or delete server entry 'prod' with: rancher config delete-server 'prod'; then run kubectl again to sign in with --skip-verify"
+		removeClause = "; or remove kubectl login 'prod' with: "
+		signInAgain  = "; then run kubectl again to sign in with --skip-verify"
 	)
-	save := func(entry string) string {
-		return "rancher config update-server " + clierr.ShellQuote(entry) + " --cacert <file>"
-	}
+	deleteClause := removeClause + clierr.ExpandRemedies(config.PluginLoginRemoval(refused).String(), "") + signInAgain
+	save := plainSaveServerCACommand
 
 	for _, c := range []struct {
 		name string
@@ -46,52 +46,52 @@ func TestStoredLoginRefusalNamesTheEntryAndTheRemedyOfEachCASource(t *testing.T)
 	}{
 		{
 			name: "the CA from the variable", from: config.CASource{Kind: config.CASourceVariable}, caEntry: read, variable: "/ca.pem",
-			want: variableBase + "; or save the CA on server entry 'other' (while RANCHER_CLI_CACERT is set, it overrides a CA saved on a server entry) with: " +
+			want: variableBase + "; or save the CA for the profiles at this server (while RANCHER_CLI_CACERT is set, it overrides a saved CA) with: " +
 				save(read),
 		},
 		{
 			name: "the CA from the variable, no entry read", from: config.CASource{Kind: config.CASourceVariable}, variable: "/ca.pem",
-			want: variableBase + "; or save the CA on server entry 'prod' (while RANCHER_CLI_CACERT is set, it overrides a CA saved on a server entry) with: " +
+			want: variableBase + "; or save the CA for the profiles at this server (while RANCHER_CLI_CACERT is set, it overrides a saved CA) with: " +
 				save(refused),
 		},
 		{
 			name: "the CA from the flag, the variable set for this server", from: config.CASource{Kind: config.CASourceFlag}, caEntry: read,
 			variable: "/ca.pem",
-			want: flagBase + ", or remove --cacerts from the command, unset RANCHER_CLI_CACERT and save the CA on server entry 'other' with: " +
+			want: flagBase + ", or remove --cacerts from the command, unset RANCHER_CLI_CACERT and save the CA for the profiles at this server with: " +
 				save(read) + meaning,
 		},
 		{
 			name: "the CA from the flag, the variable set for another server", from: config.CASource{Kind: config.CASourceFlag}, caEntry: read,
 			variable: "/ca.pem", url: "https://another.example.com",
-			want: flagBase + ", or remove --cacerts from the command and save the CA on server entry 'other' with: " + save(read) + meaning,
+			want: flagBase + ", or remove --cacerts from the command and save the CA for the profiles at this server with: " + save(read) + meaning,
 		},
 		{
 			name: "the CA from the flag, no variable", from: config.CASource{Kind: config.CASourceFlag}, caEntry: read,
-			want: flagBase + ", or remove --cacerts from the command and save the CA on server entry 'other' with: " + save(read) + meaning,
+			want: flagBase + ", or remove --cacerts from the command and save the CA for the profiles at this server with: " + save(read) + meaning,
 		},
 		{
 			name: "the CA from the flag, no entry read", from: config.CASource{Kind: config.CASourceFlag},
-			want: flagBase + ", or remove --cacerts from the command and save the CA on server entry 'prod' with: " + save(refused) + meaning,
+			want: flagBase + ", or remove --cacerts from the command and save the CA for the profiles at this server with: " + save(refused) + meaning,
 		},
 		{
 			name: "the CA from an entry and another entry read, the entry the CA came from is named", from: config.CASource{Kind: config.CASourceEntry, Entry: fromCA}, caEntry: read,
-			want: flagBase + ", or replace the CA saved on server entry 'staging' with: " + save(fromCA) + meaning,
+			want: flagBase + ", or replace the CA saved for the profiles at this server with: " + save(fromCA) + meaning,
 		},
 		{
 			name: "the CA from an entry, no entry read", from: config.CASource{Kind: config.CASourceEntry, Entry: fromCA},
-			want: flagBase + ", or replace the CA saved on server entry 'staging' with: " + save(fromCA) + meaning,
+			want: flagBase + ", or replace the CA saved for the profiles at this server with: " + save(fromCA) + meaning,
 		},
 		{
 			name: "the CA from an entry with no name, the entry the call reads", from: config.CASource{Kind: config.CASourceEntry}, caEntry: read,
-			want: flagBase + ", or replace the CA saved on server entry 'other' with: " + save(read) + meaning,
+			want: flagBase + ", or replace the CA saved for the profiles at this server with: " + save(read) + meaning,
 		},
 		{
 			name: "no CA, the entry the call reads has none", caEntry: read,
-			want: flagBase + ", or save the CA on server entry 'other' with: " + save(read) + meaning,
+			want: flagBase + ", or save the CA for the profiles at this server with: " + save(read) + meaning,
 		},
 		{
 			name: "no CA, no entry read",
-			want: flagBase + ", or save the CA on server entry 'prod' with: " + save(refused) + meaning,
+			want: flagBase + ", or save the CA for the profiles at this server with: " + save(refused) + meaning,
 		},
 	} {
 		for _, entry := range []struct {
@@ -122,7 +122,7 @@ func TestStoredLoginRefusalNamesTheEntryAndTheRemedyOfEachCASource(t *testing.T)
 // TestStoredLoginRefusalLeavesOutTheClauseOfAnEntryNameThatCannotBeQuoted
 // asserts that, when the name of the entry a command would name holds a
 // single quote, which no printed command can carry exactly, the whole clause
-// of that entry is left out - its prose, its command and, for the delete
+// of that entry is left out - its prose, its command and, for the removal
 // clause, the step that follows - and only the note that says so is added.
 func TestStoredLoginRefusalLeavesOutTheClauseOfAnEntryNameThatCannotBeQuoted(t *testing.T) {
 	const (
@@ -134,7 +134,7 @@ func TestStoredLoginRefusalLeavesOutTheClauseOfAnEntryNameThatCannotBeQuoted(t *
 		meaning = "; <file> is a file that holds the server's CA certificate"
 		note    = "; " + clierr.LeftOutNote
 	)
-	saveOther := "rancher config update-server 'other' --cacert <file>"
+	saveOther := plainSaveServerCACommand("other")
 	for _, c := range []struct {
 		name    string
 		refused string
@@ -155,8 +155,8 @@ func TestStoredLoginRefusalLeavesOutTheClauseOfAnEntryNameThatCannotBeQuoted(t *
 		{name: "the CA from the flag", refused: "prod", caEntry: unquotable, from: config.CASource{Kind: config.CASourceFlag}, want: flagTxt + note},
 		{name: "the CA from an entry", refused: "prod", from: config.CASource{Kind: config.CASourceEntry, Entry: unquotable}, want: flagTxt + note},
 		{
-			name: "the delete clause of a plugin login entry", refused: unquotable, caEntry: "other", plugin: true,
-			want: flagTxt + ", or save the CA on server entry 'other' with: " + saveOther + meaning + note,
+			name: "the removal clause of a kubectl login", refused: unquotable, caEntry: "other", plugin: true,
+			want: flagTxt + ", or save the CA for the profiles at this server with: " + saveOther + meaning + note,
 		},
 		{name: "both clauses", refused: unquotable, plugin: true, want: flagTxt + note},
 	} {
@@ -169,7 +169,7 @@ func TestStoredLoginRefusalLeavesOutTheClauseOfAnEntryNameThatCannotBeQuoted(t *
 			}
 			clients := &callClients{server: server, caFrom: c.from, shim: true, skipVerify: true}
 			lead, remedy := clients.storedLoginRefusal(storedCredential{name: c.refused, entry: entry}, c.caEntry)
-			assert.Equal(t, "the stored login of server entry "+clierr.ShellQuote(c.refused)+
+			assert.Equal(t, "the stored login of profile "+clierr.ShellQuote(c.refused)+
 				" is sent only over a connection that verifies the server, and --skip-verify does not change that; ", lead)
 			assert.Equal(t, c.want, clierr.ExpandRemedies(remedy.CA, ""))
 		})

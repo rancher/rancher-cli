@@ -23,7 +23,7 @@ func TestAuthStatusShowsAnOwnerWithHiddenRunesAsEscapes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := config.Server{Provenance: clierr.ProvenanceDerived, TokenUserID: tc.id}
+			s := config.Server{Provenance: clierr.ProvenanceDerived, User: config.UserByID(tc.id)}
 			data, line := credentialReport(s)
 			assert.Equal(t, tc.id, data["userId"], "the data keeps the owner as it is")
 			assert.Equal(t, "credential: derived (user "+tc.shown+")", line.Marked())

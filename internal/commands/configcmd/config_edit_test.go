@@ -3,8 +3,10 @@ package configcmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -81,7 +83,7 @@ func TestConfigEditEditorNonZeroExitAbortsRealFileUntouched(t *testing.T) {
 func TestConfigEditLenientParseAcceptsUnknownFieldAndPreservesItOnWrite(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
-	withUnknownField := "readOnly: true\nfutureField: hello\n"
+	withUnknownField := cmdtest.ConfigYAML("readOnly: true\nfutureField: hello\n")
 
 	// Prove Load itself accepts it - the same leniency edit must mirror.
 	tmp := filepath.Join(t.TempDir(), "config.yaml")
@@ -103,20 +105,20 @@ func TestConfigEditLenientParseAcceptsUnknownFieldAndPreservesItOnWrite(t *testi
 func TestConfigEditValidateCatchesDanglingCurrentServer(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
-	dangling := "CurrentServer: gone\nservers: {}\n"
+	dangling := cmdtest.ConfigYAML("defaultProfile: gone\nprofiles: {}\n")
 
 	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(dangling)}
 	p := &fakePrompter{canPrompt: true, answers: []string{"n"}}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, p)
 	require.Error(t, err)
-	assert.ErrorContains(t, err, `currentServer "gone" is not a defined server`)
+	assert.ErrorContains(t, err, `defaultProfile "gone" names no profile`)
 }
 
 func TestConfigEditReEditLoopRecoversOnSecondAttempt(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
-	dangling := "CurrentServer: gone\nservers: {}\n"
-	fixed := "readOnly: true\n"
+	dangling := cmdtest.ConfigYAML("defaultProfile: gone\nprofiles: {}\n")
+	fixed := cmdtest.ConfigYAML("readOnly: true\n")
 
 	calls := 0
 	launch := func(bin string, args []string, tempPath string) error {
@@ -143,7 +145,7 @@ func TestConfigEditReEditLoopRecoversOnSecondAttempt(t *testing.T) {
 func TestConfigEditReEditDeclinedAbortsPreservingRejectedBuffer(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
-	dangling := "CurrentServer: gone\nservers: {}\n"
+	dangling := cmdtest.ConfigYAML("defaultProfile: gone\nprofiles: {}\n")
 
 	var capturedTemp string
 	launch := func(bin string, args []string, tempPath string) error {
@@ -202,7 +204,7 @@ func TestConfigEditFinalWriteFailurePreservesBufferOnSymlinkedConfig(t *testing.
 	assert.Equal(t, target, link)
 }
 
-const validConfigYAML = "CurrentServer: prod\nservers:\n  prod:\n    url: https://acme.ex\n"
+var validConfigYAML = cmdtest.ConfigYAML("defaultProfile: prod\nprofiles:\n  prod:\n    url: https://acme.ex\n")
 
 func seedConfigFile(t *testing.T, dir, content string) {
 	t.Helper()
@@ -248,8 +250,8 @@ func TestConfigEditConflictPreservesTemp(t *testing.T) {
 	dir := t.TempDir()
 	seedConfigFile(t, dir, validConfigYAML)
 
-	const concurrentContent = "CurrentServer: concurrent\n" +
-		"servers:\n  concurrent:\n    url: https://concurrent.ex\n"
+	concurrentContent := cmdtest.ConfigYAML("defaultProfile: concurrent\n") +
+		"profiles:\n  concurrent:\n    url: https://concurrent.ex\n"
 
 	var capturedTemp string
 	launch := func(bin string, launchArgs []string, tempPath string) error {
@@ -280,7 +282,7 @@ func TestConfigEditConflictPreservesTemp(t *testing.T) {
 func TestConfigEditAbsentFileBaseline(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 
-	const noServersContent = "readOnly: true\n"
+	noServersContent := cmdtest.ConfigYAML("readOnly: true\n")
 
 	t.Run("still absent is clean write", func(t *testing.T) {
 		dir := t.TempDir()
@@ -294,8 +296,8 @@ func TestConfigEditAbsentFileBaseline(t *testing.T) {
 
 	t.Run("created meanwhile is conflict", func(t *testing.T) {
 		dir := t.TempDir()
-		const concurrentContent = "CurrentServer: created\n" +
-			"servers:\n  created:\n    url: https://created.ex\n"
+		concurrentContent := cmdtest.ConfigYAML("defaultProfile: created\n") +
+			"profiles:\n  created:\n    url: https://created.ex\n"
 
 		var capturedTemp string
 		launch := func(bin string, launchArgs []string, tempPath string) error {
@@ -427,12 +429,12 @@ func TestConfigEditLockTimeoutNamesPreservedEdits(t *testing.T) {
 	require.NoError(t, statErr, "edits preserved")
 }
 
-// TestConfigEditRejectsAddingAServer asserts that config edit no longer
+// TestConfigEditRejectsAddingAProfile asserts that config edit no longer
 // bypasses the registration path: writing raw YAML would let an added
-// entry skip canonicalization, trust, and update-server's credential
-// purge. Adding a server via edit must be VALIDATION naming the owning
-// command.
-func TestConfigEditRejectsAddingAServer(t *testing.T) {
+// entry skip canonicalization, trust and the credential write. Adding a
+// profile via edit must be VALIDATION naming the owning command, auth login
+// with --url.
+func TestConfigEditRejectsAddingAProfile(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
 
@@ -441,69 +443,73 @@ func TestConfigEditRejectsAddingAServer(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Contains(t, ce.Message, "servers.prod added")
-	assert.Contains(t, ce.Message, "add-server")
+	assert.Contains(t, ce.Message, "profiles.prod added")
+	assert.Contains(t, ce.Message, clierr.NewCommand(config.LoginWords).Arg("prod").FlagText(" --url <url>").String())
 
 	_, statErr := os.Stat(config.FilePath(dir))
 	assert.True(t, os.IsNotExist(statErr), "the real config file must never be created by this edit")
 }
 
-// TestConfigEditRejectsChangingAServersURL asserts the exact credential-boundary
-// violation config edit's restriction closes: editing an existing entry's
-// URL from server A to server B would skip update-server's credential
-// purge, after which A's name-keyed token is served for B.
-func TestConfigEditRejectsChangingAServersURL(t *testing.T) {
+// TestConfigEditRejectsChangingAProfilesURL asserts the exact credential-boundary
+// violation config edit's restriction closes: editing an existing profile's
+// URL from server A to server B would skip the credential removal of a
+// move, after which A's token is served for B. The refusal names the command
+// that sets the CA of the server and the two commands that move the profile.
+func TestConfigEditRejectsChangingAProfilesURL(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
 	seedConfigFile(t, dir, validConfigYAML)
 
-	changed := "CurrentServer: prod\nservers:\n  prod:\n    url: https://different.example.com\n"
+	changed := cmdtest.ConfigYAML("defaultProfile: prod\nprofiles:\n  prod:\n    url: https://different.example.com\n")
 	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(changed)}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Contains(t, ce.Message, "servers.prod changed")
-	assert.Contains(t, ce.Message, "update-server")
+	assert.Contains(t, ce.Message, "profiles.prod changed")
+	assert.Contains(t, ce.Message, clierr.NewCommand(config.SetServerCAWords).Arg("prod").FlagText(config.CAFileFlag).String())
+	assert.Contains(t, ce.Message, clierr.NewSequence().
+		Then("", clierr.NewCommand(config.DeleteProfileWords).Arg("prod")).
+		Then("then ", clierr.NewCommand(config.LoginWords).Arg("prod").FlagText(" --url <url>")).String())
 
 	got, readErr := os.ReadFile(config.FilePath(dir))
 	require.NoError(t, readErr)
 	assert.YAMLEq(t, validConfigYAML, string(got), "the real config file must be untouched")
 }
 
-// TestConfigEditRejectsRemovingAServer asserts the delete-server half of the
-// same invariant: removing an entry via edit would skip delete-server's
-// credential purge.
-func TestConfigEditRejectsRemovingAServer(t *testing.T) {
+// TestConfigEditRejectsRemovingAProfile asserts the delete-profile half of the
+// same invariant: removing a profile via edit would skip the credential
+// removal of auth delete-profile, so the refusal names that command.
+func TestConfigEditRejectsRemovingAProfile(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
 	seedConfigFile(t, dir, validConfigYAML)
 
-	cmd := &configEditCmd{dir: dir, launchEditor: writesContent("servers: {}\n")}
+	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(cmdtest.ConfigYAML("profiles: {}\n"))}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Contains(t, ce.Message, "servers.prod removed")
-	assert.Contains(t, ce.Message, "delete-server")
-	assert.Contains(t, ce.Message, "currentServer changed")
+	assert.Contains(t, ce.Message, "profiles.prod removed")
+	assert.Contains(t, ce.Message, clierr.NewCommand(config.DeleteProfileWords).Arg("prod").String())
+	assert.Contains(t, ce.Message, "defaultProfile changed")
 	assert.Contains(t, ce.Message, "auth set-default-profile")
 }
 
-// TestConfigEditRejectsChangingCurrentServer asserts that config edit refuses
+// TestConfigEditRejectsChangingTheDefaultProfile asserts that config edit refuses
 // a change of the default: auth set-default-profile is the only command that
 // sets it.
-func TestConfigEditRejectsChangingCurrentServer(t *testing.T) {
+func TestConfigEditRejectsChangingTheDefaultProfile(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
-	twoServers := "CurrentServer: prod\nservers:\n  prod:\n    url: https://acme.ex\n  qa:\n    url: https://qa.ex\n"
+	twoServers := cmdtest.ConfigYAML("defaultProfile: prod\nprofiles:\n  prod:\n    url: https://acme.ex\n  qa:\n    url: https://qa.ex\n")
 	seedConfigFile(t, dir, twoServers)
 
-	switched := "CurrentServer: qa\nservers:\n  prod:\n    url: https://acme.ex\n  qa:\n    url: https://qa.ex\n"
+	switched := cmdtest.ConfigYAML("defaultProfile: qa\nprofiles:\n  prod:\n    url: https://acme.ex\n  qa:\n    url: https://qa.ex\n")
 	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(switched)}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Contains(t, ce.Message, "currentServer changed")
+	assert.Contains(t, ce.Message, "defaultProfile changed")
 	assert.Contains(t, ce.Message, "auth set-default-profile")
 
 	got, readErr := os.ReadFile(config.FilePath(dir))
@@ -519,7 +525,7 @@ func TestConfigEditAllowsNonServerFieldsUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	seedConfigFile(t, dir, validConfigYAML)
 
-	edited := "CurrentServer: prod\nservers:\n  prod:\n    url: https://acme.ex\nreadOnly: true\n"
+	edited := cmdtest.ConfigYAML("defaultProfile: prod\nprofiles:\n  prod:\n    url: https://acme.ex\nreadOnly: true\n")
 	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(edited)}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true})
 	require.NoError(t, err)
@@ -539,10 +545,10 @@ func TestConfigEditAllowsNonServerFieldsUnchanged(t *testing.T) {
 func TestConfigEditRejectsChangingTheBindingStamp(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
-	stamped := "currentServer: prod\nbindingStamp: 0123456789abcdef0123456789abcdef\nservers:\n  prod:\n    url: https://rancher.example.com\n"
+	stamped := cmdtest.ConfigYAML("defaultProfile: prod\nbindingStamp: 0123456789abcdef0123456789abcdef\nprofiles:\n  prod:\n    url: https://rancher.example.com\n")
 	seedConfigFile(t, dir, stamped)
 
-	changed := "currentServer: prod\nbindingStamp: ffffffffffffffffffffffffffffffff\nservers:\n  prod:\n    url: https://rancher.example.com\n"
+	changed := cmdtest.ConfigYAML("defaultProfile: prod\nbindingStamp: ffffffffffffffffffffffffffffffff\nprofiles:\n  prod:\n    url: https://rancher.example.com\n")
 	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(changed)}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
 	var ce *clierr.Error
@@ -563,10 +569,10 @@ func TestConfigEditRejectsChangingTheBindingStamp(t *testing.T) {
 func TestConfigEditRejectsChangingTheTransitionID(t *testing.T) {
 	t.Setenv("EDITOR", "fake-editor")
 	dir := t.TempDir()
-	named := "currentServer: prod\ncredentialTransitionId: 0123456789abcdef0123456789abcdef\nservers:\n  prod:\n    url: https://rancher.example.com\n"
+	named := cmdtest.ConfigYAML("defaultProfile: prod\ncredentialTransitionId: 0123456789abcdef0123456789abcdef\nprofiles:\n  prod:\n    url: https://rancher.example.com\n")
 	seedConfigFile(t, dir, named)
 
-	changed := "currentServer: prod\nservers:\n  prod:\n    url: https://rancher.example.com\n"
+	changed := cmdtest.ConfigYAML("defaultProfile: prod\nprofiles:\n  prod:\n    url: https://rancher.example.com\n")
 	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(changed)}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
 	var ce *clierr.Error
@@ -586,15 +592,15 @@ func TestConfigEditRejectsChangingTheTransitionID(t *testing.T) {
 // parsing, so an edit that leaves it as it was, however it is spelled, is
 // no offense.
 func TestConfigEditRejectsAnyCredentialStoreChange(t *testing.T) {
-	const servers = "currentServer: prod\nservers:\n  prod:\n    url: https://rancher.example.com\n"
+	servers := cmdtest.ConfigYAML("defaultProfile: prod\nprofiles:\n  prod:\n    url: https://rancher.example.com\n")
 	for _, tc := range []struct {
 		name, before, after string
 		want                string
 	}{
 		{name: "set on an undeclared directory", after: "credentialStore: file\n",
-			want: "credentialStore set; <name> is the entry to log in; log out the other entries first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'file'"},
+			want: "credentialStore set; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'file'"},
 		{name: "changed", before: "credentialStore: keychain\n", after: "credentialStore: exec:vault\n",
-			want: "credentialStore changed; <name> is the entry to log in; log out the other entries first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'exec:vault'"},
+			want: "credentialStore changed; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'exec:vault'"},
 		{name: "removed", before: "credentialStore: keychain\n",
 			want: "credentialStore removed (no command removes a declaration; a different --config starts a fresh directory)"},
 		{name: "left as it was, spelled another way", before: "credentialStore: file\n", after: "credentialStore: \"file\"\n"},
@@ -637,10 +643,10 @@ func TestConfigEditRejectsChangingTokenReuse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("EDITOR", "fake-editor")
 			dir := t.TempDir()
-			seeded := "currentServer: prod\ntokenReuse: " + tc.before + "\nservers:\n  prod:\n    url: https://rancher.example.com\n"
+			seeded := cmdtest.ConfigYAML("defaultProfile: prod\ntokenReuse: ") + tc.before + "\nprofiles:\n  prod:\n    url: https://rancher.example.com\n"
 			seedConfigFile(t, dir, seeded)
 
-			changed := "currentServer: prod\ntokenReuse: " + tc.after + "\nservers:\n  prod:\n    url: https://rancher.example.com\n"
+			changed := cmdtest.ConfigYAML("defaultProfile: prod\ntokenReuse: ") + tc.after + "\nprofiles:\n  prod:\n    url: https://rancher.example.com\n"
 			cmd := &configEditCmd{dir: dir, launchEditor: writesContent(changed)}
 			_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
 			var ce *clierr.Error
@@ -661,7 +667,7 @@ func TestConfigEditRejectsChangingTokenReuse(t *testing.T) {
 // text false turns recording off; an absent or invalid key leaves it on, and
 // YAML's unquoted false and the quoted text load the same.
 func TestConfigEditJudgesTheTelemetryKeyByItsEffectiveValue(t *testing.T) {
-	const servers = "servers:\n  prod:\n    url: https://rancher.example.com\n"
+	servers := cmdtest.ConfigYAML("profiles:\n  prod:\n    url: https://rancher.example.com\n")
 	for _, tc := range []struct {
 		name, before, after, remedy string
 	}{
@@ -695,6 +701,115 @@ func TestConfigEditJudgesTheTelemetryKeyByItsEffectiveValue(t *testing.T) {
 			assert.Equal(t, clierr.CodeValidation, ce.Code)
 			assert.Contains(t, ce.Message, "telemetry changed; use: "+tc.remedy)
 			assert.YAMLEq(t, seeded, string(got), "the real config file must be untouched")
+		})
+	}
+}
+
+// TestConfigEditRefusesAnEditedFileOfAnotherVersion asserts that an edit
+// whose YAML mapping has no version key, another integer version, or a
+// version that is not an integer is refused as VALIDATION, and the real
+// file is left as it was: every command after the edit would refuse the
+// file.
+func TestConfigEditRefusesAnEditedFileOfAnotherVersion(t *testing.T) {
+	t.Setenv("EDITOR", "fake-editor")
+	for _, edited := range []string{"readOnly: true\n", "version: 3\nreadOnly: true\n", "version: \"2\"\nreadOnly: true\n", "version: 1\n"} {
+		t.Run(edited, func(t *testing.T) {
+			dir := t.TempDir()
+			seedConfigFile(t, dir, cmdtest.ConfigYAML("readOnly: false\n"))
+			before, err := os.ReadFile(config.FilePath(dir))
+			require.NoError(t, err)
+
+			cmd := &configEditCmd{dir: dir, launchEditor: writesContent(edited)}
+			_, err = cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
+			var ce *clierr.Error
+			require.ErrorAs(t, err, &ce)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.Contains(t, ce.Message, "version must be the integer 2")
+
+			after, err := os.ReadFile(config.FilePath(dir))
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "the real config file must be untouched")
+		})
+	}
+}
+
+// TestConfigEditInAFreshDirectorySavesASettingTypedIntoTheSkeleton asserts
+// that config edit with no config.yaml starts from a buffer that carries the
+// version this build reads: a setting typed into it is written, and the
+// written file loads.
+func TestConfigEditInAFreshDirectorySavesASettingTypedIntoTheSkeleton(t *testing.T) {
+	t.Setenv("EDITOR", "fake-editor")
+	dir := t.TempDir()
+	appends := func(_ string, _ []string, tempPath string) error {
+		b, err := os.ReadFile(tempPath)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(tempPath, append(b, "readOnly: true\n"...), 0o600)
+	}
+	cmd := &configEditCmd{dir: dir, launchEditor: appends}
+	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
+	require.NoError(t, err)
+	cfg, err := config.Load(config.FilePath(dir))
+	require.NoError(t, err, "the written file loads")
+	assert.True(t, cfg.ReadOnly, "the typed setting is written")
+}
+
+// TestConfigEditSkeletonStartsWithTheVersionThisBuildReads asserts the first
+// line of the buffer config edit opens in a directory with no config file is
+// the version this build reads and writes.
+func TestConfigEditSkeletonStartsWithTheVersionThisBuildReads(t *testing.T) {
+	t.Parallel()
+	first, _, _ := strings.Cut(configEditSkeleton, "\n")
+	assert.Equal(t, fmt.Sprintf("version: %d", config.ConfigVersion), first)
+}
+
+// TestConfigEditRejectsAddingOrMovingAPluginLogin asserts that config edit
+// refuses a plugin login added under pluginLogins (the added-entry refusal)
+// and a plugin login moved to profiles: a kubectl login's name under profiles
+// is a config no command reads.
+func TestConfigEditRejectsAddingOrMovingAPluginLogin(t *testing.T) {
+	t.Setenv("EDITOR", "fake-editor")
+	dir := t.TempDir()
+	seedConfigFile(t, dir, cmdtest.ConfigYAML("profiles:\n  prod:\n    url: https://acme.ex\n"))
+
+	added := cmdtest.ConfigYAML("profiles:\n  prod:\n    url: https://acme.ex\npluginLogins:\n  exec-login-acme.ex:\n    url: https://acme.ex\n")
+	cmd := &configEditCmd{dir: dir, launchEditor: writesContent(added)}
+	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
+	var ce *clierr.Error
+	require.ErrorAs(t, err, &ce)
+	assert.Contains(t, ce.Message, "pluginLogins.exec-login-acme.ex added")
+
+	seedConfigFile(t, dir, cmdtest.ConfigYAML("pluginLogins:\n  exec-login-acme.ex:\n    url: https://acme.ex\n"))
+	moved := cmdtest.ConfigYAML("profiles:\n  exec-login-acme.ex:\n    url: https://acme.ex\n")
+	cmd = &configEditCmd{dir: dir, launchEditor: writesContent(moved)}
+	_, err = cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
+	require.ErrorAs(t, err, &ce)
+	assert.Contains(t, ce.Message, `profiles: "exec-login-acme.ex" is a kubectl login's name`)
+}
+
+// TestConfigEditNamesTheFileItEditsWhenItsVersionIsRefused asserts that a
+// config.yaml of another version under the edit is refused with the path of
+// that file, never the edit's scratch copy and never no path at all.
+func TestConfigEditNamesTheFileItEditsWhenItsVersionIsRefused(t *testing.T) {
+	t.Setenv("EDITOR", "fake-editor")
+	for _, tc := range []struct {
+		name, real string
+	}{
+		{"a newer version's file", "version: 3\n"},
+		{"a version that is not an integer", "version: \"2\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			seedConfigFile(t, dir, tc.real)
+			cmd := &configEditCmd{dir: dir, launchEditor: writesContent(cmdtest.ConfigYAML("readOnly: true\n"))}
+			_, err := cmd.Execute(t.Context(), cmdtest.Input{}, &fakePrompter{canPrompt: true, answers: []string{"n"}})
+			require.Error(t, err)
+			require.ErrorContains(t, err, config.FilePath(dir))
+			var ce *clierr.Error
+			require.ErrorAs(t, err, &ce)
+			assert.Equal(t, clierr.CodeValidation, ce.Code, "the edit aborts with its own refusal, which carries the cause")
+			assert.Contains(t, ce.Message, config.FilePath(dir))
 		})
 	}
 }

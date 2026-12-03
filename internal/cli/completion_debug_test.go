@@ -63,9 +63,9 @@ func TestCompletionDebugTrace(t *testing.T) {
 		t.Helper()
 		keyring.MockInit()
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-			Completion:    config.CompletionConfig{Network: networkOn},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+			Completion:     config.CompletionConfig{Network: networkOn},
 		}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
@@ -234,9 +234,9 @@ func TestCompletionTraceAndRefusalForAServerURLWithUserinfo(t *testing.T) {
 			keyring.MockInit()
 			dir := t.TempDir()
 			cfg := &config.Config{
-				CurrentServer: "srv",
-				Servers:       map[string]config.Server{"srv": {URL: tc.stored}},
-				Completion:    config.CompletionConfig{Network: true},
+				DefaultProfile: "srv",
+				Profiles:       map[string]config.Server{"srv": {URL: tc.stored}},
+				Completion:     config.CompletionConfig{Network: true},
 			}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
@@ -328,7 +328,7 @@ func TestCompletionTraceShowsServerURLsAsSchemeAndHost(t *testing.T) {
 	require.Equal(t, srv.URL, config.DisplayServerURL(marked(srv.URL)), "the expected text is the display form")
 
 	t.Run("the connection line of the credential lookup", func(t *testing.T) {
-		_, trace := setup(t, &config.Config{CurrentServer: "srv", Servers: map[string]config.Server{"srv": {URL: srv.URL}}})
+		_, trace := setup(t, &config.Config{DefaultProfile: "srv", Profiles: map[string]config.Server{"srv": {URL: srv.URL}}})
 		t.Setenv(config.EnvURL, marked(srv.URL))
 		got := resolveCompletionToken("c-1")
 		assert.Equal(t, "mgmt-token", got.Token)
@@ -337,7 +337,7 @@ func TestCompletionTraceShowsServerURLsAsSchemeAndHost(t *testing.T) {
 	})
 
 	t.Run("the connection line of a URL that does not parse", func(t *testing.T) {
-		_, trace := setup(t, &config.Config{CurrentServer: "srv", Servers: map[string]config.Server{"srv": {URL: srv.URL}}})
+		_, trace := setup(t, &config.Config{DefaultProfile: "srv", Profiles: map[string]config.Server{"srv": {URL: srv.URL}}})
 		t.Setenv(config.EnvURL, "https://hostzq7:abc/"+pathWord+"?token="+queryValue+"@"+leakedHost)
 		assert.Equal(t, TokenCapability{}, resolveCompletionToken("c-1"))
 		assert.Contains(t, trace.String(), "connection: url=<unusable URL> ca=false\n")
@@ -346,8 +346,8 @@ func TestCompletionTraceShowsServerURLsAsSchemeAndHost(t *testing.T) {
 
 	t.Run("two stored servers share the URL and neither is current", func(t *testing.T) {
 		dir, trace := setup(t, &config.Config{
-			CurrentServer: "cur",
-			Servers: map[string]config.Server{
+			DefaultProfile: "cur",
+			Profiles: map[string]config.Server{
 				"cur": {URL: "https://current.example"},
 				"a":   {URL: srv.URL},
 				"b":   {URL: srv.URL},
@@ -360,8 +360,8 @@ func TestCompletionTraceShowsServerURLsAsSchemeAndHost(t *testing.T) {
 
 	t.Run("no stored server has the URL", func(t *testing.T) {
 		dir, trace := setup(t, &config.Config{
-			CurrentServer: "cur",
-			Servers: map[string]config.Server{
+			DefaultProfile: "cur",
+			Profiles: map[string]config.Server{
 				"cur": {URL: "https://current.example"},
 				"a":   {URL: srv.URL},
 			},
@@ -373,9 +373,9 @@ func TestCompletionTraceShowsServerURLsAsSchemeAndHost(t *testing.T) {
 
 	t.Run("a live request that fails to connect", func(t *testing.T) {
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: marked(closedBase)}},
-			Completion:    config.CompletionConfig{Network: true},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: marked(closedBase)}},
+			Completion:     config.CompletionConfig{Network: true},
 		}
 		_, _ = setup(t, cfg)
 		t.Setenv(config.EnvURL, marked(closedBase))
@@ -452,7 +452,7 @@ func tracedLine(t *testing.T, format string, args ...any) string {
 func TestCompletionTraceRemovesWhatATerminalCannotShow(t *testing.T) {
 	t.Setenv(config.EnvCompletionDebug, "1")
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "srv", Servers: map[string]config.Server{"srv": {URL: "https://rancher.example"}}}
+	cfg := &config.Config{DefaultProfile: "srv", Profiles: map[string]config.Server{"srv": {URL: "https://rancher.example"}}}
 	cfg.SetPath(config.FilePath(dir))
 	setStoredConfigForTest(t, cfg, dir)
 	expandedCommand := "rancher --config " + clierr.ShellQuote(remedyDirFor(dir)) + " config set-completion --network=true"

@@ -99,8 +99,8 @@ func lookupStoredLogin(cfg *config.Config, store CredentialReader, server, name,
 	}
 	// A plugin login entry records the user it holds the login of, like any
 	// named entry, but is read only while token reuse is on.
-	if s, found := cfg.Servers[identified]; found && identified != "" && (s.Provenance != clierr.ProvenanceExecLogin || cfg.TokenReuse) {
-		user.entry, user.entryUser, user.entryAuthConfig = identified, s.TokenUserID, s.TokenAuthConfig
+	if s, found := cfg.LookupEntry(identified); found && identified != "" && (s.Provenance != clierr.ProvenanceExecLogin || cfg.TokenReuse) {
+		user.entry, user.entryUser, user.entryAuthConfig = identified, s.User.ID, s.AuthConfig
 	}
 	sc, ok, noPlugin, err := storedTokenForServer(cfg, store, server, identified, user)
 	switch {
@@ -112,12 +112,12 @@ func lookupStoredLogin(cfg *config.Config, store CredentialReader, server, name,
 		// A plugin login entry the --name identifies has no fallback, and
 		// the plugin-created login would write it: one that records
 		// another owner is refused rather than written over.
-		if s := cfg.Servers[identified]; identified != "" && cfg.TokenReuse && s.Provenance == clierr.ProvenanceExecLogin {
+		if s := cfg.Entry(identified); identified != "" && cfg.TokenReuse && s.Provenance == clierr.ProvenanceExecLogin {
 			switch {
-			case user.otherOwner(s.TokenUserID):
-				return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: user.entryOwnerRefused(cfg, identified, s.TokenUserID, true, false)}
-			case user.otherAuthConfig(s.TokenAuthConfig):
-				return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: user.entryAuthConfigRefused(cfg, identified, s.TokenAuthConfig, true, false)}
+			case user.otherOwner(s.User.ID):
+				return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: user.entryOwnerRefused(cfg, identified, s.User.ID, true, false)}
+			case user.otherAuthConfig(s.AuthConfig):
+				return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: user.entryAuthConfigRefused(cfg, identified, s.AuthConfig, true, false)}
 			}
 		}
 		if n := unusableEntryAtServer(cfg, server); n != "" && !usableEntryAtServer(cfg, server) {
@@ -134,10 +134,10 @@ func lookupStoredLogin(cfg *config.Config, store CredentialReader, server, name,
 	// owner or auth config: the entries chosen by owner and the fallback
 	// record the user, and the auth config or none. The owner is checked
 	// first.
-	if owner := sc.entry.TokenUserID; user.otherOwner(owner) {
+	if owner := sc.entry.User.ID; user.otherOwner(owner) {
 		return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: user.entryOwnerRefused(cfg, sc.name, owner, plugin, true)}
 	}
-	if recorded := sc.entry.TokenAuthConfig; user.otherAuthConfig(recorded) {
+	if recorded := sc.entry.AuthConfig; user.otherAuthConfig(recorded) {
 		return StoredLogin{Outcome: LookupRefused, Identified: identified, Err: user.entryAuthConfigRefused(cfg, sc.name, recorded, plugin, true)}
 	}
 	return StoredLogin{Outcome: LookupAnswered, Identified: identified, Entry: sc.name, PluginEntry: plugin, cred: sc, entryUser: user.entryUser, entryAuthConfig: user.entryAuthConfig}

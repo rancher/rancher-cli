@@ -53,8 +53,9 @@ func expiredPastMargin(expiresAt string, now time.Time) bool {
 // CLI creates. The deletes run outside both locks; one config-lock hold
 // then updates the records, and a failure there leaves them in place,
 // redundant, never lost. Nothing here fails the caller: every leftover is
-// a warning with its recovery sequence.
-func RetireSuperseded(ctx context.Context, dir, entry, serverURL string, cred LoginCredential, records []config.SupersededToken) RetirementReport {
+// a warning with its recovery sequence. reading is the reading of the
+// command that logged in, which that hold reloads config.yaml with.
+func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, serverURL string, cred LoginCredential, records []config.SupersededToken) RetirementReport {
 	var rep RetirementReport
 	recs := slices.Clone(records)
 	slices.SortStableFunc(recs, func(a, b config.SupersededToken) int { return strings.Compare(a.SupersededAt, b.SupersededAt) })
@@ -129,7 +130,7 @@ func RetireSuperseded(ctx context.Context, dir, entry, serverURL string, cred Lo
 	if len(rep.Retired) == 0 && len(stamps) == 0 && len(expired) == 0 {
 		return rep
 	}
-	if err := config.UpdateServerEntry(ctx, dir, entry, func(s *config.Server) bool {
+	if err := config.UpdateServerEntry(ctx, reading, dir, entry, func(s *config.Server) bool {
 		changed := false
 		for i := range s.SupersededTokens {
 			if st, ok := stamps[s.SupersededTokens[i].Ref]; ok {

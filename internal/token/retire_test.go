@@ -25,8 +25,12 @@ var retireUsers = []testrancher.User{
 	{Name: "c", Password: "pw", UserID: "user-c"},
 }
 
-// retireFixture is a facade with a config dir holding one exec-login
-// entry, "e", whose records the test seeds. On the loopback network srv
+// retireEntry is the plugin login the retire fixture holds, named the way
+// the plugin names its logins.
+const retireEntry = "exec-login-r.ex"
+
+// retireFixture is a facade with a config dir holding one plugin login,
+// retireEntry, whose records the test seeds. On the loopback network srv
 // is set and url is its URL; in memory (inside a synctest bubble) srv is
 // nil, url is rancherOrigin and rt dispatches to the facade.
 type retireFixture struct {
@@ -59,7 +63,7 @@ func newInMemoryRetireFixture(t *testing.T, opts testrancher.Options) *retireFix
 func (x *retireFixture) init(t *testing.T) {
 	t.Helper()
 	x.dir = t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"e": {URL: x.url, Provenance: clierr.ProvenanceExecLogin}}}
+	cfg := &config.Config{PluginLogins: map[string]config.Server{retireEntry: {URL: x.url, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(x.dir))
 	require.NoError(t, cfg.Write())
 }
@@ -89,7 +93,7 @@ func record(c LoginCredential, at string) config.SupersededToken {
 
 func (x *retireFixture) seedRecords(t *testing.T, recs []config.SupersededToken) {
 	t.Helper()
-	require.NoError(t, config.UpdateServerEntry(t.Context(), x.dir, "e", func(s *config.Server) bool {
+	require.NoError(t, config.UpdateServerEntry(t.Context(), config.ReadStrict, x.dir, retireEntry, func(s *config.Server) bool {
 		s.SupersededTokens = recs
 		return true
 	}))
@@ -99,7 +103,7 @@ func (x *retireFixture) records(t *testing.T) []config.SupersededToken {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	return cfg.Servers["e"].SupersededTokens
+	return cfg.Entry(retireEntry).SupersededTokens
 }
 
 // TestRetireSameOwnerRevokesWithTheNewCredentialAndDropsTheRecord asserts
@@ -111,7 +115,7 @@ func TestRetireSameOwnerRevokesWithTheNewCredentialAndDropsTheRecord(t *testing.
 	x.seedRecords(t, []config.SupersededToken{gone, record(old, "2026-09-02T00:00:00Z")})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.ElementsMatch(t, []TokenRef{gone.Ref, *old.Ref}, rep.Retired)
 	assert.Empty(t, rep.Failed)
 	assert.Empty(t, rep.Kept)
@@ -136,7 +140,7 @@ func TestRetireKeepsRecordsOfOtherOrUnknownOwnersWithoutAttempting(t *testing.T)
 	x.seedRecords(t, []config.SupersededToken{record(bs, "2026-09-02T00:00:00Z"), unknown})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.Empty(t, rep.Retired)
 	assert.Len(t, rep.Kept, 2)
 	assert.Len(t, x.f.DeleteRequests(), before, "no delete is attempted on a guess")
@@ -157,7 +161,7 @@ func TestRetireFailedDeleteKeepsTheRecordStamped(t *testing.T) {
 	old, fresh := x.credAs(t, "a"), x.credAs(t, "a")
 	x.f.SetDeleteMode(old.Ref.Name, "fail")
 	x.seedRecords(t, []config.SupersededToken{record(old, "2026-09-02T00:00:00Z")})
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.Equal(t, []TokenRef{*old.Ref}, rep.Failed)
 	recs := x.records(t)
 	require.Len(t, recs, 1)
@@ -179,7 +183,7 @@ func TestRetireKeepsAV3RecordUnattempted(t *testing.T) {
 	require.Equal(t, TokenKindV3, old.Ref.Kind)
 	x.seedRecords(t, []config.SupersededToken{record(old, "2026-09-02T00:00:00Z")})
 	before := len(x.f.DeleteRequests())
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.Empty(t, rep.Failed)
 	assert.Empty(t, rep.Retired)
 	assert.Len(t, rep.Kept, 1)
@@ -219,7 +223,7 @@ func TestRetireKeptV3RecordNamesTheAdministratorsDelete(t *testing.T) {
 				cred = x.credAs(t, "a")
 			}
 			before := len(x.f.DeleteRequests())
-			rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, cred, x.records(t))
+			rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, cred, x.records(t))
 			assert.Len(t, rep.Kept, 1)
 			require.Len(t, rep.Warnings, 1)
 			assert.Equal(t, "the superseded token v3/kubeconfig-u-1 was not retired: "+tc.why+"; "+v3AdminRemedy(ref, rec.ExpiresAt), rep.Warnings[0])
@@ -236,7 +240,7 @@ func TestRetireOwnersABCThenA(t *testing.T) {
 	x := newRetireFixture(t, testrancher.Options{})
 	a1, b, c, a2 := x.credAs(t, "a"), x.credAs(t, "b"), x.credAs(t, "c"), x.credAs(t, "a")
 	x.seedRecords(t, []config.SupersededToken{record(a1, "2026-09-01T00:00:00Z"), record(b, "2026-09-02T00:00:00Z"), record(c, "2026-09-03T00:00:00Z")})
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, a2, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, a2, x.records(t))
 	assert.Equal(t, []TokenRef{*a1.Ref}, rep.Retired)
 	recs := x.records(t)
 	require.Len(t, recs, 2)
@@ -257,7 +261,7 @@ func TestRetireBudgetBoundsHangingDeletes(t *testing.T) {
 		}
 		x.seedRecords(t, []config.SupersededToken{record(r1, "2026-09-01T00:00:00Z"), record(r2, "2026-09-02T00:00:00Z"), record(r3, "2026-09-03T00:00:00Z")})
 		start := time.Now()
-		rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t)) // t.Context carries no deadline: the deadline-less caller
+		rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t)) // t.Context carries no deadline: the deadline-less caller
 		assert.Equal(t, retirementBudget, time.Since(start), "the first hanging delete spends the whole budget on the fake clock; nothing else waits")
 		assert.Len(t, rep.Failed, 1)
 		assert.Len(t, rep.Kept, 2, "unreached records are kept")
@@ -288,7 +292,7 @@ func TestRetireRecordWriteLockTimeoutLeavesRecordsAndSucceeds(t *testing.T) {
 		_ = config.WithLock(t.Context(), x.dir, func() error { close(held); <-release; return nil })
 	})
 	<-held
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	close(release)
 	wg.Wait()
 	assert.Equal(t, []TokenRef{*old.Ref}, rep.Retired)
@@ -318,16 +322,16 @@ func TestRetireNoRequestUnderTheConfigLockAndReloadsBeforeWriting(t *testing.T) 
 	x.seedRecords(t, []config.SupersededToken{record(old, "2026-09-02T00:00:00Z")})
 	restore := config.SetLockHookForTest(func() {
 		cfg, _ := config.Load(config.FilePath(dir))
-		cfg.Servers["sentinel"] = config.Server{URL: "https://sentinel.ex"}
+		setEntry(cfg, "sentinel", config.Server{URL: "https://sentinel.ex"})
 		_ = cfg.Write()
 	})
 	t.Cleanup(restore)
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.Equal(t, int32(0), violations.Load())
 	assert.Len(t, rep.Retired, 1)
 	cfg, _ := config.Load(config.FilePath(x.dir))
-	assert.Contains(t, cfg.Servers, "sentinel", "the record write reloads under the lock, never clobbers")
-	assert.Empty(t, cfg.Servers["e"].SupersededTokens)
+	assert.Contains(t, cfg.EntryNames(), "sentinel", "the record write reloads under the lock, never clobbers")
+	assert.Empty(t, cfg.Entry(retireEntry).SupersededTokens)
 }
 
 // TestV3RemedyTexts asserts the two v3 delete texts: the superseded-token

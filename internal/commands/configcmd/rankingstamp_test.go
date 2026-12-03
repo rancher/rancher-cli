@@ -36,7 +36,7 @@ func TestRankingWritesMoveTheBindingStamp(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{
+			cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{
 				"prod":    {URL: "https://r.ex", CacheBindingID: "b-prod"},
 				"staging": {URL: "https://r.ex", CacheBindingID: "b-staging"},
 			}}

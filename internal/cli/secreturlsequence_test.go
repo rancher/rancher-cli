@@ -63,7 +63,7 @@ type sequenceStep struct {
 // removes reports whether the step is a command that changes or removes the
 // entry, which deletes the cache record of the seed and prints its key.
 func (s sequenceStep) removes() bool {
-	return slices.ContainsFunc(s.argv, func(a string) bool { return a == "update-server" || a == "delete-server" || a == "logout" })
+	return slices.ContainsFunc(s.argv, func(a string) bool { return a == "delete-profile" || a == "logout" })
 }
 
 func (s sequenceStep) json() bool { return len(s.argv) > 1 && s.argv[0] == "-o" && s.argv[1] == "json" }
@@ -117,20 +117,19 @@ func recordServers(v any, under bool) []string {
 // TestEntryWithAnAtSignAfterTheHostNamesNoHostInAnySequence asserts that for
 // an entry whose stored URL reads as a host with a port (canaryURLMisread),
 // with a login, a superseded record and a cache record from an earlier
-// build, a command that changes or removes the entry, and every command that
-// follows it (status, a later login, logout and delete-server), print no part
+// build, a command that logs out or removes the entry, and every command that
+// follows it (status, a later login, logout and delete-profile), print no part
 // of that host or of the URL after it, build no login sequence for it, and
 // show the server of every record, key and group as unusable, in the
 // decoded JSON and in the text. Not parallel: it sets the process environment.
 func TestEntryWithAnAtSignAfterTheHostNamesNoHostInAnySequence(t *testing.T) {
 	restoreRawArgv(t)
-	update := []string{"config", "update-server", "x", "--url", "{url}", "--cacert", "{pem}"}
 	status := sequenceStep{argv: []string{"config", "status"}}
 	statusJSON := sequenceStep{argv: []string{"-o", "json", "config", "status"}}
 	login := sequenceStep{argv: []string{"auth", "login", "x", "--token-stdin", "--no-verify"}, stdin: "id:y"}
 	logout := sequenceStep{argv: []string{"-o", "json", "auth", "logout", "x"}}
 	logoutText := sequenceStep{argv: []string{"auth", "logout", "x"}}
-	remove := sequenceStep{argv: []string{"-o", "json", "config", "delete-server", "x"}}
+	remove := sequenceStep{argv: []string{"-o", "json", "auth", "delete-profile", "x"}}
 	list := func(n int) sequenceStep {
 		return sequenceStep{argv: []string{"auth", "list-tokens"}, listed: n, listing: true}
 	}
@@ -140,31 +139,23 @@ func TestEntryWithAnAtSignAfterTheHostNamesNoHostInAnySequence(t *testing.T) {
 	deleteByKey := func(key string) sequenceStep {
 		return sequenceStep{argv: []string{"-o", "json", "auth", "delete-token", key}}
 	}
-	removeText := sequenceStep{argv: []string{"config", "delete-server", "x"}}
-	updateStep := func(json bool) sequenceStep {
-		if json {
-			return sequenceStep{argv: append([]string{"-o", "json"}, update...)}
-		}
-		return sequenceStep{argv: update}
-	}
+	removeText := sequenceStep{argv: []string{"auth", "delete-profile", "x"}}
 	for _, tc := range []struct {
 		name  string
 		steps []sequenceStep
 		// reports is set when a step of JSON reports a record of the seed.
 		reports bool
 	}{
-		{"update-server, json, then status, a login, logout and delete-server", []sequenceStep{updateStep(true), status, statusJSON, login, logout, removeText}, true},
-		{"update-server, text, then status, a login, logout and delete-server", []sequenceStep{updateStep(false), statusJSON, status, login, logoutText, remove}, true},
-		{"delete-server, json, then status and a logout of every entry", []sequenceStep{remove, status, statusJSON, {argv: []string{"-o", "json", "auth", "logout", "--all"}}}, true},
-		{"delete-server, text, then status", []sequenceStep{removeText, statusJSON, status}, false},
-		{"logout of every entry, json, then status, update-server, a login, logout and delete-server", []sequenceStep{
-			{argv: []string{"-o", "json", "auth", "logout", "--all"}}, status, statusJSON, updateStep(true), status, login, logout, remove}, true},
-		{"logout, text, then update-server, status, logout and delete-server", []sequenceStep{logoutText, updateStep(false), statusJSON, logoutText, removeText}, true},
-		{"logout, json, then status, logout again and delete-server", []sequenceStep{logout, status, statusJSON, logout, remove}, true},
+		{"delete-profile, json, then status and a logout of every entry", []sequenceStep{remove, status, statusJSON, {argv: []string{"-o", "json", "auth", "logout", "--all"}}}, true},
+		{"delete-profile, text, then status", []sequenceStep{removeText, statusJSON, status}, false},
+		{"logout of every entry, json, then status, a login, logout and delete-profile", []sequenceStep{
+			{argv: []string{"-o", "json", "auth", "logout", "--all"}}, status, statusJSON, status, login, logout, remove}, true},
+		{"logout, text, then status, logout again and delete-profile", []sequenceStep{logoutText, statusJSON, logoutText, removeText}, true},
+		{"logout, json, then status, logout again and delete-profile", []sequenceStep{logout, status, statusJSON, logout, remove}, true},
 		{"list-tokens, then delete-token by the key it shows", []sequenceStep{list(1), listJSON(1), deleteByKey(shownKey), listJSON(0), status}, false},
 		{"delete-token by the key the cache stored", []sequenceStep{deleteByKey("x@https://admin:1234/c-1"), listJSON(0)}, false},
-		{"list-tokens before an update, a logout and a delete-server", []sequenceStep{listJSON(1), list(1), updateStep(true), list(0), logout, remove}, true},
-		{"delete-server of an entry after a logout of every entry, text", []sequenceStep{
+		{"list-tokens before a logout and a delete-profile", []sequenceStep{listJSON(1), list(1), logout, remove}, true},
+		{"delete-profile of an entry after a logout of every entry, text", []sequenceStep{
 			{argv: []string{"auth", "logout", "--all"}}, status, removeText}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

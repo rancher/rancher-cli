@@ -132,8 +132,8 @@ func TestConfigStatusKeepsStoredTokenValuesOnTheirLines(t *testing.T) {
 			"SupersededTokens[].Ref.Name", "SupersededTokens[].ExpiresAt", "SupersededTokens[].LastAttempt.Error",
 		},
 		filtered: map[string]string{
-			"TokenUserID":               "the token owner's user id as the server reported it, stored without a check, so it can hold a newline",
-			"TokenAuthConfig":           "cut from the token's principal name on the server and stored without a check, so it can hold a newline",
+			"User.ID":                   "the token owner's user id as the server reported it, stored without a check, so it can hold a newline",
+			"AuthConfig":                "cut from the token's principal name on the server and stored without a check, so it can hold a newline",
 			"SupersededTokens[].UserID": "the token owner's user id as the server reported it, stored without a check, so it can hold a newline",
 		},
 		rawByRule: map[string]string{
@@ -142,6 +142,8 @@ func TestConfigStatusKeepsStoredTokenValuesOnTheirLines(t *testing.T) {
 		},
 		notPrinted: map[string]string{
 			"CA":                "the certificate is never printed",
+			"User.Kind":         "the kind of the user is never printed",
+			"User.Name":         "the name of the user is never printed",
 			"CAFingerprint":     "the fingerprint is never printed",
 			"CacheBindingID":    "internal state, never printed",
 			"CacheWritesPaused": "printed by a separate section that reads the paused entries",
@@ -197,10 +199,10 @@ func TestConfigStatusKeepsStoredTokenValuesOnTheirLines(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, rec.Ref.Name, recordRef["name"], "json carries the record's name as it is")
 
-			assert.Equal(t, s.TokenUserID, report["tokenUserId"], "json carries the stored owner as it is")
-			assert.Equal(t, s.TokenAuthConfig, report["tokenAuthConfig"], "json carries the stored auth config as it is")
+			assert.Equal(t, s.User.ID, report["tokenUserId"], "json carries the stored owner as it is")
+			assert.Equal(t, s.AuthConfig, report["tokenAuthConfig"], "json carries the stored auth config as it is")
 			assert.Equal(t, s.CredentialExpiresAt, report["credentialExpiresAt"], "json carries the stored expiry as it is")
-			assert.Equal(t, s.TokenUserID, current["userId"], "json carries the current token's owner as it is")
+			assert.Equal(t, s.User.ID, current["userId"], "json carries the current token's owner as it is")
 			assert.Equal(t, s.CredentialExpiresAt, current["expiresAt"], "json carries the current token's expiry as it is")
 			assert.Equal(t, rec.UserID, records[0]["userId"], "json carries the record's owner as it is")
 			assert.Equal(t, rec.ExpiresAt, records[0]["expiresAt"], "json carries the record's expiry as it is")
@@ -254,7 +256,7 @@ func TestTokenRecordLinesKeepStoredTokenValuesOnTheirLines(t *testing.T) {
 			rec.Server = run.recordServer
 			rec.LastAttempt.Result = clierr.ResultFailed
 
-			s := config.Server{URL: run.url, TokenUserID: "u-1", SupersededTokens: []config.SupersededToken{rec}}
+			s := config.Server{URL: run.url, User: config.UserByID("u-1"), SupersededTokens: []config.SupersededToken{rec}}
 			text := strings.Join(markedLines(recordLines("e", s, "  ")), "\n") + "\n"
 			assertLineRule(t, text)
 			for p := range classes.notPrinted {

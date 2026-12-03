@@ -16,30 +16,34 @@ import (
 )
 
 // TestConfigStatusListsWhatALogoutLeaves asserts the entry states a logout
-// leaves: an entry whose TokenRef was cleared and LoggedOutAt stamped is
-// listed only for its superseded records and shows no current token; a SAML
-// legacy entry (CLI-created, never named) is listed with the "cannot revoke
-// by name" note while it holds a login and not at all once logged out; an
+// leaves: every profile is listed; one whose TokenRef was cleared and
+// LoggedOutAt stamped shows its superseded records and no current token; a
+// SAML legacy entry (CLI-created, never named) carries the "cannot revoke by
+// name" note while it holds a login and no token section once logged out; an
 // entry logged out with its TokenRef kept is listed with that token.
 func TestConfigStatusListsWhatALogoutLeaves(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
 	rec := config.SupersededToken{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-left"}, UserID: "user-a",
 		SupersededAt: "2026-10-06T00:00:00Z", Server: "https://r.ex"}
-	cfg := &config.Config{Servers: map[string]config.Server{
-		"logged-out": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenUserID: "user-a",
+	cfg := &config.Config{Profiles: map[string]config.Server{
+		"logged-out": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-a"),
 			LoggedOutAt: "2026-10-06T00:00:00Z", SupersededTokens: []config.SupersededToken{rec}},
-		"logged-out-empty": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenUserID: "user-a", LoggedOutAt: "2026-10-06T00:00:00Z"},
+		"logged-out-empty": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-a"), LoggedOutAt: "2026-10-06T00:00:00Z"},
 		"saml-in":          {URL: "https://s.ex", Provenance: clierr.ProvenanceLegacySession},
 		"saml-out":         {URL: "https://s.ex", Provenance: clierr.ProvenanceLegacySession, LoggedOutAt: "2026-10-06T00:00:00Z"},
-		"earlier-logout": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenUserID: "user-a",
+		"earlier-logout": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-a"),
 			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-kept"}, LoggedOutAt: "2026-09-01T00:00:00Z"},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res := execConfigInfoResult(t, dir)
-	servers := res.Data.(map[string]any)["servers"].(map[string]any)
-	assert.ElementsMatch(t, []string{"logged-out", "saml-in", "earlier-logout"}, slices.Collect(maps.Keys(servers)))
+	servers := res.Data.(map[string]any)["profiles"].(map[string]any)
+	assert.ElementsMatch(t, []string{"logged-out", "logged-out-empty", "saml-in", "saml-out", "earlier-logout"}, slices.Collect(maps.Keys(servers)), "every profile is listed")
+	for _, name := range []string{"logged-out-empty", "saml-out"} {
+		assert.NotContains(t, servers[name].(map[string]any), "currentToken", name)
+		assert.NotContains(t, servers[name].(map[string]any), "supersededTokens", name)
+	}
 
 	out := servers["logged-out"].(map[string]any)
 	assert.NotContains(t, out, "currentToken")
@@ -63,8 +67,8 @@ func TestConfigStatusListsWhatALogoutLeaves(t *testing.T) {
 func TestConfigStatusShowsARecordOfAnotherServer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
-	cfg := &config.Config{Servers: map[string]config.Server{
-		"prod": {URL: "https://new.ex", Provenance: clierr.ProvenanceDerived, TokenUserID: "user-a",
+	cfg := &config.Config{Profiles: map[string]config.Server{
+		"prod": {URL: "https://new.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-a"),
 			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-now"},
 			SupersededTokens: []config.SupersededToken{
 				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z", Server: "https://old.ex"},
@@ -74,7 +78,7 @@ func TestConfigStatusShowsARecordOfAnotherServer(t *testing.T) {
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res := execConfigInfoResult(t, dir)
-	recs := res.Data.(map[string]any)["servers"].(map[string]any)["prod"].(map[string]any)["supersededTokens"].([]map[string]any)
+	recs := res.Data.(map[string]any)["profiles"].(map[string]any)["prod"].(map[string]any)["supersededTokens"].([]map[string]any)
 	require.Len(t, recs, 2)
 	assert.Equal(t, "otherServer", recs[0]["state"])
 	assert.Equal(t, "https://old.ex", recs[0]["server"])
@@ -94,15 +98,15 @@ func TestConfigStatusShowsARecordOfAnotherServer(t *testing.T) {
 func TestSetTokenReuseOffOffersNoLogoutOfALoggedOutPluginEntry(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a", LoggedOutAt: "2026-10-06T00:00:00Z"},
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
+		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"), LoggedOutAt: "2026-10-06T00:00:00Z"},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res, err := NewSetTokenReuse(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"off"}}, ui.Discard())
 	require.NoError(t, err)
 	assert.NotContains(t, res.Text, "auth logout")
-	assert.Contains(t, res.Text, "config delete-server 'exec-login-r.ex'")
+	assert.Contains(t, res.Text, "remove the kubectl login by hand under pluginLogins with: "+clierr.NewCommand(config.EditWords).String())
 }
 
 // TestSetTokenReuseOffGivesARecordOfAnotherServerItsServer asserts that the
@@ -111,8 +115,8 @@ func TestSetTokenReuseOffOffersNoLogoutOfALoggedOutPluginEntry(t *testing.T) {
 func TestSetTokenReuseOffGivesARecordOfAnotherServerItsServer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a", LoggedOutAt: "2026-10-06T00:00:00Z",
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
+		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"), LoggedOutAt: "2026-10-06T00:00:00Z",
 			SupersededTokens: []config.SupersededToken{
 				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z", Server: "https://old.ex"},
 			}},

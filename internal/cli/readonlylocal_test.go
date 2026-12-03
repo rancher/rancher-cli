@@ -171,7 +171,7 @@ func TestLocalCommandsRunUnderEnvAndConfigReadOnly(t *testing.T) {
 	for _, source := range []string{"env", "config"} {
 		for _, argv := range [][]string{
 			{"auth", "logout", "--all", "-o", "json"},
-			{"config", "list-servers", "-o", "json"},
+			{"config", "status", "-o", "json"},
 			{"config", "path", "-o", "json"},
 		} {
 			t.Run(source+" "+strings.Join(argv, " "), func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestLocalCommandsRunUnderEnvAndConfigReadOnly(t *testing.T) {
 				if source == "env" {
 					t.Setenv(config.EnvReadOnly, "1")
 				} else {
-					require.NoError(t, os.WriteFile(config.FilePath(os.Getenv(config.EnvConfigDir)), []byte("readOnly: true\n"), 0o600))
+					writeConfig(t, os.Getenv(config.EnvConfigDir), "readOnly: true\n")
 				}
 				root, err := BuildRoot("v-test")
 				require.NoError(t, err)

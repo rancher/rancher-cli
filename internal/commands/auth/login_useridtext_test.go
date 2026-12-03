@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/remedytest"
@@ -23,28 +25,14 @@ const (
 	hostileSecondID = "user-b\u202e\u200b\a\n\u2063rancher-2"
 )
 
-// userChangeText is the warning that says who the entry is logged in as now,
-// decoded from the JSON envelope.
-func userChangeText(t *testing.T, warnings []string) string {
-	t.Helper()
-	var found []string
-	for _, w := range warningsInJSON(t, warnings) {
-		if strings.HasPrefix(w, "server entry prod is now logged in as") {
-			found = append(found, w)
-		}
-	}
-	require.Len(t, found, 1)
-	return found[0]
-}
-
-// TestTheUserChangeWarningShowsAnIdWithHiddenRunesAsEscapes asserts the
-// warning of a login that replaces another user's login holds no rune the
-// terminal hides, whether the new owner comes from a sign-in's create response
-// or from the verify request of a stored token, and shows each id with escapes
-// in the JSON envelope: the exact id, never one with the runes removed.
-func TestTheUserChangeWarningShowsAnIdWithHiddenRunesAsEscapes(t *testing.T) {
+// TestTheUserRefusalShowsAnIdWithHiddenRunesAsEscapes asserts the refusal
+// of a login as another user onto a profile holds no rune the terminal hides,
+// whether the login's user comes from a sign-in's create response or from the
+// verify request of a pasted token, and shows each id with escapes: the exact
+// id, never one with the runes removed.
+func TestTheUserRefusalShowsAnIdWithHiddenRunesAsEscapes(t *testing.T) {
 	t.Parallel()
-	want := "server entry prod is now logged in as user " + strconv.Quote(hostileSecondID) + "; it was logged in as user " + strconv.Quote(hostileFirstID)
+	want := "this login is for Rancher user " + strconv.Quote(hostileSecondID) + ", but profile 'prod' records Rancher user " + strconv.Quote(hostileFirstID)
 	newFixture := func(t *testing.T) *userChangeFixture {
 		t.Helper()
 		f := testrancher.New(testrancher.Options{Users: []testrancher.User{
@@ -53,15 +41,20 @@ func TestTheUserChangeWarningShowsAnIdWithHiddenRunesAsEscapes(t *testing.T) {
 		}})
 		return newUserChangeFixtureOn(t, f)
 	}
+	check := func(t *testing.T, err error) {
+		t.Helper()
+		ce, ok := errors.AsType[*clierr.Error](err)
+		require.True(t, ok, "got %v", err)
+		assert.True(t, strings.HasPrefix(ce.Message, want), ce.Message)
+		remedytest.AssertIDShownWithEscapes(t, ce.Message, hostileFirstID)
+		remedytest.AssertIDShownWithEscapes(t, ce.Message, hostileSecondID)
+	}
 
 	t.Run("the owner a sign-in names", func(t *testing.T) {
 		t.Parallel()
 		x := newFixture(t)
 		x.signIn("alice")
-		got := userChangeText(t, x.signIn("bob"))
-		assert.Equal(t, want, got)
-		remedytest.AssertIDShownWithEscapes(t, got, hostileFirstID)
-		remedytest.AssertIDShownWithEscapes(t, got, hostileSecondID)
+		check(t, x.refusedSignIn("bob"))
 	})
 
 	t.Run("the owner a verify request names", func(t *testing.T) {
@@ -71,11 +64,7 @@ func TestTheUserChangeWarningShowsAnIdWithHiddenRunesAsEscapes(t *testing.T) {
 		cmd := newPlainLoginCmd(x.dir, x.store)
 		cmd.verify = func(context.Context, config.Effective) (string, error) { return hostileSecondID, nil }
 		in := cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
-		res, err := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:secret"))
-		require.NoError(t, err)
-		got := userChangeText(t, res.Warnings)
-		assert.Equal(t, want, got)
-		remedytest.AssertIDShownWithEscapes(t, got, hostileFirstID)
-		remedytest.AssertIDShownWithEscapes(t, got, hostileSecondID)
+		_, err := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:secret"))
+		check(t, err)
 	})
 }

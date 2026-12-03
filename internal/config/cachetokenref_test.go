@@ -23,7 +23,7 @@ func TestACacheRecordNamesTheTokenItsBindingCarries(t *testing.T) {
 	}{
 		{"file", func(dir string) CredStore { return NewFileStore(dir) }},
 		{"keychain", func(dir string) CredStore { return newPinnedKeyringStore(dir, false) }},
-		{"helper", func(dir string) CredStore { return newExecStore("fake", dir) }},
+		{"helper", func(dir string) CredStore { return newExecStore("fake", dir, nil) }},
 		{"lazy", func(dir string) CredStore {
 			lazy, err := NewLazyStore(&Config{CredentialStore: "file"}, dir, false)
 			require.NoError(t, err)
@@ -59,7 +59,7 @@ func TestACacheRecordNamesTheTokenItsBindingCarries(t *testing.T) {
 func TestWithCreatedTokenKeepsTheBinding(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1", CacheWritesPaused: PauseLocked}}}
+	cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1", CacheWritesPaused: PauseLocked}}}
 	b := CacheBindingFor(CanonicalDir(dir), cfg, "prod").WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t"}, "u")
 	assert.Equal(t, "prod", b.Entry())
 	assert.Equal(t, "b1", b.BindingID())

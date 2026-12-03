@@ -61,9 +61,9 @@ func (x *ownerFixture) entryThrough(name, madeThrough, user, owner, recorded str
 	x.entry(name, "", owner, plugin)
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(x.t, err)
-	s := cfg.Servers[name]
-	s.TokenAuthConfig = recorded
-	cfg.Servers[name] = s
+	s := cfg.Entry(name)
+	s.AuthConfig = recorded
+	setEntry(cfg, name, s)
 	require.NoError(x.t, cfg.Write())
 	if madeThrough != "" {
 		require.NoError(x.t, x.store.SetToken(config.ServerRef{Name: name, URL: x.srv.URL}, x.acquireThrough(madeThrough, user)))

@@ -128,7 +128,7 @@ func TestACacheMissOnARancherWithoutExtTokensRegistersTheStoredLoginItServes(t *
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	clearRecords(t)
@@ -277,7 +277,7 @@ func TestACallThatFailsAfterItsRowRegistersNothing(t *testing.T) {
 		dir := t.TempDir()
 		store := config.NewFileStore(dir)
 		require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 		clearRecords(t)
@@ -303,7 +303,7 @@ func TestACallThatFailsAfterItsRowRegistersNothing(t *testing.T) {
 			x.route(d)
 			parent, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0, localPrompter())
 			require.NoError(t, err)
-			seedEntry(t, x.dir, x.store, "stored", config.Server{URL: x.url, TokenRef: parent.Ref, TokenUserID: parent.UserID}, parent.Token, false)
+			seedEntry(t, x.dir, x.store, "stored", config.Server{URL: x.url, TokenRef: parent.Ref, User: config.UserByID(parent.UserID)}, parent.Token, false)
 			t.Setenv(execInfoEnv, d.execInfo(t))
 			clearRecords(t)
 			ctx, cancel := context.WithCancel(t.Context())

@@ -42,9 +42,8 @@ func PrepareMutation(ctx context.Context, dir string, cfg *Config, intent Mutati
 }
 
 // PrepareCredentialDelete is the prelude of a command that deletes an
-// entry's credential and never changes the store - auth logout, config
-// delete-server, and config update-server when a URL change clears the
-// credential. It runs after the command's own validation and before its
+// entry's credential and never changes the store - auth logout and auth
+// delete-profile. It runs after the command's own validation and before its
 // first write. No remaining step refuses it: a delete step removes only
 // the credential whose digest it carries, which the command's own
 // credential is not, and a pin step names the store the change already
@@ -221,7 +220,8 @@ func transitionStepsLeft(dir string, cfg *Config) (bool, error) {
 // A step that could not finish - now, or ever - is reported as a
 // warning, not as this function's error: whether the calling command may
 // go on is the caller's question, and for a logout the answer is yes. The
-// error return is for failures writing the manifest itself.
+// error return is for failures writing the manifest itself, and for the
+// refusal of an identity record another version of the CLI wrote.
 func replayPass(ctx context.Context, dir string, cfg *Config, m *transitionManifest) (notices, retained []string, err error) {
 	for len(m.Steps) > 0 {
 		done, ns, left, rerr := replayStepAt(ctx, dir, cfg, m, 0)
@@ -251,12 +251,21 @@ func replayPass(ctx context.Context, dir string, cfg *Config, m *transitionManif
 // more reason to refuse a command for another than one that merely could
 // not finish now. Both come out as warnings, each in its own words and
 // with the command it points at, and the caller's own rules decide who is
-// stopped. The error return is for failures writing the manifest itself.
+// stopped. The error return is for failures writing the manifest itself,
+// and for the refusal of an identity record another version of the CLI
+// wrote: a keychain step whose entry has such a record stops the command
+// before it deletes the credential or the record, and the step stays as it
+// was, since the build that wrote the record still uses both.
 func replayStepAt(ctx context.Context, dir string, cfg *Config, m *transitionManifest, i int) (done bool, notices, retained []string, err error) {
 	s := m.Steps[i]
 	var out stepOutcome
 	switch s.Kind {
 	case transitionDelete:
+		if s.Source == backendKeychain {
+			if verr := CheckIdentityRecordVersion(dir, s.Entry); verr != nil {
+				return false, notices, nil, verr
+			}
+		}
 		out = replayDelete(ctx, dir, s, entryURLFor(cfg, s.Entry))
 	case transitionPin:
 		out = replayPin(dir, s)
@@ -280,13 +289,13 @@ func replayStepAt(ctx context.Context, dir string, cfg *Config, m *transitionMan
 }
 
 // entryURLFor is the entry's current URL, or empty when the entry is gone
-// - a `config delete-server` removed it while its cleanup steps remain.
+// - an `auth delete-profile` removed it while its cleanup steps remain.
 // A helper step carries its own recorded URL and does not rely on this.
 func entryURLFor(cfg *Config, entry string) string {
 	if cfg == nil {
 		return ""
 	}
-	return cfg.Servers[entry].URL
+	return cfg.Entry(entry).URL
 }
 
 // errText is a step's recorded failure, for the status report.
@@ -317,7 +326,7 @@ func ClearFinishedTransition(dir string, cfg *Config) {
 var (
 	unfinishedChangeNote = clierr.Text("a credential store change is unfinished",
 		clierr.Lead("; see it with: "), clierr.NewCommand(StatusWords))
-	unreadableChangeNote = clierr.Text("the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside",
+	unreadableChangeNote = clierr.Text("the credential store change record cannot be read; every auth login, auth logout and auth delete-profile refuses until it is restored or moved aside",
 		clierr.Lead("; see it with: "), clierr.NewCommand(StatusWords))
 )
 

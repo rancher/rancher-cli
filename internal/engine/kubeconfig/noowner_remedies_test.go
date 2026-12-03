@@ -20,50 +20,34 @@ import (
 	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
-// noOwnerCommandRE picks one command out of the notice: rancher, the
+// noUserCommandRE picks one command out of the refusal: rancher, the
 // directory, and the words up to where the sentence goes on.
-var noOwnerCommandRE = regexp.MustCompile(`rancher --config '[^']*'(?: (?:[a-z0-9][a-z0-9.-]*|--[a-z-]+|'[^']*'))+`)
+var noUserCommandRE = regexp.MustCompile(`rancher --config '[^']*'(?: (?:[a-z0-9][a-z0-9.-]*|--[a-z-]+|'[^']*'))+`)
 
-// TestNoOwnerNoticeRemediesRunInTheCommandTree asserts every command the
-// notice for a login that records no owner names - for a user entry, for
-// the exec plugin's own login entry, and for a user entry --name
-// identifies whose login the plugin login entry stood in for - reaches a
-// real command of the tree with --config naming the directory, and that
-// they are the commands the notice means: a login of the user entry, or
-// the plugin login entry's logout and removal, then the kubeconfig again.
-func TestNoOwnerNoticeRemediesRunInTheCommandTree(t *testing.T) {
+// TestNoUserRefusalRemediesRunInTheCommandTree asserts every command the
+// refusal of a profile that records no Rancher user names reaches a real
+// command of the tree with --config naming the directory, and that they are
+// the commands the refusal means: the piped login of the profile, then the
+// kubeconfig again.
+func TestNoUserRefusalRemediesRunInTheCommandTree(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the words are split by a POSIX shell, the one the remedies are quoted for")
 	}
 	t.Setenv(config.EnvCredentialStore, "file")
-	plugin := config.ExecLoginPrefix + "r.example.com"
-	for _, tc := range []struct {
-		name, identified, entry string
-		plugin                  bool
-		want                    []string
-	}{
-		{"a user entry", "", "prod", false, []string{"auth login", "kubeconfig"}},
-		{"the exec plugin's own login entry", "", plugin, true, []string{"auth logout", "config delete-server", "kubeconfig"}},
-		{"an identified user entry the plugin login entry stood in for", "prod", plugin, true, []string{"auth login", "kubeconfig"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			cfg := &config.Config{Servers: map[string]config.Server{tc.entry: {URL: "https://r.example.com"}}}
-			notice := rt.IO{RemedyDir: dir}.ExpandText(kubeconfig.NoOwnerNoticeForTest(cfg, tc.identified, tc.entry, "c-1", tc.plugin))
-			var ran []string
-			for _, line := range noOwnerCommandRE.FindAllString(notice, -1) {
-				words := noOwnerShellWords(t, line)
-				name, configDir := runInTree(t, words)
-				assert.Equal(t, dir, configDir, line)
-				ran = append(ran, name)
-			}
-			assert.Equal(t, tc.want, ran, notice)
-		})
+	dir := t.TempDir()
+	message := rt.IO{RemedyDir: dir}.ExpandText(kubeconfig.UnknownUserRefusalMessageForTest("prod", "c-1"))
+	var ran []string
+	for _, line := range noUserCommandRE.FindAllString(message, -1) {
+		words := shellWords(t, line)
+		name, configDir := runInTree(t, words)
+		assert.Equal(t, dir, configDir, line)
+		ran = append(ran, name)
 	}
+	assert.Equal(t, []string{"auth login", "kubeconfig"}, ran, message)
 }
 
-// noOwnerShellWords splits line the way a POSIX shell does.
-func noOwnerShellWords(t *testing.T, line string) []string {
+// shellWords splits line the way a POSIX shell does.
+func shellWords(t *testing.T, line string) []string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", `printf '%s\n' `+line)
 	cmd.Env = testfs.EnvWithoutGit()

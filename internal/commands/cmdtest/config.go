@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 )
 
@@ -47,11 +49,53 @@ func FilePolicyDir(t *testing.T) (string, config.CredStore) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "file",
-		Servers:         map[string]config.Server{},
+		Profiles:        map[string]config.Server{},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return dir, config.NewFileStore(dir)
+}
+
+// ConfigYAML is the text of a config.yaml of the version this build reads
+// and writes: the version line, then body, the rest of the file. A fixture
+// written with it is read the way a file the CLI wrote is; one without the
+// version line is an earlier version's file, which every command refuses.
+func ConfigYAML(body string) string {
+	return fmt.Sprintf("version: %d\n", config.ConfigVersion) + body
+}
+
+// WriteConfigYAML writes ConfigYAML(body) as the config.yaml of dir.
+func WriteConfigYAML(t *testing.T, dir, body string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte(ConfigYAML(body)), 0o600))
+}
+
+// SetEntry writes s as the entry name of cfg, in the map of its kind: the
+// plugin logins for a name under config.ExecLoginPrefix or an entry that
+// carries the provenance execLogin, the profiles for any other. An entry
+// whose kind changed moves. A profile does not keep the provenance
+// execLogin across a write (signedInWithSkipVerify neither): a fixture's
+// plugin login must never land among the profiles. A config holding a plugin
+// login whose name does not start with config.ExecLoginPrefix is refused when
+// it is read back.
+func SetEntry(cfg *config.Config, name string, s config.Server) {
+	cfg.DeleteEntry(name)
+	if s.Provenance != clierr.ProvenanceExecLogin || config.IsExecLoginEntryName(name) {
+		cfg.SetEntry(name, s)
+		return
+	}
+	if cfg.PluginLogins == nil {
+		cfg.PluginLogins = map[string]config.Server{}
+	}
+	cfg.PluginLogins[name] = s
+}
+
+// WithEntries writes each of entries into cfg with SetEntry and returns cfg.
+func WithEntries(cfg *config.Config, entries map[string]config.Server) *config.Config {
+	for name, s := range entries {
+		SetEntry(cfg, name, s)
+	}
+	return cfg
 }
 
 // WriteCAFile writes contents to ca.pem in a fresh temp dir and returns

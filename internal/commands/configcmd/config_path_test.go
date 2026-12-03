@@ -31,7 +31,7 @@ func TestConfigPathPrintsResolvedPathAndExistsFalseWhenNoFile(t *testing.T) {
 
 func TestConfigPathExistsTrueWhenFilePresent(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{}}
+	cfg := &config.Config{Profiles: map[string]config.Server{}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 

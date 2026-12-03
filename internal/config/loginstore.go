@@ -257,7 +257,7 @@ func declaredPolicy(cfg *Config) string {
 // entry has nothing to ask the file about.
 func otherFileCredentials(dir string, cfg *Config, entry string) ([]string, error) {
 	var others []string
-	for name := range cfg.Servers {
+	for name := range cfg.Entries() {
 		if name != entry {
 			others = append(others, name)
 		}
@@ -278,8 +278,13 @@ func otherFileCredentials(dir string, cfg *Config, entry string) ([]string, erro
 }
 
 // unreadableCredentialsFile refuses a login that has to know what
-// credentials.yaml holds and cannot read it.
+// credentials.yaml holds and cannot read it. The refusal of a file by its
+// version is returned as it is: CONFIG_VERSION, or the VALIDATION of a
+// version that is not an integer.
 func unreadableCredentialsFile(dir string, err error) error {
+	if ce, ok := errors.AsType[*clierr.Error](err); ok {
+		return ce
+	}
 	return clierr.New(clierr.CodeValidation, fmt.Sprintf(
 		"%s cannot be read: %v; make it readable, or use a different --config, then run this command again",
 		CredentialsFilePath(dir), err)).
@@ -298,7 +303,7 @@ func otherKeychainRecords(dir string, cfg *Config, entry string) ([]string, erro
 		return nil, err
 	}
 	var others []string
-	for name := range cfg.Servers {
+	for name := range cfg.Entries() {
 		if name != entry && records[identityFileName(name)] {
 			others = append(others, name)
 		}
@@ -310,7 +315,7 @@ func otherKeychainRecords(dir string, cfg *Config, entry string) ([]string, erro
 // hasOtherEntry reports whether config.yaml has an entry other than entry;
 // with none, there is nothing about other entries to look up.
 func hasOtherEntry(cfg *Config, entry string) bool {
-	for name := range cfg.Servers {
+	for name := range cfg.Entries() {
 		if name != entry {
 			return true
 		}
@@ -338,9 +343,9 @@ func plaintextKeptNotice(dir string, inFile, inKeychain []string) string {
 			credentials(len(inKeychain)), strings.Join(inKeychain, ", ")))
 	}
 	names := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(inFile), inKeychain...))))
-	which := "log that entry out"
+	which := "log that profile or kubectl login out"
 	if len(names) > 1 {
-		which = "log those entries out"
+		which = "log those profiles and kubectl logins out"
 	}
 	if len(inKeychain) > 0 {
 		which += " with the keychain reachable"
@@ -365,7 +370,9 @@ func plaintextKeptNotice(dir string, inFile, inKeychain []string) string {
 // replays them first and judges the directory as the replay left it. The
 // store rules here would judge it as it is now, and a replay can finish
 // the delete or the pin they count, so they are skipped and the lock
-// decides. The returned store is computed from the directory as it is now.
+// decides; only the identity records the lock would read are checked for
+// a version another build wrote, which no replay changes. The returned
+// store is computed from the directory as it is now.
 // The answer takes no lock and writes nothing, so it can be stale by the
 // time the login holds the config lock; the plan there runs the same rules
 // and is the authority. This exists so an operator is not asked to sign in
@@ -380,12 +387,59 @@ func LoginStoreChange(dir string, cfg *Config, entry, policy, declaration string
 		return "", err
 	}
 	if left {
+		if err := recordVersionsBeforeReplay(dir, cfg, entry, policy, b); err != nil {
+			return "", err
+		}
 		return b.CommitsTo, nil
 	}
 	if err := checkStoreChange(dir, cfg, entry, b); err != nil {
 		return "", err
 	}
 	return b.CommitsTo, nil
+}
+
+// recordVersionsBeforeReplay refuses, while an earlier store change has
+// steps left, an identity record another version wrote that the login under
+// the lock would read: the record of each entry a keychain delete step names,
+// which the replay reads, and, when readers use the keychain once the replay
+// has written its pin and this login's credential leaves it, the record of
+// every entry, which the plan reads. The replay refuses a record of another
+// version and never removes one. While an earlier step stays unfinished the
+// replay stops at it and reads no later step's record: this check can then
+// refuse a login the check under the lock would accept. The check under the
+// lock decides; this one refuses before the sign-in.
+func recordVersionsBeforeReplay(dir string, cfg *Config, entry, policy string, b loginBackends) error {
+	_, m, err := LoadTransition(dir, cfg)
+	if err != nil || m == nil {
+		return err
+	}
+	readsAfter, commitsTo := b.ReadsNow, b.CommitsTo
+	resolved, err := EffectivePolicy(policy)
+	if err != nil {
+		return err
+	}
+	for _, s := range m.Steps {
+		switch {
+		case s.Kind == transitionDelete && s.Source == backendKeychain:
+			if err := CheckIdentityRecordVersion(dir, s.Entry); err != nil {
+				return err
+			}
+		case s.Kind == transitionPin:
+			readsAfter = physicalBackend(declaredPolicy(cfg), s.Target)
+			if resolved == "auto" {
+				commitsTo = s.Target
+			}
+		}
+	}
+	if readsAfter != backendKeychain || commitsTo == backendKeychain {
+		return nil
+	}
+	for _, name := range append(cfg.EntryNames(), entry) {
+		if err := CheckIdentityRecordVersion(dir, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // plaintextStoreNotice is the disclosure a directory gets when the
@@ -400,9 +454,19 @@ func plaintextStoreNotice(dir string) string {
 // store they use, and when an unpinned directory that has stored nothing
 // sends them to a credential helper, where there is no source to read but
 // every other entry still counts.
+//
+// When readers leave the keychain, the login's own identity record is
+// checked first: the source check reads every other entry's record, and the
+// old-copy read under the lock is the only other reader of this one, after
+// the sign-in. A record another version wrote refuses the login before it.
 func checkStoreChange(dir string, cfg *Config, entry string, b loginBackends) error {
 	switch {
 	case b.ChangesBackend():
+		if b.ReadsNow == backendKeychain {
+			if err := CheckIdentityRecordVersion(dir, entry); err != nil {
+				return err
+			}
+		}
 		return CheckTransitionSources(dir, cfg, entry, b.ReadsNow, b.CommitsTo)
 	case b.ReadsNow == "" && isExecBackend(b.CommitsTo):
 		return CheckHelperDestination(cfg, entry, b.CommitsTo)
@@ -427,7 +491,7 @@ func planStoreChange(dir string, cfg *Config, entry, url string, b loginBackends
 		return ch, err
 	}
 	if b.ChangesBackend() {
-		old, notice, oerr := oldCopyOf(dir, entry, url, b.ReadsNow)
+		old, notice, oerr := oldCopyOf(dir, cfg, entry, url, b.ReadsNow)
 		if oerr != nil {
 			return ch, oerr
 		}
@@ -500,8 +564,12 @@ type oldCopy struct {
 // failure; neither is a keychain slot another config directory now owns,
 // which is not this directory's to delete. A backend that cannot be read
 // at all leaves the old copy where it is with a notice, because a delete
-// step is bound to the credential's digest and there is none to record.
-func oldCopyOf(dir, entry, url, from string) (oldCopy, string, error) {
+// step is bound to the credential's digest and there is none to record. An
+// identity record another version wrote is the error, never the notice: the
+// version that wrote it still reads that credential, and the login stops. A
+// credential helper's read is judged against cfg, the config the change was
+// planned from: a token read after the binding stamp moved is left unread.
+func oldCopyOf(dir string, cfg *Config, entry, url, from string) (oldCopy, string, error) {
 	unread := func(err error) (oldCopy, string, error) {
 		return oldCopy{unread: true}, fmt.Sprintf(
 			"the old copy of %s's credential could not be read and was left where it is: %s", entry, err.Error()), nil
@@ -520,6 +588,8 @@ func oldCopyOf(dir, entry, url, from string) (oldCopy, string, error) {
 	case backendKeychain:
 		rec, err := readIdentityRecord(dir, entry)
 		switch {
+		case IsIdentityRecordVersionError(err):
+			return oldCopy{}, "", err
 		case err != nil:
 			return unread(err)
 		case rec == nil:
@@ -543,7 +613,7 @@ func oldCopyOf(dir, entry, url, from string) (oldCopy, string, error) {
 	if !ok {
 		return oldCopy{}, "", fmt.Errorf("unknown credential backend %q", from)
 	}
-	store := newExecStore(name, dir)
+	store := newExecStore(name, dir, cfg)
 	tok, gerr := store.GetToken(ref)
 	switch {
 	case errors.Is(gerr, ErrNoToken):

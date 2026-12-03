@@ -39,7 +39,7 @@ func fuzzPlanted(tb testing.TB) string {
 // legacy token command's, for the user kube. Both hold token.
 func fuzzSeedCachedHit(tb testing.TB, dir, server, ca, token string) {
 	tb.Helper()
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: server, CA: ca, CacheBindingID: "b1"}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: server, CA: ca, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(tb, cfg.Write())
 	store := config.NewFileStore(dir)

@@ -59,8 +59,8 @@ func TestAnEntryThatRecordedNoAuthConfigRecordsItFromTheFirstToken(t *testing.T)
 			call := authCall{cluster: "c-test", userID: "user-alice", authConfig: "corp-ldap"}
 			tok, _, err := x.callWith(call)
 			require.NoError(t, err)
-			assert.Equal(t, "corp-ldap", x.entryNamed(name).TokenAuthConfig)
-			assert.Equal(t, "user-alice", x.entryNamed(name).TokenUserID, "nothing else changed")
+			assert.Equal(t, "corp-ldap", x.entryNamed(name).AuthConfig)
+			assert.Equal(t, "user-alice", x.entryNamed(name).User.ID, "nothing else changed")
 			x.forgetTraffic()
 			again, _, err := x.callWith(call)
 			require.NoError(t, err)
@@ -84,13 +84,13 @@ func TestATokenMadeThroughAnotherAuthConfigIsRefusedAndRecorded(t *testing.T) {
 	_, _, err := x.callWith(call)
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.Equal(t, "the token created from the stored login of server entry 'prod' was made through auth config 'openldap', not 'corp-ldap', which this exec block names with --auth-provider; "+
+	assert.Equal(t, "the token created from the stored login of profile 'prod' was made through auth config 'openldap', not 'corp-ldap', which this exec block names with --auth-provider; "+
 		"the token was revoked; sign in through auth config 'corp-ldap' with: rancher auth login 'prod' --auth-provider 'corp-ldap'; "+
 		"or pipe an API token of 'user-alice' made through auth config 'corp-ldap' to: rancher auth login 'prod' --token-stdin", msg)
 	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --auth-provider 'corp-ldap'", ce.Hint)
 	assert.GreaterOrEqual(t, x.revoked(), 1, "the token is revoked")
 	assert.False(t, x.cachedWith("c-test", "prod-c-test", "user-alice", "corp-ldap"))
-	assert.Equal(t, "openldap", x.entryNamed("prod").TokenAuthConfig, "the entry records the auth config its token was made through")
+	assert.Equal(t, "openldap", x.entryNamed("prod").AuthConfig, "the entry records the auth config its token was made through")
 
 	// A call that names no entry goes on to the next candidate.
 	x.forgetTraffic()
@@ -104,7 +104,7 @@ func TestATokenMadeThroughAnotherAuthConfigIsRefusedAndRecorded(t *testing.T) {
 	_, _, err = x.callWith(call)
 	ce, msg = refusal(t, err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.True(t, strings.HasPrefix(msg, "server entry 'prod' holds a login made through auth config 'openldap', and this exec block names --auth-provider 'corp-ldap'; "), msg)
+	assert.True(t, strings.HasPrefix(msg, "profile 'prod' has a login made through auth config 'openldap', and this exec block names --auth-provider 'corp-ldap'; "), msg)
 	assert.Empty(t, x.seen(), "no request is made")
 }
 
@@ -128,7 +128,7 @@ func TestAnEntryThatRecordedNoAuthConfigIsTriedAfterTheOnesThatRecordedIt(t *tes
 
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	require.NoError(t, x.store.DeleteToken(config.ServerRef{Name: "c-match", URL: cfg.Servers["c-match"].URL}))
+	require.NoError(t, x.store.DeleteToken(config.ServerRef{Name: "c-match", URL: cfg.Entry("c-match").URL}))
 	x.forgetTraffic()
 	call("local")
 	assert.Equal(t, []string{"c-match", "b-none"}, x.store.reads(), "then the one that recorded none; the one of another auth config is never read")
@@ -174,7 +174,7 @@ func TestTheFallbackCountsTheEntriesOfTheAnsweringGroup(t *testing.T) {
 		_, _, err := x.callWith(call)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
-		assert.Contains(t, msg, "more than one login entry the exec plugin created answers for "+x.serverID()+" ('exec-login-r.ex-1', 'exec-login-r.ex-4')", "the entries of the group, and no other")
+		assert.Contains(t, msg, "more than one kubectl login answers for "+x.serverID()+" ('exec-login-r.ex-1', 'exec-login-r.ex-4')", "the entries of the group, and no other")
 		assert.Contains(t, msg, "to log in to 'prod', pipe an API token of 'user-alice' made through auth config 'corp-ldap' to: rancher auth login 'prod' --token-stdin")
 		assert.Empty(t, x.seen(), "no request is made")
 	})
@@ -184,7 +184,7 @@ func TestTheFallbackCountsTheEntriesOfTheAnsweringGroup(t *testing.T) {
 		_, owner, err := x.callWith(call)
 		require.NoError(t, err)
 		assert.Equal(t, "user-alice", owner)
-		assert.Equal(t, "corp-ldap", x.entryNamed("exec-login-r.ex-2").TokenAuthConfig)
+		assert.Equal(t, "corp-ldap", x.entryNamed("exec-login-r.ex-2").AuthConfig)
 	})
 	t.Run("with none that recorded it, the unrecorded ones are counted together", func(t *testing.T) {
 		x := setup(t)
@@ -206,7 +206,7 @@ func TestTheFallbackCountsTheEntriesOfTheAnsweringGroup(t *testing.T) {
 // TestAnIdentifiedEntryThatHoldsNoLoginFallsBackWhenItsAuthConfigAgrees
 // asserts an identified user entry with no login falls back to the plugin
 // login of its user when the auth config it recorded is the call's or none,
-// and goes on to the plugin-created login for one that recorded none.
+// and goes on to the kubectl login for one that recorded none.
 func TestAnIdentifiedEntryThatHoldsNoLoginFallsBackWhenItsAuthConfigAgrees(t *testing.T) {
 	x := newAuthConfigFixture(t, true, testrancher.Options{})
 	x.entryThrough("prod", "", "", "user-alice", "corp-ldap", false)
@@ -222,7 +222,7 @@ func TestAnIdentifiedEntryThatHoldsNoLoginFallsBackWhenItsAuthConfigAgrees(t *te
 	_, owner, err = y.callWith(authCall{cluster: "c-test", name: "prod-c-test", userID: "user-alice", authConfig: "corp-ldap", signIn: signInLines("corp-ldap", "alice")})
 	require.NoError(t, err)
 	assert.Equal(t, "user-alice", owner)
-	assert.Equal(t, "corp-ldap", y.entryNamed(config.ExecLoginEntryNameFor(y.serverID(), "user-alice", "corp-ldap")).TokenAuthConfig)
+	assert.Equal(t, "corp-ldap", y.entryNamed(config.ExecLoginEntryNameFor(y.serverID(), "user-alice", "corp-ldap")).AuthConfig)
 }
 
 // TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest asserts
@@ -241,7 +241,7 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		_, _, err := x.callWith(c)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "server entry 'prod' holds a login made through auth config 'openldap', and this exec block names --auth-provider 'corp-ldap'; "+
+		assert.Equal(t, "profile 'prod' has a login made through auth config 'openldap', and this exec block names --auth-provider 'corp-ldap'; "+
 			"sign in through auth config 'corp-ldap' with: rancher auth login 'prod' --auth-provider 'corp-ldap'; "+
 			"or pipe an API token of 'user-alice' made through auth config 'corp-ldap' to: rancher auth login 'prod' --token-stdin", msg)
 		assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --auth-provider 'corp-ldap'", ce.Hint)
@@ -255,8 +255,8 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		_, _, err := x.callWith(c)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "server entry 'exec-login-r.ex', a plugin login entry, holds a login made through auth config 'openldap', "+
-			"and this exec block names --auth-provider 'corp-ldap'; remove 'exec-login-r.ex' with: rancher auth logout 'exec-login-r.ex'; then rancher config delete-server 'exec-login-r.ex'; "+
+		assert.True(t, strings.HasPrefix(msg, "kubectl login 'exec-login-r.ex' has a login made through auth config 'openldap', "+
+			"and this exec block names --auth-provider 'corp-ldap'; remove 'exec-login-r.ex' with: "+pluginLoginRemovalText("exec-login-r.ex")+"; "+
 			"<name> stands for a name of your choice; the next call signs in as 'user-alice' through auth config 'corp-ldap' in a terminal; or it uses a login made through auth config 'corp-ldap' and piped to: rancher auth login <name> --url "), msg)
 		assert.Empty(t, ce.Hint)
 		assert.Empty(t, x.seen())
@@ -269,7 +269,7 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		_, _, err := x.callWith(c)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "server entry 'exec-login-r.ex', a plugin login entry, was last logged in through auth config 'openldap', "+
+		assert.True(t, strings.HasPrefix(msg, "kubectl login 'exec-login-r.ex' was last logged in through auth config 'openldap', "+
 			"and this exec block names --auth-provider 'corp-ldap'; remove 'exec-login-r.ex' with: rancher auth logout 'exec-login-r.ex'"), msg)
 		assert.Empty(t, x.seen())
 	})
@@ -282,7 +282,7 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		_, owner, err := x.callWith(c)
 		require.NoError(t, err)
 		assert.Equal(t, "user-alice", owner)
-		assert.Equal(t, "corp-ldap", x.entryNamed("exec-login-r.ex").TokenAuthConfig)
+		assert.Equal(t, "corp-ldap", x.entryNamed("exec-login-r.ex").AuthConfig)
 	})
 	t.Run("the owner is checked before the auth config", func(t *testing.T) {
 		x := newAuthConfigFixture(t, false, testrancher.Options{})
@@ -292,7 +292,7 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		_, _, err := x.callWith(c)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "server entry 'prod' holds the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "), msg)
+		assert.True(t, strings.HasPrefix(msg, "profile 'prod' has the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "), msg)
 	})
 	t.Run("an entry that recorded the call's auth config or none goes on to the create", func(t *testing.T) {
 		for _, recorded := range []string{"corp-ldap", ""} {
@@ -320,8 +320,8 @@ func TestNoAuthConfigIsRecordedAfterAnOwnerRefusalOrOnAnEntryWithNoOwner(t *test
 		_, _, err := x.callWith(authCall{cluster: "c-test", name: "prod-c-test", userID: "user-alice", authConfig: "corp-ldap"})
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "the stored login of server entry 'prod' belongs to Rancher user 'user-bob', not to 'user-alice'"), msg)
-		assert.Empty(t, x.entryNamed("prod").TokenAuthConfig, "nothing is recorded")
+		assert.True(t, strings.HasPrefix(msg, "the stored login of profile 'prod' belongs to Rancher user 'user-bob', not to 'user-alice'"), msg)
+		assert.Empty(t, x.entryNamed("prod").AuthConfig, "nothing is recorded")
 	})
 	t.Run("on an entry with no owner", func(t *testing.T) {
 		x := newAuthConfigFixture(t, false, testrancher.Options{})
@@ -329,7 +329,7 @@ func TestNoAuthConfigIsRecordedAfterAnOwnerRefusalOrOnAnEntryWithNoOwner(t *test
 		_, owner, err := x.callWith(authCall{cluster: "c-test", name: "prod-c-test", userID: "user-alice", authConfig: "corp-ldap"})
 		require.NoError(t, err)
 		assert.Equal(t, "user-alice", owner)
-		assert.Empty(t, x.entryNamed("prod").TokenAuthConfig, "an auth config never goes on an entry with no owner")
+		assert.Empty(t, x.entryNamed("prod").AuthConfig, "an auth config never goes on an entry with no owner")
 	})
 }
 
@@ -352,13 +352,13 @@ func TestARecordedAuthConfigWriteThatCannotRunLeavesTheCallAlone(t *testing.T) {
 		_, owner, err := x.callWith(call)
 		require.NoError(t, err)
 		assert.Equal(t, "user-alice", owner, "the token is served")
-		assert.Empty(t, x.entryNamed("prod").TokenAuthConfig, "the write was skipped")
+		assert.Empty(t, x.entryNamed("prod").AuthConfig, "the write was skipped")
 	}
 	retried := func(t *testing.T, x *ownerFixture) {
 		t.Helper()
 		_, _, err := x.callWith(authCall{cluster: "local", userID: "user-alice", authConfig: "corp-ldap"})
 		require.NoError(t, err)
-		assert.Equal(t, "corp-ldap", x.entryNamed("prod").TokenAuthConfig, "a later miss writes it")
+		assert.Equal(t, "corp-ldap", x.entryNamed("prod").AuthConfig, "a later miss writes it")
 	}
 	t.Run("the binding id moved after the load", func(t *testing.T) {
 		x := setup(t)
@@ -368,9 +368,9 @@ func TestARecordedAuthConfigWriteThatCannotRunLeavesTheCallAlone(t *testing.T) {
 				once.Do(func() {
 					cfg, err := config.Load(config.FilePath(x.dir))
 					require.NoError(t, err)
-					s := cfg.Servers["prod"]
+					s := cfg.Entry("prod")
 					require.NoError(t, config.AdvanceCacheBinding(&s))
-					cfg.Servers["prod"] = s
+					setEntry(cfg, "prod", s)
 					require.NoError(t, cfg.Write())
 				})
 			}
@@ -383,16 +383,16 @@ func TestARecordedAuthConfigWriteThatCannotRunLeavesTheCallAlone(t *testing.T) {
 		x := setup(t)
 		cfg, err := config.Load(config.FilePath(x.dir))
 		require.NoError(t, err)
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.CacheWritesPaused = config.PauseLocked
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 		require.NoError(t, cfg.Write())
 		served(t, x)
 		cfg, err = config.Load(config.FilePath(x.dir))
 		require.NoError(t, err)
-		s = cfg.Servers["prod"]
+		s = cfg.Entry("prod")
 		s.CacheWritesPaused = ""
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 		require.NoError(t, cfg.Write())
 		retried(t, x)
 	})
@@ -445,7 +445,7 @@ func TestARecordedAuthConfigWriteThatCannotRunLeavesTheCallAlone(t *testing.T) {
 		restore()
 		require.NoError(t, err, "the call does not fail")
 		assert.Equal(t, "user-alice", owner)
-		assert.Empty(t, x.entryNamed("prod").TokenAuthConfig)
+		assert.Empty(t, x.entryNamed("prod").AuthConfig)
 		assert.Empty(t, notices.String(), "and prints nothing")
 		retried(t, x)
 	})
@@ -475,10 +475,10 @@ func TestACreateResponseThatNamesNoAuthConfigIsRefused(t *testing.T) {
 			_, _, err := x.callWith(authCall{cluster: "c-test", name: entry, userID: "user-alice", authConfig: "corp-ldap"})
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			assert.Equal(t, "the token create response for server entry '"+entry+"' named no auth config; it cannot be checked against --auth-provider 'corp-ldap'; the token was revoked", msg)
+			assert.Equal(t, "the token create response for "+config.EntryLabel(entry)+" named no auth config; it cannot be checked against --auth-provider 'corp-ldap'; the token was revoked", msg)
 			assert.GreaterOrEqual(t, x.revoked(), 1)
 			assert.False(t, x.cachedWith("c-test", entry, "user-alice", "corp-ldap"))
-			assert.Equal(t, "corp-ldap", x.entryNamed(entry).TokenAuthConfig, "the entry is as it was")
+			assert.Equal(t, "corp-ldap", x.entryNamed(entry).AuthConfig, "the entry is as it was")
 		})
 	}
 }
@@ -496,8 +496,8 @@ func TestAnAuthConfigThatDiffersFromTheEntrysRecordedOneIsRefusedBeforeAnyReques
 	_, _, err := x.callWith(authCall{cluster: "c-test", name: "prod-c-test", userID: "user-alice", authConfig: "openldap"})
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.Equal(t, "server entry 'prod' records auth config 'corp-ldap', and this exec block names auth config 'openldap' with --auth-provider; "+
-		"set --auth-provider 'corp-ldap' in the exec block or leave it out, or give --name of an entry that records 'openldap'; "+
+	assert.Equal(t, "profile 'prod' records auth config 'corp-ldap', and this exec block names auth config 'openldap' with --auth-provider; "+
+		"set --auth-provider 'corp-ldap' in the exec block or leave it out, or give --name of a profile or kubectl login that records 'openldap'; "+
 		"or regenerate the kubeconfig with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 	assert.Empty(t, x.seen(), "no request is made")
 }

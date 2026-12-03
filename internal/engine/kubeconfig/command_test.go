@@ -2,6 +2,7 @@ package kubeconfig
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -15,6 +16,7 @@ import (
 	"math/big"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -51,12 +53,34 @@ type stubFactory struct {
 	// rootErrs fails the root read of the named management cluster with its
 	// error.
 	rootErrs map[string]error
+	// identity is the Rancher user the token read of a run with no profile
+	// answers, stubTokenUser when empty; identityErr fails that read, and
+	// identityReads, when set, counts the reads.
+	identity      string
+	identityErr   error
+	identityReads *atomic.Int32
 }
 
+// stubTokenUser is the user a stubFactory's token read answers by default.
+const stubTokenUser = "u-env"
+
 // newTestCommand builds the kubeconfig command with f serving both the
-// local cluster client and the root client.
+// local cluster client and the root client, and the token read: no test
+// reaches the server's identity endpoint.
 func newTestCommand(dir string, store config.CredStore, f stubFactory) runtime.Command {
-	return NewCommand(dir, store, f, f)
+	c := NewCommand(dir, store, f, f).(*kubeconfigCmd)
+	c.identity = f.readIdentity
+	return c
+}
+
+func (f stubFactory) readIdentity(context.Context, config.Effective) (string, error) {
+	if f.identityReads != nil {
+		f.identityReads.Add(1)
+	}
+	if f.identityErr != nil {
+		return "", f.identityErr
+	}
+	return cmp.Or(f.identity, stubTokenUser), nil
 }
 
 func (f stubFactory) Root() (engine.RootClient, error) { return stubRoot{f: f}, nil }
@@ -214,9 +238,9 @@ func writeLoggedIn(t *testing.T, dir string) {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	s := cfg.Servers["prod"]
-	s.TokenUserID = loggedInOwner
-	cfg.Servers["prod"] = s
+	s := cfg.Entry("prod")
+	s.User = config.UserByID(loggedInOwner)
+	cmdtest.SetEntry(cfg, "prod", s)
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: "https://r.example.com"}, "tok"))
 }
@@ -236,8 +260,8 @@ func writeTestConfig(t *testing.T, ca string) string {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "prod",
-		Servers:       map[string]config.Server{"prod": {URL: "https://r.example.com", CA: ca}},
+		DefaultProfile: "prod",
+		Profiles:       map[string]config.Server{"prod": {URL: "https://r.example.com", CA: ca, User: config.UserByID(loggedInOwner)}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -266,7 +290,7 @@ func TestKubeconfigEmitsExecSection(t *testing.T) {
 	assert.Equal(t, "rancher", user.Exec.Command)
 	assert.Equal(t, []string{
 		"auth", "get-token", "--server", "https://r.example.com", "--cluster", "c-abc", "--name", "prod-c-abc",
-		"--cacert", caPEM,
+		"--user-id", loggedInOwner, "--cacert", caPEM,
 	}, user.Exec.Args)
 	assert.Equal(t, "prod-c-abc", cfg.CurrentContext)
 	// The directory and the store variable, in that order; the store
@@ -379,8 +403,8 @@ func TestKubeconfigWarnsOnHTTPServer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "prod",
-		Servers:       map[string]config.Server{"prod": {URL: "http://r.example.com"}},
+		DefaultProfile: "prod",
+		Profiles:       map[string]config.Server{"prod": {URL: "http://r.example.com", User: config.UserByID(loggedInOwner)}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -405,8 +429,8 @@ func TestKubeconfigWarnsOnUppercaseHTTPServer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "prod",
-		Servers:       map[string]config.Server{"prod": {URL: "HTTP://foo.example.com/v3"}},
+		DefaultProfile: "prod",
+		Profiles:       map[string]config.Server{"prod": {URL: "HTTP://foo.example.com/v3", User: config.UserByID(loggedInOwner)}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -426,8 +450,8 @@ func TestKubeconfigRefusesAMalformedServerURL(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "prod",
-		Servers:       map[string]config.Server{"prod": {URL: "HTTP://foo%zz.example.com/v3"}},
+		DefaultProfile: "prod",
+		Profiles:       map[string]config.Server{"prod": {URL: "HTTP://foo%zz.example.com/v3"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -437,7 +461,7 @@ func TestKubeconfigRefusesAMalformedServerURL(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Contains(t, ce.Message, "the server URL in server entry 'prod' cannot be used: ")
+	assert.Contains(t, ce.Message, "the server URL in profile 'prod' cannot be used: ")
 	assert.NotContains(t, ce.Message, "foo")
 }
 

@@ -232,7 +232,7 @@ func TestAcquireDerivedCreateRefusedEndsRBAC(t *testing.T) {
 
 // TestClassifyRejectionKeepsItsSentinels asserts a 401 and a 403 on the
 // stored credential's create still reach the outcomes the sentinels select:
-// a plugin-created login is pluginCredentialRejected, any other stored
+// a kubectl login is pluginCredentialRejected, any other stored
 // login is errStoredCredentialRejected, and a 403 is an RBAC error that
 // words the refusal through the status table.
 func TestClassifyRejectionKeepsItsSentinels(t *testing.T) {
@@ -257,7 +257,7 @@ func TestClassifyRejectionKeepsItsSentinels(t *testing.T) {
 	rej, ok := errors.AsType[*pluginCredentialRejected](got)
 	require.True(t, ok, "got %v", got)
 	assert.Equal(t, "prod", rej.name)
-	assert.Empty(t, notices.String(), "a plugin-created login writes no notice")
+	assert.Empty(t, notices.String(), "a kubectl login writes no notice")
 	got = tokenCmd{}.classifyRejection(unauthorized, user, "", true, p)
 	require.ErrorIs(t, got, errStoredCredentialRejected)
 	assert.Contains(t, notices.String(), `the stored login credential for "prod" was rejected (credential rejected: the server rejected the credential (401)); falling back to interactive login`)

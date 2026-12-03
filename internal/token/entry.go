@@ -34,7 +34,7 @@ func identifyEntry(cfg *config.Config, server, wantName, clusterID string, ignor
 // usableEntry reports whether the URL of the entry passes the server URL
 // check, so the entry's stored login may be read for a call.
 func usableEntry(cfg *config.Config, name string) bool {
-	return config.CheckServerURL(cfg.Servers[name].URL) == nil
+	return config.CheckServerURL(cfg.Entry(name).URL) == nil
 }
 
 // entryChoice is an identification made at one moment: the entry a call's
@@ -52,9 +52,9 @@ type entryChoice struct {
 func configChangedError(was, now string) *clierr.Error {
 	describe := func(name string) string {
 		if name == "" {
-			return "no entry"
+			return "no profile or kubectl login"
 		}
-		return "entry " + clierr.ShellQuote(name)
+		return config.EntryLabel(name)
 	}
 	return withMarker(clierr.Retryable(clierr.CodeConflict, fmt.Sprintf(
 		"config.yaml changed while this call was running: the exec block's --name identified %s when the connection was set up and identifies %s now; run the command again",
@@ -70,9 +70,9 @@ func configChangedError(was, now string) *clierr.Error {
 // block passes, which may be no entry's name (a generated block passes the
 // entry's name and the cluster id joined).
 func configUnreadableError(name string, identified bool, cause error) *clierr.Error {
-	subject := fmt.Sprintf("the exec block passes --name %s, and a sign-in cannot be checked against the user its server entry records", clierr.ShellQuote(name))
+	subject := fmt.Sprintf("the exec block passes --name %s, and a sign-in cannot be checked against the user its profile or kubectl login records", clierr.ShellQuote(name))
 	if identified {
-		subject = fmt.Sprintf("the exec block's --name names server entry %s, and a sign-in cannot be checked against the user it records", clierr.ShellQuote(name))
+		subject = fmt.Sprintf("the exec block's --name names %s, and a sign-in cannot be checked against the user it records", config.EntryLabel(name))
 	}
 	return withMarker(clierr.Retryable(clierr.CodeGeneric, fmt.Sprintf(
 		"config.yaml could not be read while this call was running: %s: %v; run the command again",
@@ -81,15 +81,24 @@ func configUnreadableError(name string, identified bool, cause error) *clierr.Er
 
 // readEntryCredential reads one entry's stored login credential. A clean
 // miss - nothing stored, or a blank value - is (zero, false, nil); every
-// other store failure is returned as it came.
+// other store failure is returned as it came, except one: an entry whose
+// credential sits in a file another version of the CLI wrote - its identity
+// record, credentials.yaml, or the record of an unfinished credential store
+// change - holds no login here. That build still uses the file and its
+// credentials, nothing this build sends may carry them, and the error is not
+// this call's to return: every plugin credential read passes here, and so
+// does the lookup rancher kubeconfig runs for its candidates.
 func readEntryCredential(cfg *config.Config, store CredentialReader, name string) (storedCredential, bool, error) {
-	s := cfg.Servers[name]
+	s := cfg.Entry(name)
 	ref := config.ServerRef{Name: name, URL: s.URL}
-	tok, err := store.GetToken(ref)
+	// A credential helper's read is judged against cfg, the load this lookup
+	// resolved the entry from: when config.yaml changed during it, the error
+	// says so and storedCredToken resolves the call once more.
+	tok, err := config.GetTokenFor(store, cfg, ref)
 	switch {
 	case err == nil && strings.TrimSpace(tok) != "":
 		return storedCredential{name: name, token: tok, ref: ref, entry: s}, true, nil
-	case err == nil, errors.Is(err, config.ErrNoToken):
+	case err == nil, errors.Is(err, config.ErrNoToken), config.IsCredentialFileVersionError(err):
 		return storedCredential{}, false, nil
 	}
 	return storedCredential{}, false, fromBelow(err)
@@ -106,7 +115,7 @@ func readEntryCredential(cfg *config.Config, store CredentialReader, name string
 // records, refuses the call. A plugin login entry is never read with
 // the setting off.
 func identifiedCredential(cfg *config.Config, store CredentialReader, server, identified string, user userCheck) (storedCredential, bool, bool, error) {
-	isPluginEntry := cfg.Servers[identified].Provenance == clierr.ProvenanceExecLogin
+	isPluginEntry := cfg.Entry(identified).Provenance == clierr.ProvenanceExecLogin
 	if isPluginEntry && !cfg.TokenReuse {
 		return storedCredential{}, false, false, nil
 	}
@@ -169,9 +178,9 @@ func pluginEntryFor(cfg *config.Config, server, identified string, user userChec
 func pluginEntriesError(server string, names []string, cfg *config.Config, identified string, user userCheck) *clierr.Error {
 	cands := make([]clierr.Candidate, len(names))
 	for i, n := range names {
-		cands[i] = clierr.Candidate{ID: n, Name: config.DisplayServerURL(cfg.Servers[n].URL)}
+		cands[i] = clierr.Candidate{ID: n, Name: config.DisplayServerURL(cfg.Entry(n).URL)}
 	}
-	msg := fmt.Sprintf("more than one login entry the exec plugin created answers for %s (%s)", server, quotedList(names))
+	msg := fmt.Sprintf("more than one kubectl login answers for %s (%s)", server, quotedList(names))
 	piped := "pipe an API token"
 	if want := user.want(); want != "" {
 		piped += " of " + clierr.ShellQuote(want)
@@ -191,12 +200,12 @@ func pluginEntriesError(server string, names []string, cfg *config.Config, ident
 			url = server
 		}
 		login := NoTerminalLogin(cfg, "", user.clusterID, url, user.caSource, user.caFrom, false)
-		msg += "; " + login.Instruction("to log in an entry for "+clierr.ShellQuote(url)+", "+piped)
+		msg += "; " + login.Instruction("to log in to a new profile for "+clierr.ShellQuote(url)+", "+piped)
 	}
 	removal := clierr.NewSequence().
-		Then("", clierr.NewCommand("auth logout").Placeholder("<entry>")).
-		Then("then ", clierr.NewCommand(config.DeleteServerWords).Placeholder("<entry>"))
-	msg = clierr.Text(msg+"; or keep one: for each other entry", clierr.Lead(" run "), removal)
+		Then("", clierr.NewCommand("auth logout").Placeholder("<name>")).
+		Then("then remove that kubectl login under pluginLogins with: ", clierr.NewCommand(config.EditWords))
+	msg = clierr.Text(msg+"; or keep one: for each other kubectl login", clierr.Lead(" run "), removal)
 	return withMarker(clierr.New(clierr.CodeAmbiguousSelection, clierr.NoteOnce(msg)).WithCandidates(cands).WithCause(errLookupRefused).WithHintCommand(hint), errNoFixInKubeconfig)
 }
 
@@ -238,19 +247,19 @@ func entryOnOtherServerError(cfg *config.Config, name, server, clusterID string)
 	if err := unusableEntryError(cfg, name, server, clusterID, true); err != nil {
 		return err
 	}
-	entryURL := config.DisplayServerURL(cfg.Servers[name].URL)
+	entryURL := config.DisplayServerURL(cfg.Entry(name).URL)
 	// auth login refuses a plugin login entry's name, so its route logs in
 	// a new entry at its URL, with its CA, and regenerates from that one.
 	plugin := config.IsExecLoginEntryName(name)
 	ownEntry := ""
 	if plugin {
-		s := cfg.Servers[name]
+		s := cfg.Entry(name)
 		serverID := config.DisplayServerURL(s.URL)
 		if serverID == config.UnusableURLDisplay {
 			// Not a URL the login can name: the command is left out.
 			serverID = ""
 		}
-		ownEntry = "log in there under a server entry of your own, since auth login refuses the exec plugin's own login entries; " +
+		ownEntry = "create a profile there, since auth login does not accept the names of kubectl logins; " +
 			userCheck{clusterID: clusterID, serverID: serverID, caSource: s.CA, caFrom: config.CASource{Kind: config.CASourceEntry, Entry: name}}.loginOfNewEntry(cfg)
 	}
 	steps, _ := namedEntryRoute(name, clusterID)
@@ -260,8 +269,8 @@ func entryOnOtherServerError(cfg *config.Config, name, server, clusterID string)
 			route = clierr.Text("regenerate the kubeconfig from "+entry, clierr.Lead(": "), steps)
 		}
 		return withMarker(clierr.New(clierr.CodeConflict, clierr.NoteOnce(fmt.Sprintf(
-			"the exec block names server entry %s, which is registered at %s, but this call runs for %s and no entry is registered there; correct --name or --server in the exec block, or %s",
-			entry, entryURL, server, route))), errFixInKubeconfig)
+			"the exec block names %s, which is at %s, but this call runs for %s and no profile or kubectl login is at that server; correct --name or --server in the exec block, or %s",
+			config.EntryLabel(name), entryURL, server, route))), errFixInKubeconfig)
 	}
 	route := ownEntry
 	if !plugin {
@@ -269,8 +278,8 @@ func entryOnOtherServerError(cfg *config.Config, name, server, clusterID string)
 	}
 	regenerate := kubeconfigRemedy("", clusterID)
 	msg := clierr.Text(fmt.Sprintf(
-		"the exec block names server entry %s, which is registered at %s, but this call runs for %s; correct --name or --server in the exec block; or to use %s, %s; to use %s, regenerate it from an entry registered there",
-		entry, entryURL, server, entry, route, server), clierr.Lead(" with: "), regenerate)
+		"the exec block names %s, which is at %s, but this call runs for %s; correct --name or --server in the exec block; or to use %s, %s; to use %s, regenerate it from a profile or kubectl login at that server",
+		config.EntryLabel(name), entryURL, server, entry, route, server), clierr.Lead(" with: "), regenerate)
 	return withMarker(clierr.New(clierr.CodeConflict, clierr.NoteOnce(msg)), errFixInKubeconfig)
 }
 
@@ -284,7 +293,7 @@ func entryOnOtherServerError(cfg *config.Config, name, server, clusterID string)
 // regenerates the kubeconfig from an entry at the call's URL is kept when a
 // usable entry is registered there.
 func unusableEntryError(cfg *config.Config, name, server, clusterID string, named bool) *clierr.Error {
-	err := config.CheckServerURL(cfg.Servers[name].URL)
+	err := config.CheckServerURL(cfg.Entry(name).URL)
 	if err == nil {
 		return nil
 	}
@@ -299,13 +308,13 @@ func unusableEntryError(cfg *config.Config, name, server, clusterID string, name
 		// a user name and password, shown as the list of cached tokens shows it.
 		shown = masked
 	}
-	msg := fmt.Sprintf("the call names server entry %s and runs for %s; %s", clierr.ShellQuote(name), shown, text)
+	msg := fmt.Sprintf("the call names %s and runs for %s; %s", config.EntryLabel(name), shown, text)
 	if !named {
-		msg = fmt.Sprintf("the call runs for %s, where server entry %s is registered; %s", shown, clierr.ShellQuote(name), text)
+		msg = fmt.Sprintf("the call runs for %s, the server of %s; %s", shown, config.EntryLabel(name), text)
 	}
 	if vouched {
 		regenerate := kubeconfigRemedy("", clusterID)
-		msg = clierr.NoteOnce(clierr.Text(msg+"; to use "+server+", regenerate it from an entry registered there", clierr.Lead(" with: "), regenerate))
+		msg = clierr.NoteOnce(clierr.Text(msg+"; to use "+server+", regenerate it from a profile or kubectl login at that server", clierr.Lead(" with: "), regenerate))
 	}
 	return withMarker(clierr.New(clierr.CodeConflict, msg), errNoFixInKubeconfig)
 }
@@ -331,8 +340,8 @@ func unusableEntryAtServer(cfg *config.Config, server string) string {
 }
 
 // namedEntryRoute is the steps that regenerate the kubeconfig from the named
-// user entry where it is registered now: log in to it if a URL change cleared
-// its login, then write the kubeconfig, with --profile naming the entry for
+// user entry where it is registered now: log in to it if it holds no
+// login, then write the kubeconfig, with --profile naming the entry for
 // that one run. A plugin login entry's name gets none (ok is false): auth
 // login refuses it, and the route for one is a login of a new entry.
 func namedEntryRoute(name, clusterID string) (steps clierr.Sequence, ok bool) {

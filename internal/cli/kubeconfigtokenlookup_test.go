@@ -128,8 +128,8 @@ func runTokenLookup(t *testing.T, s *tokenLookupServer, envToken string, args ..
 	} else {
 		t.Setenv(config.EnvToken, envToken)
 	}
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod",
-		Servers: map[string]config.Server{"prod": {URL: hs.URL, CA: string(pemFromServer(t, hs))}}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod",
+		Profiles: map[string]config.Server{"prod": {URL: hs.URL, CA: string(pemFromServer(t, hs))}}}
 	cfg.SetPath(config.FilePath(cfgDir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(cfgDir).SetToken(config.ServerRef{Name: "prod", URL: hs.URL}, "ext/token-abc:secret"))

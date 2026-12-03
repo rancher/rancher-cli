@@ -20,14 +20,13 @@ type LoginStates struct {
 	Compensate        clierr.CredentialState
 	CompensationError string
 	// Warnings are the advisories accumulated before the failure (a
-	// keyring notice, the read-only-helper warnings); they belong to steps
-	// that did happen and a later failure must not swallow them.
+	// keyring notice); they belong to steps that did happen and a later
+	// failure must not swallow them.
 	Warnings []string
 	// CredentialCleanup is set when the credential this login created was
-	// already revoked before the failure (the read-only-helper finalizer
-	// ran): the derived token on the derived path, the session token itself
-	// on the legacy path. FailLogin reports that outcome instead of
-	// revoking a second time.
+	// already revoked before the failure: the derived token on the derived
+	// path, the session token itself on the legacy path. FailLogin reports
+	// that outcome instead of revoking a second time.
 	CredentialCleanup *clierr.RevokeOutcome
 	// ConfigRecovery is set when an entry this operation wrote could not be
 	// rolled back to its prior state.
@@ -37,6 +36,16 @@ type LoginStates struct {
 	// (with the login credential as bearer) BEFORE calling FailLogin, which
 	// then revokes the credential itself.
 	ClusterToken *clierr.TokenFate
+	// Again is the login the recovery names to log in again when the name
+	// has no profile to log in to: a failed first login leaves none, so its
+	// login carries --url and the --cacert it was given. Zero means the
+	// login of the name.
+	Again clierr.Command
+	// NoLoginAgain is set for a refusal that the same login meets again: a
+	// login cannot change a profile's user or auth config. Its recovery never
+	// names the login again: it is empty when the login leaves nothing
+	// behind, and otherwise names only what it left.
+	NoLoginAgain bool
 }
 
 // credentialStateOf derives the reported state from the backend outcome
@@ -62,11 +71,27 @@ func credentialRecoveryFor(st LoginStates, server string) *clierr.CredentialReco
 	if st.Commit == nil {
 		return nil
 	}
+	command := config.LogoutHintFor(server).Field()
+	if profileUndone(st.Config, st.Again) {
+		// No profile is left to log out of: the login of the name again
+		// removes a credential stored under a name no profile has before it
+		// writes.
+		command = st.Again.Field()
+	}
 	return &clierr.CredentialRecovery{
 		Backend: st.Commit.Backend, State: state, PriorSource: st.Commit.PriorSource,
 		HelperRecordRetained: st.Commit.HelperRecordRetained, CompensationError: st.CompensationError,
-		Command: config.LogoutHintFor(server).Field(), DataLossRisk: clierr.DataLossRiskText(server),
+		Command: command, DataLossRisk: clierr.DataLossRiskText(server),
 	}
+}
+
+// profileUndone reports whether a failed first login, whose recovery names
+// again (LoginStates.Again), left no profile: its rollback wrote config.yaml
+// back as it found it, without the profile it created. A profile the failed
+// login kept as the handle of a credential the store may hold was written
+// (config state written), and its logout is the recovery.
+func profileUndone(state clierr.ConfigState, again clierr.Command) bool {
+	return hasCommand(again) && state == clierr.ConfigNotWritten
 }
 
 // FateOf projects one token's evidence onto the schema.
@@ -159,8 +184,8 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 	// The cluster token is revoked by the caller, with the login credential
 	// as bearer, before this call: its fate arrives complete.
 	d.ClusterToken = st.ClusterToken
-	// The credential is revoked once: when the read-only-helper finalizer
-	// already did it, its outcome is the one reported.
+	// The credential is revoked once: when it was already revoked, that
+	// outcome is the one reported.
 	var dClean clierr.RevokeOutcome
 	if st.CredentialCleanup != nil {
 		dClean = *st.CredentialCleanup
@@ -171,9 +196,12 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 	persisted := d.CredentialState == clierr.CredentialCommitted ||
 		d.CredentialState == clierr.CredentialHelperNonAtomic ||
 		d.CredentialState == clierr.CredentialCommittedUncompensatable
-	d.Recovery = recoveryText(d, server, persisted)
+	again := loginAgain{command: st.Again, refused: st.NoLoginAgain}
+	if !st.NoLoginAgain || !leavesNothing(d) {
+		d.Recovery = recoveryText(d, server, persisted, again)
+	}
 	out := compose(ce, d)
-	if h, ok := recoveryHint(d, server, persisted); ok {
+	if h, ok := recoveryHint(d, server, persisted, again); ok {
 		out = out.WithHintCommand(h)
 	}
 	if len(st.Warnings) > 0 {
@@ -186,6 +214,12 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 // still being acquired: the token fates are the ones acquisition recorded,
 // and no persistence system was reached.
 func FailAcquire(ae *AcquireError, server string) error {
+	return FailAcquireAgain(ae, server, clierr.Command{})
+}
+
+// FailAcquireAgain is FailAcquire for a login whose recovery names again to
+// log in again (LoginStates.Again); a zero again names the login of server.
+func FailAcquireAgain(ae *AcquireError, server string, again clierr.Command) error {
 	ce, pf := primaryOf(ae.Err)
 	d := clierr.LoginFailureDetails{Primary: pf, Stage: clierr.StageAuthentication, OperationMarker: ae.Marker,
 		SessionToken: FateOf(ae.SessionTokenOutcome, ae.SessionTokenKind, ae.SessionTokenRef, !ae.SessionTokenUnmarked,
@@ -193,12 +227,12 @@ func FailAcquire(ae *AcquireError, server string) error {
 		DerivedToken: FateOf(ae.DerivedCreateOutcome, clierr.TokenKindExt, ae.DerivedTokenRef, true,
 			ae.DerivedCreatedAt, "", ae.DerivedTokenCleanup, nil),
 	}
-	d.Recovery = recoveryText(d, server, false)
+	d.Recovery = recoveryText(d, server, false, loginAgain{command: again})
 	if errors.Is(ae.Err, errCredentialForbidden) {
 		d.Recovery = withTokenPermission(ae.SessionUserID, d.Recovery, server)
 	}
 	out := compose(ce, d)
-	if h, ok := recoveryHint(d, server, false); ok {
+	if h, ok := recoveryHint(d, server, false, loginAgain{command: again}); ok {
 		out = out.WithHintCommand(h)
 	}
 	return out
@@ -209,6 +243,14 @@ func FailAcquire(ae *AcquireError, server string) error {
 // reserved namespace, so the kubectl command that drives the exec plugin is
 // named in prose and no hint is offered.
 func reLogin(server string) (text string, hint clierr.Command) {
+	return reLoginWith(server, clierr.Command{})
+}
+
+// reLoginWith is reLogin with again, when it is set, as the login.
+func reLoginWith(server string, again clierr.Command) (text string, hint clierr.Command) {
+	if hasCommand(again) {
+		return clierr.Text("log in again", clierr.Lead(" with: "), again), again
+	}
 	login, ok := config.LoginHintFor(server)
 	if !ok {
 		return "run the kubectl command again; the exec plugin logs in when token reuse is on", clierr.Command{}
@@ -221,7 +263,27 @@ func reLogin(server string) (text string, hint clierr.Command) {
 // use was persisted; every other case is prose, and an unmarked token
 // never mentions a marker.
 func ResidualRecovery(f clierr.TokenFate, server, marker string, persisted bool) (text string, hint clierr.Command) {
-	login, loginCommand := reLogin(server)
+	return residualRecovery(f, server, marker, persisted, loginAgain{})
+}
+
+// loginAgain is how a failed login's recovery logs in again: command is
+// LoginStates.Again (zero for the login of the name), and refused is
+// LoginStates.NoLoginAgain, a login the same rule refuses again, whose
+// recovery names no login.
+type loginAgain struct {
+	command clierr.Command
+	refused bool
+}
+
+// residualRecovery is ResidualRecovery with again as the login to log in
+// again. For a login refused again, the token is revoked by its owner, the
+// user the refused login signed in as, or by an administrator, from a login
+// the recovery does not name.
+func residualRecovery(f clierr.TokenFate, server, marker string, persisted bool, again loginAgain) (text string, hint clierr.Command) {
+	if again.refused && !persisted {
+		return refusedLoginRecovery(f, marker), clierr.Command{}
+	}
+	login, loginCommand := reLoginWith(server, again.command)
 	switch {
 	case f.Ref != nil && f.Ref.Kind == clierr.TokenKindV3:
 		// The delete command is admin-only (Rancher grants a standard user no
@@ -251,25 +313,7 @@ func ResidualRecovery(f clierr.TokenFate, server, marker string, persisted bool)
 		}
 		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("no credential was stored; %s; then revoke %s", login, f.Ref.String()), clierr.Lead(" with: "), revoke)), clierr.Command{}
 	case f.Marked:
-		// A nameless marked token of known kind is listed in its collection;
-		// of unknown kind (a lost or unrecognizable login response) it may be
-		// in either, and both are named so the marker search cannot miss it.
-		// The management-token list and delete commands are an administrator's to run:
-		// Rancher grants a standard user no rule on management.cattle.io tokens.
-		extList, v3List := clierr.NewCommand("get tokens"), clierr.NewCommand("get management-tokens")
-		carries := fmt.Sprintf("a leftover token created by this login carries %q in its description", "[op:"+marker+"]")
-		var then, steps string
-		switch f.Kind {
-		case clierr.TokenKindV3:
-			steps = clierr.Text("an administrator can list tokens", clierr.Lead(" with: "), v3List, "; "+carries+"; an administrator can revoke it with the found name")
-		case "":
-			then = "then "
-			steps = clierr.Text("list tokens", clierr.Lead(" with: "), extList, "; an administrator can also list management tokens", clierr.Lead(" with: "), v3List,
-				"; "+carries+"; revoke it with the found name; an administrator can revoke one from the management-token list")
-		default:
-			then = "then "
-			steps = clierr.Text("list tokens", clierr.Lead(" with: "), extList, "; "+carries+"; revoke it with the found name")
-		}
+		then, steps := markedTokenSteps(f, marker, "")
 		if !persisted {
 			return clierr.NoteOnce("no credential was stored; " + login + "; " + then + steps), clierr.Command{}
 		}
@@ -283,6 +327,73 @@ func ResidualRecovery(f clierr.TokenFate, server, marker string, persisted bool)
 		return signInLeftover(f, "", marker), clierr.Command{}
 	}
 	return "", clierr.Command{}
+}
+
+// markedTokenSteps is how to find and revoke a marked token whose name is
+// not known. A nameless marked token of known kind is listed in its
+// collection; of unknown kind (a lost or unrecognizable login response) it
+// may be in either, and both are named so the marker search cannot miss it.
+// The management-token list and delete commands are an administrator's to
+// run: Rancher grants a standard user no rule on management.cattle.io
+// tokens. then is "then " when the steps start with a command a standard
+// user runs. A profile, when given, is the placeholder of the profile every
+// command runs with; the steps then start with a command for any kind, and
+// the text before them says who logs in to that profile.
+func markedTokenSteps(f clierr.TokenFate, marker string, profile clierr.CommandWord) (then, steps string) {
+	extList, v3List := clierr.NewCommand("get tokens"), clierr.NewCommand("get management-tokens")
+	if profile != "" {
+		extList, v3List = extList.ProfilePlaceholder(profile), v3List.ProfilePlaceholder(profile)
+	}
+	carries := fmt.Sprintf("a leftover token created by this login carries %q in its description", "[op:"+marker+"]")
+	switch {
+	case f.Kind == clierr.TokenKindV3 && profile != "":
+		return "then ", clierr.Text("list tokens", clierr.Lead(" with: "), v3List, "; "+carries+"; revoke it with the found name")
+	case f.Kind == clierr.TokenKindV3:
+		return "", clierr.Text("an administrator can list tokens", clierr.Lead(" with: "), v3List, "; "+carries+"; an administrator can revoke it with the found name")
+	case f.Kind == "":
+		return "then ", clierr.Text("list tokens", clierr.Lead(" with: "), extList, "; an administrator can also list management tokens", clierr.Lead(" with: "), v3List,
+			"; "+carries+"; revoke it with the found name; an administrator can revoke one from the management-token list")
+	}
+	return "then ", clierr.Text("list tokens", clierr.Lead(" with: "), extList, "; "+carries+"; revoke it with the found name")
+}
+
+// refusedLoginRecovery is the recovery of a token that a login refused by a
+// rule it meets again could not revoke: nothing was stored, and the token
+// belongs to the user that login signed in as. A v3 token's delete is an
+// administrator's; any other is run by the token's owner, from a profile of
+// that user (the refusal names the login under another name), or by an
+// administrator. No command in it is valid verbatim for every caller, and
+// none is a hint. A login does not make its profile the default, and the
+// default profile may be the refused one, of the other user: every command
+// names the profile of that login, with the placeholder the refusal's own
+// login under another name uses.
+func refusedLoginRecovery(f clierr.TokenFate, marker string) string {
+	const name = "<new-name>"
+	profile := clierr.CommandWord(name)
+	login := func(who string) string {
+		return "log in to a profile as " + who + " (" + name + " stands for its name)"
+	}
+	owner := login("the token's owner or an administrator") + ", then "
+	switch {
+	case f.Ref != nil && f.Ref.Kind == clierr.TokenKindV3:
+		expiry := " expires"
+		if f.ExpiresAt != "" {
+			expiry += " at " + f.ExpiresAt
+		}
+		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("no credential was stored; %s%s; to delete it sooner, %s", f.Ref.String(), expiry, login("an administrator")),
+			clierr.Lead(", then run: "), clierr.Revoke(*f.Ref).ProfilePlaceholder(profile)))
+	case f.Ref != nil:
+		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("no credential was stored; %srevoke %s", owner, f.Ref.String()), clierr.Lead(" with: "), clierr.Revoke(*f.Ref).ProfilePlaceholder(profile)))
+	case f.Marked:
+		_, steps := markedTokenSteps(f, marker, profile)
+		if f.Kind == clierr.TokenKindV3 {
+			return clierr.NoteOnce("no credential was stored; " + login("an administrator") + ", then " + steps)
+		}
+		return clierr.NoteOnce("no credential was stored; " + owner + steps)
+	case f.Search != nil:
+		return signInLeftover(f, "", marker)
+	}
+	return ""
 }
 
 // cleanFate is true when a token's create is settled and nothing it created
@@ -300,27 +411,51 @@ func cleanFate(f *clierr.TokenFate) bool {
 	return false
 }
 
+// leavesNothing reports whether a failed login left nothing for its recovery
+// to name: every token it created is settled, and neither the credential
+// store nor the config file holds anything of it.
+func leavesNothing(d clierr.LoginFailureDetails) bool {
+	for _, f := range fatesOf(d) {
+		if !cleanFate(f) {
+			return false
+		}
+	}
+	return d.CredentialRecovery == nil && d.ConfigRecovery == nil
+}
+
 // recoveryText joins the recovery for every token this operation may have
 // left behind with the local credential's and the config entry's own
 // recovery text.
-func recoveryText(d clierr.LoginFailureDetails, server string, persisted bool) string {
+func recoveryText(d clierr.LoginFailureDetails, server string, persisted bool, again loginAgain) string {
 	var parts []string
 	for _, f := range fatesOf(d) {
 		if cleanFate(f) {
 			continue
 		}
-		if text, _ := ResidualRecovery(*f, server, d.OperationMarker, persisted); text != "" {
+		if text, _ := residualRecovery(*f, server, d.OperationMarker, persisted, again); text != "" {
 			parts = append(parts, text)
 		}
 	}
 	if t := credentialRecoveryText(d.CredentialRecovery, server); t != "" {
+		if profileUndone(d.ConfigState, again.command) {
+			// A token's recovery above may already name the login: the
+			// text names it once.
+			if login, _ := reLoginWith(server, again.command); login != "" && strings.Contains(strings.Join(parts, "; "), login) {
+				t += "; profile " + clierr.ShellQuote(server) + " was not created"
+			} else {
+				t = clierr.Text(t+"; profile "+clierr.ShellQuote(server)+" was not created", clierr.Lead("; log in again with: "), again.command)
+			}
+		}
 		parts = append(parts, t)
 	}
 	if t := configRecoveryText(d.ConfigRecovery); t != "" {
 		parts = append(parts, t)
 	}
 	if len(parts) == 0 {
-		text, _ := reLogin(server)
+		if again.refused {
+			return ""
+		}
+		text, _ := reLoginWith(server, again.command)
 		return text
 	}
 	return clierr.NoteOnce(strings.Join(parts, "; "))
@@ -345,16 +480,16 @@ func credentialRecoveryText(cr *clierr.CredentialRecovery, server string) string
 func credentialHoldText(cr *clierr.CredentialRecovery, server string) string {
 	switch {
 	case cr.State == clierr.CredentialCompensationFailed:
-		return fmt.Sprintf("the %s entry for %s may still hold this login's token; restoring the earlier value failed (%s)",
+		return fmt.Sprintf("the %s entry for %s may still have this login's token; restoring the earlier value failed (%s)",
 			cr.Backend, server, cr.CompensationError)
 	case cr.Backend == clierr.BackendExec:
-		return fmt.Sprintf("the credential helper may hold either this login's token or a credential from an earlier login for %s", server)
+		return fmt.Sprintf("the credential helper may have either this login's token or a credential from an earlier login for %s", server)
 	case cr.Backend == clierr.BackendKeyring && cr.State == clierr.CredentialPossiblyCommitted:
 		return fmt.Sprintf("the keychain item for %s may be this login's token, the earlier value, or another value; the CLI could not confirm which", server)
 	case cr.Backend == clierr.BackendKeyring && cr.State == clierr.CredentialCommittedUncompensatable:
-		return fmt.Sprintf("the keychain holds this login's token for %s and the earlier item could not be read; it was not restored", server)
+		return fmt.Sprintf("the keychain has this login's token for %s and the earlier item could not be read; it was not restored", server)
 	}
-	return fmt.Sprintf("the %s entry for %s holds this login's token", cr.Backend, server)
+	return fmt.Sprintf("the %s entry for %s has this login's token", cr.Backend, server)
 }
 
 // configRecoveryText names the entry that could not be restored; the
@@ -375,59 +510,22 @@ func configRecoveryText(cr *clierr.ConfigRecovery) string {
 // recoveryHint offers a command only when running it is the right next
 // step: the exact revoke when a name is known and a usable credential was
 // persisted, a re-login when nothing was persisted and something may
-// outlive this operation. Otherwise the primary keeps its own hint.
-func recoveryHint(d clierr.LoginFailureDetails, server string, persisted bool) (clierr.Command, bool) {
+// outlive this operation, unless the same login is refused again. Otherwise
+// the primary keeps its own hint.
+func recoveryHint(d clierr.LoginFailureDetails, server string, persisted bool, again loginAgain) (clierr.Command, bool) {
 	unclean := false
 	for _, f := range fatesOf(d) {
 		if cleanFate(f) {
 			continue
 		}
 		unclean = true
-		if _, hint := ResidualRecovery(*f, server, d.OperationMarker, persisted); hasCommand(hint) {
+		if _, hint := residualRecovery(*f, server, d.OperationMarker, persisted, again); hasCommand(hint) {
 			return hint, true
 		}
 	}
-	if !persisted && unclean {
-		_, hint := reLogin(server)
+	if !persisted && unclean && !again.refused {
+		_, hint := reLoginWith(server, again.command)
 		return hint, hasCommand(hint)
 	}
 	return clierr.Command{}, false
-}
-
-// FinishUnsupportedStore is the one finalizer for a read-only credential
-// helper: it starts from the fates the credential already carries, revokes
-// what this operation created, and derives warnings and residual tokens
-// from the aggregate under one rule: nothing was persisted, so every
-// residual gets the nothing-persisted recovery and no delete hint. It
-// appends its warnings to the login state itself, in reading order: why
-// nothing was persisted, then what to clean up.
-func FinishUnsupportedStore(cred LoginCredential, server string, st *LoginStates) (residual []clierr.TokenFate) {
-	st.Warnings = append(st.Warnings,
-		"credential helper is read-only and the token was not persisted; future commands re-acquire it through the helper")
-	dClean := cred.Revoke()
-	st.CredentialCleanup = &dClean
-	// A cleanup that failed always has a Ref: a credential with no Ref is not
-	// attempted, so the warning builders never see a failed fate with no name.
-	add := func(f *clierr.TokenFate, derived bool) {
-		if f == nil || f.Cleanup == nil || f.Cleanup.Result != clierr.ResultFailed {
-			return
-		}
-		residual = append(residual, *f)
-		recovery := func(f clierr.TokenFate) string {
-			text, _ := ResidualRecovery(f, server, cred.Marker, false)
-			return text
-		}
-		if derived {
-			st.Warnings = append(st.Warnings, fmt.Sprintf("the derived token %s created by this login could not be revoked (%s); %s",
-				f.Ref.String(), f.Cleanup.Error, recovery(*f)))
-			return
-		}
-		if text, ok := LoginTokenWarning(f, recovery); ok {
-			st.Warnings = append(st.Warnings, text)
-		}
-	}
-	session, derived := tokenFatesFrom(cred, dClean)
-	add(session, false)
-	add(derived, true)
-	return residual
 }

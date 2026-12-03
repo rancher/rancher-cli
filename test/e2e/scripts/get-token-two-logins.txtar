@@ -13,7 +13,7 @@ env RANCHER_CLI_CACERT=$TEST_RANCHER_CACERT
 stdin token.txt
 exec rancher auth login one --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
 exec rancher config status -o json
-jsonquery stdout data.currentServer ''
+jsonquery stdout data.defaultProfile ''
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
 stderr 'no terminal'
 ! stderr 'more than one server entry'
@@ -55,7 +55,7 @@ stderr 'no terminal'
 stdin token.txt
 exec rancher auth login one --token-stdin --default
 exec rancher config status -o json
-jsonquery stdout data.currentServer one
+jsonquery stdout data.defaultProfile one
 exec rancher config set-token-reuse off
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test
 stderr 'no terminal'

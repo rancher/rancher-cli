@@ -39,26 +39,27 @@ func NewLogoutFor(dir string, sel config.Selection) runtime.Command {
 func (logoutCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:  "auth logout",
-		Usage: "Clear stored login credentials for a server",
-		Desc: "Deletes the server entry's stored login token in every backend and the exec-credential cache records " +
+		Usage: "Clear stored login credentials for a profile or kubectl login",
+		Desc: "Deletes the stored login token of the profile or kubectl login in every backend and the exec-credential cache records " +
 			"made from its login, then deletes on the server the tokens among them the CLI created and recorded: " +
 			"the login token, its superseded tokens and the cached cluster tokens. Read-only mode set by config " +
 			"or the environment does not stop those deletes. data.revoked lists the tokens the server confirmed " +
 			"deleted; data.notRevoked lists the " +
-			"rest with a reason and a retry: nextLogin (the next login the CLI creates for the entry deletes it), " +
-			"manual (recovery holds the commands) or none (a pasted token, not the CLI's). A token the command " +
+			"rest with a reason and a retry: nextLogin (the next login the CLI creates for that profile or kubectl login deletes it), " +
+			"manual (recovery has the commands) or none (a pasted token, not the CLI's). A token the command " +
 			"could not revoke because the server's certificate failed verification is listed with code TLS_TRUST " +
 			"and the certificate's details. Exits 0 when every " +
-			"local delete succeeds, whatever the server answered. A Ctrl-C or termination signal that stops the " +
-			"local delete, or leaves a token unreached, ends it with INTERRUPTED (exit 130), with both lists in " +
-			"the error's details; a signal after the local delete that leaves no token unsent does not stop it. " +
-			"The exec-credential cache records of the cluster tokens kubectl got by signing in on its own belong to no server entry: " +
-			"a logout of a server entry leaves them, and data.leftCache lists the key of each, as `rancher auth " +
+			"local delete succeeds, whatever response the server gives. Ctrl-C or a termination signal ends the " +
+			"command with INTERRUPTED (exit 130) when it stops the local delete or leaves a token unreached. " +
+			"Both lists are in the error's details. A signal after the local delete that leaves no token " +
+			"unreached does not stop it. " +
+			"The exec-credential cache records of the cluster tokens kubectl got by signing in on its own belong to no profile or kubectl login: " +
+			"a logout leaves them, and data.leftCache lists the key of each, as `rancher auth " +
 			"delete-token` takes it.",
 		CommandType:  runtime.Local,
 		ServerAccess: runtime.ServerAccessWrite,
 		Args:         []runtime.ArgSpec{{Name: "name", Type: "string"}},
-		Flags:        []runtime.ArgSpec{{Name: "all", Type: "bool", Desc: "log out of all configured servers"}},
+		Flags:        []runtime.ArgSpec{{Name: "all", Type: "bool", Desc: "log out of all profiles and kubectl logins"}},
 		Examples: []string{
 			"rancher auth logout",
 			"rancher auth logout prod",
@@ -79,8 +80,8 @@ func (l logoutCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.P
 	}
 	if all && name != "" {
 		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			clierr.Text("specify a server name or --all, not both",
-				clierr.Lead("; log out of one server with: "), clierr.NewCommand("auth logout").Placeholder("<name>"),
+			clierr.Text("specify a name or --all, not both",
+				clierr.Lead("; log out of one profile or kubectl login with: "), clierr.NewCommand("auth logout").Placeholder("<name>"),
 				clierr.Lead("; or of all with: "), clierr.NewCommand("auth logout").Flag("--all")))
 	}
 	// A name argument or --all wins over RANCHER_CLI_PROFILE with no warning;
@@ -119,8 +120,25 @@ func (l logoutCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.P
 		if err != nil {
 			return err
 		}
+		// A login whose identity record another version of the CLI wrote is
+		// refused before any revoke or delete: that build still uses the
+		// record and the credential it names. Under --all the listing of
+		// every record above refuses the same way.
+		if !all {
+			for _, s := range targets {
+				if err := config.CheckIdentityRecordVersion(l.dir, s); err != nil {
+					return err
+				}
+			}
+		}
+		// So is a credentials.yaml another version wrote, or one whose version
+		// is not an integer, when the store the logout reads is the file
+		// store.
+		if err := config.CheckCredentialsFileVersion(l.dir, cfg); err != nil {
+			return err
+		}
 		for _, s := range targets {
-			urlByName[s] = config.DisplayServerURL(cfg.Servers[s].URL)
+			urlByName[s] = config.DisplayServerURL(cfg.Entry(s).URL)
 		}
 		policy, perr := config.EffectivePolicy(cfg.CredentialStore)
 		if perr != nil {
@@ -308,7 +326,7 @@ func renderLogoutText(urlByName map[string]string, deletedFrom map[string][]stri
 		// config with zero servers and no cache: ShapeText requires non-empty
 		// Text on every default-format success, so this case needs its own
 		// line too.
-		b.WriteString("no servers configured to log out of\n")
+		b.WriteString("no profiles or kubectl logins to log out of\n")
 	}
 	return b.String()
 }
@@ -344,8 +362,8 @@ func (logoutCmd) CompleteArgs(_ context.Context, view runtime.ConfigView, _ []st
 func logoutTargets(dir string, cfg *config.Config, all bool, name string) ([]string, error) {
 	switch {
 	case all:
-		targets := make([]string, 0, len(cfg.Servers))
-		for s := range cfg.Servers {
+		targets := make([]string, 0, cfg.EntryCount())
+		for s := range cfg.Entries() {
 			targets = append(targets, s)
 		}
 		stored, err := config.IdentityEntries(dir)
@@ -353,20 +371,20 @@ func logoutTargets(dir string, cfg *config.Config, all bool, name string) ([]str
 			return nil, err
 		}
 		for _, s := range stored {
-			if _, configured := cfg.Servers[s]; !configured {
+			if _, configured := cfg.LookupEntry(s); !configured {
 				targets = append(targets, s)
 			}
 		}
 		return targets, nil
 	case name != "":
-		if _, ok := cfg.Servers[name]; !ok {
+		if _, ok := cfg.LookupEntry(name); !ok {
 			return nil, register.ServerNotFound(cfg, name)
 		}
 		return []string{name}, nil
 	default:
 		// No arg: the current server. CurrentServerEntry guards an empty or
 		// dangling pointer; re-wrap its login-specific hint.
-		cur, _, cerr := cfg.CurrentServerEntry()
+		cur, _, cerr := cfg.DefaultProfileEntry()
 		if cerr != nil {
 			// With entries and no default the answer is the one every command
 			// that acts with a profile gives.
@@ -374,8 +392,8 @@ func logoutTargets(dir string, cfg *config.Config, all bool, name string) ([]str
 				return nil, cerr
 			}
 			return nil, clierr.New(clierr.CodeNotLoggedIn,
-				clierr.Text("no current server; specify a server name or --all",
-					clierr.Lead("; log out of one server with: "), clierr.NewCommand("auth logout").Placeholder("<name>"),
+				clierr.Text("no default profile; name a profile or use --all",
+					clierr.Lead("; log out of one profile with: "), clierr.NewCommand("auth logout").Placeholder("<name>"),
 					clierr.Lead("; or of all with: "), clierr.NewCommand("auth logout").Flag("--all")))
 		}
 		return []string{cur}, nil
@@ -403,10 +421,10 @@ func leftCacheLine(left []string, targets []string, urlByName map[string]string)
 		server = urlByName[targets[0]]
 	}
 	if len(left) == 1 {
-		return clierr.Text(fmt.Sprintf("left 1 exec-credential cache record for %s that belongs to no server entry (made when kubectl signed in on its own)", server),
+		return clierr.Text(fmt.Sprintf("left 1 exec-credential cache record for %s that belongs to no profile or kubectl login (made when kubectl signed in on its own)", server),
 			clierr.Lead("; delete it with: "), clierr.NewCommand("auth delete-token").Arg(left[0])) + "\n"
 	}
-	return clierr.Text(fmt.Sprintf("left %d exec-credential cache records for %s that belong to no server entry (made when kubectl signed in on its own)", len(left), server),
+	return clierr.Text(fmt.Sprintf("left %d exec-credential cache records for %s that belong to no profile or kubectl login (made when kubectl signed in on its own)", len(left), server),
 		clierr.Lead("; see them with: "), clierr.NewCommand("auth list-tokens"),
 		clierr.Lead("; delete each with: "), clierr.NewCommand("auth delete-token").Placeholder("<name>")) + "\n"
 }

@@ -4,12 +4,15 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 )
 
 const (
 	CodeNotLoggedIn                    = "NOT_LOGGED_IN"
 	CodeNoDefaultProfile               = "NO_DEFAULT_PROFILE"
+	CodeHelperCannotStore              = "HELPER_CANNOT_STORE"
+	CodeHelperHasNoCredential          = "HELPER_HAS_NO_CREDENTIAL"
 	CodeConfirmationRequired           = "CONFIRMATION_REQUIRED"
 	CodeDryRunNotApplicable            = "DRY_RUN_NOT_APPLICABLE"
 	CodeAmbiguousSelection             = "AMBIGUOUS_SELECTION"
@@ -20,6 +23,7 @@ const (
 	CodeLoginIncomplete                = "LOGIN_INCOMPLETE"
 	CodeCredentialTransitionIncomplete = "CREDENTIAL_TRANSITION_INCOMPLETE"
 	CodeCredentialStoreUnavailable     = "CREDENTIAL_STORE_UNAVAILABLE"
+	CodeConfigVersion                  = "CONFIG_VERSION"
 	CodeNotFound                       = "NOT_FOUND"
 	CodeRBAC                           = "RBAC"
 	CodeValidation                     = "VALIDATION"
@@ -76,6 +80,27 @@ func (d CapabilityUnsupportedDetails) TextDetails() []DetailLine {
 	return []DetailLine{Line(ValuePart("capability: ", d.Feature), ValuePart(" (checked against server ", d.Server), LabelPart(")"))}
 }
 
+// ConfigVersionDetails is CONFIG_VERSION's structured details payload: the
+// file of the config directory, the version it holds and the version this
+// build writes: an agent compares two integers instead of reading text.
+// FoundVersion is null, and always present, for a file with no version.
+type ConfigVersionDetails struct {
+	File            string `json:"file"`
+	FoundVersion    *int64 `json:"foundVersion"`
+	ExpectedVersion int64  `json:"expectedVersion"`
+}
+
+// TextDetails projects the file and the two versions onto one indented
+// line.
+func (d ConfigVersionDetails) TextDetails() []DetailLine {
+	expected := ValuePart("; this release writes ", strconv.FormatInt(d.ExpectedVersion, 10))
+	if d.FoundVersion == nil {
+		return []DetailLine{Line(ValuePart("file: ", d.File), LabelPart(" (no version"), expected, LabelPart(")"))}
+	}
+	return []DetailLine{Line(ValuePart("file: ", d.File), ValuePart(" (version ", strconv.FormatInt(*d.FoundVersion, 10)),
+		expected, LabelPart(")"))}
+}
+
 // CommittedContextDetails is the details payload for a non-retryable error
 // surfaced AFTER a mutation has already committed on the server: a
 // post-commit render failure on a Delivery: DeliveryOnceOnly command, a
@@ -129,7 +154,11 @@ var exitCodes = map[string]int{
 	CodeAmbiguousSelection:   2,
 	CodeNotLoggedIn:          2,
 	CodeNoDefaultProfile:     2,
-	CodeAuth:                 3,
+	// The fix of either is a change of the command line or of the
+	// credential helper's state, never a sign-in.
+	CodeHelperCannotStore:     2,
+	CodeHelperHasNoCredential: 2,
+	CodeAuth:                  3,
 	// The stored credential is unusable for the same reason an AUTH failure
 	// is: the command cannot authenticate as who it was asked to be.
 	CodeCredentialReplaced: 3,
@@ -151,6 +180,10 @@ var exitCodes = map[string]int{
 	// 12 and 13 are `access can`'s success statuses (denied, unknown), so
 	// the next error exit is 14.
 	CodeCredentialStoreUnavailable: 14,
+	// A file of the config directory written by another version of rancher:
+	// no flag, login or retry of this version changes it, and exit 3 would
+	// send a script to a login.
+	CodeConfigVersion: 15,
 	// 128 plus SIGINT's number, the shell convention for a process ended
 	// by an interrupt. INTERRUPTED exits 130 for either signal the command
 	// listens for; only the forced exit on a second signal carries that
@@ -422,10 +455,11 @@ func Retryable(code, message string) *Error { return New(code, message).WithRetr
 // AllCodes lists every stable error code (for the schema manifest).
 func AllCodes() []string {
 	return []string{
-		CodeNotLoggedIn, CodeNoDefaultProfile, CodeConfirmationRequired, CodeDryRunNotApplicable,
+		CodeNotLoggedIn, CodeNoDefaultProfile, CodeHelperCannotStore, CodeHelperHasNoCredential,
+		CodeConfirmationRequired, CodeDryRunNotApplicable,
 		CodeAmbiguousSelection, CodeConflict, CodeLockTimeout,
 		CodeAuth, CodeCredentialReplaced, CodeLoginIncomplete,
-		CodeCredentialTransitionIncomplete, CodeCredentialStoreUnavailable,
+		CodeCredentialTransitionIncomplete, CodeCredentialStoreUnavailable, CodeConfigVersion,
 		CodeNotFound, CodeRBAC, CodeValidation, CodePrimeRequired, CodeTLSTrust,
 		CodeCapabilityUnsupported, CodeInterrupted, CodeGeneric,
 	}
@@ -444,21 +478,24 @@ type CodeInfo struct {
 // exactly the codes AllCodes lists, which a test asserts, so the schema
 // manifest and the reference can never carry a code without a meaning.
 var codeDescs = map[string]string{
-	CodeNotLoggedIn:                    "the config directory has no server entry other than the exec plugin's own login entries, or the selected server entry has no stored credential and RANCHER_CLI_TOKEN is not set",
-	CodeNoDefaultProfile:               "the config directory has server entries (profiles) but no default, or its default names no entry, and the run named none with --profile or RANCHER_CLI_PROFILE",
+	CodeNotLoggedIn:                    "the config directory has no profile, or the selected profile has no stored credential and RANCHER_CLI_TOKEN is not set",
+	CodeNoDefaultProfile:               "the config directory has profiles but no default profile, or its default names no profile, and the run named none with --profile or RANCHER_CLI_PROFILE",
+	CodeHelperCannotStore:              "a login signed in and the directory's credential helper responded that it cannot store a credential: nothing was stored and the token the login created was revoked; a login with --from-helper records the user of the credential the helper has instead",
+	CodeHelperHasNoCredential:          "a login with --from-helper found no credential in the directory's credential helper for the profile at its server: the helper must have one, or create one; nothing was stored or recorded",
 	CodeConfirmationRequired:           "the mutation was not applied because a required gate flag (--apply, --yes, --allow-deprecated) was missing; the message names the flags",
 	CodeDryRunNotApplicable:            "--dry-run was given to a command that does not mutate",
-	CodeAmbiguousSelection:             "more than one value matched and none was selected; the error lists the candidates the command holds",
-	CodeConflict:                       "a write collided with existing state: a resource changed on the server since it was read, a name already exists, a server entry is registered with a different URL or CA, the config directory changed while the command ran, or the server answered 409",
+	CodeAmbiguousSelection:             "more than one value matched and none was selected; the error lists the candidates the command has",
+	CodeConflict:                       "a write collided with existing state: a resource changed on the server since it was read, a name already exists, a profile has a different CA saved for its server than the one --cacert names, the config directory changed while the command ran, or the server returned 409",
 	CodeLockTimeout:                    "a config-directory lock was not released within the wait, usually because another rancher process is writing",
 	CodeAuth:                           "authentication failed: the server rejected the credential (HTTP 401), Rancher refused the sign-in, the exchange with the identity provider failed or timed out, an environment URL was set without RANCHER_CLI_TOKEN, or the credential belongs to another Rancher user than the call names",
-	CodeCredentialReplaced:             "the stored credential for the server entry was replaced by another config directory that shares this one's identity, or by a login in progress",
-	CodeLoginIncomplete:                "a login for the server entry is in progress, or ended before it recorded its credential identity",
+	CodeCredentialReplaced:             "the stored credential of a profile or kubectl login was replaced by another config directory that shares this one's identity, or by a login in progress",
+	CodeLoginIncomplete:                "a login for a profile or kubectl login is in progress, or ended before it recorded its credential identity",
 	CodeCredentialTransitionIncomplete: "a change of this directory's credential store has work left: the old copy of the credential it changed, or the store pin, is not settled yet; a second store change is refused until it is, and other commands proceed",
 	CodeCredentialStoreUnavailable:     "the credential store this directory uses cannot be read or written right now: a locked keychain, a keychain prompt that was cancelled, a keychain that cannot be reached, or a credential helper that is missing, timed out or failed; the message names the store, the entry, the cause as far as it is known, and the remedy",
-	CodeNotFound:                       "no such resource, server entry, or name: the server answered 404 for an object or for an API through a downstream cluster, the config directory has no such entry, or the name matched nothing in already-fetched data; when the command holds the list of names it could have meant, the error lists them as candidates",
+	CodeConfigVersion:                  "a file of the config directory was written by another release of the CLI; details name the file (file), the version number it has (foundVersion, null when it has none) and the version number this release writes (expectedVersion), both integers; a file with no version number or a lower one was written by an earlier release, and the message gives the steps that remove the directory and log in again with this release; a higher one was written by a newer release, and the remedy is to run that newer release",
+	CodeNotFound:                       "no such resource, profile, or name: the server returned 404 for an object or for an API through a downstream cluster, the config directory has no such profile, or the name matched nothing in already-fetched data; when the command has the list of names it could have meant, the error lists them as candidates",
 	CodeRBAC:                           "the server denied the request for lack of permission (HTTP 403, except a 403 from Kubernetes admission that the VALIDATION description lists, and a temporary 403 from Kubernetes admission (the server could not check the request yet), which is a retryable GENERIC; and for `create password-change-request` the 401 Rancher sends when you change another user's password without permission)",
-	CodeValidation:                     "the request was refused before or by the server: a missing or invalid flag or argument, a mutation under read-only mode, a disabled feature, an object the server refused (HTTP 400 or 422, or a 403 from Kubernetes admission: a ResourceQuota, a LimitRanger, PodSecurity, a namespace that is being deleted or may not be deleted, a ValidatingAdmissionPolicy, or a refusal by one of the ServiceAccount, Priority, RuntimeClass, PersistentVolumeClaimResize or CertificateSubjectRestriction admission plugins; for `app install`, `app upgrade` and `app uninstall`, also the 500 Rancher answers when Kubernetes admission refuses the pod it runs Helm in), or, for `create password-change-request`, a missing or wrong current password that Rancher reports with a 500",
+	CodeValidation:                     "the request was refused before or by the server: a missing or invalid flag or argument, a mutation under read-only mode, a disabled feature, a config.yaml whose `version` is not an integer, an object the server refused (HTTP 400 or 422, or a 403 from Kubernetes admission: a ResourceQuota, a LimitRanger, PodSecurity, a namespace that is being deleted or may not be deleted, a ValidatingAdmissionPolicy, or a refusal by one of the ServiceAccount, Priority, RuntimeClass, PersistentVolumeClaimResize or CertificateSubjectRestriction admission plugins; for `app install`, `app upgrade` and `app uninstall`, also the 500 that Rancher returns when Kubernetes admission refuses the pod it runs Helm in), or, for `create password-change-request`, a missing or wrong current password that Rancher reports with a 500",
 	CodeGeneric:                        "an error with no more specific code, including a server or transport failure",
 	CodePrimeRequired:                  "the command requires Rancher Prime and the connected server does not have it",
 	CodeTLSTrust:                       "the server's TLS certificate is not trusted and was not accepted",

@@ -55,7 +55,7 @@ func EntryOrigin(name string) ServerURLOrigin { return ServerURLOrigin{Entry: na
 // source is the place the refusal names.
 func (o ServerURLOrigin) source() string {
 	if o.Entry != "" {
-		return "server entry " + clierr.ShellQuote(o.Entry)
+		return EntryLabel(o.Entry)
 	}
 	return o.Source
 }
@@ -85,19 +85,20 @@ func (o ServerURLOrigin) Text(reason error) string {
 		}
 		return head + repair
 	case IsExecLoginEntryName(o.Entry):
-		repair := clierr.NewSequence().
-			Then("", clierr.NewCommand("auth logout").Arg(o.Entry)).
-			Then("then remove the entry with: ", clierr.NewCommand(DeleteServerWords).Arg(o.Entry))
-		return clierr.Text(head, clierr.Lead("if the entry holds a login, run: "), repair)
+		return clierr.Text(head, clierr.Lead("remove the kubectl login with: "), PluginLoginRemoval(o.Entry))
 	}
-	update := clierr.NewCommand("config update-server").Arg(o.Entry).FlagText(" --url <url>")
-	return clierr.Text(head, clierr.Lead("change the entry's URL with "), update)
+	// No command changes a profile's URL: the profile is removed and logged
+	// in again under its name.
+	move := clierr.NewSequence().
+		Then("", clierr.NewCommand(DeleteProfileWords).Arg(o.Entry)).
+		Then("then ", clierr.NewCommand(LoginWords).Arg(o.Entry).FlagText(" --url <url>"))
+	return clierr.Text(head, clierr.Lead("<url> is the server's address; move the profile to it with: "), move)
 }
 
 // RemovedText is the refusal text for the current URL of an entry that the
 // running command removes: nothing is left to repair.
 func (o ServerURLOrigin) RemovedText(reason error) string {
-	return o.RefusalWithoutRepair(reason) + "; this command removes the entry"
+	return o.RefusalWithoutRepair(reason) + "; this command removes the profile"
 }
 
 // Refusal is Text as a validation error.

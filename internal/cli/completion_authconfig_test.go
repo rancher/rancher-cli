@@ -44,9 +44,9 @@ func TestAuthConfigPositionalSiteFullCallback(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-			Completion:    config.CompletionConfig{Network: networkOn},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+			Completion:     config.CompletionConfig{Network: networkOn},
 		}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())

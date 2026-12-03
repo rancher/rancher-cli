@@ -21,7 +21,7 @@ func TestAdviseJudgesWhereATokenIsReported(t *testing.T) {
 	t.Parallel()
 	const stored = "https://u:pwzq7@hostzq7"
 	ref := TokenRef{Kind: TokenKindExt, Name: "token-abc12"}
-	cfg := &config.Config{Servers: map[string]config.Server{"x": {URL: stored}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"x": {URL: stored}}}
 	sequence := clierr.RecoverySequence("https://hostzq7", ref).Lines()
 	item := func(reason string) *revocationItem {
 		return &revocationItem{source: sourceLogin, ref: &ref, server: config.CanonicalServerIdentity(stored), recorded: stored, owner: "u-abc12", entry: "x", reason: reason}
@@ -31,7 +31,7 @@ func TestAdviseJudgesWhereATokenIsReported(t *testing.T) {
 		t.Parallel()
 		d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
 		got := d.advise(item(reasonFailed))
-		assert.Contains(t, got.Text, "the server URL in server entry 'x' cannot be used: it holds a user name or password; change the entry's URL with ")
+		assert.Contains(t, got.Text, "the server URL in profile 'x' cannot be used: it holds a user name or password; <url> is the server's address; move the profile to it with: ")
 		assert.Empty(t, got.Sequence.Lines())
 	})
 	t.Run("an entry the command removed", func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestAdviseJudgesWhereATokenIsReported(t *testing.T) {
 	})
 	t.Run("an entry that is gone from the view", func(t *testing.T) {
 		t.Parallel()
-		d := &Deletion{cfg: cfg, view: &config.Config{Servers: map[string]config.Server{}}, removed: map[string]bool{}}
+		d := &Deletion{cfg: cfg, view: &config.Config{Profiles: map[string]config.Server{}}, removed: map[string]bool{}}
 		got := d.advise(item(reasonFailed))
 		assert.Empty(t, got.Text)
 		assert.Equal(t, sequence, got.Sequence.Lines())

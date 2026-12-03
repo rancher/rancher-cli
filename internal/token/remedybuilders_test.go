@@ -99,10 +99,10 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 	// A plugin login entry's name on an entry recorded as a user entry: the
 	// name alone decides what auth login refuses.
 	userNamed := config.Server{URL: url}
-	cfg := &config.Config{CurrentServer: name, Servers: map[string]config.Server{name: plugin, "prod": {URL: url}}}
-	elsewhere := &config.Config{CurrentServer: name, Servers: map[string]config.Server{
+	cfg := withEntries(&config.Config{DefaultProfile: name}, map[string]config.Server{name: plugin, "prod": {URL: url}})
+	elsewhere := withEntries(&config.Config{DefaultProfile: name}, map[string]config.Server{
 		name: {URL: "https://other.example.com", Provenance: clierr.ProvenanceExecLogin}, "prod": {URL: url},
-	}}
+	})
 	u := userCheck{userID: "u-abc12", clusterID: "c-1", serverID: url, caSource: "/etc/rancher/ca.pem"}
 	through := userCheck{userID: "u-abc12", authConfig: "corp-ldap", clusterID: "c-1", serverID: url, caSource: "/etc/rancher/ca.pem"}
 	sc := storedCredential{name: name, entry: userNamed}
@@ -150,11 +150,11 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 			here := map[string]config.Server{name: {URL: "https://admin:1234/pwzq7@x"}, "staging": {URL: url}}
 			plugin := map[string]config.Server{"exec-login-o": {URL: "https://admin:1234/pwzq7@x", Provenance: clierr.ProvenanceExecLogin}}
 			out := append(errText(entryOnOtherServerError(elsewhere, name, url, "c-1")),
-				errText(entryOnOtherServerError(&config.Config{Servers: map[string]config.Server{name: elsewhere.Servers[name]}}, name, url, "c-1"))...)
+				errText(entryOnOtherServerError(&config.Config{PluginLogins: map[string]config.Server{name: elsewhere.Entry(name)}}, name, url, "c-1"))...)
 			for _, servers := range []map[string]config.Server{misread, here} {
-				out = append(out, errText(entryOnOtherServerError(&config.Config{CurrentServer: name, Servers: servers}, name, url, "c-1"))...)
+				out = append(out, errText(entryOnOtherServerError(withEntries(&config.Config{DefaultProfile: name}, servers), name, url, "c-1"))...)
 			}
-			return append(out, errText(entryOnOtherServerError(&config.Config{CurrentServer: name, Servers: plugin}, "exec-login-o", url, "c-1"))...)
+			return append(out, errText(entryOnOtherServerError(withEntries(&config.Config{DefaultProfile: name}, plugin), "exec-login-o", url, "c-1"))...)
 		},
 		"maskedKeyConflict": func() []string {
 			return []string{maskedKeyConflict(maskedMatch{n: 2, name: "x"}).Message, maskedKeyConflict(maskedMatch{n: 2, name: "-dash"}).Message,
@@ -187,13 +187,13 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 			}
 			// A token recorded on an entry whose URL cannot be used also says
 			// that it stays on the server that issued it.
-			unusable := &config.Config{Servers: map[string]config.Server{name: {URL: url + "/p@x"}}}
+			unusable := &config.Config{PluginLogins: map[string]config.Server{name: {URL: url + "/p@x"}}}
 			du := &Deletion{cfg: unusable, view: unusable, req: LocalDelete{Rerun: clierr.NewCommand("auth logout").Arg(name)}}
 			out = append(out, du.manualWarning(&revocationItem{source: sourceCache, ref: ref, server: url, owner: "u-abc12", entry: name, reason: reasonFailed}))
 			return out
 		},
 		"Deletion.revokeTLSRemedy": func() []string {
-			owned := &config.Config{Servers: map[string]config.Server{name: {URL: url, TokenUserID: "u-abc12", Provenance: clierr.ProvenanceExecLogin}}}
+			owned := &config.Config{PluginLogins: map[string]config.Server{name: {URL: url, User: config.UserByID("u-abc12"), Provenance: clierr.ProvenanceExecLogin}}}
 			d := &Deletion{cfg: owned, view: owned, removed: map[string]bool{}, clients: map[string]revokeClient{}}
 			server := config.CanonicalServerIdentity(url)
 			v3 := &TokenRef{Kind: TokenKindV3, Name: "token-v3"}
@@ -209,15 +209,24 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 					out = append(out, r.CA, r.URL)
 				}
 			}
+			// A profile has a command that saves its server's CA; a kubectl
+			// login has none.
+			profiles := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url, User: config.UserByID("u-abc12")}}}
+			dp := &Deletion{cfg: profiles, view: profiles, removed: map[string]bool{}, clients: map[string]revokeClient{}}
+			for _, fromVariable := range []bool{false, true} {
+				dp.clients["prod"] = revokeClient{fromVariable: fromVariable}
+				r := dp.revokeTLSRemedy(&revocationItem{source: sourceCache, ref: ref, server: server, owner: "u-abc12", entry: "prod", trust: "prod", reason: reasonFailed})
+				out = append(out, r.CA, r.URL)
+			}
 			return out
 		},
 		"Deletion.Warnings": func() []string {
-			owned := &config.Config{Servers: map[string]config.Server{name: {URL: url, TokenUserID: "u-abc12", Provenance: clierr.ProvenanceExecLogin}}}
+			owned := &config.Config{PluginLogins: map[string]config.Server{name: {URL: url, User: config.UserByID("u-abc12"), Provenance: clierr.ProvenanceExecLogin}}}
 			d := &Deletion{cfg: owned, view: owned, removed: map[string]bool{}, clients: map[string]revokeClient{name: {}}}
 			d.items = []*revocationItem{{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: name, trust: name,
 				reason: reasonFailed, tlsErr: clierr.New(clierr.CodeTLSTrust, "x"), cert: &tlstrust.Details{Kind: tlstrust.KindUnknownAuthority}}}
 			out := d.Warnings()
-			userOwned := &config.Config{Servers: map[string]config.Server{"prod": {URL: url, TokenUserID: "u-abc12"}}}
+			userOwned := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url, User: config.UserByID("u-abc12")}}}
 			d = &Deletion{cfg: userOwned, view: userOwned, removed: map[string]bool{}, clients: map[string]revokeClient{"prod": {}}}
 			d.items = []*revocationItem{{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: "prod", trust: "prod",
 				reason: reasonFailed, tlsErr: clierr.New(clierr.CodeTLSTrust, "x"), cert: &tlstrust.Details{Kind: tlstrust.KindUnknownAuthority}}}
@@ -229,9 +238,9 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 			return append([]string{res.Text}, res.Warnings...)
 		},
 		"Deletion.nextLoginText": func() []string {
-			named := &config.Config{Servers: map[string]config.Server{name: userNamed}}
+			named := &config.Config{PluginLogins: map[string]config.Server{name: userNamed}}
 			d := &Deletion{cfg: named, view: named}
-			userOwned := &config.Config{Servers: map[string]config.Server{"prod": {URL: url, TokenUserID: "u-abc12"}}}
+			userOwned := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url, User: config.UserByID("u-abc12")}}}
 			return []string{d.nextLoginText(name, true, clierr.IDText), (&Deletion{cfg: cfg, view: cfg}).nextLoginText(name, true, clierr.IDText),
 				(&Deletion{cfg: userOwned, view: userOwned}).nextLoginText("prod", true, clierr.IDText)}
 		},
@@ -438,12 +447,12 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 	newEntry := func(ca string) string {
 		login := "<name> stands for a name of your choice; pipe an API token to: rancher auth login <name> --url '" + other + "' --cacert '/etc/rancher/other-ca.pem' --token-stdin"
 		if ca == pemCA {
-			// The plugin-created login records the CA inline; the exec entry
+			// The kubectl login records the CA inline; the exec entry
 			// carries the call's server's CA, not this one.
-			login = "<name> stands for a name of your choice; server entry 'exec-login-o' carries the CA inline in config.yaml and --cacert needs a file; " + config.CAFileMeaning + "; " +
+			login = "<name> stands for a name of your choice; kubectl login 'exec-login-o' carries the CA inline in config.yaml and --cacert needs a file; " + config.CAFileMeaning + "; " +
 				"pipe an API token to: rancher auth login <name> --url '" + other + "' --cacert <file> --token-stdin"
 		}
-		return "log in there under a server entry of your own, since auth login refuses the exec plugin's own login entries; " + login +
+		return "create a profile there, since auth login does not accept the names of kubectl logins; " + login +
 			"; then rancher --profile <name> kubeconfig --cluster 'c-1'"
 	}
 	const switchNote = ""
@@ -453,22 +462,24 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 		ca   string
 		want string
 	}{
-		{"no entry at the call's URL", false, "/etc/rancher/other-ca.pem", "the exec block names server entry 'exec-login-o', which is registered at " + other +
-			", but this call runs for https://r.example.com and no entry is registered there; correct --name or --server in the exec block, or " + newEntry("/etc/rancher/other-ca.pem") + switchNote},
-		{"no entry at the call's URL, the CA inline", false, pemCA, "the exec block names server entry 'exec-login-o', which is registered at " + other +
-			", but this call runs for https://r.example.com and no entry is registered there; correct --name or --server in the exec block, or " + newEntry(pemCA) + switchNote},
-		{"an entry at the call's URL", true, "/etc/rancher/other-ca.pem", "the exec block names server entry 'exec-login-o', which is registered at " + other +
+		{"no entry at the call's URL", false, "/etc/rancher/other-ca.pem", "the exec block names kubectl login 'exec-login-o', which is at " + other +
+			", but this call runs for https://r.example.com and no profile or kubectl login is at that server; correct --name or --server in the exec block, or " + newEntry("/etc/rancher/other-ca.pem") + switchNote},
+		{"no entry at the call's URL, the CA inline", false, pemCA, "the exec block names kubectl login 'exec-login-o', which is at " + other +
+			", but this call runs for https://r.example.com and no profile or kubectl login is at that server; correct --name or --server in the exec block, or " + newEntry(pemCA) + switchNote},
+		{"an entry at the call's URL", true, "/etc/rancher/other-ca.pem", "the exec block names kubectl login 'exec-login-o', which is at " + other +
 			", but this call runs for https://r.example.com; correct --name or --server in the exec block; or to use 'exec-login-o', " + newEntry("/etc/rancher/other-ca.pem") +
-			"; to use https://r.example.com, regenerate it from an entry registered there with: rancher --profile <entry> kubeconfig --cluster 'c-1'" + switchNote},
+			"; to use https://r.example.com, regenerate it from a profile or kubectl login at that server with: rancher --profile <entry> kubeconfig --cluster 'c-1'" + switchNote},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{
-				"prod":         {URL: "https://prod.example.com"},
-				"exec-login-o": {URL: other, CA: tc.ca, Provenance: clierr.ProvenanceExecLogin},
-			}}
+			cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{
+				"prod": {URL: "https://prod.example.com"},
+			},
+				PluginLogins: map[string]config.Server{
+					"exec-login-o": {URL: other, CA: tc.ca, Provenance: clierr.ProvenanceExecLogin},
+				}}
 			if tc.here {
-				cfg.Servers["staging"] = config.Server{URL: "https://r.example.com"}
+				setEntry(cfg, "staging", config.Server{URL: "https://r.example.com"})
 			}
 			_, err := identifyEntry(cfg, "https://r.example.com", "exec-login-o-c-1", "c-1", false)
 			ce, ok := errors.AsType[*clierr.Error](err)

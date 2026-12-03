@@ -17,7 +17,7 @@ func planFixture(t *testing.T) (dir string, cfg *Config) {
 	t.Helper()
 	keyring.MockInit()
 	dir = t.TempDir()
-	cfg = &Config{Servers: map[string]Server{
+	cfg = &Config{Profiles: map[string]Server{
 		"prod":    {URL: "https://r.ex"},
 		"staging": {URL: "https://s.ex"},
 		"qa":      {URL: "https://q.ex"},
@@ -44,7 +44,7 @@ func TestAStoreChangeRefusesWhileAnotherEntryHoldsAFileCredential(t *testing.T) 
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	require.ErrorContains(t, err, "a login changes the store of its own credential only")
 	require.ErrorContains(t, err, "the credential of staging is still in the plaintext file "+CredentialsFilePath(dir))
-	require.ErrorContains(t, err, "log that entry out first")
+	require.ErrorContains(t, err, "log that profile or kubectl login out first")
 	assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 
 	require.NoError(t, store.SetToken(ServerRef{Name: "qa", URL: "https://q.ex"}, "qa-tok"))
@@ -53,7 +53,7 @@ func TestAStoreChangeRefusesWhileAnotherEntryHoldsAFileCredential(t *testing.T) 
 	require.True(t, ok)
 	require.ErrorContains(t, err, "the credential of qa is still in")
 	require.ErrorContains(t, err, "the credential of staging is still in")
-	require.ErrorContains(t, err, "log those entries out first")
+	require.ErrorContains(t, err, "log those profiles and kubectl logins out first")
 	assert.Empty(t, ce.Hint, "no single command covers two entries")
 }
 
@@ -173,10 +173,10 @@ func TestAStoreChangeFromAHelperCountsEveryOtherEntry(t *testing.T) {
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	require.ErrorContains(t, err, "the credential helper fake may answer for qa, staging")
 	require.ErrorContains(t, err, "use a different --config for the new store")
-	require.ErrorContains(t, err, "or remove them with: "+clierr.Rancher+" config delete-server 'qa'; "+clierr.Rancher+" config delete-server 'staging'; then run this command again")
+	require.ErrorContains(t, err, "or remove them with: "+clierr.RancherOwnProfile+" "+string(DeleteProfileWords)+" 'qa'; "+clierr.RancherOwnProfile+" "+string(DeleteProfileWords)+" 'staging'; then run this command again")
 	assert.Empty(t, ce.Hint, "two ways out, neither of them a logout")
 
-	alone := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	alone := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	require.NoError(t, CheckTransitionSources(dir, alone, "prod", "exec:fake", backendKeychain),
 		"with no other entry there is nothing to strand")
 }
@@ -197,7 +197,7 @@ func TestAStoreChangeRefusesWhileAnotherEntryHasACredentialLeftInTheDestination(
 		want           string
 	}{
 		{name: "an identity record in the keychain", from: backendFile, to: backendKeychain,
-			want: "the keychain still holds a credential of staging from an earlier login, which a reader of staging would be served after the change; log that entry out first with the keychain reachable",
+			want: "the keychain still has a credential of staging from an earlier login, which a reader of staging would be served after the change; log that profile or kubectl login out first with the keychain reachable",
 			seed: func(t *testing.T, dir string) {
 				t.Helper()
 				// A record whose slot is gone still counts: its name is all
@@ -206,7 +206,7 @@ func TestAStoreChangeRefusesWhileAnotherEntryHasACredentialLeftInTheDestination(
 				require.NoError(t, keyringDelete(keychainAccount(id, "staging")))
 			}},
 		{name: "a token in credentials.yaml", from: backendKeychain, to: backendFile,
-			want: "still holds a credential of staging from an earlier login, which a reader of staging would be served after the change; log that entry out first, then",
+			want: "still has a credential of staging from an earlier login, which a reader of staging would be served after the change; log that profile or kubectl login out first, then",
 			seed: func(t *testing.T, dir string) {
 				t.Helper()
 				require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "staging", URL: "https://s.ex"}, "staging-a"))
@@ -243,10 +243,10 @@ func TestAStoreChangeIntoAHelperCountsEveryOtherEntry(t *testing.T) {
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	require.ErrorContains(t, err, "the credential helper fake may answer for qa, staging: after the change each of them would be served a credential it never logged in with")
 	require.ErrorContains(t, err, "use a different --config for the helper")
-	require.ErrorContains(t, err, "or remove them with: "+clierr.Rancher+" config delete-server 'qa'; "+clierr.Rancher+" config delete-server 'staging'; then run this command again")
+	require.ErrorContains(t, err, "or remove them with: "+clierr.RancherOwnProfile+" "+string(DeleteProfileWords)+" 'qa'; "+clierr.RancherOwnProfile+" "+string(DeleteProfileWords)+" 'staging'; then run this command again")
 	assert.Empty(t, ce.Hint, "two ways out, neither of them a logout")
 
-	alone := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	alone := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	require.NoError(t, CheckTransitionSources(dir, alone, "prod", backendFile, "exec:fake"),
 		"with no other entry there is nothing to serve")
 }

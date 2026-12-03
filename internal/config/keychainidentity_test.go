@@ -57,7 +57,7 @@ func TestKeychainAccountsSeparateUnrelatedDirectories(t *testing.T) {
 
 	recA, recB := recordFor(t, dirA, "prod"), recordFor(t, dirB, "prod")
 	assert.NotEqual(t, recA.ID, recB.ID, "unrelated directories never share an identity")
-	assert.Equal(t, recA.ID+":prod", recA.Account())
+	assert.Equal(t, "profile:"+recA.ID+":prod", recA.Account())
 
 	tok, err := a.GetToken(ref)
 	require.NoError(t, err)
@@ -407,8 +407,8 @@ func TestKeychainLogoutAfterACrashBeforeTheSetDeletesThePriorCredential(t *testi
 
 // TestKeychainCredentialReadOperationCount asserts what a credential read
 // costs: one stat of the identity directory, one no-follow open of it, one
-// stat and one read of the record, exactly one keychain read, and no lock
-// file of any kind.
+// stat and one read of the record, one parse of its bytes for the version,
+// exactly one keychain read, and no lock file of any kind.
 func TestKeychainCredentialReadOperationCount(t *testing.T) {
 	keyring.MockInit()
 	prod := ServerRef{Name: "prod", URL: "https://prod.ex"}
@@ -428,7 +428,7 @@ func TestKeychainCredentialReadOperationCount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "token-1", tok)
 
-	assert.Equal(t, []string{"dirstat", "diropen", "recordstat", "recordread"}, fileOps)
+	assert.Equal(t, []string{"dirstat", "diropen", "recordstat", "recordread", "versionread"}, fileOps)
 	assert.Equal(t, []string{"get"}, keyOps)
 	assert.Zero(t, locks, "a read takes no lock")
 }
@@ -710,7 +710,7 @@ func TestDeleteLoginTokenKeepsTheRecordWhenTheKeychainDeleteFails(t *testing.T) 
 		wantWarn string
 	}{
 		{name: "the directory declares the keychain", policy: "keychain", wantErr: true},
-		{name: "a leftover record on a file directory", policy: "file", wantWarn: "the credential identity record was kept"},
+		{name: "a leftover record on a file directory", policy: "file", wantWarn: "the identity record was kept"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

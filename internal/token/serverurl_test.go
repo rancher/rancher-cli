@@ -64,7 +64,7 @@ func TestGetTokenProbeMissesForAServerWithUserinfo(t *testing.T) {
 // credential is read.
 func TestAServerVariableThatCannotBeUsedIsRefusedWithItsOrigin(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	for _, bad := range []string{"https://u:pwzq7@r.ex", "https://r.ex:abc", "ftp://r.ex"} {
@@ -97,7 +97,7 @@ func TestRecordedUserIDsForAnUnusableServerVariable(t *testing.T) {
 		{"", "https://r.ex", nil},
 	} {
 		t.Setenv(config.EnvURL, tc.variable)
-		cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: tc.url, TokenUserID: "u-abc12"}}}
+		cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: tc.url, User: config.UserByID("u-abc12")}}}
 		assert.Equal(t, tc.want, RecordedUserIDs(cfg, "", "prod", "c-1"), "variable %q", tc.variable)
 	}
 }

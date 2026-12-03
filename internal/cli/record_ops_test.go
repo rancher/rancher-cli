@@ -64,7 +64,7 @@ func TestRecordingAddsTheListedOperationsToThePluginHit(t *testing.T) {
 
 	t.Setenv(telemetry.EnvTelemetry, "false")
 	baseline, files := runCounted(t, dir, hitLine...)
-	assert.Equal(t, map[string]int{"configload": 2, "stampread": 2}, baseline)
+	assert.Equal(t, map[string]int{"configload": 2, "stampread": 2, "versionread": 2}, baseline)
 	assert.Empty(t, files, "off adds no telemetry operation")
 
 	t.Setenv(telemetry.EnvTelemetry, "true")

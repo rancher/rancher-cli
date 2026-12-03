@@ -180,9 +180,9 @@ func TestNoClusterNoRequests(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")
@@ -213,9 +213,9 @@ func TestNetworkGateZeroHits(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: false}, // gate is OFF
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: false}, // gate is OFF
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")
@@ -248,9 +248,9 @@ func TestPathInjectionClusterSlashReturnsNil(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")
@@ -277,9 +277,9 @@ func TestPathInjectionNamespaceSlashReturnsNil(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")
@@ -309,9 +309,9 @@ func TestPathInjectionNamespaceDotsReturnsNil(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-			Completion:    config.CompletionConfig{Network: true},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+			Completion:     config.CompletionConfig{Network: true},
 		}
 		setStoredConfigForTest(t, cfg, t.TempDir())
 		t.Setenv(config.EnvToken, "mgmt-token")
@@ -346,9 +346,9 @@ func TestPathInjectionClusterDotsReturnsNil(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")
@@ -378,9 +378,9 @@ func TestNonCompletableDownstreamKindIssuesZeroResolutionRequests(t *testing.T) 
 	t.Cleanup(srv.Close)
 
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")

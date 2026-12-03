@@ -388,30 +388,17 @@ func secretRows() []secretRow {
 	const badPort = "@rancher.invalid:abc"
 	refusedBadPort := "the server URL in --url cannot be used: it is not a valid URL"
 	refusedUserinfo := "the server URL in --url cannot be used: it holds a user name or password"
-	for _, cmd := range []struct{ name, line string }{
-		{"config add-server", "config add-server x --url"},
-		{"auth login", "auth login x --token-stdin --url"},
-	} {
-		stdin := ""
-		if cmd.name == "auth login" {
-			stdin = "id:y"
-		}
-		add(
-			secretRow{flag: "url", name: cmd.name + ": a URL with a password and a bad port", argv: line(cmd.line, "https://u:"+c+badPort), stdin: stdin, code: validation, message: refusedBadPort},
-			secretRow{flag: "url", name: cmd.name + ": a URL with a password and an unsupported scheme", argv: line(cmd.line, "ftp://u:"+c+"@rancher.invalid"), stdin: stdin, code: validation, message: refusedUserinfo},
-		)
-	}
+	const loginURLLine = "auth login x --token-stdin --url"
+	add(
+		secretRow{flag: "url", name: "auth login: a URL with a password and a bad port", argv: line(loginURLLine, "https://u:"+c+badPort), stdin: "id:y", code: validation, message: refusedBadPort},
+		secretRow{flag: "url", name: "auth login: a URL with a password and an unsupported scheme", argv: line(loginURLLine, "ftp://u:"+c+"@rancher.invalid"), stdin: "id:y", code: validation, message: refusedUserinfo},
+	)
 	// The password holds a character that ends an authority, so the part of
 	// it after that character is the canary.
 	for _, sep := range []string{"/", "?", "#", "@"} {
-		add(secretRow{flag: "url", name: "config add-server: a password with " + sep, argv: line("config add-server x --url", "https://u:s3cret"+sep+"canary9"+badPort), canary: "canary9", code: validation, message: refusedBadPort})
+		add(secretRow{flag: "url", name: "auth login: a password with " + sep, argv: line(loginURLLine, "https://u:s3cret"+sep+"canary9"+badPort), stdin: "id:y", canary: "canary9", code: validation, message: refusedBadPort})
 	}
-	updateBefore := [][]string{line("config add-server x --url {url} --cacert {pem}")}
 	add(
-		secretRow{flag: "url", name: "config update-server: a URL with a password and a bad port", argv: line("config update-server x --url", "https://u:"+c+badPort), before: updateBefore, code: validation, message: refusedBadPort},
-		secretRow{flag: "url", name: "config update-server: a URL with a password and an unsupported scheme", argv: line("config update-server x --url", "ftp://u:"+c+"@rancher.invalid"), before: updateBefore, code: validation, message: refusedUserinfo},
-		secretRow{flag: "url", name: "config update-server: a URL with a password typed as an argument", argv: line("config update-server x", "https://u:"+c+"@rancher.invalid"), before: updateBefore, code: validation, message: "unexpected argument at position 2"},
-		secretRow{flag: "url", name: "config add-server: a URL with a password typed as an argument", argv: line("config add-server x --url {url}", "https://u:"+c+"@rancher.invalid"), code: validation, message: "unexpected argument at position 2"},
 		secretRow{flag: "url", name: "auth login: a URL with a password typed as an argument", argv: line("auth login x --token-stdin", "https://u:"+c+"@rancher.invalid"), stdin: "id:y", code: validation, message: "unexpected argument at position 2"},
 	)
 
@@ -435,7 +422,7 @@ func secretRows() []secretRow {
 		secretRow{flag: "password-stdin", name: "a password typed after three dashes gives no word", argv: line("create user bob --password-stdin", "---"+c), code: validation, message: "unknown flag"},
 		secretRow{flag: "password-stdin", name: "an unknown flag typed at a group before the command name is named by position", argv: line("create -" + c + " user bob --password-stdin"), code: validation, message: "unknown flag at argument 4 after rancher"},
 		secretRow{flag: "password-stdin", name: "an unknown flag typed before the group name is named by position", argv: line("-" + c + " create user bob --password-stdin"), code: validation, message: "unknown flag at argument 3 after rancher"},
-		secretRow{flag: "url", name: "an unknown flag typed before a command with a secret input is named by position", argv: line("-" + c + " config add-server"), code: validation, message: "unknown flag at argument 3 after rancher"},
+		secretRow{flag: "url", name: "an unknown flag typed before a command with a secret input is named by position", argv: line("-" + c + " auth login"), code: validation, message: "unknown flag at argument 3 after rancher"},
 		secretRow{flag: "password-stdin", name: "a value for a flag typed before the group name is not named", argv: line("--debug=" + c + " create user bob --password-stdin"), code: validation, message: "invalid value for flag --debug: the value must be true or false"},
 		secretRow{flag: "password-stdin", name: "a value for a flag typed at a group is not named", argv: line("create --debug=" + c + " user bob --password-stdin"), code: validation, message: "invalid value for flag --debug: the value must be true or false"},
 		secretRow{flag: "from-literal", name: "a --color value that is the canary is not named", argv: line(createSecretLine, "--from-literal", "a=b", "--color", c), code: validation, message: "--color value is not one of auto|always|never"},

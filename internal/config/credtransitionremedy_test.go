@@ -1,7 +1,6 @@
 package config
 
 import (
-	"maps"
 	"strings"
 	"testing"
 
@@ -18,7 +17,7 @@ import (
 // cannot be printed.
 func TestRemoveEntriesTextNamesOneCommandPerEntry(t *testing.T) {
 	t.Parallel()
-	del := clierr.Rancher + " config delete-server"
+	del := clierr.RancherOwnProfile + " " + string(DeleteProfileWords)
 	const tail = "; then run this command again"
 	assert.Equal(t, "or remove them"+tail, removeEntriesText("or remove them", nil))
 	assert.Equal(t, "or remove it with: "+del+" 'qa'"+tail, removeEntriesText("or remove it", []string{"qa"}))
@@ -36,7 +35,7 @@ func TestRemoveEntriesTextLeavesOutEveryCommandForNamesThatCannotBePrinted(t *te
 	for _, name := range []string{"a'b", "a\u2019b", "abc\u200b", `a\\b`} {
 		got := removeEntriesText("or remove it", []string{name})
 		assert.Equal(t, "or remove it; then run this command again; "+clierr.LeftOutNote, got, name)
-		assert.NotContains(t, got, "config delete-server", name)
+		assert.NotContains(t, got, string(DeleteProfileWords), name)
 	}
 }
 
@@ -45,7 +44,7 @@ func TestRemoveEntriesTextLeavesOutEveryCommandForNamesThatCannotBePrinted(t *te
 // helper is the source or the destination, ends its remedy with one remove
 // command per other entry and then asks for the command to run again.
 func TestAStoreChangeRefusalNamesTheCommandThatRemovesEachEntry(t *testing.T) {
-	del := clierr.Rancher + " config delete-server"
+	del := clierr.RancherOwnProfile + " " + string(DeleteProfileWords)
 	for _, tc := range []struct {
 		name     string
 		from, to string
@@ -66,8 +65,10 @@ func TestAStoreChangeRefusalNamesTheCommandThatRemovesEachEntry(t *testing.T) {
 			t.Run(tc.name+", "+entries.name, func(t *testing.T) {
 				dir, cfg := planFixture(t)
 				t.Setenv("PATH", t.TempDir())
-				cfg.Servers = map[string]Server{"prod": {URL: "https://r.ex"}}
-				maps.Copy(cfg.Servers, entries.others)
+				cfg.Profiles, cfg.PluginLogins = map[string]Server{"prod": {URL: "https://r.ex"}}, nil
+				for n, s := range entries.others {
+					cfg.SetEntry(n, s)
+				}
 				err := CheckTransitionSources(dir, cfg, "prod", tc.from, tc.to)
 				ce, ok := errorsAsClierr(err)
 				require.True(t, ok, "%v", err)

@@ -1,9 +1,8 @@
 # Cross-cluster token reuse for the exec plugin, end to end: one login for
 # two clusters, the setting turned off restoring the per-cluster login,
-# config delete-server revoking the plugin's tokens, and the recovery
-# sequence of a token it could not revoke executed against the facade with
-# a different current server in place. Prompts need a real pty; see
-# auth-login-local.txtar.
+# auth logout revoking the plugin's tokens with a different default profile
+# in place, and a login of a profile as another user refused. Prompts need a
+# real pty; see auth-login-local.txtar.
 [!unix] skip 'ttyin (real pty) is unix-only'
 env RANCHER_CLI_CREDENTIAL_STORE=file
 
@@ -40,10 +39,10 @@ jsonquery second.json kind ExecCredential
 # access. The entry name carries dots (a loopback host), so gjson's
 # @values modifier selects it instead of a dotted path.
 exec rancher config status -o json
-jsonget stdout 'data.servers|@keys|0' entry.txt
+jsonget stdout 'data.pluginLogins|@keys|0' entry.txt
 setenvfrom ENTRY entry.txt
-jsonquery stdout 'data.servers|@values|0.provenance' execLogin
-jsonquery stdout 'data.servers|@values|0.tokenUserId' user-e2e
+jsonquery stdout 'data.pluginLogins|@values|0.provenance' execLogin
+jsonquery stdout 'data.pluginLogins|@values|0.tokenUserId' user-e2e
 
 # Setting off: the plugin entry is dormant, not deleted, and the next miss
 # for a third cache slot prompts again.
@@ -54,16 +53,17 @@ exists $RANCHER_CLI_CONFIG_DIR/credentials.yaml
 ttyin -stdin creds.txt
 exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name again --auth-provider localProvider
 
-# config delete-server revokes the plugin login entry's tokens - the
-# cached cluster tokens recorded on it with their own bearer, the plugin's
-# login last - then removes the entry. With a different, valid current
-# server in place (an address nothing listens on), any request to it would
-# fail loudly. The cache records of the two sign-ins made with the setting
-# off list no entry: no entry's delete selects them. The delete neither
-# revokes nor reports them, and their tokens stay in use.
-exec rancher config add-server other --url https://127.0.0.1:1
+# auth logout revokes the plugin login entry's tokens - the cached cluster
+# tokens recorded on it with their own bearer, the plugin's login last - and
+# keeps the entry, which is then removed from config.yaml by hand. With a
+# different, valid default profile in place (an address nothing listens on),
+# any request to it would fail loudly. The cache records of the two sign-ins
+# made with the setting off list no entry: no entry's logout selects them. The
+# logout neither revokes nor reports them, and their tokens stay in use.
+stdin token.txt
+exec rancher auth login other --url https://127.0.0.1:1 --token-stdin --no-verify
 exec rancher auth set-default-profile other
-exec rancher config delete-server $ENTRY -o json
+exec rancher auth logout $ENTRY -o json
 cp stdout deleted.json
 jsonquery deleted.json 'data.revoked.#(source=="login").source' login
 jsonquery deleted.json 'data.revoked.#' 3
@@ -71,53 +71,42 @@ jsonquery deleted.json 'data.deletedCache.#' 2
 jsonquery deleted.json 'data.notRevoked.#' 0
 exec rancher auth list-tokens -o json
 jsonquery stdout 'data.#' 2
+exec sh -c 'awk -v entry="$1" -f rmplugin.awk "$2" > "$2.new" && mv "$2.new" "$2"' sh $ENTRY $RANCHER_CLI_CONFIG_DIR/config.yaml
+! grep 'exec-login' $RANCHER_CLI_CONFIG_DIR/config.yaml
 
-# A leftover and its recovery: prod is logged in as e2e-user, then again as
-# e2e-other, so e2e-user's token is a record of another owner, which no
-# login of prod may revoke. The logout reports it otherOwner with the
-# sequence that logs in as its owner and deletes it; running that
-# sequence deletes exactly that token. The two records of the sign-ins made
-# with the setting off belong to no server entry. The logout leaves them and
+# A login of prod as another user is refused: a profile's user never
+# changes. The refusal stores nothing and revokes the token it created, and
+# the logout then revokes prod's one token. The two records of the sign-ins
+# made with the setting off belong to no profile. The logout leaves them and
 # lists their keys in leftCache; the key it lists deletes its record and
 # revokes its token with its own bearer.
 ttyin -stdin creds.txt
 exec rancher auth login prod --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
 ttyin -stdin other-creds.txt
-exec rancher auth login prod --auth-provider localProvider
+! exec rancher auth login prod --auth-provider localProvider -o json
+jsonquery stderr data.error.code AUTH
+jsonget stderr data.error.message refused.txt
+grep 'profile ''prod'' records Rancher user user-e2e and a login cannot change a profile''s user; nothing was stored' refused.txt
 exec rancher auth logout prod -o json
 cp stdout logout.json
 jsonquery logout.json 'data.revoked.#' 1
-jsonquery logout.json 'data.notRevoked.#' 1
-jsonquery logout.json data.notRevoked.0.reason otherOwner
-jsonquery logout.json data.notRevoked.0.retry manual
+jsonquery logout.json 'data.notRevoked.#' 0
 jsonquery logout.json 'data.deletedCache.#' 0
 jsonquery logout.json 'data.leftCache.#' 2
 jsonget logout.json data.leftCache.0 left.txt
 setenvfrom LEFTKEY left.txt
-jsonget logout.json data.notRevoked.0.ref.name leftover.txt
-setenvfrom LEFTOVER leftover.txt
-jsonget logout.json data.notRevoked.0.recovery.1 useserver.txt
-grep 'rancher --config '''$WORK${/}rancher-config''' --profile ''recover-127\.0\.0\.1-' useserver.txt
-ttyin -stdin creds.txt
-exec rancher auth login recover-e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
 exec rancher auth delete-token $LEFTKEY -o json
 jsonquery stdout 'data.revoked.#' 1
 jsonquery stdout data.revoked.0.source cache
 jsonquery stdout 'data.notRevoked.#' 0
 exec rancher auth list-tokens -o json
 jsonquery stdout 'data.#' 1
-exec rancher --profile recover-e2e delete token $LEFTOVER --apply --yes -o json
-jsonquery stdout data.deleted $LEFTOVER
-jsonquery stdout data.waited true
-exec rancher auth logout recover-e2e -o json
-jsonquery stdout 'data.revoked.#' 1
-jsonquery stdout 'data.notRevoked.#' 0
 
 # The stated assumption: an environment override wins over the current
 # server, so the delete addresses the override and fails there.
 env RANCHER_CLI_URL=https://127.0.0.1:1
 env RANCHER_CLI_TOKEN=x:y
-! exec rancher delete token $LEFTOVER --apply --yes
+! exec rancher delete token token-e2e1 --apply --yes
 env RANCHER_CLI_URL=
 env RANCHER_CLI_TOKEN=
 
@@ -127,3 +116,21 @@ e2e-pass
 -- other-creds.txt --
 e2e-other
 pw-other
+-- token.txt --
+e2e:secret
+-- rmplugin.awk --
+# Drops the plugin login named by the variable entry from config.yaml, and the
+# pluginLogins key with it when no other login is left.
+/^[^ ]/ {
+	inp = ($0 == "pluginLogins:")
+	drop = 0
+	if (inp) { hdr = $0; next }
+	print
+	next
+}
+inp && /^  [^ ]/ {
+	drop = ($0 == "  " entry ":")
+	if (!drop && hdr != "") { print hdr; hdr = "" }
+}
+drop { next }
+{ print }

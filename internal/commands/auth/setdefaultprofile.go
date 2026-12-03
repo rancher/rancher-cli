@@ -28,9 +28,9 @@ func NewSetDefaultProfileFor(dir string, sel config.Selection) runtime.Command {
 func (setDefaultProfileCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:  "auth set-default-profile",
-		Usage: "Set the default profile (the server entry used when a run names none)",
+		Usage: "Set the default profile (the profile used when a run names none)",
 		Desc: "Makes the profile the default for every run that names none with --profile or RANCHER_CLI_PROFILE. " +
-			"For now a profile is a server entry of the config directory. --clear removes the default. --profile and RANCHER_CLI_PROFILE " +
+			"--clear removes the default. --profile and RANCHER_CLI_PROFILE " +
 			"override it for one run. It changes the default for every process on the config directory.",
 		CommandType: runtime.Local,
 		// Required:false - a missing name is handled here with an AMBIGUOUS_SELECTION
@@ -76,7 +76,7 @@ func (c setDefaultProfileCmd) Execute(cmdCtx context.Context, in runtime.Input, 
 		}
 		switch {
 		case clear:
-			cfg.CurrentServer = ""
+			cfg.DefaultProfile = ""
 		case name == "":
 			return clierr.New(clierr.CodeAmbiguousSelection, "profile name required").
 				WithCandidatesCut(profileCandidates(cfg), clierr.CandidateLimit)
@@ -84,7 +84,7 @@ func (c setDefaultProfileCmd) Execute(cmdCtx context.Context, in runtime.Input, 
 			return clierr.New(clierr.CodeNotFound, "profile not found: "+name).
 				WithCandidatesCut(profileCandidates(cfg), clierr.CandidateLimit)
 		default:
-			cfg.CurrentServer = name
+			cfg.DefaultProfile = name
 		}
 		return cfg.Write()
 	}); err != nil {
@@ -101,6 +101,12 @@ func (c setDefaultProfileCmd) Execute(cmdCtx context.Context, in runtime.Input, 
 // <TAB>` completes the profile names from the already-loaded config snapshot,
 // without the exec plugin's own login entries.
 func (setDefaultProfileCmd) CompleteArgs(_ context.Context, view runtime.ConfigView, _ []string) []string {
+	return profileNamesOf(view)
+}
+
+// profileNamesOf is the profile names of the loaded config snapshot, without
+// the exec plugin's own login entries.
+func profileNamesOf(view runtime.ConfigView) []string {
 	var out []string
 	for _, n := range view.ServerNames() {
 		if !config.IsExecLoginEntryName(n) {

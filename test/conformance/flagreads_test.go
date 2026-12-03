@@ -75,6 +75,7 @@ var unresolvedFlagReads = map[string]string{
 	"internal/runtime/pipeline.go:validateInput":                                       "reads each flag of the descriptor by its name: a Secret flag goes through Secrets in the branch before, any other through String or Strings",
 	"internal/runtime/pipeline.go:emptyValueError":                                     "reads each flag of the descriptor by its name: a Secret flag goes through Secrets in the branch that decides, and the String of a Secret flag only seeds a value that branch replaces",
 	"internal/runtime/duration.go:DurationFlag":                                        "reads the duration flag its caller names, a plain flag",
+	"internal/commands/auth/login.go:fromHelperFlagError":                              "reads whether each flag of fromHelperInputs was given; String reads only the plain ones (auth-provider, ttl, credential-store), and --token-stdin takes the token from stdin, never as a value",
 	"internal/engine/access/can.go:parseQuestion":                                      "reads the flags of the scope its caller lists, all plain",
 	"internal/engine/provisioning/createmachineconfig.go:createMachineConfigCmd.build": "reads the plain flags that name the fields of a machine config; its --set is plain",
 	"internal/engine/provisioning/upgradestrategy.go:readStrategyFlags":                "reads the plain upgrade strategy flags, named from the pool group",

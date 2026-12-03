@@ -35,7 +35,7 @@ func TestRetireSkipsARecordOfAnotherServer(t *testing.T) {
 	x.seedRecords(t, []config.SupersededToken{otherRec, sameRec, record(bare, "2026-09-03T00:00:00Z")})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.ElementsMatch(t, []TokenRef{*same.Ref, *bare.Ref}, rep.Retired)
 	assert.ElementsMatch(t, []string{same.Ref.Name, bare.Ref.Name}, deletedNames(x.f, before))
 	recs := x.records(t)
@@ -66,7 +66,7 @@ func TestRetireDropsARecordExpiredPastTheMargin(t *testing.T) {
 	x.seedRecords(t, []config.SupersededToken{longRec, recentRec, noExpiryRec, otherLongRec})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.ElementsMatch(t, []string{recent.Ref.Name, noExpiry.Ref.Name}, deletedNames(x.f, before))
 	assert.ElementsMatch(t, []TokenRef{*recent.Ref, *noExpiry.Ref}, rep.Retired)
 	assert.Empty(t, rep.Warnings)
@@ -85,7 +85,7 @@ func TestRetireSkipsAPastedCredential(t *testing.T) {
 	x.seedRecords(t, []config.SupersededToken{record(old, "2026-09-02T00:00:00Z"), movedRec})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, UserSupplied("pasted:secret"), x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, UserSupplied("pasted:secret"), x.records(t))
 	assert.Empty(t, deletedNames(x.f, before))
 	assert.Empty(t, rep.Retired)
 	assert.Empty(t, rep.Failed)
@@ -112,7 +112,7 @@ func TestRetireKeepsARecordOfAServerThatCannotBeUsed(t *testing.T) {
 	x.seedRecords(t, []config.SupersededToken{rec})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.Empty(t, deletedNames(x.f, before))
 	assert.Len(t, rep.Kept, 1)
 	require.Len(t, rep.Warnings, 1)
@@ -136,7 +136,7 @@ func TestRetirePastedCredentialKeepsARecordOfAServerThatCannotBeUsed(t *testing.
 	rec.Server = "unusable:https://old.ex:abc"
 	x.seedRecords(t, []config.SupersededToken{rec})
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, UserSupplied("pasted:secret"), x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, UserSupplied("pasted:secret"), x.records(t))
 	require.Len(t, rep.Warnings, 1)
 	name := clierr.ShellQuote(other.Ref.Name)
 	require.NotEmpty(t, other.UserID)
@@ -161,7 +161,7 @@ func TestRetireJudgesARecordByTheIdentityOfItsServer(t *testing.T) {
 	x.seedRecords(t, []config.SupersededToken{sameRec, otherRec})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.Equal(t, []TokenRef{*same.Ref}, rep.Retired)
 	assert.Equal(t, []string{same.Ref.Name}, deletedNames(x.f, before))
 	require.Len(t, rep.Warnings, 1)
@@ -182,7 +182,7 @@ func TestRetirePastedCredentialGivesTheSequenceOfARecordWithUserinfo(t *testing.
 	rec.Server = "https://u:pwzq7@old.ex:9443"
 	x.seedRecords(t, []config.SupersededToken{rec})
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, UserSupplied("pasted:secret"), x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, UserSupplied("pasted:secret"), x.records(t))
 	require.Len(t, rep.Warnings, 1)
 	for _, command := range clierr.RecoverySequence("https://old.ex:9443", *other.Ref).Lines() {
 		assert.Contains(t, rep.Warnings[0], command)

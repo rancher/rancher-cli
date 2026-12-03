@@ -33,7 +33,7 @@ func seedCacheRecords(tb testing.TB, dir string, entries map[string]string, recs
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(tb, err)
 	for name, url := range entries {
-		cfg.Servers[name] = config.Server{URL: url}
+		setEntry(cfg, name, config.Server{URL: url})
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(tb, cfg.Write())
@@ -58,8 +58,10 @@ func cmpTime(t time.Time) time.Time {
 }
 
 // loginToHostPattern finds a login step that names a URL, as a recovery
-// sequence does; the line that names the next login of an entry does not.
-var loginToHostPattern = regexp.MustCompile(`auth login [^\n;]*--url`)
+// sequence does; the line that names the next login of an entry does not, and
+// neither does the repair of an unusable URL, which names the placeholder
+// <url>.
+var loginToHostPattern = regexp.MustCompile(`auth login [^\n;]*--url [^<\n;]`)
 
 // cacheStep is a command and what it is asserted to hold.
 type cacheStep struct {
@@ -143,7 +145,7 @@ func toAny(list []string) []any {
 // TestCacheRecordsClassifiedEarlyShowNoHostReadFromAnEntryURL asserts that the
 // cache record of an entry that holds an @ after the host shows the host read
 // from the URL in no output of auth delete-token (by name and by the key
-// list-tokens shows), config delete-server and auth logout, in the text and in
+// list-tokens shows), auth delete-profile and auth logout, in the text and in
 // the decoded JSON, when the record names no token (the entry's own
 // credential) or is expired: the delete classifies those before it finds the
 // record's entry. Not parallel: it sets the process environment.
@@ -167,10 +169,8 @@ func TestCacheRecordsClassifiedEarlyShowNoHostReadFromAnEntryURL(t *testing.T) {
 				{argv: []string{"-o", "json", "auth", "list-tokens"}, listing: true, listed: 0}}},
 			{"delete-token by name, text", []cacheStep{{argv: []string{"auth", "delete-token", "x"}}}},
 			{"delete-token by name, json", []cacheStep{{argv: []string{"-o", "json", "auth", "delete-token", "x"}, deleted: []string{shownKey}}}},
-			{"delete-server, text", []cacheStep{{argv: []string{"config", "delete-server", "x"}}}},
-			{"delete-server, json", []cacheStep{{argv: []string{"-o", "json", "config", "delete-server", "x"}, deleted: []string{shownKey}}}},
-			{"update-server, text", []cacheStep{{argv: []string{"config", "update-server", "x", "--url", "{url}", "--cacert", "{pem}"}}}},
-			{"update-server, json", []cacheStep{{argv: []string{"-o", "json", "config", "update-server", "x", "--url", "{url}", "--cacert", "{pem}"}, deleted: []string{shownKey}}}},
+			{"delete-profile, text", []cacheStep{{argv: []string{"auth", "delete-profile", "x"}}}},
+			{"delete-profile, json", []cacheStep{{argv: []string{"-o", "json", "auth", "delete-profile", "x"}, deleted: []string{shownKey}}}},
 			{"logout, text", []cacheStep{{argv: []string{"auth", "logout", "x"}}}},
 			{"logout, json", []cacheStep{{argv: []string{"-o", "json", "auth", "logout", "x"}, deleted: []string{shownKey}}}},
 		} {
@@ -206,7 +206,7 @@ func slicesWithout(steps []cacheStep) []cacheStep {
 // the URL of an entry that holds an @ after the host, list one key; that
 // auth delete-token with that key refuses with CONFLICT and deletes nothing,
 // while the key as stored selects exactly one record; and that deleting by
-// name and config delete-server, which the refusal names, print neither host.
+// name and auth delete-profile print neither host.
 // Not parallel: it sets the process environment.
 func TestAShownKeyThatMatchesSeveralCacheRecordsIsRefused(t *testing.T) {
 	restoreRawArgv(t)
@@ -236,8 +236,8 @@ func TestAShownKeyThatMatchesSeveralCacheRecordsIsRefused(t *testing.T) {
 			{argv: []string{"auth", "logout", "--all"}}, {argv: []string{"config", "status"}}}},
 		{"delete-token by name, text", []cacheStep{{argv: []string{"auth", "delete-token", "x"}}}},
 		{"delete-token by name, json", []cacheStep{{argv: []string{"-o", "json", "auth", "delete-token", "x"}, deleted: []string{shownKey, shownKey}}}},
-		{"delete-server, text", []cacheStep{{argv: []string{"config", "delete-server", "x"}}}},
-		{"delete-server, json", []cacheStep{{argv: []string{"-o", "json", "config", "delete-server", "x"}, deleted: []string{shownKey}}}},
+		{"delete-profile, text", []cacheStep{{argv: []string{"auth", "delete-profile", "x"}}}},
+		{"delete-profile, json", []cacheStep{{argv: []string{"-o", "json", "auth", "delete-profile", "x"}, deleted: []string{shownKey}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { runCacheSteps(t, pattern, entries, recs, tc.steps) })
 	}
@@ -275,7 +275,7 @@ func TestAShownKeyThatMatchesSeveralCacheRecordsIsRefused(t *testing.T) {
 // asserts that when one entry holds an @ after the host and another entry is
 // usable at the host read from it, the cache record of the usable entry shows
 // as unusable in auth list-tokens and in the outputs of auth delete-token and
-// config delete-server alike. A record that names a token differs once a
+// auth delete-profile alike. A record that names a token differs once a
 // delete records it on the usable entry: see
 // TestATokenRecordOfAUsableEntryAtTheSameIdentityIsShownUnderItsOwnServerByADelete.
 // Not parallel: it sets the process environment.
@@ -292,8 +292,8 @@ func TestACacheRecordOfAUsableEntryAtTheSameIdentityShowsTheSameInEveryOutput(t 
 			{argv: []string{"-o", "json", "auth", "list-tokens"}, listing: true, listed: 1},
 			{argv: []string{"-o", "json", "auth", "delete-token", "y"}, deleted: []string{key}}}},
 		{"delete-token by the shown key", []cacheStep{{argv: []string{"-o", "json", "auth", "delete-token", key}, deleted: []string{key}}}},
-		{"delete-server of the usable entry, json", []cacheStep{{argv: []string{"-o", "json", "config", "delete-server", "y"}, deleted: []string{key}, own: true}}},
-		{"delete-server of the usable entry, text", []cacheStep{{argv: []string{"config", "delete-server", "y"}, own: true}}},
+		{"delete-profile of the usable entry, json", []cacheStep{{argv: []string{"-o", "json", "auth", "delete-profile", "y"}, deleted: []string{key}, own: true}}},
+		{"delete-profile of the usable entry, text", []cacheStep{{argv: []string{"auth", "delete-profile", "y"}, own: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { runCacheSteps(t, misreadPattern, entries, recs, tc.steps) })
 	}
@@ -401,7 +401,7 @@ func TestAMaskedCacheRecordOfAUsableEntryKeepsItsRevokeDecisionAndStoredServer(t
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
 	var stored []config.SupersededToken
-	for _, r := range cfg.Servers["y"].SupersededTokens {
+	for _, r := range cfg.Entry("y").SupersededTokens {
 		if r.Ref.Name == "token-cch05" {
 			stored = append(stored, r)
 		}

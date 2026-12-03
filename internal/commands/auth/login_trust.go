@@ -50,8 +50,8 @@ const dynamiclistenerCAMarker = "dynamiclistener-ca"
 // (provider.RancherVersion never returns an empty version on a genuine
 // success - only on the failures the underlying tlsPreflight swallows
 // as non-fatal: connectivity, a non-200, or an unreadable version
-// body), letting a delegated-registration
-// caller build its versionWarning without a second network round trip
+// body), letting the --url
+// login build its versionWarning without a second network round trip
 // against the same candidate.
 func offerGuidedTrust(ctx context.Context, failure error, p runtime.Prompter, tlsPreflight register.TLSPreflightFunc, serverURL, priorFingerprint string) (accepted *trustCandidate, version string, declined bool, err error) {
 	ce, ok := errors.AsType[*clierr.Error](failure)
@@ -109,7 +109,7 @@ func reverifyFailedError(details tlstrust.Details, cause error) *clierr.Error {
 // (case-insensitive) - including a read error - declines.
 func confirmTrust(ctx context.Context, p runtime.Prompter, d tlstrust.Details, priorFingerprint string) bool {
 	p.Notice(trustCard(d, priorFingerprint))
-	answer, err := p.Prompt(ctx, "trust this certificate for this server entry? [y/N]: ")
+	answer, err := p.Prompt(ctx, "trust this certificate for this server? [y/N]: ")
 	if err != nil {
 		return false
 	}

@@ -85,14 +85,14 @@ func TestRemedyCommandsOfADashedEntryNameParse(t *testing.T) {
 
 // TestRemoveCommandsOfAStoreChangeRefusalParse asserts the commands that
 // remove the other entries, which a refused store change names one per entry
-// and for a dashed name after "--", each reach config delete-server with the
+// and for a dashed name after "--", each reach auth delete-profile with the
 // entry as its argument, whether the credential helper is the source or the
 // destination of the change.
 func TestRemoveCommandsOfAStoreChangeRefusalParse(t *testing.T) {
 	testfs.SkipOnWindows(t, "the words are split by a POSIX shell, the one the remedies are quoted for")
 	dir := t.TempDir()
 	t.Setenv("PATH", t.TempDir())
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod": {URL: "https://r.ex"},
 		"-x":   {URL: "https://x.ex"},
 		"qa":   {URL: "https://q.ex"},
@@ -115,7 +115,7 @@ func TestRemoveCommandsOfAStoreChangeRefusalParse(t *testing.T) {
 			require.Len(t, commands, 2)
 			for i, want := range []string{"-x", "qa"} {
 				got := parseRemedyCommand(t, dir, commands[i])
-				assert.Equal(t, "config delete-server", got.ran)
+				assert.Equal(t, "auth delete-profile", got.ran)
 				assert.Equal(t, dir, got.configDir)
 				assert.Equal(t, []string{want}, got.args)
 			}
@@ -157,7 +157,9 @@ func TestFixedRemedyCommandsParse(t *testing.T) {
 			{clierr.NewCommand(config.StatusWords).String(), nil},
 			{clierr.NewCommand(config.TokenReuseOffWords).String(), []string{"off"}},
 			{clierr.NewCommand(config.LoginWords).String(), nil},
-			{clierr.NewCommand(config.DeleteServerWords).Arg("x").String(), []string{"x"}},
+			{clierr.NewCommand(config.DeleteProfileWords).Arg("x").String(), []string{"x"}},
+			{clierr.NewCommand(config.EditWords).String(), nil},
+			{clierr.NewCommand(config.SetServerCAWords).Arg("x").FlagText(config.CAFileFlag).String(), []string{"x"}},
 			{clierr.NewCommand("inspect cluster").Arg("c-1").String(), []string{"c-1"}},
 			{clierr.Rancher + " auth list-tokens", nil},
 		} {

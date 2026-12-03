@@ -26,7 +26,7 @@ import (
 const (
 	transitionFileName = "credential-transition.yaml"
 	transitionLockName = "credential-transition.lock"
-	transitionVersion  = 1
+	transitionVersion  = 2
 	transitionIDLen    = 32
 	transitionFilePerm = 0o600
 )
@@ -48,10 +48,25 @@ const (
 	backendExecPre  = "exec:"
 )
 
+// The kinds a delete step names beside its entry: a profile, or a plugin
+// login (whose name starts with ExecLoginPrefix).
+const (
+	stepEntryProfile     = "profile"
+	stepEntryPluginLogin = "pluginLogin"
+)
+
+// stepEntryKind is the kind a delete step of entry names.
+func stepEntryKind(entry string) string {
+	if IsExecLoginEntryName(entry) {
+		return stepEntryPluginLogin
+	}
+	return stepEntryProfile
+}
+
 // transitionManifest is the write-ahead record of a credential store
-// change.
+// change. Its version is read before its body (readTransition).
 type transitionManifest struct {
-	Version int              `json:"version"`
+	Version FileVersion      `json:"version"`
 	ID      string           `json:"id"`
 	Steps   []transitionStep `json:"steps"`
 }
@@ -67,9 +82,13 @@ type transitionManifest struct {
 // to delete, without any backend-specific notion of identity and without
 // the same credential being recognizable across two manifests.
 type transitionStep struct {
-	Kind   string `json:"kind"`
-	Entry  string `json:"entry,omitempty"`
-	Source string `json:"source,omitempty"`
+	Kind  string `json:"kind"`
+	Entry string `json:"entry,omitempty"`
+	// EntryKind is the kind of a delete step's entry, stepEntryProfile or
+	// stepEntryPluginLogin; a step whose kind is not the kind of its entry's
+	// name is refused, never replayed.
+	EntryKind string `json:"entryKind,omitempty"`
+	Source    string `json:"source,omitempty"`
 	// Target is the pin step's backend.
 	Target           string `json:"target,omitempty"`
 	VerificationID   string `json:"verificationId,omitempty"`
@@ -80,9 +99,8 @@ type transitionStep struct {
 	SourceAccountID string `json:"sourceAccountId,omitempty"`
 	// CanonicalURL is recorded for a step whose source is a credential
 	// helper: the helper protocol keys a credential on canonical
-	// URL plus name, and `config update-server --url` or `config
-	// delete-server` may change or remove the entry's URL before the step
-	// is replayed.
+	// URL plus name, and `auth delete-profile` may remove the entry before
+	// the step is replayed.
 	CanonicalURL string `json:"canonicalUrl,omitempty"`
 	// LastError is the cause of the most recent failure this step reported
 	// - the backend's own words, not a rendered sentence - so `config
@@ -194,7 +212,10 @@ func validateTransitionStep(dir string, i int, s transitionStep) error {
 		return bad("of no known kind")
 	}
 	if s.Entry == "" {
-		return bad("for no entry")
+		return bad("for no profile or kubectl login")
+	}
+	if s.EntryKind != stepEntryKind(s.Entry) {
+		return transitionError(dir, fmt.Sprintf("unusable: step %d names no kind, or the wrong kind, for its profile or kubectl login", i+1))
 	}
 	if s.Terminal && s.LastError == "" {
 		// Every attempt that gives up records why, so a terminal step
@@ -283,10 +304,27 @@ func readTransition(dir string) (*transitionManifest, error) {
 	if len(data) == 0 {
 		return nil, transitionError(dir, "empty")
 	}
+	// The version is judged before the body: a manifest another version
+	// wrote is refused by its version even when the rest does not decode,
+	// and it is left as it is.
+	path := TransitionPath(dir)
+	dv, perr := ReadDocumentVersion(data)
+	switch {
+	case perr != nil, dv.Null, dv.NotMapping:
+		return nil, transitionError(dir, "unreadable")
+	case dv.NotInteger:
+		return nil, versionNotIntegerError(path, transitionVersion)
+	case !dv.Present:
+		return nil, ErrConfigVersion(path, nil, transitionVersion).WithCause(ErrCredentialFileVersion)
+	case dv.Version != transitionVersion:
+		found := dv.Version
+		return nil, ErrConfigVersion(path, &found, transitionVersion).WithCause(ErrCredentialFileVersion)
+	}
 	var m transitionManifest
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		return nil, transitionError(dir, "unreadable")
 	}
+	m.Version = transitionVersion
 	if err := validateTransition(dir, &m); err != nil {
 		return nil, err
 	}

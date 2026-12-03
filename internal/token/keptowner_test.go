@@ -62,7 +62,7 @@ func TestRetireKeptWarningEscapesTheOtherOwner(t *testing.T) {
 			rec.UserID = tc.owner
 			x.seedRecords(t, []config.SupersededToken{rec})
 
-			rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+			rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 			kept := keptWarningInJSON(t, rep.Warnings)
 			assert.Contains(t, kept, tc.want)
 			assert.NotContains(t, kept, "\u202e")
@@ -73,7 +73,7 @@ func TestRetireKeptWarningEscapesTheOtherOwner(t *testing.T) {
 }
 
 // TestPluginLoginKeptWarningEscapesTheOtherOwner asserts the same for the
-// warnings of a plugin-created login that replaces an expired one: the
+// warnings of a kubectl login that replaces an expired one: the
 // record of the prior token holds an owner id with such runes.
 func TestPluginLoginKeptWarningEscapesTheOtherOwner(t *testing.T) {
 	for _, tc := range keptOwnerCases {
@@ -82,8 +82,8 @@ func TestPluginLoginKeptWarningEscapesTheOtherOwner(t *testing.T) {
 			_, err := x.getToken(t, "c-test", "n", localPrompter())
 			require.NoError(t, err)
 			before, _ := x.entry(t)
-			require.NoError(t, config.UpdateServerEntry(t.Context(), x.dir, x.entryName(), func(s *config.Server) bool {
-				s.TokenUserID = tc.owner
+			require.NoError(t, config.UpdateServerEntry(t.Context(), config.ReadStrict, x.dir, x.entryName(), func(s *config.Server) bool {
+				s.User = config.UserByID(tc.owner)
 				return true
 			}))
 			require.NoError(t, x.store.SetToken(config.ServerRef{Name: x.entryName(), URL: x.url}, "ext/"+before.TokenRef.Name+":wrong"))

@@ -24,8 +24,8 @@ func seedStoredLogin(t *testing.T, srv *httptest.Server, entryLines string) *cli
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "ca.pem")
 	require.NoError(t, os.WriteFile(certPath, pemFromServer(t, srv), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-		"currentServer: acme\nservers:\n  acme:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n"+entryLines), 0o600))
+	writeConfig(t, dir,
+		"defaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n"+entryLines)
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "token-abc:secret"))
 	return newClientFactory(dir, store)
@@ -52,7 +52,7 @@ func TestRefusedStoredTokenNamesTheLoginCommandOnEveryClient(t *testing.T) {
 		want  string
 	}{
 		{"a pasted token", "    provenance: userSupplied\n", clierr.RancherOwnProfile + " auth login 'acme' --token-stdin"},
-		{"a login through an auth config", "    provenance: derived\n    tokenAuthConfig: corp-ldap\n", clierr.RancherOwnProfile + " auth login 'acme' --auth-provider 'corp-ldap'"},
+		{"a login through an auth config", "    provenance: derived\n    authConfig: corp-ldap\n", clierr.RancherOwnProfile + " auth login 'acme' --auth-provider 'corp-ldap'"},
 		{"a login with no recorded auth config", "    provenance: derived\n", clierr.RancherOwnProfile + " auth login 'acme' --token-stdin"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,21 +105,18 @@ func TestRefusedStoredTokenNamesTheLoginCommandOnEveryClient(t *testing.T) {
 		})
 	}
 
-	t.Run("the exec plugin's own login entry", func(t *testing.T) {
+	t.Run("a default that names the exec plugin's own login entry", func(t *testing.T) {
 		dir := t.TempDir()
 		certPath := filepath.Join(dir, "ca.pem")
 		require.NoError(t, os.WriteFile(certPath, pemFromServer(t, srv), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-			"currentServer: exec-login-r.ex\nservers:\n  exec-login-r.ex:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n    provenance: execLogin\n"), 0o600))
+		writeConfig(t, dir,
+			"defaultProfile: exec-login-r.ex\npluginLogins:\n  exec-login-r.ex:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n    provenance: execLogin\n")
 		store := config.NewFileStore(dir)
 		require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-r.ex"}, "token-abc:secret"))
-		root, err := newClientFactory(dir, store).Root()
-		require.NoError(t, err)
-		_, err = root.GetJSON(t.Context(), "/x")
+		_, err := newClientFactory(dir, store).Root()
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, "got %v", err)
-		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Empty(t, ce.Hint)
+		assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code, "the default names no profile: the plugin login's credential is never sent")
 	})
 
 	t.Run("RANCHER_CLI_TOKEN", func(t *testing.T) {

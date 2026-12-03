@@ -144,14 +144,14 @@ func refused(t *testing.T, opts testrancher.Options, id string, c authCall) *cli
 func shimRefused(t *testing.T, id string) *clierr.Error {
 	t.Helper()
 	x := newOwnerFixture(t, true, testrancher.Options{DerivedCreateStatus: http.StatusForbidden, SeedToken: "seed:secret"})
-	x.entry("prod", "", id, true)
+	x.entry("exec-login-prod", "", id, true)
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	s := cfg.Servers["prod"]
+	s := cfg.Entry("exec-login-prod")
 	s.TokenRef = &TokenRef{Kind: TokenKindExt, Name: "token-seed"}
-	cfg.Servers["prod"] = s
+	setEntry(cfg, "exec-login-prod", s)
 	require.NoError(t, cfg.Write())
-	require.NoError(t, x.store.SetToken(config.ServerRef{Name: "prod", URL: x.srv.URL}, "seed:secret"))
+	require.NoError(t, x.store.SetToken(config.ServerRef{Name: "exec-login-prod", URL: x.srv.URL}, "seed:secret"))
 	cmd := tokenCmd{dir: x.dir, store: x.store, anchor: anchorFor(x.dir)}
 	_, err = cmd.runWithParams(t.Context(), runParams{Server: x.srv.URL, legacyShim: true}, localPrompter())
 	ce, ok := errors.AsType[*clierr.Error](err)
@@ -193,7 +193,7 @@ func userIDSources() []userIDSource {
 		{"config.yaml owner, refusal builder", func(_ *testing.T, id string) []sourceText {
 			u := userCheck{userID: "u-abc12", clusterID: "c-1", serverID: url}
 			plugin := config.Server{URL: url, Provenance: clierr.ProvenanceExecLogin}
-			cfg := &config.Config{Servers: map[string]config.Server{"exec-login-r.example.com": plugin, "prod": {URL: url}}}
+			cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}, PluginLogins: map[string]config.Server{"exec-login-r.example.com": plugin}}
 			return []sourceText{
 				{err: u.entryOwnerRefused(cfg, "prod", id, false, true), names: true},
 				{err: u.entryOwnerRefused(cfg, "exec-login-r.example.com", id, true, true), names: true},
@@ -233,13 +233,13 @@ func userIDSources() []userIDSource {
 			rec := record(other, "2026-09-02T00:00:00Z")
 			rec.UserID = id
 			x.seedRecords(t, []config.SupersededToken{rec})
-			for _, w := range RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t)).Warnings {
+			for _, w := range RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t)).Warnings {
 				out = append(out, sourceText{warning: w, names: true})
 			}
 			return out
 		}},
 		{"record owner, manual revoke warning", func(_ *testing.T, id string) []sourceText {
-			cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+			cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 			d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
 			var out []sourceText
 			for _, it := range []*revocationItem{
@@ -278,10 +278,10 @@ func userIDSources() []userIDSource {
 			t.Helper()
 			const name = "exec-login-r.example.com"
 			created := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: ref, UserID: id}
-			cfg := &config.Config{Servers: map[string]config.Server{name: {URL: url, Provenance: clierr.ProvenanceExecLogin}, "prod": {URL: url}}}
+			cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}, PluginLogins: map[string]config.Server{name: {URL: url, Provenance: clierr.ProvenanceExecLogin}}}
 			u := userCheck{userID: "u-abc12", clusterID: "c-1", serverID: url}
 			var out []sourceText
-			for _, sc := range []storedCredential{{name: "prod", entry: cfg.Servers["prod"]}, {name: name, entry: cfg.Servers[name]}} {
+			for _, sc := range []storedCredential{{name: "prod", entry: cfg.Entry("prod")}, {name: name, entry: cfg.Entry(name)}} {
 				out = append(out, sourceText{err: asError(t, u.checkCreatedOwner(t.Context(), cfg, created, freshOf(created), sc)), names: true})
 			}
 			return out
@@ -389,16 +389,16 @@ func TestAnIdTheCLIDidNotValidateReachesNoTextWithAHiddenRune(t *testing.T) {
 // names no --user-id, reaches this text with a recorded owner that is not a
 // Rancher user id.
 func TestTheConfigStatusPointerIsGivenOnlyForAnEntryStatusLists(t *testing.T) {
-	const shimPointer = "the tokenUserId of server entry 'prod' in: "
+	const shimPointer = "the user id recorded for 'exec-login-prod', shown by: "
 	cli := shimRefused(t, hostileUserID)
 	assert.Contains(t, cli.Message, shimPointer)
 	url := "https://r.example.com"
-	owned := storedCredential{name: "prod", entry: config.Server{URL: url, Provenance: clierr.ProvenanceDerived, TokenUserID: hostileUserID,
+	owned := storedCredential{name: "prod", entry: config.Server{URL: url, Provenance: clierr.ProvenanceDerived, User: config.UserByID(hostileUserID),
 		TokenRef: &TokenRef{Kind: TokenKindExt, Name: "token-seed"}}}
-	pasted := storedCredential{name: "prod", entry: config.Server{URL: url, Provenance: clierr.ProvenanceUserSupplied, TokenUserID: hostileUserID}}
-	const pointer = "the tokenUserId of server entry 'prod' in: "
+	pasted := storedCredential{name: "prod", entry: config.Server{URL: url, Provenance: clierr.ProvenanceUserSupplied, User: config.UserByID(hostileUserID)}}
+	const pointer = "the user id recorded for 'prod', shown by: "
 	text := func(sc storedCredential) string {
-		return strings.ReplaceAll(noTokenPermissionTextOf(sc.entry.TokenUserID, configStatusEntry(sc), true), clierr.Rancher, "rancher")
+		return strings.ReplaceAll(noTokenPermissionTextOf(sc.entry.User.ID, configStatusEntry(sc), true), clierr.Rancher, "rancher")
 	}
 	assert.Contains(t, text(owned), pointer+"rancher config status -o json")
 	assert.NotContains(t, text(pasted), pointer)
@@ -420,12 +420,13 @@ func TestAnEmailStyleUserNameKeepsItsTextAndGetsNoUserIDCommand(t *testing.T) {
 	assert.Contains(t, text, "the user id 'alice@example.com' is not a Rancher user id")
 	assert.NotContains(t, clierr.RemedyOpenersToWord(text), "grant 'alice@example.com'")
 	assert.Contains(t, text, "grant <user-id>")
-	ce := userCheck{userID: "u-abc12"}.entryOwnerRefused(&config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}, "prod", id, false, true)
+	ce := userCheck{userID: "u-abc12"}.entryOwnerRefused(&config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}, "prod", id, false, true)
 	assert.Contains(t, ce.Message, "Rancher user 'alice@example.com'")
 }
 
 // TestEveryUserIDFieldHasASourceRowOrAReason asserts that every struct field
-// named like a user id, an owner, a user name or a login-as user in internal/token,
+// named like a user id, an owner, a user name or a login-as user, or named
+// User (the user an entry records, whose ID is a user id), in internal/token,
 // internal/config and internal/clierr is listed here with the source row that
 // plants an id in it or the reason it needs none; a new field fails until it is
 // listed, and so does an entry that names no field. Limits: the scan reads
@@ -447,27 +448,26 @@ func TestEveryUserIDFieldHasASourceRowOrAReason(t *testing.T) {
 		"config.yaml owner, next login warning",
 	}
 	listed := map[string]listing{
-		"token.AcquireError.SessionUserID":          {rows: []string{"session owner, 403 login"}},
-		"token.CreateResult.UserID":                 {rows: []string{"token create owner", "cluster token create owner", "sign-in owner", "SelfSubjectReview user name"}},
-		"token.noTerminalCall.userID":               {reason: "the call's own --user-id, checked by ValidUserID before any text is built"},
-		"token.userCheck.userID":                    {reason: "the call's own --user-id, checked by ValidUserID before any text is built"},
-		"token.revocationItem.owner":                {rows: []string{"record owner, manual revoke warning"}},
-		"token.LoginCredential.UserID":              {reason: "reaches text only through the CreateResult and AcquireError rows"},
-		"token.runParams.UserID":                    {reason: "the call's own --user-id, checked by ValidUserID before any text is built"},
-		"config.CacheBinding.userID":                {reason: "the call's own --user-id, checked by ValidUserID before it is bound"},
-		"config.CacheBinding.tokenUserID":           {reason: "the owner recorded for the binding; not placed in any text"},
-		"config.entryInputRow.owner":                {reason: "the owner recorded for an entry; written to config.yaml only"},
-		"config.CachedRecord.TokenUserID":           {rows: []string{"record owner, recovery advice"}},
-		"config.Server.TokenUserID":                 {rows: configRows},
-		"config.cachedCred.UserID":                  {reason: "the owner of a cached credential; not placed in any text"},
-		"config.cachedCred.TokenUserID":             {reason: "the owner recorded for a cached credential; not placed in any text"},
-		"config.CachedCredInfo.TokenUserID":         {reason: "the owner recorded for a cached credential; reaches text through the revocation rows"},
-		"config.PersistLoginInput.TokenUserID":      {reason: "the owner a login records; written to config.yaml only"},
-		"config.PersistLoginOutcome.ReplacedUserID": {reason: "text built in internal/commands/auth through clierr.IDText (replacedUserWarning), which has its own rows"},
-		"clierr.SupersededToken.UserID":             {rows: []string{"superseded record owner, kept warning"}},
-		"clierr.PriorEntry.TokenUserID":             {rows: []string{"prior entry of an auth login failure"}},
-		"token.NotRevokedToken.LoginAs":             {rows: []string{"owner of a token that may still be live, revocation report"}},
-		"config.RecordAdvice.LoginAs":               {rows: []string{"record owner, recovery advice"}},
+		"token.AcquireError.SessionUserID":     {rows: []string{"session owner, 403 login"}},
+		"token.CreateResult.UserID":            {rows: []string{"token create owner", "cluster token create owner", "sign-in owner", "SelfSubjectReview user name"}},
+		"token.noTerminalCall.userID":          {reason: "the call's own --user-id, checked by ValidUserID before any text is built"},
+		"token.userCheck.userID":               {reason: "the call's own --user-id, checked by ValidUserID before any text is built"},
+		"token.revocationItem.owner":           {rows: []string{"record owner, manual revoke warning"}},
+		"token.LoginCredential.UserID":         {reason: "reaches text only through the CreateResult and AcquireError rows"},
+		"token.runParams.UserID":               {reason: "the call's own --user-id, checked by ValidUserID before any text is built"},
+		"config.CacheBinding.userID":           {reason: "the call's own --user-id, checked by ValidUserID before it is bound"},
+		"config.CacheBinding.tokenUserID":      {reason: "the owner recorded for the binding; not placed in any text"},
+		"config.entryInputRow.owner":           {reason: "the owner recorded for an entry; written to config.yaml only"},
+		"config.CachedRecord.TokenUserID":      {rows: []string{"record owner, recovery advice"}},
+		"config.Server.User":                   {rows: configRows},
+		"config.cachedCred.UserID":             {reason: "the owner of a cached credential; not placed in any text"},
+		"config.cachedCred.TokenUserID":        {reason: "the owner recorded for a cached credential; not placed in any text"},
+		"config.CachedCredInfo.TokenUserID":    {reason: "the owner recorded for a cached credential; reaches text through the revocation rows"},
+		"config.PersistLoginInput.TokenUserID": {reason: "the owner a login records; written to config.yaml only"},
+		"clierr.SupersededToken.UserID":        {rows: []string{"superseded record owner, kept warning"}},
+		"clierr.PriorEntry.TokenUserID":        {rows: []string{"prior entry of an auth login failure"}},
+		"token.NotRevokedToken.LoginAs":        {rows: []string{"owner of a token that may still be live, revocation report"}},
+		"config.RecordAdvice.LoginAs":          {rows: []string{"record owner, recovery advice"}},
 	}
 	rowNames := map[string]bool{}
 	for _, src := range userIDSources() {
@@ -507,7 +507,7 @@ func TestEveryUserIDFieldHasASourceRowOrAReason(t *testing.T) {
 				for _, field := range st.Fields.List {
 					for _, name := range field.Names {
 						lower := strings.ToLower(name.Name)
-						if strings.HasSuffix(lower, "userid") || strings.HasSuffix(lower, "loginas") || lower == "owner" || lower == "username" {
+						if strings.HasSuffix(lower, "userid") || strings.HasSuffix(lower, "loginas") || lower == "owner" || lower == "username" || name.Name == "User" {
 							found = append(found, fmt.Sprintf("%s.%s.%s", file.Name.Name, ts.Name.Name, name.Name))
 						}
 					}

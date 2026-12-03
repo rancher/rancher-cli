@@ -74,7 +74,7 @@ func (f serverFixture) expand(text string) string {
 // current server and C as an entry named named, and each server has a facts
 // file with its own version.
 func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
-	const config3 = "currentServer: cur\nservers:\n  cur:\n    url: {B}\n  named:\n    url: {C}\n"
+	const config3 = "defaultProfile: cur\nprofiles:\n  cur:\n    url: {B}\n  named:\n    url: {C}\n"
 	rows := []struct {
 		name string
 		args string
@@ -103,11 +103,10 @@ func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
 		{"logout all and a name", "auth logout --all named", "", ""},
 		{"logout absent entry", "auth logout nope", "", ""},
 		{"delete-token", "auth delete-token nope", "", ""},
-		{"add-server", "config add-server x --url {A}", "", "A"},
-		{"update-server typed url", "config update-server named --url {A}", "", "A"},
-		{"update-server named entry", "config update-server named", "", "C"},
-		{"delete-server named entry", "config delete-server named", "", "C"},
-		{"delete-server absent entry", "config delete-server nope", "", ""},
+		{"set-server-ca named entry", "auth set-server-ca named --clear-cacert", "", "C"},
+		{"set-server-ca absent entry", "auth set-server-ca nope --clear-cacert", "", ""},
+		{"delete-profile named entry", "auth delete-profile named", "", "C"},
+		{"delete-profile absent entry", "auth delete-profile nope", "", ""},
 		{"auth status", "auth status", "", "B"},
 		{"auth status with the variable set", "auth status", "{A}", "A"},
 		{"kubeconfig", "kubeconfig", "", "B"},
@@ -147,7 +146,7 @@ func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
 // that the exec plugin records its own server whatever the variable says: the
 // config has B as the default and C as the entry named.
 func TestTheRecordedServerIsTheProfileTheRunNames(t *testing.T) {
-	const config3 = "currentServer: cur\nservers:\n  cur:\n    url: {B}\n  named:\n    url: {C}\n"
+	const config3 = "defaultProfile: cur\nprofiles:\n  cur:\n    url: {B}\n  named:\n    url: {C}\n"
 	rows := []struct {
 		name    string
 		args    string
@@ -228,7 +227,7 @@ func serverMapViolations(ds []runtime.Descriptor, current []string) []string {
 
 // entryArgumentCommands take a server entry as a positional argument.
 var entryArgumentCommands = []string{
-	"auth login", "auth logout", "config delete-server", "config update-server", "auth set-default-profile",
+	"auth login", "auth logout", "auth delete-profile", "auth set-server-ca", "auth set-default-profile",
 }
 
 // TestTheServerMapCoversItsClass asserts every local command with server

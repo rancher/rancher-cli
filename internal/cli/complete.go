@@ -80,8 +80,8 @@ type configView struct {
 }
 
 func newConfigView(cfg *config.Config, dir string) runtime.ConfigView {
-	srvNames := make([]string, 0, len(cfg.Servers))
-	for k := range cfg.Servers {
+	srvNames := make([]string, 0, cfg.EntryCount())
+	for k := range cfg.Entries() {
 		srvNames = append(srvNames, k)
 	}
 	sort.Strings(srvNames)

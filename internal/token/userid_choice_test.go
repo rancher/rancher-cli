@@ -35,7 +35,7 @@ func (x *ownerFixture) setCurrent(entry string) {
 	x.t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(x.t, err)
-	cfg.CurrentServer = entry
+	cfg.DefaultProfile = entry
 	require.NoError(x.t, cfg.Write())
 }
 
@@ -87,7 +87,7 @@ func TestUserIDWithoutANameChoosesAmongTheEntriesRecordingTheUser(t *testing.T) 
 		for _, e := range []string{"a-user", "b-user"} {
 			cfg, err := config.Load(config.FilePath(x.dir))
 			require.NoError(t, err)
-			require.NoError(t, x.store.DeleteToken(config.ServerRef{Name: e, URL: cfg.Servers[e].URL}))
+			require.NoError(t, x.store.DeleteToken(config.ServerRef{Name: e, URL: cfg.Entry(e).URL}))
 		}
 		x.setCurrent("b-user")
 		x.forgetReads()
@@ -157,7 +157,7 @@ func TestUserIDFallsBackOnlyToItsOwnPluginLoginEntries(t *testing.T) {
 		assert.Equal(t, "user-alice", got, "the call signs in")
 		assert.NotContains(t, x.store.reads(), "exec-login-bob-entry")
 		_, own := x.stored(x.pluginEntryOf("user-alice"))
-		assert.Equal(t, "user-alice", own.TokenUserID, "and makes an entry of its own")
+		assert.Equal(t, "user-alice", own.User.ID, "and makes an entry of its own")
 	})
 	t.Run("several of the user's", func(t *testing.T) {
 		x := newOwnerFixture(t, true, testrancher.Options{})
@@ -169,9 +169,9 @@ func TestUserIDFallsBackOnlyToItsOwnPluginLoginEntries(t *testing.T) {
 		_, err := x.call("prod-c-test", "user-alice", "alice", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
-		assert.Equal(t, "more than one login entry the exec plugin created answers for "+x.srv.URL+" ('exec-login-one', 'exec-login-two'); "+
+		assert.Equal(t, "more than one kubectl login answers for "+x.srv.URL+" ('exec-login-one', 'exec-login-two'); "+
 			"to log in to 'prod', pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin; "+
-			"or keep one: for each other entry run rancher auth logout <entry>; then rancher config delete-server <entry>", msg)
+			"or keep one: for each other kubectl login run "+otherEntriesRemoval, msg)
 		assert.Equal(t, "rancher auth login 'prod' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 		require.Len(t, ce.Candidates, 2)
 		assert.Empty(t, x.store.reads()[1:], "nothing is read after the entry the --name identifies")
@@ -248,7 +248,7 @@ func TestSeveralPluginLoginEntriesSignInACallWithoutUserID(t *testing.T) {
 
 // TestUserIDWithoutAClusterAsksForATokenForRancherItself asserts --user-id
 // without --cluster creates a token with no cluster, from a user entry,
-// from the plugin-created login and from an interactive sign-in, whose
+// from the kubectl login and from an interactive sign-in, whose
 // token is the create the sign-in makes with the login token as bearer,
 // checks its owner as every other call's, and caches it by user.
 func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
@@ -286,7 +286,7 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		assert.Equal(t, "user-carol", got)
 		login, entry := x.stored(x.pluginEntryOf("user-carol"))
 		assert.NotEmpty(t, login, "the lane runs without a cluster")
-		assert.Equal(t, "user-carol", entry.TokenUserID)
+		assert.Equal(t, "user-carol", entry.User.ID)
 		assert.Zero(t, scoped(x), "neither the cluster token nor the sign-in names a cluster")
 		assert.True(t, x.cachedIn("", "", "user-carol"))
 	})
@@ -315,7 +315,7 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		_, err := x.callIn("", "prod", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "server entry 'prod' holds the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
+		assert.Equal(t, "profile 'prod' has the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
 			"pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin", msg, "no kubeconfig is regenerated without a cluster")
 	})
 	t.Run("a created token of another user", func(t *testing.T) {
@@ -323,7 +323,7 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		x.entry("prod", "bob", "", false)
 		_, err := x.callIn("", "prod", "user-alice", "", nil)
 		_, msg := refusal(t, err)
-		assert.True(t, strings.HasPrefix(msg, "the stored login of server entry 'prod' belongs to Rancher user 'user-bob', not to 'user-alice'"), msg)
+		assert.True(t, strings.HasPrefix(msg, "the stored login of profile 'prod' belongs to Rancher user 'user-bob', not to 'user-alice'"), msg)
 		assert.False(t, x.cachedIn("", "prod", "user-alice"))
 	})
 	t.Run("without a terminal, nothing to sign in with", func(t *testing.T) {
@@ -335,7 +335,7 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 			"run kubectl once in a terminal and sign in as 'user-carol'; the token it keeps lasts until it expires; "+
 			"<name> stands for a name of your choice; or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
 			"rancher auth login <name> --url '"+x.serverID()+"' --token-stdin; "+
-			"or write the kubeconfig again from a profile that holds a login with: rancher --profile <entry> kubeconfig --cluster <id>", msg)
+			"or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster <id>", msg)
 	})
 }
 

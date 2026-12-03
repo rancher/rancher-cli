@@ -85,7 +85,7 @@ func TestRefusedLoginHint(t *testing.T) {
 		listed[string(r.provenance)] = true
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
-			cmd, ok := RefusedLoginHint("prod", Server{Provenance: r.provenance, TokenAuthConfig: r.authConfig})
+			cmd, ok := RefusedLoginHint("prod", Server{Provenance: r.provenance, AuthConfig: r.authConfig})
 			if r.want == "" {
 				assert.False(t, ok)
 				return
@@ -115,7 +115,7 @@ func TestRefusedLoginHintForNamesThatCannotBePrinted(t *testing.T) {
 	})
 	t.Run("an auth config name", func(t *testing.T) {
 		t.Parallel()
-		cmd, ok := RefusedLoginHint("prod", Server{Provenance: clierr.ProvenanceDerived, TokenAuthConfig: "bad\x00name"})
+		cmd, ok := RefusedLoginHint("prod", Server{Provenance: clierr.ProvenanceDerived, AuthConfig: "bad\x00name"})
 		require.True(t, ok)
 		assert.False(t, cmd.OK())
 		assert.Empty(t, cmd.Field())
@@ -135,9 +135,9 @@ func TestRefusedLoginHintForNamesThatCannotBePrinted(t *testing.T) {
 // entry has no stored token.
 func TestEffectiveLoginRemedy(t *testing.T) {
 	cfg := &Config{
-		CurrentServer: "prod",
-		Servers: map[string]Server{"prod": {
-			URL: "https://rancher.example.com", Provenance: clierr.ProvenanceDerived, TokenAuthConfig: "corp-ldap",
+		DefaultProfile: "prod",
+		Profiles: map[string]Server{"prod": {
+			URL: "https://rancher.example.com", Provenance: clierr.ProvenanceDerived, AuthConfig: "corp-ldap",
 		}},
 	}
 	const want = "rancher auth login 'prod' --auth-provider 'corp-ldap'"
@@ -169,14 +169,14 @@ func TestEffectiveLoginRemedy(t *testing.T) {
 		require.Empty(t, eff.Token)
 		assert.Empty(t, eff.LoginRemedy.String(), "the zero Command")
 	})
-	t.Run("the exec plugin's own login entry", func(t *testing.T) {
+	t.Run("a default that names a plugin login", func(t *testing.T) {
 		plugin := &Config{
-			CurrentServer: "exec-login-r.ex",
-			Servers:       map[string]Server{"exec-login-r.ex": {URL: "https://rancher.example.com", Provenance: clierr.ProvenanceExecLogin}},
+			DefaultProfile: "exec-login-r.ex",
+			PluginLogins:   map[string]Server{"exec-login-r.ex": {URL: "https://rancher.example.com", Provenance: clierr.ProvenanceExecLogin}},
 		}
 		eff, err := plugin.Effective(&recordingStore{name: "exec-login-r.ex", token: "stored-id:stored-secret"})
 		require.NoError(t, err)
-		require.NotEmpty(t, eff.Token)
+		assert.Empty(t, eff.Token, "a plugin login is no profile: the default names none, and no credential is read")
 		assert.Empty(t, eff.LoginRemedy.String(), "the zero Command")
 	})
 }

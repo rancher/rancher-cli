@@ -108,7 +108,7 @@ func TestFirstAutoLoginOnALockedKeychainRefuses(t *testing.T) {
 	config.ResetKeyringUsableCacheForTest(t)
 	t.Cleanup(config.SetKeyringBackendForTest(cmdtest.FailingKeychain{Err: cmdtest.SecurityExitError(t, 128), FailSet: true}))
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"acme": {URL: "https://r.ex"}}, CurrentServer: "acme"}
+	cfg := &config.Config{Profiles: map[string]config.Server{"acme": {URL: "https://r.ex"}}, DefaultProfile: "acme"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	before, err := os.ReadFile(config.FilePath(dir))

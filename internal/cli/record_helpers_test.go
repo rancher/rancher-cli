@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/telemetry"
 )
@@ -50,20 +51,27 @@ func restoreArgv(tb testing.TB) {
 	tb.Cleanup(func() { rawArgv, rawCurrentWord, rawCompleting = orig, origW, origP })
 }
 
-// writeConfig writes text as the config.yaml of dir.
+// writeConfig writes text, the body of a config.yaml of the version this
+// build reads (cmdtest.ConfigYAML adds the version line), as the config.yaml
+// of dir.
 func writeConfig(tb testing.TB, dir, text string) {
 	tb.Helper()
 	require.NoError(tb, os.MkdirAll(dir, 0o700))
-	require.NoError(tb, os.WriteFile(config.FilePath(dir), []byte(text), 0o600))
+	require.NoError(tb, os.WriteFile(config.FilePath(dir), []byte(cmdtest.ConfigYAML(text)), 0o600))
 }
 
-// serverConfig is a config.yaml with the named servers and the current one.
+// setEntry writes s as the entry name of cfg, in the map of its kind
+// (cmdtest.SetEntry).
+func setEntry(cfg *config.Config, name string, s config.Server) { cmdtest.SetEntry(cfg, name, s) }
+
+// serverConfig is a config.yaml body with the named profiles and the default
+// one.
 func serverConfig(current string, servers map[string]string) string {
 	var b strings.Builder
 	if current != "" {
-		b.WriteString("currentServer: " + current + "\n")
+		b.WriteString("defaultProfile: " + current + "\n")
 	}
-	b.WriteString("servers:\n")
+	b.WriteString("profiles:\n")
 	for name, url := range servers {
 		b.WriteString("  " + name + ":\n    url: " + url + "\n")
 	}
@@ -184,7 +192,7 @@ func runWithContext(tb testing.TB, ctx context.Context, root *Command, argv ...s
 // legacy token command's, for the user kube.
 func seedCachedHit(tb testing.TB, dir, server string) {
 	tb.Helper()
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: server, CacheBindingID: "b1"}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: server, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(tb, cfg.Write())
 	store := config.NewFileStore(dir)

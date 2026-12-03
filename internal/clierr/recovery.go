@@ -7,9 +7,10 @@ import (
 
 // RecoverySequenceAssumption is the sentence every rendering of the
 // recovery sequence carries: the sequence binds the delete to the recorded
-// server through the current-server pointer, which an environment override
-// would win over.
-const RecoverySequenceAssumption = "assumes RANCHER_CLI_URL and RANCHER_CLI_TOKEN are unset; either would override the current server the sequence selects"
+// server through the --profile it names for the run, and a run with
+// --profile is refused while RANCHER_CLI_TOKEN is set or RANCHER_CLI_URL
+// names another server.
+const RecoverySequenceAssumption = "assumes RANCHER_CLI_URL and RANCHER_CLI_TOKEN are unset; with RANCHER_CLI_TOKEN set, or RANCHER_CLI_URL naming another server, its --profile step is refused"
 
 // RecoveryEntryName is the server entry the recovery sequence logs in
 // under: recover-<host>, with -<port> appended when the URL names one, and
@@ -17,7 +18,7 @@ const RecoverySequenceAssumption = "assumes RANCHER_CLI_URL and RANCHER_CLI_TOKE
 // fragment. It is a convention in the rendered text, not a reserved
 // prefix; a later recovery for the same host reuses the entry, and a
 // recover-<host> that already names a different URL is refused by auth
-// login with its update-server hint.
+// login, which names the profile's removal and a login under that name.
 func RecoveryEntryName(serverURL string) string { return HostEntryName("recover-", serverURL) }
 
 // HostEntryName derives an entry name from a server URL: the prefix, the

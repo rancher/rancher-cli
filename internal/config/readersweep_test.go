@@ -319,7 +319,10 @@ func sweepFamilies() []sweepFamily {
 // "not logged in" once its old copy is gone from the store it was read
 // from, LOGIN_INCOMPLETE between the pending identity record and its
 // settling, CREDENTIAL_STORE_UNAVAILABLE when the row's keychain cannot be
-// reached. It gets its previous credential only while the binding id has
+// reached. A reader of either entry that reads a credential helper while the
+// binding stamp is not the one config.yaml carries - after the login's stamp
+// write, before its config.yaml write - gets the retryable refusal of a
+// config.yaml that changed during the read, and only then. It gets its previous credential only while the binding id has
 // not advanced or its cache writes are paused, and until the binding id
 // advances a reader of prod with the variable unset gets exactly its
 // answer from before, unless the prelude is finishing an earlier change
@@ -475,8 +478,10 @@ func runSweepRow(t *testing.T, r sweepRow) {
 			violations = append(violations, fmt.Sprintf("%s: config.yaml cannot be read: %v", label, lerr))
 			return
 		}
+		stamp, stampOK := ReadBindingStamp(lockDir.path)
 		moment := sweepMoment{r: r, cur: cur, pending: pending, baseline: baseline, baseStore: baseStore,
-			stored: func(store string) string { return stored("prod", store) }}
+			stored:     func(store string) string { return stored("prod", store) },
+			stampMoved: !stampOK || stamp != cur.BindingStamp}
 		for _, m := range modes {
 			if v := moment.judge(m, read(m)); v != "" {
 				violations = append(violations, fmt.Sprintf("%s: %s %s", label, m, v))
@@ -519,9 +524,9 @@ func runSweepRow(t *testing.T, r sweepRow) {
 	case lock != "":
 		assert.Equal(t, r.declared, cur.CredentialStore, "a refused login declares nothing")
 		if r.prodNew {
-			assert.NotContains(t, cur.Servers, "prod", "a refused login creates no entry")
+			assert.NotContains(t, cur.EntryNames(), "prod", "a refused login creates no entry")
 		} else {
-			assert.Equal(t, "b0", cur.Servers["prod"].CacheBindingID, "a refused login leaves prod's entry as it was")
+			assert.Equal(t, "b0", cur.Entry("prod").CacheBindingID, "a refused login leaves prod's entry as it was")
 		}
 		pin := r.pin
 		if want.preludeRan {
@@ -531,7 +536,7 @@ func runSweepRow(t *testing.T, r sweepRow) {
 	case want.commitFails != "":
 		require.Error(t, lerr, "a commit to a store that cannot be reached fails")
 		assert.Equal(t, want.commitFails, classifySweepError(lerr))
-		assert.Contains(t, cur.Servers, "prod", "the entry stays as the handle for the credential that may have landed")
+		assert.Contains(t, cur.EntryNames(), "prod", "the entry stays as the handle for the credential that may have landed")
 	default:
 		require.NoError(t, lerr)
 		assert.Positive(t, writes, "the login wrote something a reader could observe")
@@ -560,7 +565,7 @@ func runSweepRow(t *testing.T, r sweepRow) {
 			}
 			removed++
 		}
-		notices := slices.DeleteFunc(slices.Clone(out.Warnings), func(w string) bool { return !strings.Contains(w, "that no entry named") })
+		notices := slices.DeleteFunc(slices.Clone(out.Warnings), func(w string) bool { return !strings.Contains(w, "that no profile or kubectl login named") })
 		assert.Len(t, notices, removed, "one notice for each credential left under prod that was removed: %v", out.Warnings)
 	}
 	for _, store := range r.staging {
@@ -639,6 +644,9 @@ type sweepMoment struct {
 	baseline  map[sweepMode]sweepAnswer
 	baseStore map[sweepMode]string
 	stored    func(store string) string
+	// stampMoved is a binding stamp file that does not hold the stamp
+	// config.yaml carries.
+	stampMoved bool
 }
 
 // judge returns the rule a reader's answer breaks, or "".
@@ -646,7 +654,13 @@ func (c sweepMoment) judge(m sweepMode, got sweepAnswer) string {
 	if got.kind == answerBothStores && c.baseline[m].kind != answerBothStores {
 		return "gets the both-stores error in the middle of the login"
 	}
-	_, configured := c.cur.Servers[m.entry]
+	if got.kind == answerStampMoved {
+		if c.stampMoved {
+			return ""
+		}
+		return "gets the refusal of a config.yaml that changed during a helper read, though the binding stamp is the one config.yaml carries"
+	}
+	_, configured := c.cur.LookupEntry(m.entry)
 	conflict := configured && m.v != "" && c.cur.CredentialStore != "" && m.v != c.cur.CredentialStore
 	switch {
 	case conflict && got.kind != answerConflict:
@@ -668,7 +682,7 @@ func (c sweepMoment) judge(m sweepMode, got sweepAnswer) string {
 		}
 		return ""
 	}
-	prod, configured := c.cur.Servers["prod"]
+	prod, configured := c.cur.LookupEntry("prod")
 	advanced := configured && prod.CacheBindingID != "b0"
 	if m.v == "" && !advanced && c.r.start != startPinLeft && got != ref {
 		return fmt.Sprintf("gets %s before the login wrote its entry, not its answer from before, %s", got, ref)
@@ -749,7 +763,7 @@ func seedSweepDir(t *testing.T, r sweepRow, s sweepState, leftFor string) sweepD
 		d.helperState = filepath.Join(t.TempDir(), "helper.json")
 		setHelperState(t, r, d)
 	}
-	cfg := &Config{CredentialStore: r.declared, TokenReuse: r.login == loginPlugin, Servers: map[string]Server{}}
+	cfg := &Config{CredentialStore: r.declared, TokenReuse: r.login == loginPlugin, Profiles: map[string]Server{}}
 	if !r.prodNew {
 		prod := Server{URL: sweepURLs["prod"], CacheBindingID: "b0"}
 		if r.start == startPinLeft {
@@ -757,10 +771,11 @@ func seedSweepDir(t *testing.T, r sweepRow, s sweepState, leftFor string) sweepD
 			// paused until a later login finishes it.
 			prod.CacheWritesPaused = PauseLocked
 		}
-		cfg.Servers["prod"], cfg.CurrentServer = prod, "prod"
+		cfg.SetEntry("prod", prod)
+		cfg.DefaultProfile = "prod"
 	}
 	if r.hasStaging {
-		cfg.Servers["staging"] = Server{URL: sweepURLs["staging"]}
+		cfg.SetEntry("staging", Server{URL: sweepURLs["staging"]})
 	}
 	cfg.SetPath(FilePath(d.path))
 	require.NoError(t, cfg.Write())
@@ -779,7 +794,7 @@ func seedSweepDir(t *testing.T, r sweepRow, s sweepState, leftFor string) sweepD
 	deleteStep := func(entry, store string) transitionStep {
 		vid, err := newTransitionID()
 		require.NoError(t, err)
-		st := transitionStep{Kind: transitionDelete, Entry: entry, Source: store,
+		st := transitionStep{Kind: transitionDelete, Entry: entry, EntryKind: stepEntryKind(entry), Source: store,
 			VerificationID: vid, CredentialDigest: credentialFingerprint(vid, sweepToken(entry, store))}
 		switch {
 		case store == backendKeychain && accounts[entry] != "":
@@ -895,7 +910,7 @@ func sweepPersist(t *testing.T, r sweepRow, dir, pre, policy string, disclosed b
 		return PersistLoginCredential(t.Context(), dir, PersistLoginInput{
 			Name: "prod", CollisionSuffix: true, CanonicalURL: sweepURLs["prod"],
 			Provenance: clierr.ProvenanceExecLogin, Bearer: matrixNewToken,
-			OwnsEntry: true, Decision: &d, ReadOnlyStoreIsFailure: true,
+			OwnsEntry: true, Decision: &d,
 			Policy: d.Policy, ObservedDeclaration: cfg.CredentialStore,
 			Declaration: DeclarationFor(cfg.CredentialStore, "", d.Policy),
 			OpenStore:   OpenResolvedStore,

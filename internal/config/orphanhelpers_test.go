@@ -31,10 +31,10 @@ func undeclaredHelperOrphanFixture(t *testing.T) (dir, statePath string) {
 	resetKeyringUsableCache()
 	t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
 	dir = t.TempDir()
-	cfg := &Config{Servers: map[string]Server{"staging": {URL: "https://staging.ex"}}}
+	cfg := &Config{Profiles: map[string]Server{"staging": {URL: "https://staging.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
-	require.NoError(t, newExecStore("fake", dir).SetToken(ServerRef{Name: "prod", URL: orphanHelperURL}, "prod-orphan-helper"))
+	require.NoError(t, newExecStore("fake", dir, nil).SetToken(ServerRef{Name: "prod", URL: orphanHelperURL}, "prod-orphan-helper"))
 	return dir, statePath
 }
 
@@ -89,7 +89,7 @@ func recordOrphan(t *testing.T, dir, helper string) {
 // prod's leftover credential, with cause in the parentheses.
 func orphanRemedy(dir, helper, cause string) string {
 	records := filepath.Join(CanonicalDir(dir), helperRecordsFileName)
-	return "the credential helper " + helper + " holds a credential stored under 'prod' that no entry names and could not erase it (" + cause +
+	return "the credential helper " + helper + " has a credential stored under 'prod' that no profile or kubectl login names and could not erase it (" + cause +
 		"); make " + helper + " available on PATH (or working) and run this command again, or use a different --config; if " +
 		helper + " is gone for good, remove the 'prod' record for " + helper + " from " + records
 }
@@ -98,7 +98,7 @@ func orphanRemedy(dir, helper, cause string) string {
 // the erase covers every helper this directory's records name for the new
 // entry, not only the one the creating process uses. On a directory that
 // declares no store, a reader whose credential store variable names that
-// other helper is served whatever the helper holds under the new entry's
+// other helper is served whatever the helper has under the new entry's
 // name and URL, from the entry write on. The login erases it first, with a
 // notice, so that reader finds no credential at any write the login makes
 // and the helper's own state no longer holds it. The plugin's login and
@@ -110,7 +110,7 @@ func TestALoginCreatingAnEntryErasesAnOrphanFromAHelperItDoesNotUse(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, statePath := undeclaredHelperOrphanFixture(t)
-			require.Contains(t, fakeHelperCreds(t, statePath), orphanHelperURL+"\nprod", "the helper holds the orphan before")
+			require.Contains(t, fakeHelperCreds(t, statePath), orphanHelperURL+"\nprod", "the helper has the orphan before")
 			type observation struct {
 				what string
 				tok  string
@@ -124,7 +124,7 @@ func TestALoginCreatingAnEntryErasesAnOrphanFromAHelperItDoesNotUse(t *testing.T
 
 			out, err := PersistLoginCredential(t.Context(), dir, creatingLoginInput(provenance))
 			require.NoError(t, err)
-			assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that no entry named, from the credential helper fake")
+			assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that no profile or kubectl login named, from the credential helper fake")
 			assert.Empty(t, fakeHelperCreds(t, statePath), "the helper no longer holds the orphan")
 			assert.Empty(t, helperRecordedNames(t, dir, "fake"), "and the directory no longer records it")
 			var noToken bool
@@ -226,7 +226,7 @@ func TestACreatingCommandRefusesARecordedHelperThatCannotErase(t *testing.T) {
 
 			after, lerr := Load(FilePath(dir))
 			require.NoError(t, lerr)
-			assert.NotContains(t, after.Servers, "prod", "no entry was written")
+			assert.NotContains(t, after.EntryNames(), "prod", "no entry was written")
 			assert.Equal(t, before, helperRecordedNames(t, dir, tc.helper), "the record stays for a later attempt")
 			assert.NoFileExists(t, PinPath(dir))
 			assert.NoFileExists(t, TransitionPath(dir))
@@ -248,20 +248,20 @@ func TestARecordedHelperThatFailsLeavesTheEraseBeforeItDone(t *testing.T) {
 	state2 := filepath.Join(t.TempDir(), "state2.json")
 	t.Setenv("FAKEHELPER2_STATE", state2)
 	t.Setenv("FAKEHELPER2_MODE", "ok")
-	require.NoError(t, newExecStore("fake2", dir).SetToken(ServerRef{Name: "prod", URL: orphanHelperURL}, "prod-orphan-helper-2"))
+	require.NoError(t, newExecStore("fake2", dir, nil).SetToken(ServerRef{Name: "prod", URL: orphanHelperURL}, "prod-orphan-helper-2"))
 	require.Equal(t, []string{"prod"}, helperRecordedNames(t, dir, "fake2"))
 	t.Setenv("FAKEHELPER2_MODE", "fail")
 
 	out, err := PersistLoginCredential(t.Context(), dir, creatingLoginInput(clierr.ProvenanceExecLogin))
-	require.ErrorContains(t, err, "the credential helper fake2 holds a credential stored under 'prod' that no entry names and could not erase it")
-	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that no entry named, from the credential helper fake\n",
+	require.ErrorContains(t, err, "the credential helper fake2 has a credential stored under 'prod' that no profile or kubectl login names and could not erase it")
+	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that no profile or kubectl login named, from the credential helper fake\n",
 		"the first erase is done and reported")
 	assert.Empty(t, fakeHelperCreds(t, statePath), "the first helper holds nothing")
 	assert.Empty(t, helperRecordedNames(t, dir, "fake"))
 	assert.Equal(t, []string{"prod"}, helperRecordedNames(t, dir, "fake2"), "the failing helper's record stays")
 	after, lerr := Load(FilePath(dir))
 	require.NoError(t, lerr)
-	assert.NotContains(t, after.Servers, "prod", "no entry was written")
+	assert.NotContains(t, after.EntryNames(), "prod", "no entry was written")
 	assert.Empty(t, keychainTokenFor(t, dir, "prod"), "and no credential")
 }
 
@@ -292,14 +292,14 @@ func TestCheckOrphanCredentialsRefusesAMissingRecordedHelperAndWritesNothing(t *
 
 	cerr := CheckOrphanCredentials(dir, cfg, "prod")
 	ce := assertStoreUnavailable(t, cerr)
-	assert.Contains(t, ce, "the credential helper gone holds a credential stored under 'prod'")
+	assert.Contains(t, ce, "the credential helper gone has a credential stored under 'prod'")
 	assert.Equal(t, before, entries(), "the check wrote nothing")
 
 	_, rerr := RemoveOrphanCredentials(t.Context(), dir, cfg, "prod")
 	require.Error(t, rerr)
 	assert.Equal(t, cerr.Error(), rerr.Error(), "the removal under the lock gives the same error")
 
-	require.NoError(t, CheckOrphanCredentials(dir, &Config{Servers: map[string]Server{"prod": {}}}, "prod"), "an entry that exists is not an orphan")
+	require.NoError(t, CheckOrphanCredentials(dir, &Config{Profiles: map[string]Server{"prod": {}}}, "prod"), "an entry that exists is not an orphan")
 
 	bare := filepath.Join(t.TempDir(), "never-created")
 	require.NoError(t, CheckOrphanCredentials(bare, cfg, "prod"))
@@ -328,7 +328,7 @@ func TestCheckOrphanCredentialsTakesNoRecordsLockWhenTheRecordsFileExists(t *tes
 	require.NoError(t, os.Remove(lock))
 	require.FileExists(t, filepath.Join(dir, helperRecordsFileName))
 
-	require.ErrorContains(t, CheckOrphanCredentials(dir, cfg, "prod"), "the credential helper gone holds a credential stored under 'prod'")
+	require.ErrorContains(t, CheckOrphanCredentials(dir, cfg, "prod"), "the credential helper gone has a credential stored under 'prod'")
 	assert.NoFileExists(t, lock, "the check took no records lock")
 }
 

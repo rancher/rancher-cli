@@ -101,7 +101,7 @@ func TestTheExecPluginAndKubeconfigRemediesNameTheirDirectory(t *testing.T) {
 
 	t.Run("kubeconfig for an entry with no login", func(t *testing.T) {
 		require.NoError(t, os.RemoveAll("acct"))
-		writeRemedyConfig(t, "acct", &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: "https://r.example.com"}}})
+		writeRemedyConfig(t, "acct", &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: "https://r.example.com", User: config.UserByID("u-abc12")}}})
 		got := runRemedyCLI(t, "--config", "acct", "kubeconfig", "--cluster", "c-1")
 		assert.Contains(t, got, `not logged in to "prod"`)
 		assert.Contains(t, got, "hint: rancher"+named+" auth login 'prod'")
@@ -110,7 +110,7 @@ func TestTheExecPluginAndKubeconfigRemediesNameTheirDirectory(t *testing.T) {
 
 	t.Run("get-token for an entry at another URL", func(t *testing.T) {
 		require.NoError(t, os.RemoveAll("acct"))
-		writeRemedyConfig(t, "acct", &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: "https://other.example.com"}}})
+		writeRemedyConfig(t, "acct", &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}})
 		args := []string{"--config", "acct", "auth", "get-token", "--server", "https://r.example.com", "--cluster", "c-1", "--name", "prod"}
 		got := runRemedyCLI(t, args...)
 		assert.Contains(t, got, "error (CONFLICT)")
@@ -189,10 +189,10 @@ func TestTheLegacyTokenCommandNamesItsDirectory(t *testing.T) {
 	realWD, err := os.Getwd()
 	require.NoError(t, err)
 	// The only entry at the server holds a URL that cannot be used, so the
-	// call is refused with the command that changes it.
-	writeRemedyConfig(t, "acct", &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://u:p@r.example.com"}}})
+	// call is refused with the commands that move the profile to the address.
+	writeRemedyConfig(t, "acct", &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://u:p@r.example.com"}}})
 	got := runRemedyCLI(t, "--config", "acct", "token", "--server", "https://r.example.com", "--user", "alice")
-	assert.Contains(t, got, "config update-server")
+	assert.Contains(t, got, "auth delete-profile")
 	assertEveryCommandNames(t, got, " --config '"+filepath.Join(realWD, "acct")+"'")
 }
 
@@ -238,7 +238,7 @@ func TestALoadFailureNamesTheDirectoryThroughTheCommandTree(t *testing.T) {
 	t.Setenv(config.EnvToken, "")
 	t.Setenv(config.EnvCredentialStore, "")
 	prev := openDirectory
-	openDirectory = func(string, bool) (config.CredStore, *config.CacheAnchor, error) {
+	openDirectory = func(string, bool, config.Reading) (config.CredStore, *config.CacheAnchor, error) {
 		return nil, nil, errors.New("config.yaml cannot be read; run " + clierr.Rancher + " config status")
 	}
 	t.Cleanup(func() { openDirectory = prev })

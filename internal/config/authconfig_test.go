@@ -18,20 +18,22 @@ import (
 // recorded corp-ldap.
 func authConfigDirectory() *Config {
 	plugin := func(id, authConfig string) Server {
-		return Server{URL: "https://r.ex", CacheBindingID: id, TokenUserID: "u-alice", TokenAuthConfig: authConfig, Provenance: clierr.ProvenanceExecLogin}
+		return Server{URL: "https://r.ex", CacheBindingID: id, User: UserByID("u-alice"), AuthConfig: authConfig, Provenance: clierr.ProvenanceExecLogin}
 	}
-	return &Config{CurrentServer: "prod", TokenReuse: true, Servers: map[string]Server{
-		"prod":               {URL: "https://r.ex", CacheBindingID: "b-prod", TokenUserID: "u-alice", TokenAuthConfig: "corp-ldap"},
-		"staging":            {URL: "https://r.ex", CacheBindingID: "b-staging", TokenUserID: "u-alice"},
-		"other":              {URL: "https://r.ex", CacheBindingID: "b-other", TokenUserID: "u-alice", TokenAuthConfig: "openldap"},
-		"bobs":               {URL: "https://r.ex", CacheBindingID: "b-bob", TokenUserID: "u-bob", TokenAuthConfig: "corp-ldap"},
-		"exec-login-r.ex-a":  plugin("b-pa", "corp-ldap"),
-		"exec-login-r.ex-b":  plugin("b-pb", ""),
-		"exec-login-r.ex-c":  plugin("b-pc", "openldap"),
-		"exec-login-r.ex-d":  plugin("b-pd", "corp-ldap"),
-		"exec-login-r.ex-e":  plugin("b-pe", ""),
-		"elsewhere-corpldap": {URL: "https://other.ex", CacheBindingID: "b-else", TokenUserID: "u-alice", TokenAuthConfig: "corp-ldap"},
-	}}
+	return &Config{DefaultProfile: "prod", TokenReuse: true, Profiles: map[string]Server{
+		"prod":               {URL: "https://r.ex", CacheBindingID: "b-prod", User: UserByID("u-alice"), AuthConfig: "corp-ldap"},
+		"staging":            {URL: "https://r.ex", CacheBindingID: "b-staging", User: UserByID("u-alice")},
+		"other":              {URL: "https://r.ex", CacheBindingID: "b-other", User: UserByID("u-alice"), AuthConfig: "openldap"},
+		"bobs":               {URL: "https://r.ex", CacheBindingID: "b-bob", User: UserByID("u-bob"), AuthConfig: "corp-ldap"},
+		"elsewhere-corpldap": {URL: "https://other.ex", CacheBindingID: "b-else", User: UserByID("u-alice"), AuthConfig: "corp-ldap"},
+	},
+		PluginLogins: map[string]Server{
+			"exec-login-r.ex-a": plugin("b-pa", "corp-ldap"),
+			"exec-login-r.ex-b": plugin("b-pb", ""),
+			"exec-login-r.ex-c": plugin("b-pc", "openldap"),
+			"exec-login-r.ex-d": plugin("b-pd", "corp-ldap"),
+			"exec-login-r.ex-e": plugin("b-pe", ""),
+		}}
 }
 
 // TestCacheKeyForCarriesTheAuthConfigAfterTheUserID asserts the key of a
@@ -117,10 +119,10 @@ func TestTheAnsweringPluginEntriesAreTheOnesOfTheAuthConfigElseTheUnrecorded(t *
 		"the entries of the auth config answer, the unrecorded ones do not count")
 	assert.Equal(t, []string{"exec-login-r.ex-c"}, cfg.AnsweringPluginEntries(srv, "u-alice", "openldap"))
 
-	for name := range cfg.Servers {
-		if s := cfg.Servers[name]; s.Provenance == clierr.ProvenanceExecLogin && s.TokenAuthConfig == "corp-ldap" {
-			s.TokenAuthConfig = ""
-			cfg.Servers[name] = s
+	for name := range cfg.Entries() {
+		if s := cfg.Entry(name); s.Provenance == clierr.ProvenanceExecLogin && s.AuthConfig == "corp-ldap" {
+			s.AuthConfig = ""
+			cfg.SetEntry(name, s)
 		}
 	}
 	assert.Equal(t, []string{"exec-login-r.ex-a", "exec-login-r.ex-b", "exec-login-r.ex-d", "exec-login-r.ex-e"}, cfg.AnsweringPluginEntries(srv, "u-alice", "corp-ldap"),
@@ -130,19 +132,19 @@ func TestTheAnsweringPluginEntriesAreTheOnesOfTheAuthConfigElseTheUnrecorded(t *
 
 	one := authConfigDirectory()
 	for _, name := range []string{"exec-login-r.ex-d", "exec-login-r.ex-b", "exec-login-r.ex-e"} {
-		delete(one.Servers, name)
+		one.DeleteEntry(name)
 	}
 	assert.False(t, CacheBindingForIdentified("/d", one, srv, "prod", "u-alice", "corp-ldap").Refused(), "one entry of the auth config answers, beside an unrecorded one that is gone and one of another")
 	two := authConfigDirectory()
 	assert.True(t, CacheBindingForIdentified("/d", two, srv, "staging", "u-alice", "corp-ldap").Refused(), "two entries of the auth config refuse the fallback")
 	for _, name := range []string{"exec-login-r.ex-d"} {
-		delete(two.Servers, name)
+		two.DeleteEntry(name)
 	}
 	assert.False(t, CacheBindingForIdentified("/d", two, srv, "staging", "u-alice", "corp-ldap").Refused(),
 		"the unrecorded entries beside one that recorded the auth config are not counted")
 	unrecorded := authConfigDirectory()
 	for _, name := range []string{"exec-login-r.ex-a", "exec-login-r.ex-d"} {
-		delete(unrecorded.Servers, name)
+		unrecorded.DeleteEntry(name)
 	}
 	assert.True(t, CacheBindingForIdentified("/d", unrecorded, srv, "staging", "u-alice", "corp-ldap").Refused(),
 		"with none of the auth config, two unrecorded entries refuse")
@@ -231,7 +233,7 @@ func TestAnEntryThatRecordsAnAuthConfigEndsTheRecordsThatListedItWithoutOne(t *t
 	// One entry of the auth config answers as the fallback.
 	oneAnswers := func() *Config {
 		c := authConfigDirectory()
-		delete(c.Servers, "exec-login-r.ex-d")
+		c.DeleteEntry("exec-login-r.ex-d")
 		return c
 	}
 	for _, kind := range []struct {
@@ -242,13 +244,13 @@ func TestAnEntryThatRecordsAnAuthConfigEndsTheRecordsThatListedItWithoutOne(t *t
 	}{
 		{"the owner record", authConfigDirectory, func(c *Config) cachedCred {
 			return CacheBindingForOwner("/d", c, srv, "u-alice", "corp-ldap").record("tok", time.Time{}, "", srv, "c-1")
-		}, func(c *Config, v string) { s := c.Servers["staging"]; s.TokenAuthConfig = v; c.Servers["staging"] = s }},
+		}, func(c *Config, v string) { s := c.Entry("staging"); s.AuthConfig = v; c.SetEntry("staging", s) }},
 		{"the identified record", oneAnswers, func(c *Config) cachedCred {
 			return CacheBindingForIdentified("/d", c, srv, "prod", "u-alice", "corp-ldap").record("tok", time.Time{}, "prod", srv, "c-1")
 		}, func(c *Config, v string) {
-			s := c.Servers["exec-login-r.ex-b"]
-			s.TokenAuthConfig = v
-			c.Servers["exec-login-r.ex-b"] = s
+			s := c.Entry("exec-login-r.ex-b")
+			s.AuthConfig = v
+			c.SetEntry("exec-login-r.ex-b", s)
 		}},
 	} {
 		t.Run(kind.name, func(t *testing.T) {
@@ -265,9 +267,9 @@ func TestAnEntryThatRecordsAnAuthConfigEndsTheRecordsThatListedItWithoutOne(t *t
 	// ignores them.
 	plain := CacheBindingForOwner("/d", authConfigDirectory(), srv, "u-alice", "").record("tok", time.Time{}, "", srv, "c-1")
 	changed := authConfigDirectory()
-	s := changed.Servers["staging"]
-	s.TokenAuthConfig = "corp-ldap"
-	changed.Servers["staging"] = s
+	s := changed.Entry("staging")
+	s.AuthConfig = "corp-ldap"
+	changed.SetEntry("staging", s)
 	assert.True(t, anchorFor(changed).valid(plain))
 }
 
@@ -286,9 +288,9 @@ func TestAnEntrysRecordedAuthConfigMovesTheBindingStamp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, cfg, before := seedStampedConfig(t)
-			e := cfg.Servers["prod"]
-			e.TokenAuthConfig = tc.value
-			cfg.Servers["prod"] = e
+			e := cfg.Entry("prod")
+			e.AuthConfig = tc.value
+			cfg.SetEntry("prod", e)
 			require.NoError(t, cfg.Write())
 			after := stampOnDisk(t, dir)
 			if tc.stamped {
@@ -308,8 +310,8 @@ func recordFixture(t *testing.T, mutate func(*Config)) (dir string, binding Cach
 	keyring.MockInit()
 	t.Setenv(EnvCredentialStore, "file")
 	dir = t.TempDir()
-	cfg := &Config{CurrentServer: "prod", TokenReuse: true, CredentialStore: "file", Servers: map[string]Server{
-		"prod": {URL: "https://r.ex", CacheBindingID: "b-prod", TokenUserID: "u-alice"},
+	cfg := &Config{DefaultProfile: "prod", TokenReuse: true, CredentialStore: "file", Profiles: map[string]Server{
+		"prod": {URL: "https://r.ex", CacheBindingID: "b-prod", User: UserByID("u-alice")},
 	}}
 	if mutate != nil {
 		mutate(cfg)
@@ -325,7 +327,7 @@ func recordedAuthConfig(t *testing.T, dir string) string {
 	t.Helper()
 	loaded, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	return loaded.Servers["prod"].TokenAuthConfig
+	return loaded.Entry("prod").AuthConfig
 }
 
 // TestRecordAuthConfigWritesOnlyThatFieldOfThatEntry asserts the write
@@ -341,8 +343,8 @@ func TestRecordAuthConfigWritesOnlyThatFieldOfThatEntry(t *testing.T) {
 	assert.Equal(t, "corp-ldap", recordedAuthConfig(t, dir))
 	loaded, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "b-prod", loaded.Servers["prod"].CacheBindingID, "the credential did not change, so neither does the id")
-	assert.Equal(t, "u-alice", loaded.Servers["prod"].TokenUserID)
+	assert.Equal(t, "b-prod", loaded.Entry("prod").CacheBindingID, "the credential did not change, and neither does the id")
+	assert.Equal(t, "u-alice", loaded.Entry("prod").User.ID)
 	assert.NotEqual(t, before, stampOnDisk(t, dir), "a change of what a record lists moves the stamp")
 	rec := got.record("tok", time.Time{}, "", "https://r.ex", "c-1")
 	require.NotNil(t, rec.Entries)
@@ -371,44 +373,44 @@ func TestRecordAuthConfigIsSkippedWhenAnyGuardFails(t *testing.T) {
 			t.Helper()
 			c, err := Load(FilePath(dir))
 			require.NoError(t, err)
-			s := c.Servers["prod"]
+			s := c.Entry("prod")
 			s.CacheBindingID = "b-prod-2"
-			c.Servers["prod"] = s
+			c.SetEntry("prod", s)
 			require.NoError(t, c.Write())
 		}},
 		{name: "the load showed the entry's cache writes paused", mutate: func(c *Config) {
-			s := c.Servers["prod"]
+			s := c.Entry("prod")
 			s.CacheWritesPaused = PauseLocked
-			c.Servers["prod"] = s
+			c.SetEntry("prod", s)
 		}},
 		{name: "the entry recorded an auth config after the load", after: func(t *testing.T, dir string) {
 			t.Helper()
 			c, err := Load(FilePath(dir))
 			require.NoError(t, err)
-			s := c.Servers["prod"]
-			s.TokenAuthConfig = "openldap"
-			c.Servers["prod"] = s
+			s := c.Entry("prod")
+			s.AuthConfig = "openldap"
+			c.SetEntry("prod", s)
 			require.NoError(t, c.Write())
 		}},
 		{name: "the entry recorded an auth config in the load", mutate: func(c *Config) {
-			s := c.Servers["prod"]
-			s.TokenAuthConfig = "openldap"
-			c.Servers["prod"] = s
+			s := c.Entry("prod")
+			s.AuthConfig = "openldap"
+			c.SetEntry("prod", s)
 		}},
 		{name: "the entry's recorded owner was cleared after the load", after: func(t *testing.T, dir string) {
 			t.Helper()
 			c, err := Load(FilePath(dir))
 			require.NoError(t, err)
-			s := c.Servers["prod"]
-			s.TokenUserID = ""
-			c.Servers["prod"] = s
+			s := c.Entry("prod")
+			s.User = UserByID("")
+			c.SetEntry("prod", s)
 			require.NoError(t, c.Write())
 		}},
 		{name: "the entry is gone", after: func(t *testing.T, dir string) {
 			t.Helper()
 			c, err := Load(FilePath(dir))
 			require.NoError(t, err)
-			delete(c.Servers, "prod")
+			c.DeleteEntry("prod")
 			require.NoError(t, c.Write())
 		}},
 		{name: "the config lock is held", hold: func(t *testing.T, dir string) func() {
@@ -441,13 +443,13 @@ func TestRecordAuthConfigIsSkippedWhenAnyGuardFails(t *testing.T) {
 			}
 			was := ""
 			if loaded, err := Load(FilePath(dir)); err == nil {
-				was = loaded.Servers["prod"].TokenAuthConfig
+				was = loaded.Entry("prod").AuthConfig
 			}
 			got, wrote := b.RecordAuthConfig(dir, "prod", "corp-ldap")
 			assert.False(t, wrote)
 			assert.Equal(t, b, got, "the binding is as it was")
 			if loaded, err := Load(FilePath(dir)); err == nil {
-				assert.Equal(t, was, loaded.Servers["prod"].TokenAuthConfig, "the entry is as it was")
+				assert.Equal(t, was, loaded.Entry("prod").AuthConfig, "the entry is as it was")
 			}
 		})
 	}
@@ -546,62 +548,41 @@ func TestRecordAuthConfigNeedsTheEntryInTheBindingsListOrIdentity(t *testing.T) 
 }
 
 // TestAPersistedLoginRecordsTheAuthConfigOfItsCreate asserts a login records
-// the auth config its token create named on the entry, replaces the one the
-// entry recorded before - a pasted token's login, which names none, clears
-// it - and tells the caller the one it replaced.
+// the auth config its token create named on the entry, and a login whose
+// create names none - a pasted token's - keeps the one the entry recorded.
+// auth login refuses a login through another auth config before this write.
 func TestAPersistedLoginRecordsTheAuthConfigOfItsCreate(t *testing.T) {
 	prior := derivedEntry()
-	prior.TokenAuthConfig = "openldap"
 	dir, _ := persistFixture(t, prior)
 	store := NewFileStore(dir)
 	in := loginInput(dir, store)
 	in.TokenAuthConfig = "corp-ldap"
-	out, err := PersistLoginCredential(t.Context(), dir, in)
+	_, err := PersistLoginCredential(t.Context(), dir, in)
 	require.NoError(t, err)
-	assert.Equal(t, "openldap", out.ReplacedAuthConfig)
 	loaded, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "corp-ldap", loaded.Servers["prod"].TokenAuthConfig)
+	assert.Equal(t, "corp-ldap", loaded.Entry("prod").AuthConfig)
 
 	pasted := loginInput(dir, store)
 	pasted.Provenance, pasted.TokenRef, pasted.TokenAuthConfig = clierr.ProvenanceUserSupplied, nil, ""
-	out, err = PersistLoginCredential(t.Context(), dir, pasted)
+	_, err = PersistLoginCredential(t.Context(), dir, pasted)
 	require.NoError(t, err)
-	assert.Equal(t, "corp-ldap", out.ReplacedAuthConfig)
 	loaded, err = Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.Empty(t, loaded.Servers["prod"].TokenAuthConfig, "a pasted token records none and clears the previous one")
+	assert.Equal(t, "corp-ldap", loaded.Entry("prod").AuthConfig, "a pasted token names none and keeps the recorded one")
 
 	dir2, _ := persistFixture(t, nil)
 	in = pluginInput(dir2, "exec-login-r.ex-u-corp-ldap", NewFileStore(dir2))
 	in.TokenAuthConfig = "corp-ldap"
-	out, err = PersistLoginCredential(t.Context(), dir2, in)
+	out, err := PersistLoginCredential(t.Context(), dir2, in)
 	require.NoError(t, err)
-	assert.Empty(t, out.ReplacedAuthConfig, "an entry the login created replaced nothing")
 	created, err := Load(FilePath(dir2))
 	require.NoError(t, err)
-	assert.Equal(t, "corp-ldap", created.Servers[out.Name].TokenAuthConfig)
-}
-
-// TestAFailedLoginWritesTheRecordedAuthConfigBackWithTheOwner asserts the
-// entry a failed login restores holds the auth config it recorded before,
-// and one the login never had a credential for loses it with the owner
-// when the old credential is dropped.
-func TestAFailedLoginWritesTheRecordedAuthConfigBackWithTheOwner(t *testing.T) {
-	t.Parallel()
-	snap := derivedEntry()
-	snap.TokenAuthConfig = "corp-ldap"
-	kept := restoredEntry(snap, nil, false)
-	assert.Equal(t, "corp-ldap", kept.TokenAuthConfig)
-	assert.Equal(t, "user-a", kept.TokenUserID)
-	dropped := restoredEntry(snap, nil, true)
-	assert.Empty(t, dropped.TokenAuthConfig, "the auth config goes with the owner")
-	assert.Empty(t, dropped.TokenUserID)
-	assert.Nil(t, dropped.TokenRef)
+	assert.Equal(t, "corp-ldap", created.Entry(out.Name).AuthConfig)
 }
 
 // TestTheBindingOverAPluginLoginCarriesTheAuthConfigAndTheWrittenEntrysOne
-// asserts the binding of the record the plugin-created login writes carries
+// asserts the binding of the record the kubectl login writes carries
 // the call's auth config and lists the entry the login wrote with the auth
 // config that write recorded, not the one the lookup's load showed.
 func TestTheBindingOverAPluginLoginCarriesTheAuthConfigAndTheWrittenEntrysOne(t *testing.T) {
@@ -633,7 +614,7 @@ func TestTheBindingOverAPluginLoginCarriesTheAuthConfigAndTheWrittenEntrysOne(t 
 	const name = "exec-login-r.ex-user-a-corp-ldap"
 	seeded, err := Load(FilePath(dir2))
 	require.NoError(t, err)
-	seeded.Servers[name] = Server{URL: srv, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a", CacheBindingID: "b-own"}
+	seeded.SetEntry(name, Server{URL: srv, Provenance: clierr.ProvenanceExecLogin, User: UserByID("user-a"), CacheBindingID: "b-own"})
 	require.NoError(t, seeded.Write())
 	loaded2, err := Load(FilePath(dir2))
 	require.NoError(t, err)

@@ -92,15 +92,15 @@ func SeedExecLogout(t *testing.T, current string, servers ...string) (string, st
 
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer:   current,
+		DefaultProfile:  current,
 		CredentialStore: "exec:fake",
-		Servers:         map[string]config.Server{},
+		Profiles:        map[string]config.Server{},
 	}
 	st, err := config.OpenStore("exec:fake", dir)
 	require.NoError(t, err)
 	for _, s := range servers {
 		url := "https://" + s + ".ex"
-		cfg.Servers[s] = config.Server{URL: url}
+		cfg.SetEntry(s, config.Server{URL: url})
 		require.NoError(t, st.SetToken(config.ServerRef{Name: s, URL: url}, "id:sec"))
 	}
 	cfg.SetPath(config.FilePath(dir))

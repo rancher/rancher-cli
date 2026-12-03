@@ -268,7 +268,7 @@ func TestAuthStatusKeepsEveryTokenValueOnItsLine(t *testing.T) {
 // as it is.
 func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 	classes := textClasses{
-		printed: []string{"TokenUserID", "TokenAuthConfig", "TokenRef.Name", "CredentialExpiresAt"},
+		printed: []string{"User.ID", "AuthConfig", "TokenRef.Name", "CredentialExpiresAt"},
 		rawByRule: map[string]string{
 			"Provenance": "a stored enum the CLI writes; credentialReport prints it as it is",
 		},
@@ -277,6 +277,8 @@ func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 		},
 		notPrinted: map[string]string{
 			"CA":                                      "the certificate is never printed",
+			"User.Kind":                               "the kind of the user is not part of the credential line",
+			"User.Name":                               "the name of the user is not part of the credential line",
 			"CAFingerprint":                           "the fingerprint is never printed",
 			"CacheBindingID":                          "internal state, never printed",
 			"CacheWritesPaused":                       "printed by the config status report, not here",
@@ -317,8 +319,8 @@ func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 	assertRemovalMarks(t, text, 3)
 	classes.assertShown(t, text)
 
-	assert.Equal(t, planted.TokenUserID, data["userId"], "the data keeps the owner as it is")
-	assert.Equal(t, planted.TokenAuthConfig, data["authConfig"], "the data keeps the auth config as it is")
+	assert.Equal(t, planted.User.ID, data["userId"], "the data keeps the owner as it is")
+	assert.Equal(t, planted.AuthConfig, data["authConfig"], "the data keeps the auth config as it is")
 	assert.Equal(t, planted.CredentialExpiresAt, data["expiresAt"], "the data keeps the expiry as it is")
 	ref, ok := data["tokenRef"].(map[string]any)
 	require.True(t, ok)
@@ -430,12 +432,12 @@ func TestAuthStatusJSONAndYAMLKeepServerValuesAsTheyAre(t *testing.T) {
 	dir := seedAuthedDir(t)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	s := cfg.Servers["default"]
+	s := cfg.Entry("default")
 	s.Provenance = clierr.ProvenanceDerived
-	s.TokenUserID, s.TokenAuthConfig = hostileValue("credential.userId"), hostileValue("credential.authConfig")
+	s.User, s.AuthConfig = config.UserByID(hostileValue("credential.userId")), hostileValue("credential.authConfig")
 	s.TokenRef = &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: hostileValue("credential.tokenRef.name")}
 	s.CredentialExpiresAt = hostileValue("credential.expiresAt")
-	cfg.Servers["default"] = s
+	cmdtest.SetEntry(cfg, "default", s)
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "default", URL: s.URL}, "ext/token-live:secretvalue"))

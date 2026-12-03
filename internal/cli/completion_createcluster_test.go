@@ -69,9 +69,9 @@ func TestMachineConfigPrefixesServedWithoutNetwork(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: false},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: false},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 

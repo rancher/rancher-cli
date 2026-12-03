@@ -286,7 +286,7 @@ func (in serverInput) entryURL(name string) string {
 	if in.cfg == nil {
 		return ""
 	}
-	return in.cfg.Servers[name].URL
+	return in.cfg.Entry(name).URL
 }
 
 // currentURL returns the URL of the entry the run uses when no entry is
@@ -298,7 +298,7 @@ func (in serverInput) currentURL() string {
 	if in.sel.Selected() {
 		return in.entryURL(in.sel.Name)
 	}
-	_, s, err := in.cfg.CurrentServerEntry()
+	_, s, err := in.cfg.DefaultProfileEntry()
 	if err != nil {
 		return ""
 	}
@@ -344,17 +344,10 @@ var serverRows = map[string]func(serverInput) string{
 		return in.entryOrCurrentURL()
 	},
 	"auth delete-token": func(serverInput) string { return "" },
-	"config add-server": func(in serverInput) string {
-		v, _ := in.leaf.typed("url")
-		return v
-	},
-	"config update-server": func(in serverInput) string {
-		if v, _ := in.leaf.typed("url"); v != "" {
-			return v
-		}
+	"auth set-server-ca": func(in serverInput) string {
 		return in.entryURL(in.positional())
 	},
-	"config delete-server": func(in serverInput) string {
+	"auth delete-profile": func(in serverInput) string {
 		return in.entryURL(in.positional())
 	},
 }

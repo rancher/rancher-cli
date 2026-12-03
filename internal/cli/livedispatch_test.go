@@ -247,9 +247,9 @@ func countingServer(t *testing.T, body string) (*httptest.Server, *atomic.Int32)
 func liveFixture(t *testing.T, srv *httptest.Server) {
 	t.Helper()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL, CacheBindingID: "b-srv"}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 	t.Setenv(config.EnvToken, "mgmt-token")
@@ -270,9 +270,9 @@ func idOnlyFixture(t *testing.T, srv *httptest.Server, clusters ...string) {
 	t.Setenv(config.EnvConfigDir, dir)
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL, CacheBindingID: "b-srv"}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	for _, c := range clusters {
 		require.NoError(t, store.SetCachedCred(

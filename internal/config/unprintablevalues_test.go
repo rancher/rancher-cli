@@ -96,7 +96,7 @@ func TestHintsLeaveOutTheCommandForAnEntryNameThatCannotBePrinted(t *testing.T) 
 			assert.False(t, LogoutHintFor(value).OK())
 
 			for what, err := range map[string]*clierr.Error{
-				"not logged in":       ErrNotLoggedInFor(map[string]string{value: "https://r.example"}, nil),
+				"not logged in":       errNotLoggedInFor(map[string]string{value: "https://r.example"}, nil),
 				"credential replaced": credentialReplacedError(value).(*clierr.Error),
 				"login incomplete":    loginIncompleteError(value).(*clierr.Error),
 				"store change":        transitionRefusal("a change cannot run", []string{value}).(*clierr.Error),

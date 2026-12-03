@@ -196,13 +196,21 @@ var lockTakingNames = []string{
 	"TakeUploadLock", "WithLock", "WithPluginLoginLock", "withDirLock", "tryDirLock", "tryWithLock", "waitForFlock",
 }
 
+// lockFreeLeafDir is a package the walk of recordingLockFindings does not
+// enter: it imports no package of the repository, no flock package and no
+// skill installer (recordingLockFindings asserts it); no function of it can
+// call a name in lockTakingNames. Matching its method calls by name to
+// the methods of every package would reach functions it never calls.
+const lockFreeLeafDir = "internal/clierr"
+
 // recordingLockFindings parses the non-test Go files in sources (path to text)
 // and returns one line per way the function that resolves the recording
 // controls under the upload lock takes a lock: it, or a function it reaches in
 // the repository, calls a name in lockTakingNames, calls into the flock
 // package or calls into the skill installer. A call reaches the functions of
 // that name in the same package, in the repository package its import names,
-// and, for a method call, the methods of that name in every package.
+// and, for a method call, the methods of that name in every package; the
+// functions of lockFreeLeafDir are not walked.
 func recordingLockFindings(t *testing.T, sources map[string]string) []string {
 	t.Helper()
 	type decl struct {
@@ -233,6 +241,14 @@ func recordingLockFindings(t *testing.T, sources map[string]string) []string {
 				continue
 			}
 			de := &decl{file: file, fd: fd, imports: imports}
+			if path.Dir(file) == lockFreeLeafDir {
+				for _, ip := range imports {
+					if strings.HasPrefix(ip, modulePrefix) || ip == flockImport {
+						return []string{file + " imports " + ip + ": " + lockFreeLeafDir + " is no longer a package the walk may skip"}
+					}
+				}
+				continue
+			}
 			if fd.Recv != nil {
 				methods[fd.Name.Name] = append(methods[fd.Name.Name], de)
 				continue

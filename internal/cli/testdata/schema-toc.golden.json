@@ -1,6 +1,6 @@
 {
   "cliVersion": "golden",
-  "commandCount": 276,
+  "commandCount": 274,
   "effectSchema": {
     "actions": [
       "create",
@@ -87,6 +87,7 @@
     "AMBIGUOUS_SELECTION": 2,
     "AUTH": 3,
     "CAPABILITY_UNSUPPORTED": 11,
+    "CONFIG_VERSION": 15,
     "CONFIRMATION_REQUIRED": 2,
     "CONFLICT": 5,
     "CREDENTIAL_REPLACED": 3,
@@ -94,6 +95,8 @@
     "CREDENTIAL_TRANSITION_INCOMPLETE": 3,
     "DRY_RUN_NOT_APPLICABLE": 2,
     "GENERIC": 1,
+    "HELPER_CANNOT_STORE": 2,
+    "HELPER_HAS_NO_CREDENTIAL": 2,
     "INTERRUPTED": 130,
     "LOCK_TIMEOUT": 8,
     "LOGIN_INCOMPLETE": 3,
@@ -119,13 +122,13 @@
       ]
     },
     {
-      "commandCount": 7,
+      "commandCount": 9,
       "desc": "Authenticate with a Rancher server, manage API tokens, and inspect the session.",
       "name": "auth"
     },
     {
-      "commandCount": 9,
-      "desc": "Manage local CLI configuration: server list, active context, credential store, editor, and shell completion.",
+      "commandCount": 5,
+      "desc": "Manage local CLI configuration: config file path, status and editing, credential store, kubectl plugin token reuse, and shell completion.",
       "name": "config"
     },
     {

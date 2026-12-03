@@ -75,7 +75,7 @@ func (x *pluginFixture) init(t *testing.T, reuse bool) {
 	// The policy lives in the config, not the environment, so a test can
 	// change it mid-flight and the revalidation sees the change.
 	t.Setenv(config.EnvCredentialStore, "")
-	cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(x.dir))
 	require.NoError(t, cfg.Write())
 	x.store = config.NewFileStore(x.dir)
@@ -128,7 +128,7 @@ func (x *pluginFixture) entry(t *testing.T) (config.Server, bool) {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	s, ok := cfg.Servers[x.entryName()]
+	s, ok := cfg.LookupEntry(x.entryName())
 	return s, ok
 }
 
@@ -146,13 +146,13 @@ type identityErrCredStore struct {
 
 func (s identityErrCredStore) GetToken(config.ServerRef) (string, error) { return "", s.err }
 
-// seedPluginEntry writes the server entry a plugin-created login would have
+// seedPluginEntry writes the server entry a kubectl login would have
 // left behind, so the credential read has a candidate to answer for.
 func seedPluginEntry(t *testing.T, x *pluginFixture) {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	cfg.Servers[x.entryName()] = config.Server{URL: x.url, Provenance: clierr.ProvenanceExecLogin}
+	setEntry(cfg, x.entryName(), config.Server{URL: x.url, Provenance: clierr.ProvenanceExecLogin})
 	require.NoError(t, cfg.Write())
 }
 
@@ -217,7 +217,7 @@ func TestPluginLoginReprobeStaysTerminalOnABrokenRecord(t *testing.T) {
 	seedPluginEntry(t, x)
 	store := identityErrCredStore{
 		CredStore: x.store,
-		err: clierr.New(clierr.CodeValidation, "the credential identity record for 'prod' is unreadable").
+		err: clierr.New(clierr.CodeValidation, "the identity record for 'prod' is unreadable").
 			WithCause(config.ErrCredentialIdentity),
 	}
 	cmd := x.command(store)
@@ -314,7 +314,7 @@ func TestPluginLoginFirstUseCreatesEntryAndClusterToken(t *testing.T) {
 	assert.Equal(t, clierr.ProvenanceExecLogin, s.Provenance)
 	require.NotNil(t, s.TokenRef)
 	assert.Equal(t, clierr.TokenKindExt, s.TokenRef.Kind)
-	assert.Equal(t, "user-e2e", s.TokenUserID)
+	assert.Equal(t, "user-e2e", s.User.ID)
 	assert.NotEmpty(t, s.CredentialExpiresAt)
 	assert.Empty(t, s.SupersededTokens)
 	stored, err := x.store.GetToken(config.ServerRef{Name: x.entryName(), URL: x.url})
@@ -326,7 +326,7 @@ func TestPluginLoginFirstUseCreatesEntryAndClusterToken(t *testing.T) {
 	require.Len(t, creates, 3, "login, derived create, cluster create")
 	assert.Equal(t, "derived", creates[1].Role)
 	assert.Equal(t, "cluster", creates[2].Role)
-	assert.Equal(t, stored, creates[2].Bearer, "the cluster token is created with the plugin-created login as bearer")
+	assert.Equal(t, stored, creates[2].Bearer, "the cluster token is created with the kubectl login as bearer")
 	assert.Equal(t, "c-test", creates[2].ClusterName)
 	marker := creates[1].Description[strings.Index(creates[1].Description, "[op:"):]
 	assert.Contains(t, creates[2].Description, marker, "the cluster token carries the acquisition's marker")
@@ -357,7 +357,7 @@ func TestPluginLoginSecondClusterIsSilent(t *testing.T) {
 
 // TestPluginLoginPostAcquisitionFailuresRevokeInOrderAndPersistNothing
 // asserts every boundary after acquisition: the cluster token's fate is
-// revoked with the plugin-created login as bearer first, then the login
+// revoked with the kubectl login as bearer first, then the login
 // credential revokes itself; no entry, no credential, no cache entry.
 func TestPluginLoginPostAcquisitionFailuresRevokeInOrderAndPersistNothing(t *testing.T) {
 	other := "c-other"
@@ -650,7 +650,7 @@ func TestPluginLoginOnABareInstallDisclosesPlaintextBeforeTheSignIn(t *testing.T
 	assert.Equal(t, "file", config.ReadPin(x.dir), "the login's pin step wrote it")
 	after, lerr := config.Load(config.FilePath(x.dir))
 	require.NoError(t, lerr)
-	tok, gerr := config.NewFileStore(x.dir).GetToken(config.ServerRef{Name: config.ExecLoginEntryName(x.url), URL: after.Servers[config.ExecLoginEntryName(x.url)].URL})
+	tok, gerr := config.NewFileStore(x.dir).GetToken(config.ServerRef{Name: config.ExecLoginEntryName(x.url), URL: after.Entry(config.ExecLoginEntryName(x.url)).URL})
 	require.NoError(t, gerr)
 	assert.NotEmpty(t, tok, "the credential is in the file it disclosed")
 }
@@ -679,7 +679,7 @@ func TestPluginLoginDecidesForTheEntryItWillWrite(t *testing.T) {
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
 	cfg.CredentialStore = "auto"
-	cfg.Servers[taken] = config.Server{URL: "https://elsewhere.ex"}
+	setEntry(cfg, taken, config.Server{URL: "https://elsewhere.ex"})
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.WritePin(x.dir, "file"))
 	require.NoError(t, config.NewFileStore(x.dir).SetToken(config.ServerRef{Name: taken, URL: "https://elsewhere.ex"}, "elsewhere-tok"))
@@ -735,7 +735,7 @@ type noticeOrder struct {
 func (n noticeOrder) Notice(msg string) { n.record(msg); n.Prompter.Notice(msg) }
 
 // TestPluginLogin401RefreshesExactlyOnceAsAnUpdate asserts an expired
-// plugin-created login is replaced by one re-login under the same entry:
+// kubectl login is replaced by one re-login under the same entry:
 // the new tokenRef, owner, and expiry are written, the prior token is
 // retired with the new credential, and a second 401 on the fresh
 // credential is a hard error with no second prompt.
@@ -822,14 +822,14 @@ func (s outcomeStore) SetTokenWithOutcome(ref config.ServerRef, tok string, _ co
 	return s.out, nil
 }
 
-// TestPluginLogin403NeverPrompts asserts a plugin-created login that
+// TestPluginLogin403NeverPrompts asserts a kubectl login that
 // authenticates but cannot create tokens surfaces RBAC with no login.
 func TestPluginLogin403NeverPrompts(t *testing.T) {
 	x := newPluginFixture(t, true, testrancher.Options{ScopedCreateStatus: http.StatusForbidden})
 	cred, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0, localPrompter())
 	require.NoError(t, err)
 	base := x.f.LoginCount()
-	seedEntry(t, x.dir, x.store, x.entryName(), config.Server{URL: x.url, Provenance: clierr.ProvenanceExecLogin, TokenRef: cred.Ref, TokenUserID: cred.UserID}, cred.Token, true)
+	seedEntry(t, x.dir, x.store, x.entryName(), config.Server{URL: x.url, Provenance: clierr.ProvenanceExecLogin, TokenRef: cred.Ref, User: config.UserByID(cred.UserID)}, cred.Token, true)
 	_, err = x.getToken(t, "c-test", "n", localPrompter())
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "%v", err)
@@ -838,7 +838,7 @@ func TestPluginLogin403NeverPrompts(t *testing.T) {
 }
 
 // TestPluginLoginSettingOffSkipsTheDormantEntry asserts turning the
-// setting off after a plugin-created login exists restores the scoped
+// setting off after a kubectl login exists restores the scoped
 // interactive lane without deleting the credential, and a same-URL user
 // login the exec entry names is used regardless of the setting.
 func TestPluginLoginSettingOffSkipsTheDormantEntry(t *testing.T) {
@@ -904,7 +904,7 @@ func TestPluginLoginConcurrentFirstUseAndExpiry(t *testing.T) {
 			assert.Equal(t, int32(2), prompts.Load(), "one username and one password prompt in total")
 			cfg, _ := config.Load(config.FilePath(x.dir))
 			n := 0
-			for name := range cfg.Servers {
+			for name := range cfg.Entries() {
 				if config.IsExecLoginEntryName(name) {
 					n++
 				}
@@ -1032,7 +1032,7 @@ func TestPluginLoginNoRequestWhileTheConfigLockIsHeld(t *testing.T) {
 }
 
 // TestThePluginLoginFinishesTheStoreChangeWithoutAPrompt asserts the
-// plugin-created login runs the same order as `auth login` and finishes
+// kubectl login runs the same order as `auth login` and finishes
 // it with nothing to answer. kubectl spawns this with no terminal as
 // often as with one, so a directory that has not decided where its
 // credentials live must be decided, recorded and pinned by the login
@@ -1106,7 +1106,7 @@ func TestThePluginLoginFinishesAnUnfinishedChangeBeforeItsOwn(t *testing.T) {
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
 	cfg.CredentialStore = "auto"
-	cfg.Servers["other"] = config.Server{URL: "https://other.ex"}
+	setEntry(cfg, "other", config.Server{URL: "https://other.ex"})
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.WritePin(x.dir, "file"))
 	seedUnfinishedDelete(t, x.dir, "other")
@@ -1133,7 +1133,7 @@ func TestThePluginLoginRefusesALeftoverMoveBeforeTheSignIn(t *testing.T) {
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
 	entry := config.ExecLoginEntryName(x.url)
-	cfg.Servers[entry] = config.Server{URL: x.url}
+	setEntry(cfg, entry, config.Server{URL: x.url})
 	require.NoError(t, cfg.Write())
 	seedChange(t, x.dir, "- kind: move\n  entry: "+entry+"\n  source: file\n  destination: keychain\n"+
 		"  verificationId: fedcba9876543210fedcba9876543210\n"+
@@ -1154,7 +1154,11 @@ func TestThePluginLoginRefusesALeftoverMoveBeforeTheSignIn(t *testing.T) {
 // of an entry's old copy - and puts it into effect.
 func seedUnfinishedDelete(t *testing.T, dir, entry string) {
 	t.Helper()
-	seedChange(t, dir, "- kind: delete\n  entry: "+entry+"\n  source: file\n"+
+	kind := "profile"
+	if config.IsExecLoginEntryName(entry) {
+		kind = "pluginLogin"
+	}
+	seedChange(t, dir, "- kind: delete\n  entry: "+entry+"\n  entryKind: "+kind+"\n  source: file\n"+
 		"  verificationId: fedcba9876543210fedcba9876543210\n"+
 		"  credentialDigest: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n")
 }
@@ -1164,7 +1168,7 @@ func seedUnfinishedDelete(t *testing.T, dir, entry string) {
 func seedChange(t *testing.T, dir, steps string) {
 	t.Helper()
 	id := "0123456789abcdef0123456789abcdef"
-	manifest := "version: 1\nid: " + id + "\nsteps:\n" + steps
+	manifest := "version: 2\nid: " + id + "\nsteps:\n" + steps
 	require.NoError(t, os.WriteFile(config.TransitionPath(dir), []byte(manifest), 0o600))
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)

@@ -20,7 +20,7 @@ import (
 func TestRevocationOwnerIsEscapedInTheWarningAndExactInTheReport(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url),
 		owner: "u-a\u202eb\u2028c\u2029d", entry: "prod", reason: reasonFailed}
@@ -48,7 +48,7 @@ func TestRevocationOwnerIsEscapedInTheWarningAndExactInTheReport(t *testing.T) {
 func TestRevocationOwnerOfOnlyUnsafeRunesIsShownAsEscapes(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url),
 		owner: "\u202e\u2063", entry: "prod", reason: reasonFailed}
@@ -81,10 +81,10 @@ func TestNextLoginWarningEscapesTheEntryOwner(t *testing.T) {
 	}{
 		{"escaped", "u-a\u202eb\u2028c",
 			`the next login of prod as "u-a\u202eb\u2028c"; run it with: `,
-			`the next kubectl sign-in through plugin as "u-a\u202eb\u2028c"`},
+			`the exec plugin's next sign-in through exec-login-plugin as "u-a\u202eb\u2028c"`},
 		{"only hidden runes", "\u202e\u2063",
 			`the next login of prod as "\u202e\u2063"; run it with: `,
-			`the next kubectl sign-in through plugin as "\u202e\u2063"`},
+			`the exec plugin's next sign-in through exec-login-plugin as "\u202e\u2063"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -102,7 +102,7 @@ func TestNextLoginWarningEscapesTheEntryOwner(t *testing.T) {
 				switch {
 				case strings.Contains(w, "recorded on prod"):
 					login = w
-				case strings.Contains(w, "recorded on plugin"):
+				case strings.Contains(w, "recorded on exec-login-plugin"):
 					signIn = w
 				}
 			}

@@ -105,7 +105,7 @@ func GlobalFlags() []GlobalFlag {
 		{Name: "-c/--config", Type: "string", AppliesTo: "all", Desc: "override the config directory", Env: []string{"RANCHER_CLI_CONFIG_DIR"}},
 		{Name: "--debug", Type: "bool", AppliesTo: "all", Desc: "In a development build whose run attempts a telemetry upload, prints on stderr one line before each request (event count, contract version, endpoint origin) and one after (HTTP status and refused count, or why there was no answer). Never prints event contents; prints nothing else."},
 		{Name: "--project", Type: "string", AppliesTo: "declared", Desc: "the project, by id or display name, on the cluster given by --cluster; only the commands that take --project accept it, and every other command refuses it before sending a request"},
-		{Name: "--profile", Type: "string", AppliesTo: "notPlugin", Desc: "the profile this run uses: a server entry of the config directory, by name; overrides RANCHER_CLI_PROFILE and the default (`rancher auth set-default-profile`); never written; refused by the exec plugin commands, which never read RANCHER_CLI_PROFILE", Env: []string{"RANCHER_CLI_PROFILE"}},
+		{Name: "--profile", Type: "string", AppliesTo: "notPlugin", Desc: "the profile this run uses, by name; overrides RANCHER_CLI_PROFILE and the default profile (`rancher auth set-default-profile`); never written; refused by the exec plugin commands, which never read RANCHER_CLI_PROFILE", Env: []string{"RANCHER_CLI_PROFILE"}},
 		{Name: "--read-only", Type: "bool", AppliesTo: "server", Desc: "refuse commands that make changes, for this run; once set it cannot be turned off; applies to commands that read or change server resources and is refused on local commands (the config setting readOnly and a non-empty RANCHER_CLI_READONLY apply to every run and leave local commands usable)", Env: []string{"RANCHER_CLI_READONLY"}},
 	}
 }
@@ -130,7 +130,7 @@ func EnvVars() []EnvVar {
 	return []EnvVar{
 		{Name: "RANCHER_CLI_CONFIG_DIR", Flag: "-c/--config", Desc: "config directory"},
 		{Name: "RANCHER_CLI_URL", Desc: "Rancher server URL; for normal commands it replaces the server of the profile the run uses (a profile named by --profile or RANCHER_CLI_PROFILE at another URL is refused); for auth get-token, used when --server is not given"},
-		{Name: "RANCHER_CLI_PROFILE", Flag: "--profile", Desc: "the profile (a server entry of the config directory) a run uses when --profile is not given; empty counts as unset; never read by auth get-token and token"},
+		{Name: "RANCHER_CLI_PROFILE", Flag: "--profile", Desc: "the profile a run uses when --profile is not given; empty counts as unset; never read by auth get-token and token"},
 		{Name: "RANCHER_CLI_TOKEN", Desc: "Rancher API token (access-key:secret-key) to authenticate without a prompt"},
 		{Name: "RANCHER_CLI_CACERT", Flag: "--cacert", Desc: "PEM CA bundle, as a file path or as the PEM text itself"},
 		{Name: "RANCHER_CLI_CREDENTIAL_STORE", Flag: "--credential-store", Desc: "credential store backend: auto, keychain, or file"},

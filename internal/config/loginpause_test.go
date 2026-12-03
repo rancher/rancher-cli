@@ -18,7 +18,7 @@ func prodOnDisk(t *testing.T, dir string) Server {
 	t.Helper()
 	cfg, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	return cfg.Servers["prod"]
+	return cfg.Entry("prod")
 }
 
 // TestALoginPausesInItsFirstWriteAndResumesInItsLast asserts where the
@@ -86,7 +86,7 @@ func TestALoginPausesInItsFirstWriteAndResumesInItsLast(t *testing.T) {
 // end, whether the entry's cache writes are left paused and who clears
 // them: nothing stored leaves nothing paused; a stop after the first
 // write leaves the pause for the exec plugin's next miss; a rollback, the
-// warn-and-succeed store, the logout handle and a finished change record
+// logout handle and a finished change record
 // resume in their own write; a change record that cannot be read keeps
 // it; a pin step left that would move readers keeps it for the next
 // login, and one readers already resolve does not.
@@ -214,18 +214,6 @@ func TestALoginLeavesThePauseEachWayItCanEnd(t *testing.T) {
 		assert.False(t, prodOnDisk(t, dir).Paused())
 	})
 
-	t.Run("the warn-and-succeed store resumes in its write", func(t *testing.T) {
-		dir, _ := persistFixture(t, derivedEntry())
-		st := failStore{CredStore: NewFileStore(dir),
-			out: CommitOutcome{Backend: clierr.BackendExec, State: CommitNotWritten, PriorSource: clierr.PriorUnknown},
-			err: errors.Join(ErrTokenStoreUnsupported, errors.New("helper: read-only"))}
-		_, err := PersistLoginCredential(t.Context(), dir, loginInput(dir, st))
-		require.ErrorIs(t, err, ErrTokenStoreUnsupported)
-		after := prodOnDisk(t, dir)
-		assert.False(t, after.Paused())
-		assert.NotEmpty(t, after.CacheBindingID, "under the id the first write gave it")
-	})
-
 	t.Run("without the lock, a rollback clears the pause it made", func(t *testing.T) {
 		dir := settledFixture(t)
 		t.Setenv(EnvConfigNoLock, "1")
@@ -242,17 +230,6 @@ func TestALoginLeavesThePauseEachWayItCanEnd(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, PauseNoLock, paused, "the first write marked it as made without the lock")
 		assert.False(t, prodOnDisk(t, dir).Paused(), "and the rollback, its own change's last write, clears it")
-	})
-
-	t.Run("without the lock, the warn-and-succeed store clears the pause it made", func(t *testing.T) {
-		dir, _ := persistFixture(t, derivedEntry())
-		t.Setenv(EnvConfigNoLock, "1")
-		st := failStore{CredStore: NewFileStore(dir),
-			out: CommitOutcome{Backend: clierr.BackendExec, State: CommitNotWritten, PriorSource: clierr.PriorUnknown},
-			err: errors.Join(ErrTokenStoreUnsupported, errors.New("helper: read-only"))}
-		_, err := PersistLoginCredential(t.Context(), dir, loginInput(dir, st))
-		require.ErrorIs(t, err, ErrTokenStoreUnsupported)
-		assert.False(t, prodOnDisk(t, dir).Paused())
 	})
 
 	t.Run("a credential that landed without its identity settled stays paused", func(t *testing.T) {
@@ -283,7 +260,7 @@ func TestALoginThatCreatesItsEntryStartsItWithAnIDOfItsOwn(t *testing.T) {
 	store := NewFileStore(dir)
 	expiry := time.Now().Add(time.Hour)
 	// An earlier entry of the same name, with no id, left this record.
-	earlier := &Config{TokenReuse: cfg.TokenReuse, Servers: map[string]Server{
+	earlier := &Config{TokenReuse: cfg.TokenReuse, PluginLogins: map[string]Server{
 		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
 	}}
 	require.NoError(t, store.SetCachedCred("left", "earlier-entry", expiry, "exec-login-r.ex", "https://r.ex", "c", CacheBindingFor(canon, earlier, "exec-login-r.ex")))
@@ -296,7 +273,7 @@ func TestALoginThatCreatesItsEntryStartsItWithAnIDOfItsOwn(t *testing.T) {
 	require.NoError(t, err)
 	after, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	created := after.Servers["exec-login-r.ex"]
+	created := after.Entry("exec-login-r.ex")
 	assert.Len(t, created.CacheBindingID, randomIDLen)
 	assert.False(t, created.Paused())
 	for _, key := range []string{"left", "bare"} {

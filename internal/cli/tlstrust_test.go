@@ -64,9 +64,9 @@ func TestRootClientClassifiesACertificateFailure(t *testing.T) {
 		wantCause string
 	}{
 		{name: "a named entry", entry: true,
-			remedy: "; <file> is a file that holds the server's CA certificate; save it for this entry with: rancher config update-server 'acme' --cacert <file>"},
+			remedy: "; <file> is a file that holds the server's CA certificate; save it for the profiles at this server with: rancher auth set-server-ca 'acme' --cacert <file>"},
 		{name: "a named entry and the variable", entry: true, variable: true,
-			remedy: "; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; <file> is a file that holds the server's CA certificate; to save a CA for this entry, run: rancher config update-server 'acme' --cacert <file>"},
+			remedy: "; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; <file> is a file that holds the server's CA certificate; to save a CA for the profiles at this server, run: rancher auth set-server-ca 'acme' --cacert <file>"},
 		{name: "RANCHER_CLI_URL alone", remedy: "; set RANCHER_CLI_CACERT to it"},
 		{name: "RANCHER_CLI_URL alone and the variable", variable: true,
 			remedy: "; the CA came from RANCHER_CLI_CACERT - set it to the server's CA"},
@@ -82,8 +82,8 @@ func TestRootClientClassifiesACertificateFailure(t *testing.T) {
 				t.Setenv(config.EnvCACert, wrongCA)
 			}
 			if tc.entry {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-					"credentialStore: file\ncurrentServer: acme\nservers:\n  acme:\n    url: "+srv.URL+"\n"), 0o600))
+				writeConfig(t, dir,
+					"credentialStore: file\ndefaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n")
 				require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "acme", URL: srv.URL}, "tok:secret"))
 			} else {
 				t.Setenv(config.EnvURL, srv.URL)
@@ -112,8 +112,8 @@ func TestClusterClientClassifiesACertificateFailure(t *testing.T) {
 	dir := t.TempDir()
 	caPath := filepath.Join(dir, "ca.pem")
 	require.NoError(t, os.WriteFile(caPath, []byte(otherCAPEM(t)), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-		"credentialStore: file\ncurrentServer: acme\nservers:\n  acme:\n    url: "+srv.URL+"\n    ca: "+caPath+"\n"), 0o600))
+	writeConfig(t, dir,
+		"credentialStore: file\ndefaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n    ca: "+caPath+"\n")
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "acme", URL: srv.URL}, "tok:secret"))
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(config.EnvToken, "")
@@ -122,7 +122,7 @@ func TestClusterClientClassifiesACertificateFailure(t *testing.T) {
 	f := newClientFactory(dir, config.NewFileStore(dir))
 	cc, err := f.Cluster(t.Context(), "c-1")
 	require.NoError(t, err)
-	remedy := "; <file> is a file that holds the server's CA certificate; save it for this entry with: rancher config update-server 'acme' --cacert <file>"
+	remedy := "; <file> is a file that holds the server's CA certificate; save it for the profiles at this server with: rancher auth set-server-ca 'acme' --cacert <file>"
 	_, err = cc.ServerResources(t.Context())
 	requireTrustError(t, err, remedy)
 
@@ -155,8 +155,8 @@ func TestKindCommandFailsWithTLSTrustThroughTheRealCLI(t *testing.T) {
 	dir := t.TempDir()
 	caPath := filepath.Join(dir, "ca.pem")
 	require.NoError(t, os.WriteFile(caPath, []byte(otherCAPEM(t)), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-		"credentialStore: file\ncurrentServer: acme\nservers:\n  acme:\n    url: "+srv.URL+"\n    ca: "+caPath+"\n"), 0o600))
+	writeConfig(t, dir,
+		"credentialStore: file\ndefaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n    ca: "+caPath+"\n")
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "acme", URL: srv.URL}, "tok:secret"))
 	t.Setenv(config.EnvConfigDir, dir)
 	t.Setenv(config.EnvURL, "")
@@ -169,11 +169,11 @@ func TestKindCommandFailsWithTLSTrustThroughTheRealCLI(t *testing.T) {
 	assert.Equal(t, clierr.CodeTLSTrust, got.Code)
 	assert.False(t, got.Retryable)
 	assert.Contains(t, got.Message, "obtain the certificate from a source you trust")
-	assert.Contains(t, got.Message, withDirectory(dir, "; <file> is a file that holds the server's CA certificate; save it for this entry with: rancher config update-server 'acme' --cacert <file>"))
+	assert.Contains(t, got.Message, withDirectory(dir, "; <file> is a file that holds the server's CA certificate; save it for the profiles at this server with: rancher auth set-server-ca 'acme' --cacert <file>"))
 }
 
 // TestCertificateRemedyNamesTheConfigDirectoryUnderKubeconfig asserts the
-// config update-server command in a certificate failure message names the
+// auth set-server-ca command in a certificate failure message names the
 // invocation's own --config under a command whose directory comes from a
 // flag, and carries no marker to the terminal. Mutation: build the clause
 // with a plain "rancher" literal instead of clierr.Rancher.
@@ -191,14 +191,14 @@ func TestCertificateRemedyNamesTheConfigDirectoryUnderKubeconfig(t *testing.T) {
 	require.NoError(t, os.MkdirAll("acct", 0o700))
 	caPath := filepath.Join(realWD, "acct", "ca.pem")
 	require.NoError(t, os.WriteFile(caPath, []byte(otherCAPEM(t)), 0o600))
-	writeRemedyConfig(t, "acct", &config.Config{CurrentServer: "acme",
-		Servers: map[string]config.Server{"acme": {URL: srv.URL, CA: caPath}}})
+	writeRemedyConfig(t, "acct", &config.Config{DefaultProfile: "acme",
+		Profiles: map[string]config.Server{"acme": {URL: srv.URL, CA: caPath, User: config.UserByID("u-abc12")}}})
 	require.NoError(t, config.NewFileStore("acct").SetToken(config.ServerRef{Name: "acme", URL: srv.URL}, "tok:secret"))
 
 	got := runRemedyCLI(t, "--config", "acct", "kubeconfig", "--cluster", "c-1")
 	assert.Contains(t, got, "error (TLS_TRUST)")
 	assert.NotContains(t, got, clierr.RemedyMarker)
-	assert.Contains(t, got, "rancher --config '"+filepath.Join(realWD, "acct")+"' config update-server 'acme' --cacert <file>")
+	assert.Contains(t, got, "rancher --config '"+filepath.Join(realWD, "acct")+"' auth set-server-ca 'acme' --cacert <file>")
 }
 
 // TestCompletionIgnoresACertificateFailure asserts a live completion

@@ -93,15 +93,15 @@ func (p *beforeReadPrompter) ReadLine(ctx context.Context) (string, error) {
 
 // seedServer writes name/url/ca directly into dir's config.yaml, bypassing
 // registration entirely - for tests that need an already-registered entry
-// without exercising add-server/delegated-login themselves. When current is
-// true, name becomes the current-server pointer.
+// without exercising the registration of a login with --url themselves. When
+// current is true, name becomes the default profile.
 func seedServer(t *testing.T, dir, name, url, ca string, current bool) {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.Servers[name] = config.Server{URL: url, CA: ca}
+	cmdtest.SetEntry(cfg, name, config.Server{URL: url, CA: ca})
 	if current {
-		cfg.CurrentServer = name
+		cfg.DefaultProfile = name
 	}
 	require.NoError(t, cfg.Write())
 }
@@ -125,23 +125,30 @@ func TestLoginCompletesServerNames(t *testing.T) {
 	assert.Equal(t, []string{"prod", "qa"}, loginCmd{}.CompleteArgs(t.Context(), view, nil))
 }
 
-func TestLoginReadOnlyHelperWarnsAndWritesConfig(t *testing.T) {
+// TestALoginOnAStoreThatCannotStoreIsRefusedAndLeavesNoProfile asserts a
+// first login whose store answers that it cannot store a credential fails
+// with HELPER_CANNOT_STORE, exit 2, names the --from-helper login as the
+// remedy and its hint, and leaves no profile.
+func TestALoginOnAStoreThatCannotStoreIsRefusedAndLeavesNoProfile(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
 	cmd := &loginCmd{dir: dir, newStore: func(string, string) (config.CredStore, string, error) {
 		return cmdtest.SetErrStore{CredStore: store, SetErr: fmt.Errorf("helper: %w", config.ErrTokenStoreUnsupported)}, "", nil
 	}}
-	res, err := cmd.Execute(t.Context(),
+	_, err := cmd.Execute(t.Context(),
 		cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}},
 		cmdtest.StdinPrompter("id:secret"))
-	require.NoError(t, err, "read-only helper must not fail login")
-	require.NotEmpty(t, res.Warnings)
-	assert.Contains(t, strings.Join(res.Warnings, "\n"), "read-only")
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
+	assert.Equal(t, 2, ce.ExitCode())
+	fromHelper := clierr.NewCommand(config.LoginWords).Arg("prod").FlagValue("--url", "https://r.ex").Flag("--from-helper").String()
+	assert.Contains(t, ce.Message, fromHelper)
+	assert.Equal(t, fromHelper, ce.Hint)
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["prod"]
-	assert.True(t, ok, "config written exactly as on success")
+	assert.False(t, cfg.HasProfile("prod"), "a failed first login leaves no profile")
 }
 
 // TestLoginRejectsLegacyPrefixedName asserts that a
@@ -162,7 +169,7 @@ func TestLoginRejectsLegacyPrefixedName(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers[config.LegacyCachePrefix+"alice"]
+	_, ok := cfg.LookupEntry(config.LegacyCachePrefix + "alice")
 	assert.False(t, ok, "the reserved name must never reach the config")
 }
 
@@ -184,17 +191,17 @@ func TestLoginRejectsUserIDPrefixedName(t *testing.T) {
 			var ce *clierr.Error
 			require.ErrorAs(t, err, &ce)
 			assert.Equal(t, clierr.CodeValidation, ce.Code)
-			require.ErrorContains(t, ce, `server names starting with "user-id:" are reserved`)
+			require.ErrorContains(t, ce, `profile names starting with "user-id:" are reserved`)
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			assert.Empty(t, cfg.Servers, "the reserved name must never reach the config")
+			assert.Empty(t, cfg.EntryNames(), "the reserved name must never reach the config")
 		})
 	}
 }
 
-// TestLoginOtherStoreErrorAborts asserts that a failed credential write after a
-// successful delegated registration leaves the freshly added entry behind - a
-// valid first-class state, not rolled back.
+// TestLoginOtherStoreErrorAborts asserts that a failed credential write of a
+// first --url login leaves no profile and no token: the profile is created
+// only by the login that stores its credential.
 func TestLoginOtherStoreErrorAborts(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
@@ -208,8 +215,7 @@ func TestLoginOtherStoreErrorAborts(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["prod"]
-	assert.True(t, ok, "registration is atomic and precedes auth; a failed credential write leaves it behind")
+	assert.False(t, cfg.HasProfile("prod"), "a failed credential write leaves no profile")
 	_, tokErr := store.GetToken(config.ServerRef{Name: "prod"})
 	assert.Error(t, tokErr, "no token persisted on a failed store write")
 }
@@ -228,14 +234,14 @@ func TestLoginDelegatedAddCreatesEntryAndAuthenticates(t *testing.T) {
 	data := res.Data.(map[string]any)
 	assert.Equal(t, "acme", data["server"])
 	assert.Equal(t, "https://rancher.example.com", data["url"])
-	assert.Equal(t, "", data["currentServer"], "a login without --default sets none")
-	assert.Equal(t, false, data["default"])
+	assert.Equal(t, "", data["defaultProfile"], "a login without --default sets none")
+	assert.Equal(t, false, data["madeDefault"])
 	assert.Equal(t, true, data["added"])
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Empty(t, cfg.CurrentServer)
-	assert.Equal(t, "https://rancher.example.com", cfg.Servers["acme"].URL)
+	assert.Empty(t, cfg.DefaultProfile)
+	assert.Equal(t, "https://rancher.example.com", cfg.Entry("acme").URL)
 
 	tok, err := store.GetToken(config.ServerRef{Name: "acme"})
 	require.NoError(t, err)
@@ -351,7 +357,7 @@ func TestLoginUnknownNameNoURLIsNotFoundWithCandidates(t *testing.T) {
 
 // TestLoginCacertWithoutURLKnownNameIsValidationWithInterpolatedHint asserts
 // the three-way name split: a KNOWN name gets a fully interpolated
-// update-server hint - trust changes belong to registration.
+// set-server-ca hint - trust changes belong to auth set-server-ca.
 func TestLoginCacertWithoutURLKnownNameIsValidationWithInterpolatedHint(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
@@ -361,12 +367,12 @@ func TestLoginCacertWithoutURLKnownNameIsValidationWithInterpolatedHint(t *testi
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, clierr.Rancher+" config update-server 'prod' --cacert '/etc/ca.pem'", ce.Hint)
+	assert.Equal(t, clierr.NewCommand(config.SetServerCAWords).Arg("prod").FlagValue("--cacert", "/etc/ca.pem").String(), ce.Hint)
 }
 
 // TestLoginCacertWithoutURLUnknownNameIsNotFound asserts that the NOT_FOUND row
 // wins over any --cacert-driven hint when the typed name is unknown - a
-// suggested command must be valid verbatim, and update-server against an
+// suggested command must be valid verbatim, and set-server-ca against an
 // unknown name would deterministically fail.
 func TestLoginCacertWithoutURLUnknownNameIsNotFound(t *testing.T) {
 	t.Parallel()
@@ -446,7 +452,7 @@ func TestLoginExplicitNameWithUnsetPointerSucceedsWithAdvisory(t *testing.T) {
 		cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}, cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
 	data := res.Data.(map[string]any)
-	assert.Equal(t, "", data["currentServer"], "currentServer is always present, even empty")
+	assert.Equal(t, "", data["defaultProfile"], "defaultProfile is always present, even empty")
 	assert.Contains(t, res.Text, "there is no default profile; to use 'prod', pass --profile 'prod' or set RANCHER_CLI_PROFILE")
 	assert.Contains(t, res.Text, "rancher auth set-default-profile 'prod'")
 
@@ -476,7 +482,7 @@ func TestLoginExplicitNameNeverSwitchesValidPointer(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "prod", cfg.CurrentServer, "login never switches the pointer")
+	assert.Equal(t, "prod", cfg.DefaultProfile, "login never switches the pointer")
 }
 
 func TestLoginTokenRequiredNonInteractive(t *testing.T) {
@@ -555,7 +561,7 @@ func TestLoginDelegatedRejectsUnsupportedScheme(t *testing.T) {
 
 	cfg, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Empty(t, cfg.Servers, "no entry written for an unsupported scheme")
+	assert.Empty(t, cfg.EntryNames(), "no entry written for an unsupported scheme")
 	_, terr := store.GetToken(config.ServerRef{Name: "qa1"})
 	assert.Error(t, terr, "no token stored either")
 }
@@ -576,7 +582,7 @@ func TestLoginEmptyNameArgumentRefused(t *testing.T) {
 
 	cfg, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Empty(t, cfg.Servers, "no entry registered for an empty name")
+	assert.Empty(t, cfg.EntryNames(), "no entry registered for an empty name")
 
 	_, err = newPlainLoginCmd(dir, store).Execute(t.Context(),
 		cmdtest.Input{Pos: []string{""}}, cmdtest.StdinPrompter(""))
@@ -617,7 +623,7 @@ func TestLoginDerivedNameIPv6LiteralRefused(t *testing.T) {
 
 	cfg, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Empty(t, cfg.Servers, "no entry registered under a derived IPv6 name")
+	assert.Empty(t, cfg.EntryNames(), "no entry registered under a derived IPv6 name")
 }
 
 // TestLoginDerivedNameCreatesEntryFromHost asserts that --url with no
@@ -637,7 +643,7 @@ func TestLoginDerivedNameCreatesEntryFromHost(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["rancher.example.com"]
+	_, ok := cfg.LookupEntry("rancher.example.com")
 	assert.True(t, ok)
 }
 
@@ -658,8 +664,9 @@ func TestLoginDerivedNameSameURLProceedsAsKnownEntry(t *testing.T) {
 // TestLoginDerivedNameCollisionDifferentSchemeRefusesBeforeAnyProbe asserts
 // that a derived name already registered under a different canonical URL
 // refuses pre-network, naming the taken entry and its URL, with no hint -
-// an update-server hint would silently re-point an entry the caller never
-// named, and no alternate name can be suggested with certainty.
+// a command that moves the entry to the new URL would silently re-point an
+// entry the caller never named, and no alternate name can be suggested with
+// certainty.
 func TestLoginDerivedNameCollisionDifferentSchemeRefusesBeforeAnyProbe(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
@@ -677,7 +684,7 @@ func TestLoginDerivedNameCollisionDifferentSchemeRefusesBeforeAnyProbe(t *testin
 
 	cfg, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Equal(t, "https://r.ex", cfg.Servers["r.ex"].URL, "the existing entry must never be re-pointed")
+	assert.Equal(t, "https://r.ex", cfg.Entry("r.ex").URL, "the existing entry must never be re-pointed")
 }
 
 // TestLoginDerivedNameSameHostDifferentPortRefusesBeforeAnyProbe asserts that
@@ -700,7 +707,7 @@ func TestLoginDerivedNameSameHostDifferentPortRefusesBeforeAnyProbe(t *testing.T
 
 	cfg, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Equal(t, "https://r.ex", cfg.Servers["r.ex"].URL, "the existing entry must never be re-pointed")
+	assert.Equal(t, "https://r.ex", cfg.Entry("r.ex").URL, "the existing entry must never be re-pointed")
 }
 
 // TestLoginDerivedNameInvalidURLFallsThroughToRegistrationError asserts that
@@ -741,7 +748,7 @@ func TestLoginDelegatedIdenticalURLDifferentCacertConflicts(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
-	assert.Contains(t, ce.Hint, "update-server")
+	assert.Contains(t, ce.Hint, "set-server-ca")
 	assert.Contains(t, ce.Hint, "--cacert", "the URL matched - only the CA differed, so the hint must not suggest --url")
 	assert.NotContains(t, ce.Hint, "--url")
 }
@@ -770,13 +777,13 @@ func TestLoginDelegatedSameCertificatesOnAnotherPathCompletes(t *testing.T) {
 				cmdtest.StdinPrompter("id:sec\n"))
 			require.NoError(t, err)
 			assert.Equal(t, false, res.Data.(map[string]any)["added"])
-			assert.Contains(t, res.Warnings, `server entry "prod" keeps its saved CA, which holds the same certificates`)
+			assert.Contains(t, res.Warnings, `profile "prod" keeps the CA saved for its server, which has the same certificates`)
 			_, tokErr := store.GetToken(config.ServerRef{Name: "prod"})
 			require.NoError(t, tokErr, "the credential is stored")
 
 			cfg, cerr := config.Load(config.FilePath(dir))
 			require.NoError(t, cerr)
-			assert.Equal(t, saved, cfg.Servers["prod"].CA)
+			assert.Equal(t, saved, cfg.Entry("prod").CA)
 		})
 	}
 }
@@ -784,7 +791,7 @@ func TestLoginDelegatedSameCertificatesOnAnotherPathCompletes(t *testing.T) {
 // TestLoginDelegatedDifferentCertificateConflictsWithFingerprints asserts
 // that a --cacert file with another certificate than the saved CA is still a
 // CONFLICT that lists both fingerprints, stores no credential and leaves the
-// entry as saved.
+// profile as saved.
 func TestLoginDelegatedDifferentCertificateConflictsWithFingerprints(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
@@ -798,8 +805,8 @@ func TestLoginDelegatedDifferentCertificateConflictsWithFingerprints(t *testing.
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
-	head, _, _ := strings.Cut(ce.Message, "; to add a new server")
-	assert.Regexp(t, `^server entry "prod" already exists with a different CA \(saved: [0-9a-f]{64}; --cacert: [0-9a-f]{64}\)$`, head)
+	head, _, _ := strings.Cut(ce.Message, "); ")
+	assert.Regexp(t, `^profile "prod" has a different CA saved for its server \(saved: [0-9a-f]{64}; --cacert: [0-9a-f]{64}$`, head)
 	assert.NotContains(t, head, filepath.Dir(saved))
 	assert.NotContains(t, head, filepath.Dir(other))
 	assert.Contains(t, ce.Hint, "--cacert")
@@ -807,7 +814,7 @@ func TestLoginDelegatedDifferentCertificateConflictsWithFingerprints(t *testing.
 	require.Error(t, tokErr, "no credential is stored")
 	cfg, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Equal(t, saved, cfg.Servers["prod"].CA)
+	assert.Equal(t, saved, cfg.Entry("prod").CA)
 }
 
 // TestLoginDelegatedDifferentURLIsValidationBeforeAnyProbe asserts that a known
@@ -826,12 +833,16 @@ func TestLoginDelegatedDifferentURLIsValidationBeforeAnyProbe(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, "server prod is registered at https://old.ex", ce.Message)
-	assert.Equal(t, clierr.Rancher+" config update-server 'prod' --url 'https://new.ex'", ce.Hint)
+	move := clierr.NewSequence().
+		Then("", clierr.NewCommand(config.DeleteProfileWords).Arg("prod")).
+		Then("then ", clierr.NewCommand(config.LoginWords).Arg("prod").FlagValue("--url", "https://new.ex"))
+	assert.Equal(t, clierr.Text("profile 'prod' is at https://old.ex; pass another name to create a separate profile for this server, or move 'prod' to the new URL",
+		clierr.Lead(" with: "), move), ce.Message)
+	assert.Empty(t, ce.Hint, "the sequence is in the message: the removal revokes the profile's tokens")
 
 	cfg, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Equal(t, "https://old.ex", cfg.Servers["prod"].URL, "the entry must never be re-pointed")
+	assert.Equal(t, "https://old.ex", cfg.Entry("prod").URL, "the entry must never be re-pointed")
 	_, tokErr := store.GetToken(config.ServerRef{Name: "prod"})
 	assert.Error(t, tokErr, "sugar never mutates an existing entry; no auth ran")
 }
@@ -887,12 +898,12 @@ func TestLoginDelegatedLeavesAnEmptyDefaultEmptyWithoutDefault(t *testing.T) {
 		cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}},
 		cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
-	assert.Equal(t, "", res.Data.(map[string]any)["currentServer"])
+	assert.Equal(t, "", res.Data.(map[string]any)["defaultProfile"])
 }
 
 // TestLoginDefaultMakesTheEntryTheDefaultAfterTheCredentialIsStored asserts
 // that --default on a login that creates its entry, and on one that renews
-// another entry, makes it the default, reports "default": true, and that a
+// another entry, makes it the default, reports "madeDefault": true, and that a
 // login without it never does.
 func TestLoginDefaultMakesTheEntryTheDefaultAfterTheCredentialIsStored(t *testing.T) {
 	t.Parallel()
@@ -903,20 +914,20 @@ func TestLoginDefaultMakesTheEntryTheDefaultAfterTheCredentialIsStored(t *testin
 		cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
 	data := res.Data.(map[string]any)
-	assert.Equal(t, "new", data["currentServer"])
-	assert.Equal(t, true, data["default"])
+	assert.Equal(t, "new", data["defaultProfile"])
+	assert.Equal(t, true, data["madeDefault"])
 	assert.Contains(t, res.Text, "default profile set to new")
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "new", cfg.CurrentServer)
+	assert.Equal(t, "new", cfg.DefaultProfile)
 
 	res, err = newPlainLoginCmd(dir, store).Execute(t.Context(),
 		cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"existing"}}, cmdtest.StdinPrompter("id:sec2\n"))
 	require.NoError(t, err)
-	assert.Equal(t, false, res.Data.(map[string]any)["default"])
+	assert.Equal(t, false, res.Data.(map[string]any)["madeDefault"])
 	cfg, err = config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "new", cfg.CurrentServer, "a login without --default never touches it")
+	assert.Equal(t, "new", cfg.DefaultProfile, "a login without --default never touches it")
 }
 
 func TestLoginDelegatedPreservesValidPointer(t *testing.T) {
@@ -927,162 +938,47 @@ func TestLoginDelegatedPreservesValidPointer(t *testing.T) {
 		cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"new"}},
 		cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
-	assert.Equal(t, "existing", res.Data.(map[string]any)["currentServer"], "a valid pointer is never repointed by delegated add")
+	assert.Equal(t, "existing", res.Data.(map[string]any)["defaultProfile"], "a valid pointer is never repointed by delegated add")
 }
-
-// --- failed delegated auth: stale-hint recheck ---
 
 func delegatedLoginCmdWithHook(dir string, store config.CredStore) *loginCmd {
 	return &loginCmd{dir: dir, newStore: func(string, string) (config.CredStore, string, error) { return store, "", nil }}
 }
 
-func TestLoginDelegatedFailedAuthExactMatchGetsRetryHintAndUndo(t *testing.T) {
+// TestAFailedFirstLoginWritesNoProfileAndNamesNoRemoval asserts a first login
+// of a new name with --url that fails before it signs in (no token on stdin):
+// no profile is written, and the refusal names neither a login of the name
+// alone, which would be refused, nor a removal of a profile that does not
+// exist.
+func TestAFailedFirstLoginWritesNoProfileAndNamesNoRemoval(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
 	cmd := delegatedLoginCmdWithHook(dir, store)
-	// Empty stdin -> "no token provided", a plain VALIDATION auth failure,
-	// with no concurrent change at all: the exact-match case.
 	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
 	_, err := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter(""))
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint)
-	assert.Contains(t, ce.Message, "delete-server")
+	assert.NotEqual(t, clierr.RancherOwnProfile+" auth login 'prod'", ce.Hint)
+	assert.NotContains(t, ce.Message, "delete-profile")
 
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	_, ok := cfg.Servers["prod"]
-	assert.True(t, ok, "registration committed before the auth attempt")
+	assert.False(t, cfg.HasProfile("prod"), "no profile is written before the sign-in succeeds")
 }
 
-func TestLoginDelegatedFailedAuthEntryDeletedNoHint(t *testing.T) {
+// TestALoginWhoseNameIsCreatedDuringItsSignInStoresNothing asserts a first
+// login of a new name during whose sign-in another writer creates a profile
+// of that name at another URL: the login is refused with CONFLICT, stores no
+// credential, and leaves the profile the other writer created as it was.
+func TestALoginWhoseNameIsCreatedDuringItsSignInStoresNothing(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
-	p := &beforeReadPrompter{
-		Prompter: cmdtest.StdinPrompter(""),
-		before: func() {
-			cfg, err := config.Load(config.FilePath(dir))
-			require.NoError(t, err)
-			delete(cfg.Servers, "prod")
-			require.NoError(t, cfg.Write())
-		},
-	}
-	cmd := delegatedLoginCmdWithHook(dir, store)
-	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
-	_, err := cmd.Execute(t.Context(), in, p)
-	var ce *clierr.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Empty(t, ce.Hint, "the entry is gone; the retry command would immediately fail NOT_FOUND")
-	assert.Contains(t, ce.Message, "config list-servers")
-}
-
-func TestLoginDelegatedFailedAuthURLRepointedNoHint(t *testing.T) {
-	t.Parallel()
-	dir, store := cmdtest.FilePolicyDir(t)
-	p := &beforeReadPrompter{
-		Prompter: cmdtest.StdinPrompter(""),
-		before: func() {
-			cfg, err := config.Load(config.FilePath(dir))
-			require.NoError(t, err)
-			cfg.Servers["prod"] = config.Server{URL: "https://different.ex"}
-			require.NoError(t, cfg.Write())
-		},
-	}
-	cmd := delegatedLoginCmdWithHook(dir, store)
-	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
-	_, err := cmd.Execute(t.Context(), in, p)
-	var ce *clierr.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Empty(t, ce.Hint)
-}
-
-func TestLoginDelegatedFailedAuthSelectorChangedNoHint(t *testing.T) {
-	t.Parallel()
-	dir, store := cmdtest.FilePolicyDir(t)
-	p := &beforeReadPrompter{
-		Prompter: cmdtest.StdinPrompter(""),
-		before: func() {
-			cfg, err := config.Load(config.FilePath(dir))
-			require.NoError(t, err)
-			cfg.Servers["prod"] = config.Server{URL: "https://r.ex", CA: cmdtest.CAPem1}
-			require.NoError(t, cfg.Write())
-		},
-	}
-	cmd := delegatedLoginCmdWithHook(dir, store)
-	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
-	_, err := cmd.Execute(t.Context(), in, p)
-	var ce *clierr.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Empty(t, ce.Hint)
-}
-
-func TestLoginDelegatedFailedAuthSamePathBytesRotatedNoHint(t *testing.T) {
-	t.Parallel()
-	dir, store := cmdtest.FilePolicyDir(t)
-	caPath := cmdtest.WriteCAFile(t, cmdtest.CAPem1)
-	p := &beforeReadPrompter{
-		Prompter: cmdtest.StdinPrompter(""),
-		before: func() {
-			require.NoError(t, os.WriteFile(caPath, []byte(cmdtest.CAPem2), 0o600))
-		},
-	}
-	cmd := delegatedLoginCmdWithHook(dir, store)
-	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex", "cacert": caPath}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
-	_, err := cmd.Execute(t.Context(), in, p)
-	var ce *clierr.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Empty(t, ce.Hint, "the same path selector now resolves to rotated bytes")
-}
-
-func TestLoginDelegatedFailedAuthPathUnreadableNoHint(t *testing.T) {
-	t.Parallel()
-	dir, store := cmdtest.FilePolicyDir(t)
-	caPath := cmdtest.WriteCAFile(t, cmdtest.CAPem1)
-	p := &beforeReadPrompter{
-		Prompter: cmdtest.StdinPrompter(""),
-		before:   func() { require.NoError(t, os.Remove(caPath)) },
-	}
-	cmd := delegatedLoginCmdWithHook(dir, store)
-	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex", "cacert": caPath}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
-	_, err := cmd.Execute(t.Context(), in, p)
-	var ce *clierr.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Empty(t, ce.Hint)
-}
-
-func TestLoginDelegatedFailedAuthCancellationNoHint(t *testing.T) {
-	t.Parallel()
-	dir, store := cmdtest.FilePolicyDir(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	p := &beforeReadPrompter{
-		Prompter: cmdtest.StdinPrompter(""),
-		before:   cancel,
-	}
-	cmd := delegatedLoginCmdWithHook(dir, store)
-	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
-	_, err := cmd.Execute(ctx, in, p)
-	var ce *clierr.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Empty(t, ce.Hint, "cancellation must skip the recheck entirely, never attach a hint")
-}
-
-// TestLoginDeleteBetweenRegisterAndStoreThenReregisterAtNewURLNeverSurfacesOldToken
-// asserts that a concurrent delete-then-recreate at a DIFFERENT URL during the
-// unlocked auth window must never let the old token become live for the new
-// address - the credential-write commit seam must conflict on the URL
-// mismatch, never write under the stale name alone.
-func TestLoginDeleteBetweenRegisterAndStoreThenReregisterAtNewURLNeverSurfacesOldToken(t *testing.T) {
-	t.Parallel()
-	dir, store := cmdtest.FilePolicyDir(t)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "qa", URL: "https://a.example.com"}, "server-a-token"))
-
 	p := &beforeReadPrompter{
 		Prompter: cmdtest.StdinPrompter("new-token:secret\n"),
 		before: func() {
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			delete(cfg.Servers, "qa")
-			cfg.Servers["qa"] = config.Server{URL: "https://b.example.com"}
+			cmdtest.SetEntry(cfg, "qa", config.Server{URL: "https://b.example.com"})
 			require.NoError(t, cfg.Write())
 		},
 	}
@@ -1093,11 +989,11 @@ func TestLoginDeleteBetweenRegisterAndStoreThenReregisterAtNewURLNeverSurfacesOl
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
 
-	// The token stored under qa before any entry had the name is removed
-	// when the login registers qa, and the conflicting login writes
-	// nothing: neither the old token nor a new one is under the name.
 	_, terr := store.GetToken(config.ServerRef{Name: "qa", URL: "https://b.example.com"})
-	require.ErrorIs(t, terr, config.ErrNoToken, "the old token never becomes live for the new address, and no new token was written")
+	require.ErrorIs(t, terr, config.ErrNoToken, "no credential is written under the name")
+	cfg, lerr := config.Load(config.FilePath(dir))
+	require.NoError(t, lerr)
+	assert.Equal(t, config.Server{URL: "https://b.example.com"}, cfg.Entry("qa"), "the other writer's profile is untouched")
 }
 
 // --- authentication-snapshot conflicts against an EXISTING entry (plain login) ---
@@ -1115,7 +1011,7 @@ func TestLoginConflictWhenStoredCAChangesDuringPlainLogin(t *testing.T) {
 			if err != nil {
 				return "", err
 			}
-			cfg.Servers["prod"] = config.Server{URL: "https://r.ex", CA: "-----BEGIN CERTIFICATE-----swapped"}
+			cmdtest.SetEntry(cfg, "prod", config.Server{URL: "https://r.ex", CA: "-----BEGIN CERTIFICATE-----swapped"})
 			return "", cfg.Write()
 		},
 	}
@@ -1126,7 +1022,7 @@ func TestLoginConflictWhenStoredCAChangesDuringPlainLogin(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "-----BEGIN CERTIFICATE-----swapped", cfg.Servers["prod"].CA, "the concurrent writer's CA is untouched")
+	assert.Equal(t, "-----BEGIN CERTIFICATE-----swapped", cfg.Entry("prod").CA, "the concurrent writer's CA is untouched")
 	_, tokErr := store.GetToken(config.ServerRef{Name: "prod"})
 	assert.Error(t, tokErr, "the conflicted login must not store a token")
 }
@@ -1144,7 +1040,7 @@ func TestLoginConflictWhenEntryDeletedDuringPlainLogin(t *testing.T) {
 			if err != nil {
 				return "", err
 			}
-			delete(cfg.Servers, "prod")
+			cfg.DeleteEntry("prod")
 			return "", cfg.Write()
 		},
 	}
@@ -1155,7 +1051,7 @@ func TestLoginConflictWhenEntryDeletedDuringPlainLogin(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.NotContains(t, cfg.Servers, "prod", "the deleted entry must not be resurrected")
+	assert.NotContains(t, cfg.EntryNames(), "prod", "the deleted entry must not be resurrected")
 }
 
 func TestLoginConflictWhenStoredCAFileContentRotatesDuringPlainLogin(t *testing.T) {
@@ -1204,7 +1100,7 @@ func TestLoginCanonicalizesStoredURL(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "https://rancher2.example.local", cfg.Servers["canon"].URL, "config must persist the canonical form")
+	assert.Equal(t, "https://rancher2.example.local", cfg.Entry("canon").URL, "config must persist the canonical form")
 
 	tok, err := store.GetToken(config.ServerRef{Name: "canon", URL: "https://rancher2.example.local"})
 	require.NoError(t, err)
@@ -1223,7 +1119,7 @@ func TestLoginRefusesAStoreChangedUnderTheLock(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "file",
-		Servers:         map[string]config.Server{"acme": {URL: "https://r.ex"}},
+		Profiles:        map[string]config.Server{"acme": {URL: "https://r.ex"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -1260,8 +1156,9 @@ func TestLoginRefusesAStoreChangedUnderTheLock(t *testing.T) {
 		t.Fatal("login never acquired the config lock")
 	}
 	newCfg := &config.Config{
+		Version:         config.ConfigVersion,
 		CredentialStore: "exec:fake",
-		Servers:         map[string]config.Server{"acme": {URL: "https://r.ex"}},
+		Profiles:        map[string]config.Server{"acme": {URL: "https://r.ex"}},
 	}
 	newCfg.SetPath(config.FilePath(dir))
 	b, err := json.Marshal(newCfg)
@@ -1297,11 +1194,11 @@ func TestLoginSerializedUnderConfigLock(t *testing.T) {
 	)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, sentinelOK := cfg.Servers["sentinel"]
+	_, sentinelOK := cfg.LookupEntry("sentinel")
 	assert.True(t, sentinelOK, "sentinel written while the lock was held must survive the first login's write")
-	_, acmeOK := cfg.Servers["acme"]
+	_, acmeOK := cfg.LookupEntry("acme")
 	assert.True(t, acmeOK, "first login's server must be present")
-	_, acme2OK := cfg.Servers["acme2"]
+	_, acme2OK := cfg.LookupEntry("acme2")
 	assert.True(t, acme2OK, "second login's server must be present")
 }
 
@@ -1883,7 +1780,7 @@ func TestLoginConflictAfterDerivedTokenRevokesAndReports(t *testing.T) {
 	cmd := newPlainLoginCmd(dir, store)
 	cmd.beforeCommitHook = func() {
 		cfg, _ := config.Load(config.FilePath(dir))
-		cfg.Servers["prod"] = config.Server{URL: srv.URL + "/changed"}
+		cmdtest.SetEntry(cfg, "prod", config.Server{URL: srv.URL + "/changed"})
 		_ = cfg.Write()
 	}
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
@@ -1922,7 +1819,7 @@ func TestLoginPastedTokenFailureNeverRevokes(t *testing.T) {
 	cmd := newPlainLoginCmd(dir, store)
 	cmd.beforeCommitHook = func() {
 		cfg, _ := config.Load(config.FilePath(dir))
-		cfg.Servers["prod"] = config.Server{URL: srv.URL + "/changed"}
+		cmdtest.SetEntry(cfg, "prod", config.Server{URL: srv.URL + "/changed"})
 		_ = cfg.Write()
 	}
 	in := cmdtest.Input{Flag: map[string]bool{"token-stdin": true, "no-verify": true}, Pos: []string{"prod"}}
@@ -1935,10 +1832,10 @@ func TestLoginPastedTokenFailureNeverRevokes(t *testing.T) {
 	assert.Empty(t, f.DeleteRequests())
 }
 
-// TestLoginReadOnlyHelperRevokesDerivedToken asserts the unsupported-store
-// branch: the login succeeds, but the derived token created for it is
-// revoked, and a failed revoke is reported as residual with no executable
-// hint because nothing was stored.
+// TestLoginReadOnlyHelperRevokesDerivedToken asserts the refusal of a login
+// whose store cannot store a credential: HELPER_CANNOT_STORE, exit 2, the
+// derived token created for it revoked, a failed revoke reported in the
+// details, and the profile as it was.
 func TestLoginReadOnlyHelperRevokesDerivedToken(t *testing.T) {
 	t.Parallel()
 	for _, deleteMode := range []string{"", "fail"} {
@@ -1948,27 +1845,42 @@ func TestLoginReadOnlyHelperRevokesDerivedToken(t *testing.T) {
 			t.Cleanup(srv.Close)
 			dir, _ := cmdtest.FilePolicyDir(t)
 			seedServer(t, dir, "prod", srv.URL, "", false)
+			before, rerr := os.ReadFile(config.FilePath(dir))
+			require.NoError(t, rerr)
 			cmd := newPlainLoginCmd(dir, unsupportedStore{})
 			in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
 			p := ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true)
-			res, err := cmd.Execute(t.Context(), in, p)
-			require.NoError(t, err)
+			_, err := cmd.Execute(t.Context(), in, p)
+			ce, d := decodeLoginFailure(t, err)
+			assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
+			assert.Equal(t, 2, ce.ExitCode())
 			recs := f.DeleteRequests()
 			require.Len(t, recs, 2)
 			assert.Equal(t, "ext", recs[1].Kind, "D is revoked, not stored")
-			residual, _ := res.Data.(map[string]any)["residualTokens"].([]clierr.TokenFate)
+			require.NotNil(t, d.DerivedToken)
+			require.NotNil(t, d.DerivedToken.Cleanup)
 			if deleteMode == "fail" {
-				require.Len(t, residual, 1)
-				assert.Equal(t, clierr.ResultFailed, residual[0].Cleanup.Result)
-				joined := strings.Join(res.Warnings, "\n")
-				assert.Contains(t, joined, "no credential was stored")
-				_, revoke := recoveryCommands(*residual[0].Ref)
-				assert.Contains(t, joined, revoke, "the exact ext delete command follows the re-login")
+				assert.Equal(t, clierr.ResultFailed, d.DerivedToken.Cleanup.Result)
 			} else {
-				assert.Empty(t, residual)
+				assert.Equal(t, clierr.ResultRevoked, d.DerivedToken.Cleanup.Result)
 			}
+			after, rerr := os.ReadFile(config.FilePath(dir))
+			require.NoError(t, rerr)
+			cfgBefore, cfgAfter := loadEntryFrom(t, before), loadEntryFrom(t, after)
+			assert.Equal(t, cfgBefore.URL, cfgAfter.URL)
+			assert.Equal(t, cfgBefore.TokenRef, cfgAfter.TokenRef, "the profile keeps its token reference")
 		})
 	}
+}
+
+// loadEntryFrom is profile prod of the config.yaml bytes b.
+func loadEntryFrom(t *testing.T, b []byte) config.Server {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(config.FilePath(dir), b, 0o600))
+	cfg, err := config.Load(config.FilePath(dir))
+	require.NoError(t, err)
+	return cfg.Entry("prod")
 }
 
 // TestLoginSuccessDeletesTheSessionTokenThroughLogout asserts a login on the
@@ -2117,15 +2029,15 @@ func TestLoginSignsInWithAGenericSAMLConfigName(t *testing.T) {
 	assert.Equal(t, "DELETE", reqs[len(reqs)-1].Method)
 }
 
-// TestLoginReadOnlyHelperRecoveryMatrix asserts finishUnsupportedStore's
-// aggregate rule across credential shapes. Every residual here has a known
-// name (S's name arrives with its bearer, D's with the derived token create response), so
-// the recovery is re-login followed by the exact kind-correct command (an
-// ext token's revoke, a v3 token's administrator delete), with no hint
-// because nothing was persisted; marker search and handoff facts
-// are never rendered for a named token, though a SAML fate still carries
-// its search data. Not parallel: the SAML cases shrink the token package's
-// poll timing.
+// TestLoginReadOnlyHelperRecoveryMatrix asserts the recovery of a login
+// refused because its store cannot store a credential, across credential
+// shapes. Every token left here has a known name (S's name arrives with its
+// bearer, D's with the derived token create response), so the recovery is a
+// login followed by the exact kind-correct command (an ext token's revoke, a
+// v3 token's administrator delete); marker search and handoff facts are
+// never rendered for a named token, though a SAML fate still carries its
+// search data. Not parallel: the SAML cases shrink the token package's poll
+// timing.
 func TestLoginReadOnlyHelperRecoveryMatrix(t *testing.T) {
 	restore := token.SetSAMLTimingForTest(2*time.Second, 10*time.Millisecond)
 	defer restore()
@@ -2165,9 +2077,15 @@ func TestLoginReadOnlyHelperRecoveryMatrix(t *testing.T) {
 				provider = "oktaProvider"
 			}
 			in := cmdtest.Input{Str: map[string]string{"auth-provider": provider}, Pos: []string{"prod"}}
-			res, err := newPlainLoginCmd(dir, unsupportedStore{}).Execute(t.Context(), in, p)
-			require.NoError(t, err)
-			residual, _ := res.Data.(map[string]any)["residualTokens"].([]clierr.TokenFate)
+			_, err := newPlainLoginCmd(dir, unsupportedStore{}).Execute(t.Context(), in, p)
+			ce, d := decodeLoginFailure(t, err)
+			assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
+			var residual []clierr.TokenFate
+			for _, f := range []*clierr.TokenFate{d.SessionToken, d.DerivedToken} {
+				if f != nil && f.Cleanup != nil && f.Cleanup.Result == clierr.ResultFailed {
+					residual = append(residual, *f)
+				}
+			}
 			require.Len(t, residual, tc.wantResidual)
 			for i, r := range residual {
 				require.NotNil(t, r.Ref)
@@ -2179,13 +2097,7 @@ func TestLoginReadOnlyHelperRecoveryMatrix(t *testing.T) {
 					assert.Equal(t, "oktaProvider", r.Search.AuthProvider)
 				}
 			}
-			joined := strings.Join(res.Warnings, "\n")
-			assert.Contains(t, joined, "no credential was stored")
-			readOnly := strings.Index(joined, "credential helper is read-only")
-			firstResidual := strings.Index(joined, "could not be revoked")
-			require.GreaterOrEqual(t, readOnly, 0)
-			require.GreaterOrEqual(t, firstResidual, 0)
-			assert.Less(t, readOnly, firstResidual, "why nothing was persisted is read before what to clean up")
+			joined := d.Recovery
 			// Every residual here has a known name, so the prose is the exact
 			// command after a re-login; marker search and handoff facts are
 			// for tokens without a name and must not appear.
@@ -2357,7 +2269,7 @@ func TestLoginCommitStageFailureCarriesCreateTimestamps(t *testing.T) {
 	cmd := newPlainLoginCmd(dir, store)
 	cmd.beforeCommitHook = func() {
 		cfg, _ := config.Load(config.FilePath(dir))
-		cfg.Servers["prod"] = config.Server{URL: srv.URL + "/changed"}
+		cmdtest.SetEntry(cfg, "prod", config.Server{URL: srv.URL + "/changed"})
 		_ = cfg.Write()
 	}
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
@@ -2447,16 +2359,15 @@ func newTLSFacade(t *testing.T, fix tlsFixture, f *testrancher.Facade) *httptest
 // TestLoginCombinedWorstCaseCarriesFourDistinctErrors asserts that S
 // cleanup, local compensation, D revoke, and the primary each land in
 // their own field of the decoded JSON envelope. The config write that
-// fails is the guided-trust commit, so the login runs over a self-signed
-// facade with consent given. Not parallel: it mutates the package-level
-// trustCommitConfigWriteHookForTest.
+// fails is the one that saves an accepted certificate, so the login is the
+// first one to a self-signed server no profile uses, with consent given. Not
+// parallel: it mutates the package-level trustCommitConfigWriteHookForTest.
 func TestLoginCombinedWorstCaseCarriesFourDistinctErrors(t *testing.T) {
 	fix := selfSignedFixture(t, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	f := testrancher.New(testrancher.Options{SessionDeleteMode: "fail", DerivedDeleteMode: "fail"})
 	srv := newTLSFacade(t, fix, f)
 
 	dir, realStore := cmdtest.FilePolicyDir(t)
-	seedServer(t, dir, "prod", srv.URL, "", false)
 	compErr := errors.New("keychain locked")
 	store := &compensationFailingStore{CredStore: realStore, compErr: compErr}
 	cmd := &loginCmd{
@@ -2469,7 +2380,7 @@ func TestLoginCombinedWorstCaseCarriesFourDistinctErrors(t *testing.T) {
 	defer restore()
 
 	p := ui.New(&bytes.Buffer{}, newLineReader("y", "e2e-user", "e2e-pass"), false, true) // consent, then the local credentials
-	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
+	in := cmdtest.Input{Str: map[string]string{"url": srv.URL, "auth-provider": "localProvider"}, Pos: []string{"prod"}}
 	_, err := cmd.Execute(t.Context(), in, p)
 	_, d := decodeLoginFailure(t, err)
 	b, merr := json.Marshal(d)
@@ -2617,8 +2528,9 @@ func TestLoginKeyringCommitThenErrorSucceedsWithNotice(t *testing.T) {
 }
 
 // TestLoginKeyringTrustWriteFailureCompensatesCredentialAndIdentity
-// asserts the compensation of both halves on a fresh entry: the config
-// write after the commit fails, the credential the login stored is
+// asserts the compensation of both halves on a new profile: the config
+// write that saves the certificate accepted on the first login to a server
+// no profile uses fails after the commit, the credential the login stored is
 // deleted, and the identity record that named its account goes with it, so
 // nothing is left addressable that the login did not finish.
 // Not parallel: it swaps the package-global keyring seam and mutates
@@ -2629,7 +2541,6 @@ func TestLoginKeyringTrustWriteFailureCompensatesCredentialAndIdentity(t *testin
 	f := testrancher.New(testrancher.Options{})
 	srv := newTLSFacade(t, fix, f)
 	dir, _ := cmdtest.FilePolicyDir(t)
-	seedServer(t, dir, "prod", srv.URL, "", false)
 	fk := &recordingKeyring{items: map[string]string{}}
 	restoreKeyring := config.SetKeyringBackendForTest(fk)
 	defer restoreKeyring()
@@ -2644,7 +2555,7 @@ func TestLoginKeyringTrustWriteFailureCompensatesCredentialAndIdentity(t *testin
 		tlsPreflight: register.TLSPreflight,
 	}
 	p := ui.New(&bytes.Buffer{}, newLineReader("y", "e2e-user", "e2e-pass"), false, true) // consent, then the local credentials
-	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
+	in := cmdtest.Input{Str: map[string]string{"url": srv.URL, "auth-provider": "localProvider"}, Pos: []string{"prod"}}
 	_, err = cmd.Execute(t.Context(), in, p)
 	_, d := decodeLoginFailure(t, err)
 	assert.Equal(t, clierr.StageCommit, d.Stage)
@@ -2850,7 +2761,6 @@ func TestLoginFailureEnvelopeGoldens(t *testing.T) {
 		f := testrancher.New(testrancher.Options{SessionDeleteMode: "fail", DerivedDeleteMode: "fail"})
 		srv := newTLSFacade(t, fix, f)
 		dir, realStore := cmdtest.FilePolicyDir(t)
-		seedServer(t, dir, "prod", srv.URL, "", false)
 		store := &compensationFailingStore{CredStore: realStore, compErr: errors.New("keychain locked")}
 		cmd := &loginCmd{
 			dir:          dir,
@@ -2860,7 +2770,7 @@ func TestLoginFailureEnvelopeGoldens(t *testing.T) {
 		restore := setTrustCommitConfigWriteHookForTest(func() error { return errors.New("disk full") })
 		defer restore()
 		p := ui.New(&bytes.Buffer{}, newLineReader("y", "e2e-user", "e2e-pass"), false, true)
-		in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
+		in := cmdtest.Input{Str: map[string]string{"url": srv.URL, "auth-provider": "localProvider"}, Pos: []string{"prod"}}
 		_, err := cmd.Execute(t.Context(), in, p)
 		checkLoginFailureGolden(t, "testdata/loginfailure/combined-worst-case.json", loginFailureEnvelope(t, err, srv.URL), ignore...)
 	})
@@ -2920,25 +2830,18 @@ func TestLoginDerivedCreateRefusedEnvelopeIsRBAC(t *testing.T) {
 	assert.Equal(t, message, got.Details.Primary.Message)
 }
 
-// TestLoginReadOnlyHelperThenConfigWriteFailureRevokesOnce asserts the
-// read-only-helper branch followed by a failed guided-trust config write:
-// the derived token created for the login is revoked exactly once, the
-// failure reports that revoke, and the read-only warning the first step
-// produced reaches the operator on the error. Not parallel: it mutates the
-// persistence primitive's package-level write hook.
+// TestLoginReadOnlyHelperThenConfigWriteFailureRevokesOnce asserts a login
+// on a helper that cannot store whose write restoring the profile fails: the
+// login is refused with HELPER_CANNOT_STORE, the derived token created for
+// it is revoked exactly once, and the failure reports that revoke. Not
+// parallel: it mutates the persistence primitive's package-level write hook.
 func TestLoginReadOnlyHelperThenConfigWriteFailureRevokesOnce(t *testing.T) {
-	fix := selfSignedFixture(t, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	f := testrancher.New(testrancher.Options{})
-	srv := newTLSFacade(t, fix, f)
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
 	dir, _ := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", srv.URL, "", false)
-	cmd := &loginCmd{
-		dir:          dir,
-		newStore:     func(string, string) (config.CredStore, string, error) { return unsupportedStore{}, "", nil },
-		tlsPreflight: register.TLSPreflight,
-	}
-	// The read-only branch persists the accepted certificate in the write
-	// that restores the entry, so that is the step this failure targets.
+	cmd := newPlainLoginCmd(dir, unsupportedStore{})
 	restore := config.SetPersistWriteHookForTest(func(step string) error {
 		if step == "rollback" {
 			return errors.New("disk full")
@@ -2947,10 +2850,11 @@ func TestLoginReadOnlyHelperThenConfigWriteFailureRevokesOnce(t *testing.T) {
 	})
 	defer restore()
 
-	p := ui.New(&bytes.Buffer{}, newLineReader("y", "e2e-user", "e2e-pass"), false, true)
+	p := ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true)
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
 	_, err := cmd.Execute(t.Context(), in, p)
 	ce, d := decodeLoginFailure(t, err)
+	assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
 	assert.Equal(t, clierr.ConfigRollbackFailed, d.ConfigState)
 	assert.Equal(t, clierr.CredentialNotWritten, d.CredentialState)
 	require.NotNil(t, d.DerivedToken)
@@ -2963,7 +2867,6 @@ func TestLoginReadOnlyHelperThenConfigWriteFailureRevokesOnce(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, extDeletes, "the derived token is revoked exactly once")
-	assert.Contains(t, strings.Join(ce.Warnings(), "\n"), "credential helper is read-only", "the first step's warning survives the failure")
 }
 
 // TestRecoveryCommandsNameKindsFromTheTable asserts the recovery commands to
@@ -2996,22 +2899,16 @@ func TestRecoveryCommandsNameKindsFromTheTable(t *testing.T) {
 }
 
 // TestLoginReadOnlyHelperThenConfigWriteFailureLegacySession asserts the
-// legacy-session variant of the read-only-helper-then-failed-write case:
-// the credential is the session token itself, the finalizer revokes it
-// once, and the failure reports that revoke on the session fate.
+// legacy-session variant of the case above: the credential is the session
+// token itself, it is revoked once, and the failure reports that revoke on
+// the session fate.
 func TestLoginReadOnlyHelperThenConfigWriteFailureLegacySession(t *testing.T) {
-	fix := selfSignedFixture(t, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	f := testrancher.New(testrancher.Options{Legacy: true})
-	srv := newTLSFacade(t, fix, f)
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
 	dir, _ := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", srv.URL, "", false)
-	cmd := &loginCmd{
-		dir:          dir,
-		newStore:     func(string, string) (config.CredStore, string, error) { return unsupportedStore{}, "", nil },
-		tlsPreflight: register.TLSPreflight,
-	}
-	// The read-only branch persists the accepted certificate in the write
-	// that restores the entry, so that is the step this failure targets.
+	cmd := newPlainLoginCmd(dir, unsupportedStore{})
 	restore := config.SetPersistWriteHookForTest(func(step string) error {
 		if step == "rollback" {
 			return errors.New("disk full")
@@ -3020,10 +2917,12 @@ func TestLoginReadOnlyHelperThenConfigWriteFailureLegacySession(t *testing.T) {
 	})
 	defer restore()
 
-	p := ui.New(&bytes.Buffer{}, newLineReader("y", "e2e-user", "e2e-pass"), false, true)
+	p := ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true)
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
 	_, err := cmd.Execute(t.Context(), in, p)
-	_, d := decodeLoginFailure(t, err)
+	ce, d := decodeLoginFailure(t, err)
+	assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
+	assert.Equal(t, clierr.ConfigRollbackFailed, d.ConfigState)
 	assert.Nil(t, d.DerivedToken, "a legacy login creates no derived token")
 	require.NotNil(t, d.SessionToken)
 	require.NotNil(t, d.SessionToken.Cleanup)
@@ -3054,14 +2953,15 @@ func TestLoginEarlyFailureKeepsTheVersionWarning(t *testing.T) {
 	}
 	in := cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
 	const versionWarning = "server 2.10.0 is below the supported minimum 2.14; some commands may fail"
-	_, err := cmd.authenticateAndStore(t.Context(), in, cmdtest.StdinPrompter("id:secret"), "prod", "https://r.example", "", "", connectionCA{}, []string{versionWarning}, "", false, false)
+	_, err := cmd.authenticateAndStore(t.Context(), in, cmdtest.StdinPrompter("id:secret"),
+		loginRun{name: "prod", serverURL: "https://r.example", early: []string{versionWarning}, typed: true})
 	ce, d := decodeLoginFailure(t, err)
 	assert.Equal(t, clierr.CodeAuth, d.Primary.Code)
 	assert.Contains(t, ce.Warnings(), versionWarning)
 }
 
-// TestLoginRejectsExecLoginPrefix asserts the reserved namespace: an
-// explicit name, a derived name, and add-server all refuse it.
+// TestLoginRejectsExecLoginPrefix asserts a login with --url refuses an
+// explicit profile name that starts with the reserved "exec-login-" prefix.
 func TestLoginRejectsExecLoginPrefix(t *testing.T) {
 	t.Parallel()
 	dir, store := cmdtest.FilePolicyDir(t)
@@ -3092,15 +2992,15 @@ func TestLoginPersistsProvenanceAndTokenRefMetadataFirst(t *testing.T) {
 	assert.Equal(t, "user-alice", res.Data.(map[string]any)["tokenUserId"])
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	got := cfg.Servers["prod"]
+	got := cfg.Entry("prod")
 	assert.Equal(t, clierr.ProvenanceDerived, got.Provenance)
-	assert.NotEmpty(t, got.TokenAuthConfig, "the login records the auth config its token was made through")
-	assert.Equal(t, got.TokenAuthConfig, res.Data.(map[string]any)["tokenAuthConfig"])
+	assert.NotEmpty(t, got.AuthConfig, "the login records the auth config its token was made through")
+	assert.Equal(t, got.AuthConfig, res.Data.(map[string]any)["tokenAuthConfig"])
 	require.NotNil(t, got.TokenRef)
 	assert.Equal(t, clierr.TokenKindExt, got.TokenRef.Kind)
-	assert.Equal(t, "user-alice", got.TokenUserID)
+	assert.Equal(t, "user-alice", got.User.ID)
 	assert.NotEmpty(t, got.CredentialExpiresAt)
-	assert.Equal(t, "other", cfg.CurrentServer)
+	assert.Equal(t, "other", cfg.DefaultProfile)
 }
 
 // TestLoginRollsTheEntryBackOnACommitFailure asserts the metadata written
@@ -3127,16 +3027,16 @@ func TestLoginRollsTheEntryBackOnACommitFailure(t *testing.T) {
 	assert.Equal(t, clierr.ResultRevoked, d.DerivedToken.Cleanup.Result)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Empty(t, cfg.Servers["prod"].Provenance, "rolled back to the pre-provenance snapshot")
-	assert.Nil(t, cfg.Servers["prod"].TokenRef)
+	assert.Empty(t, cfg.Entry("prod").Provenance, "rolled back to the pre-provenance snapshot")
+	assert.Nil(t, cfg.Entry("prod").TokenRef)
 	assert.Equal(t, 0, f.TokenCount(), "every token this login created is gone")
 }
 
-// TestLoginReadOnlyHelperKeepsWarnAndSucceed asserts a read-only credential
-// helper at the login boundary: the command succeeds with the read-only
-// warning, nothing is stored, and the entry carries no tokenRef for a token
-// that was revoked.
-func TestLoginReadOnlyHelperKeepsWarnAndSucceed(t *testing.T) {
+// TestLoginOnAHelperThatCannotStoreIsRefused asserts a credential helper
+// that answers it cannot store at the login boundary: the login is refused
+// with HELPER_CANNOT_STORE (exit 2), nothing is stored, the profile carries
+// no tokenRef for a token that was revoked, and the token is gone.
+func TestLoginOnAHelperThatCannotStoreIsRefused(t *testing.T) {
 	t.Parallel()
 	f := testrancher.New(testrancher.Options{})
 	fake := httptest.NewServer(f)
@@ -3147,18 +3047,20 @@ func TestLoginReadOnlyHelperKeepsWarnAndSucceed(t *testing.T) {
 		return cmdtest.SetErrStore{CredStore: store, SetErr: fmt.Errorf("helper: %w", config.ErrTokenStoreUnsupported)}, "", nil
 	}}
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
-	res, err := cmd.Execute(t.Context(), in, ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true))
-	require.NoError(t, err)
-	assert.Contains(t, strings.Join(res.Warnings, "\n"), "credential helper is read-only")
+	_, err := cmd.Execute(t.Context(), in, ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true))
+	ce, _ := decodeLoginFailure(t, err)
+	assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
+	assert.Equal(t, 2, ce.ExitCode())
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Nil(t, cfg.Servers["prod"].TokenRef)
+	assert.Nil(t, cfg.Entry("prod").TokenRef)
 	assert.Equal(t, 0, f.TokenCount())
 }
 
 // TestLoginUpdateRecordsThePriorDerivedToken asserts a re-login over a
-// derived entry appends the prior token with its owner and its server to
-// supersededTokens (retirement is exercised separately).
+// derived profile appends the prior token with its owner and its server to
+// supersededTokens (retirement is exercised separately). The profile records
+// no user, so the owner of the prior token is not known and the token is kept.
 func TestLoginUpdateRecordsThePriorDerivedToken(t *testing.T) {
 	t.Parallel()
 	f := testrancher.New(testrancher.Options{})
@@ -3168,19 +3070,19 @@ func TestLoginUpdateRecordsThePriorDerivedToken(t *testing.T) {
 	seedServer(t, dir, "prod", fake.URL, "", false)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	s := cfg.Servers["prod"]
-	s.Provenance, s.TokenRef, s.TokenUserID = clierr.ProvenanceDerived, &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-prior"}, "user-someone-else"
-	cfg.Servers["prod"] = s
+	s := cfg.Entry("prod")
+	s.Provenance, s.TokenRef = clierr.ProvenanceDerived, &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-prior"}
+	cmdtest.SetEntry(cfg, "prod", s)
 	require.NoError(t, cfg.Write())
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}
 	_, err = newPlainLoginCmd(dir, store).Execute(t.Context(), in, ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true))
 	require.NoError(t, err)
 	cfg, err = config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	require.Len(t, cfg.Servers["prod"].SupersededTokens, 1)
-	assert.Equal(t, "token-prior", cfg.Servers["prod"].SupersededTokens[0].Ref.Name)
-	assert.Equal(t, "user-someone-else", cfg.Servers["prod"].SupersededTokens[0].UserID)
-	assert.Equal(t, config.CanonicalServerIdentity(fake.URL), cfg.Servers["prod"].SupersededTokens[0].Server, "the record names the server its token lives on")
+	require.Len(t, cfg.Entry("prod").SupersededTokens, 1)
+	assert.Equal(t, "token-prior", cfg.Entry("prod").SupersededTokens[0].Ref.Name)
+	assert.Empty(t, cfg.Entry("prod").SupersededTokens[0].UserID, "the owner is not known")
+	assert.Equal(t, config.CanonicalServerIdentity(fake.URL), cfg.Entry("prod").SupersededTokens[0].Server, "the record names the server its token lives on")
 }
 
 // TestLoginNamelessURLBesideAPluginEntryCreatesANormalEntry asserts login
@@ -3192,8 +3094,8 @@ func TestLoginNamelessURLBesideAPluginEntryCreatesANormalEntry(t *testing.T) {
 	dir, store := cmdtest.FilePolicyDir(t)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.Servers["exec-login-r.ex"] = config.Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin,
-		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-plugin"}}
+	cmdtest.SetEntry(cfg, "exec-login-r.ex", config.Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin,
+		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-plugin"}})
 	require.NoError(t, cfg.Write())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-r.ex", URL: "https://r.ex"}, "ext/token-plugin:s"))
 	cmd := newPlainLoginCmd(dir, store)
@@ -3203,55 +3105,54 @@ func TestLoginNamelessURLBesideAPluginEntryCreatesANormalEntry(t *testing.T) {
 	require.NoError(t, err)
 	cfg, err = config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Contains(t, cfg.Servers, "r.ex")
-	assert.Equal(t, clierr.ProvenanceUserSupplied, cfg.Servers["r.ex"].Provenance)
-	assert.Equal(t, "token-plugin", cfg.Servers["exec-login-r.ex"].TokenRef.Name, "the plugin entry is untouched")
+	assert.Contains(t, cfg.EntryNames(), "r.ex")
+	assert.Equal(t, clierr.ProvenanceUserSupplied, cfg.Entry("r.ex").Provenance)
+	assert.Equal(t, "token-plugin", cfg.Entry("exec-login-r.ex").TokenRef.Name, "the plugin entry is untouched")
 	tok, err := store.GetToken(config.ServerRef{Name: "exec-login-r.ex", URL: "https://r.ex"})
 	require.NoError(t, err)
 	assert.Equal(t, "ext/token-plugin:s", tok)
 }
 
-// TestLoginReLoginRetiresThePriorDerivedTokenAndWarnsOnCrossUser asserts
-// the login side: a same-user re-login deletes the prior token on the
-// facade with the new credential and drops its record; a re-login as
-// another user keeps the record, which still identifies the prior owner,
-// and the result carries the warning with the recovery sequence.
-func TestLoginReLoginRetiresThePriorDerivedTokenAndWarnsOnCrossUser(t *testing.T) {
+// TestLoginReLoginRetiresThePriorDerivedTokenAndRefusesAnotherUser asserts
+// the login side: a same-user re-login deletes the prior token on the facade
+// with the new credential and drops its record; a re-login as another user is
+// refused, and the token and the profile are as they were.
+func TestLoginReLoginRetiresThePriorDerivedTokenAndRefusesAnotherUser(t *testing.T) {
 	t.Parallel()
 	f := testrancher.New(testrancher.Options{Users: []testrancher.User{{Name: "a", Password: "pw", UserID: "user-a"}, {Name: "b", Password: "pw", UserID: "user-b"}}})
 	fake := httptest.NewServer(f)
 	t.Cleanup(fake.Close)
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", fake.URL, "", false)
-	login := func(user string) runtime.Result {
-		res, err := newPlainLoginCmd(dir, store).Execute(t.Context(),
+	login := func(user string) (runtime.Result, error) {
+		return newPlainLoginCmd(dir, store).Execute(t.Context(),
 			cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}},
 			ui.New(&bytes.Buffer{}, newLineReader(user, "pw"), false, true))
-		require.NoError(t, err)
-		return res
 	}
-	login("a")
+	_, err := login("a")
+	require.NoError(t, err)
 	cfg, _ := config.Load(config.FilePath(dir))
-	first := cfg.Servers["prod"].TokenRef.Name
+	first := cfg.Entry("prod").TokenRef.Name
 
-	res := login("a")
+	res, err := login("a")
+	require.NoError(t, err)
 	cfg, _ = config.Load(config.FilePath(dir))
-	assert.Empty(t, cfg.Servers["prod"].SupersededTokens, "same owner: retired")
+	assert.Empty(t, cfg.Entry("prod").SupersededTokens, "same owner: retired")
 	assert.Empty(t, res.Warnings)
 	_, alive := f.TokenOwner(first)
 	assert.False(t, alive)
-	second := cfg.Servers["prod"].TokenRef.Name
+	second := cfg.Entry("prod").TokenRef.Name
 
-	res = login("b")
+	_, err = login("b")
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, clierr.CodeAuth, ce.Code)
 	cfg, _ = config.Load(config.FilePath(dir))
-	require.Len(t, cfg.Servers["prod"].SupersededTokens, 1)
-	assert.Equal(t, second, cfg.Servers["prod"].SupersededTokens[0].Ref.Name)
-	assert.Equal(t, "user-a", cfg.Servers["prod"].SupersededTokens[0].UserID, "the record identifies the prior owner after the bearer is overwritten")
-	assert.Equal(t, "user-b", cfg.Servers["prod"].TokenUserID)
+	assert.Empty(t, cfg.Entry("prod").SupersededTokens)
+	assert.Equal(t, second, cfg.Entry("prod").TokenRef.Name)
+	assert.Equal(t, "user-a", cfg.Entry("prod").User.ID)
 	_, alive = f.TokenOwner(second)
-	assert.True(t, alive, "another user's token is never deleted on a guess")
-	require.NotEmpty(t, res.Warnings)
-	assert.Contains(t, strings.Join(res.Warnings, "\n"), "rancher auth login 'recover-")
+	assert.True(t, alive, "the profile's token is untouched")
 }
 
 // TestLoginNamesTheStoreItWasToldToKeep asserts the flag reaches the
@@ -3324,11 +3225,11 @@ func unfinishedChangeLogin(t *testing.T, steps string) (dir string, cmd *loginCm
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
 	cfg.CredentialStore = "file"
-	cfg.Servers["other"] = config.Server{URL: "https://other.ex"}
+	cmdtest.SetEntry(cfg, "other", config.Server{URL: "https://other.ex"})
 	require.NoError(t, cfg.Write())
 
 	id := "0123456789abcdef0123456789abcdef"
-	manifest := "version: 1\nid: " + id + "\nsteps:\n" + steps
+	manifest := "version: 2\nid: " + id + "\nsteps:\n" + steps
 	require.NoError(t, os.WriteFile(config.TransitionPath(dir), []byte(manifest), 0o600))
 	cfg, err = config.Load(config.FilePath(dir))
 	require.NoError(t, err)
@@ -3348,10 +3249,10 @@ func unfinishedChangeLogin(t *testing.T, steps string) (dir string, cmd *loginCm
 }
 
 const (
-	otherFileDeleteStep = "- kind: delete\n  entry: other\n  source: file\n" +
+	otherFileDeleteStep = "- kind: delete\n  entry: other\n  entryKind: profile\n  source: file\n" +
 		"  verificationId: fedcba9876543210fedcba9876543210\n" +
 		"  credentialDigest: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
-	otherKeychainDeleteStep = "- kind: delete\n  entry: other\n  source: keychain\n" +
+	otherKeychainDeleteStep = "- kind: delete\n  entry: other\n  entryKind: profile\n  source: keychain\n" +
 		"  verificationId: fedcba9876543210fedcba9876543210\n" +
 		"  credentialDigest: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n" +
 		"  sourceAccountId: 0123456789abcdef0123456789abcdef\n"
@@ -3484,7 +3385,7 @@ func TestLoginRefusesAStoreChangeBeforeTheSignIn(t *testing.T) {
 // keychain account this directory still addresses.
 func seedBothStores(t *testing.T, dir string, cfg *config.Config, entry, url string) {
 	t.Helper()
-	cfg.Servers[entry] = config.Server{URL: url}
+	cmdtest.SetEntry(cfg, entry, config.Server{URL: url})
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: entry, URL: url}, "file-copy"))
 	store, _, err := config.OpenResolvedStore("keychain", dir)
@@ -3496,4 +3397,37 @@ func seedBothStores(t *testing.T, dir string, cfg *config.Config, entry, url str
 // Revoke builds them.
 func recoveryCommands(ref clierr.TokenRef) (list, revoke string) {
 	return clierr.Revoke(clierr.TokenRef{Kind: ref.Kind}).Field(), clierr.Revoke(ref).String()
+}
+
+// TestLoginKeepsTheRefusalOfAConfigFileOfAnotherVersion asserts that a login
+// whose config load meets a config.yaml of another version, which another
+// build can write while the login runs, returns the refusal every command
+// gives for that file (CONFIG_VERSION, exit 15) at both loads of a login: the
+// first one and the one before the sign-in. Neither turns it into GENERIC.
+func TestLoginKeepsTheRefusalOfAConfigFileOfAnotherVersion(t *testing.T) {
+	keyring.MockInit()
+	t.Setenv(config.EnvCredentialStore, "file")
+	for name, run := range map[string]func(dir string) error{
+		"the first load": func(dir string) error {
+			_, err := (&loginCmd{dir: dir}).Execute(t.Context(),
+				cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}},
+				cmdtest.StdinPrompter("id:sec\n"))
+			return err
+		},
+		"the load before the sign-in": func(dir string) error {
+			_, err := loginCmd{dir: dir}.authenticateAndStore(t.Context(), cmdtest.Input{Flag: map[string]bool{"token-stdin": true}},
+				cmdtest.StdinPrompter("id:sec\n"), loginRun{name: "acme", serverURL: "https://r.example.com", typed: true})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("currentServer: acme\nservers:\n  acme:\n    url: https://r.example.com\n"), 0o600))
+			err := run(dir)
+			ce, ok := errors.AsType[*clierr.Error](err)
+			require.True(t, ok, "got %v", err)
+			assert.Equal(t, clierr.CodeConfigVersion, ce.Code)
+			assert.Equal(t, 15, ce.ExitCode())
+		})
+	}
 }

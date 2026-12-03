@@ -185,6 +185,9 @@ const (
 	CASourceVariable
 	// CASourceEntry is the CA saved on a server entry in config.yaml.
 	CASourceEntry
+	// CASourceLoginFlag is the --cacert of auth login, which the remedy of
+	// a failed login repeats.
+	CASourceLoginFlag
 )
 
 // CASource is where a connection's CA came from: the kind, and for a
@@ -200,8 +203,10 @@ type Effective struct {
 	URL        string
 	CA         string
 	// CASource is where CA came from: RANCHER_CLI_CACERT, the current
-	// server entry, or none - also none when a RANCHER_CLI_URL that names
-	// another server cleared the entry's CA.
+	// server entry, the profiles at the server RANCHER_CLI_URL names (a run
+	// that names no profile), or none - also none when a RANCHER_CLI_URL
+	// that names another server cleared the entry's CA and no profile is at
+	// that server.
 	CASource CASource
 	// TLSRemedy words the remedy of a certificate failure from the server
 	// for the invocation that reads this connection; the zero value gives
@@ -221,13 +226,15 @@ type Effective struct {
 	// URLFromVariable is set when URL is RANCHER_CLI_URL, not the current
 	// entry's.
 	URLFromVariable bool
-	// KnownServers is the configured server inventory (name → URL),
-	// carried so a downstream consumer that finds URL empty (no current
-	// server, no env) can answer with the re-login shortcut instead of
-	// the blank-machine wording - see ErrNotLoggedInFor and kube.RESTConfig.
-	KnownServers map[string]string
-	// ServersWithCA holds the names of the entries in KnownServers that
-	// save a CA, for the "not logged in" wording of a plugin login entry.
+	// KnownProfiles and KnownPluginLogins are the URLs of the profiles and
+	// of the plugin logins, by name, carried so a downstream consumer that
+	// finds URL empty (no default profile, no env) can answer with the
+	// re-login shortcut instead of the blank-machine wording - see
+	// ErrNotLoggedInFor and kube.RESTConfig.
+	KnownProfiles     map[string]string
+	KnownPluginLogins map[string]string
+	// ServersWithCA holds the names of the profiles and plugin logins that
+	// save a CA, for the "not logged in" wording of a plugin login.
 	ServersWithCA map[string]bool
 	// DanglingDefault is the name the default has when it names no entry,
 	// for the NO_DEFAULT_PROFILE message; empty otherwise.
@@ -238,6 +245,10 @@ type Effective struct {
 	// never here: the exec plugin takes this branch and goes on to serve
 	// its cache.
 	noTokenFrom *Config
+	// serverCAErr is the refusal of a run that reaches a server by
+	// RANCHER_CLI_URL alone when the profiles at that server hold different
+	// CAs; nil otherwise.
+	serverCAErr error
 }
 
 // UnfinishedChange is what the "not logged in" error says about an
@@ -297,29 +308,23 @@ func (c *Config) EffectiveConnectionFor(sel Selection) Effective {
 // and returns the entry it chose beside it for the credential read: the
 // entry sel names, else the current server's.
 func (c *Config) connection(sel Selection) (eff Effective, name string, s Server, serverErr error) {
-	if len(c.Servers) > 0 {
-		eff.KnownServers = make(map[string]string, len(c.Servers))
-		for n, srv := range c.Servers {
-			eff.KnownServers[n] = srv.URL
-			if srv.CA != "" {
-				if eff.ServersWithCA == nil {
-					eff.ServersWithCA = map[string]bool{}
-				}
-				eff.ServersWithCA[n] = true
-			}
+	if len(c.Profiles) > 0 || len(c.PluginLogins) > 0 {
+		eff.KnownProfiles, eff.KnownPluginLogins, eff.ServersWithCA = c.KnownEntries()
+		if len(eff.ServersWithCA) == 0 {
+			eff.ServersWithCA = nil
 		}
 	}
 	if sel.Selected() {
 		name, s, serverErr = c.selectedEntry(sel)
 	} else {
-		name, s, serverErr = c.CurrentServerEntry()
-		if _, ok := c.Servers[c.CurrentServer]; serverErr != nil && c.CurrentServer != "" && !ok {
-			eff.DanglingDefault = c.CurrentServer
+		name, s, serverErr = c.DefaultProfileEntry()
+		if _, ok := c.Profiles[c.DefaultProfile]; serverErr != nil && c.DefaultProfile != "" && !ok {
+			eff.DanglingDefault = c.DefaultProfile
 		}
 	}
 	if serverErr == nil {
 		// Field assignments, not a struct literal: a literal would zero the
-		// KnownServers inventory built above.
+		// KnownProfiles and KnownPluginLogins built above.
 		eff.ServerName, eff.URL, eff.CA = name, s.URL, s.CA
 		if s.CA != "" {
 			eff.CASource = CASource{Kind: CASourceEntry, Entry: name}
@@ -339,6 +344,19 @@ func (c *Config) connection(sel Selection) (eff Effective, name string, s Server
 		}
 		eff.URL, fromVariable = v, true
 		eff.URLFromVariable = true
+	}
+	// A run that names no profile and reaches a server by RANCHER_CLI_URL
+	// that the default profile is not at trusts that server by its URL: the
+	// CA of the profiles there, when it has profiles. RANCHER_CLI_CACERT,
+	// where it applies to that URL, replaces that CA below: profiles there
+	// that hold two CAs do not refuse a run that uses neither.
+	if fromVariable && eff.ServerName == "" && !sel.Selected() && EnvCACertFor(eff.URL) == "" {
+		switch trust, profile, ok, err := c.ServerTrustAt(eff.URL); {
+		case err != nil:
+			eff.serverCAErr = err
+		case ok && trust.CA != "":
+			eff.CA, eff.CASource = trust.CA, CASource{Kind: CASourceEntry, Entry: profile}
+		}
 	}
 	// Only the URL that wins is checked: a bad entry URL under a good
 	// RANCHER_CLI_URL is never used.
@@ -369,6 +387,12 @@ func tlsRemedyFor(eff Effective) tlstrust.Remedy {
 	fromVariable := eff.CASource.Kind == CASourceVariable
 	if eff.ServerName == "" {
 		r := tlstrust.Remedy{URL: EnvURL, Fix: "a different CA"}
+		if eff.CASource.Kind == CASourceEntry {
+			// The CA of the profiles at the server RANCHER_CLI_URL names.
+			save := clierr.NewCommand(SetServerCAWords).Arg(eff.CASource.Entry).FlagText(CAFileFlag)
+			r.CA = clierr.Text("; "+CAFileMeaning, clierr.Lead("; save it for the profiles at this server with: "), save)
+			return r
+		}
 		if fromVariable {
 			r.CA = "; the CA came from " + EnvCACert + " - set it to the server's CA"
 		} else {
@@ -376,15 +400,14 @@ func tlsRemedyFor(eff Effective) tlstrust.Remedy {
 		}
 		return r
 	}
-	name := clierr.ShellQuote(eff.ServerName)
-	save := clierr.NewCommand("config update-server").Arg(eff.ServerName).FlagText(CAFileFlag)
-	r := tlstrust.Remedy{URL: "the server URL saved for entry " + name, Fix: "a different CA"}
+	save := clierr.NewCommand(SetServerCAWords).Arg(eff.ServerName).FlagText(CAFileFlag)
+	r := tlstrust.Remedy{URL: "the server URL saved for " + EntryLabel(eff.ServerName), Fix: "a different CA"}
 	meaning := CAFileMeaning
 	if fromVariable {
 		r.CA = clierr.Text("; the CA came from "+EnvCACert+" - unset it, or set it to the server's CA; "+meaning,
-			clierr.Lead("; to save a CA for this entry, run: "), save)
+			clierr.Lead("; to save a CA for the profiles at this server, run: "), save)
 	} else {
-		r.CA = clierr.Text("; "+meaning, clierr.Lead("; save it for this entry with: "), save)
+		r.CA = clierr.Text("; "+meaning, clierr.Lead("; save it for the profiles at this server with: "), save)
 	}
 	return r
 }
@@ -403,7 +426,49 @@ func (c *Config) Effective(store CredStore) (Effective, error) {
 // takes the place of the default, a refusal of the selection (SelectionError)
 // comes before the URL and the token are read, and the stored token is read
 // for that entry only.
+//
+// A credential helper's token is used only when config.yaml did not change
+// while it was read (GetTokenFor). When it did, the token is dropped and
+// config.yaml is loaded again, the way c was loaded: a file of another
+// version is refused there, and otherwise c becomes the file as it is now and
+// the connection is resolved once more against it. The run goes on with what
+// it finds as the same run would a moment later - a profile that is gone
+// is not found, a renewed profile's credential is read. The second
+// resolution reads the helper again and is judged the same way; a change
+// during it is the error, retryable, and there is no third. When nothing
+// moved during it, the stamp file and config.yaml disagree and stay so: that
+// is SecondReadError's refusal, whose remedy is a login.
 func (c *Config) EffectiveFor(store CredStore, sel Selection) (Effective, error) {
+	eff, err := c.effectiveFor(store, sel)
+	if !IsConfigChangedDuringRead(err) || c.dir() == "" {
+		return eff, err
+	}
+	reloaded, lerr := readingOf(c).Load(c.dir(), reloadStamp(c))
+	if lerr != nil {
+		return Effective{}, lerr
+	}
+	*c = *reloaded
+	eff, serr := c.effectiveFor(store, sel)
+	if serr != nil {
+		return Effective{}, SecondReadError(c.dir(), err, serr)
+	}
+	return eff, nil
+}
+
+// reloadStamp is the binding stamp read before a load of c's directory that
+// follows a stamp that moved: the empty config of the exec plugin's reading
+// carries it. The strict reading has no use for it and reads nothing.
+func reloadStamp(c *Config) string {
+	if readingOf(c) != ReadForPlugin {
+		return ""
+	}
+	stamp, _ := readBindingStamp(c.dir())
+	return stamp
+}
+
+// effectiveFor is one resolution of EffectiveFor, its stored token read for
+// a caller that resolved it from c.
+func (c *Config) effectiveFor(store CredStore, sel Selection) (Effective, error) {
 	if err := c.SelectionError(sel); err != nil {
 		return Effective{}, err
 	}
@@ -414,6 +479,16 @@ func (c *Config) EffectiveFor(store CredStore, sel Selection) (Effective, error)
 	if eff.URLErr != nil {
 		return Effective{}, eff.URLErr
 	}
+	if eff.serverCAErr != nil {
+		return Effective{}, eff.serverCAErr
+	}
+	// A profile whose server's profiles hold different CAs is refused before
+	// any credential read: which CA it should trust is not known.
+	if serverErr == nil && SameServerURL(eff.URL, s.URL) {
+		if err := c.CheckServerCA(name); err != nil {
+			return Effective{}, err
+		}
+	}
 
 	// Token: env short-circuits the store entirely; otherwise read the
 	// stored token only when the effective URL still matches the configured
@@ -421,7 +496,7 @@ func (c *Config) EffectiveFor(store CredStore, sel Selection) (Effective, error)
 	if v := os.Getenv(EnvToken); v != "" {
 		eff.Token = v
 	} else if serverErr == nil && SameServerURL(eff.URL, s.URL) && IsSupportedSchemeURL(s.URL) {
-		tok, terr := store.GetToken(ServerRef{Name: name, URL: s.URL})
+		tok, terr := GetTokenFor(store, c, ServerRef{Name: name, URL: s.URL})
 		switch {
 		case terr == nil:
 			eff.Token = tok
@@ -432,6 +507,8 @@ func (c *Config) EffectiveFor(store CredStore, sel Selection) (Effective, error)
 			// No stored token: leave it empty; RESTConfig reports it with a
 			// login hint, and names an unfinished store change beside it.
 			eff.noTokenFrom = c
+		case IsConfigChangedDuringRead(terr):
+			return Effective{}, terr
 		default:
 			return Effective{}, fmt.Errorf("credential store: %w", terr)
 		}

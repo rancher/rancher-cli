@@ -41,7 +41,7 @@ func IsLegacyCacheSlot(name string) bool {
 
 // UserIDCachePrefix begins the cache key of every exec plugin call with
 // --user-id. It is reserved like LegacyCachePrefix: auth get-token refuses
-// a --name, and auth login and config add-server an entry name, that
+// a --name, and auth login a profile name, that
 // starts with it, so the key of a call without --user-id, which begins
 // with its --name, can never equal the key of a call with one.
 const UserIDCachePrefix = "user-id:"
@@ -416,25 +416,35 @@ func warnLoosePermFI(path string, fi os.FileInfo) string {
 	return ""
 }
 
+// read is every token in credentials.yaml a reader may be served, by name:
+// each name from the section of its kind. A file of another version is its
+// CONFIG_VERSION refusal.
 func (f *fileStore) read() (map[string]string, error) {
+	c, err := f.readFile()
+	if err != nil {
+		return nil, err
+	}
+	return c.tokens(), nil
+}
+
+// readFile is credentials.yaml whole, for a write that keeps every section;
+// an absent file is the empty file.
+func (f *fileStore) readFile() (*credentialsFile, error) {
 	observeIdentity("credentialsread")
-	m := map[string]string{}
 	b, err := readFile(f.path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return m, nil
+			return &credentialsFile{Version: CredentialsVersion}, nil
 		}
 		return nil, err
 	}
 	f.notices.record(warnLoosePerm(f.path))
-	if err := yaml.Unmarshal(b, &m); err != nil {
-		return nil, err
-	}
-	return m, nil
+	return parseCredentialsFile(f.path, b)
 }
 
-func (f *fileStore) write(m map[string]string) error {
-	b, err := yamlwrite.Marshal(m)
+func (f *fileStore) write(c *credentialsFile) error {
+	c.Version = CredentialsVersion
+	b, err := yamlwrite.Marshal(c)
 	if err != nil {
 		return err
 	}
@@ -444,11 +454,11 @@ func (f *fileStore) write(m map[string]string) error {
 func (f *fileStore) GetToken(ref ServerRef) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m, err := f.read()
+	c, err := f.readFile()
 	if err != nil {
 		return "", err
 	}
-	tok, ok := m[ref.Name]
+	tok, ok := c.get(ref.Name)
 	if !ok {
 		return "", ErrNoToken
 	}
@@ -475,21 +485,21 @@ func (f *fileStore) SetTokenWithOutcome(ref ServerRef, token string, _ PriorCred
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := CommitOutcome{Backend: clierr.BackendFile, State: CommitNotWritten}
-	m, err := f.read()
+	c, err := f.readFile()
 	if err != nil {
 		out.PriorSource = clierr.PriorUnknown
 		return out, err
 	}
-	prior, had := m[ref.Name]
+	prior, had := c.get(ref.Name)
 	out.PriorSource = clierr.PriorNone
 	if had {
 		out.PriorSource = clierr.PriorFile
 	}
-	m[ref.Name] = token
+	c.set(ref.Name, token)
 	if setTokenHook != nil {
 		setTokenHook()
 	}
-	if werr := f.write(m); werr != nil {
+	if werr := f.write(c); werr != nil {
 		// The write renames a fully written temp file into place, so a
 		// failure before the rename leaves credentials.yaml unchanged.
 		return out, werr
@@ -506,12 +516,12 @@ func (f *fileStore) SetTokenWithOutcome(ref ServerRef, token string, _ PriorCred
 func (f *fileStore) DeleteToken(ref ServerRef) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m, err := f.read()
+	c, err := f.readFile()
 	if err != nil {
 		return err
 	}
-	delete(m, ref.Name)
-	return f.write(m)
+	c.remove(ref.Name)
+	return f.write(c)
 }
 
 func (f *fileStore) readCache() (map[string]cachedCred, error) {
@@ -593,9 +603,12 @@ func (f *fileStore) GetCachedCredDetail(key string, anchor *CacheAnchor) (Cached
 			refreshed = &c
 			return nil
 		}
-		if live && anchor.namesUnusableEntry(c) {
-			// Served to nobody and not deleted by a read: only the revoke plan
-			// reaches the token the record caches.
+		if live && !anchor.staleRecord(key, c) {
+			// Served to nobody and not deleted by a read: a record that names
+			// an entry whose URL cannot be used, where only the revoke plan
+			// reaches the token it caches, and any live record while the
+			// reader ignores a config file of another version, which that
+			// version may still serve.
 			return nil
 		}
 		delete(m2, key)
@@ -685,11 +698,13 @@ func (f *fileStore) SetCachedCred(key, token string, expiry time.Time, name, ser
 			setCachedLock()
 		}
 		if old, ok := m[key]; ok && binding.load != nil && old.TokenRef != nil && old.Token != token &&
-			(old.Expiry.IsZero() || !time.Now().After(old.Expiry)) && binding.load.recordNamesUnusableEntry(old) {
+			(old.Expiry.IsZero() || !time.Now().After(old.Expiry)) && (binding.load.recordNamesUnusableEntry(old) || binding.load.IgnoresFile()) {
 			// The record names an entry whose URL cannot be used, so no lookup
-			// serves it, and the token it caches is revoked only through the
-			// record. The write that replaces it moves it, in this same write,
-			// to a key no lookup reads, where the revoke plan still finds it.
+			// serves it, or the write ignores a config file of another version,
+			// whose logout still revokes the token the record caches. Either
+			// way the token is revoked only through the record: the write that
+			// replaces it moves it, in this same write, to a key no lookup
+			// reads, where the revoke plan still finds it.
 			keepCachedRecord(m, old)
 		}
 		m[key] = binding.record(token, expiry, name, serverHost, cluster)
@@ -958,7 +973,7 @@ func (k *keyringStore) SetToken(ref ServerRef, token string) error {
 func (k *keyringStore) SetTokenWithOutcome(ref ServerRef, token string, prior PriorCredential) (CommitOutcome, error) {
 	out := CommitOutcome{Backend: clierr.BackendKeyring, State: CommitNotWritten, PriorSource: prior.Source}
 	if prior.Account == "" {
-		return out, fmt.Errorf("keyring set %q: no credential identity for the entry", ref.Name)
+		return out, fmt.Errorf("keyring set %q: no identity record for the profile or kubectl login", ref.Name)
 	}
 	hasKeyringPrior := prior.Source == clierr.PriorKeyring
 	// Compensation restores THIS backend's prior physical state: the
@@ -1044,8 +1059,8 @@ func (k *keyringStore) ListCachedCreds() ([]CachedCredInfo, error) { return k.ca
 // credential for the server. The exec union covers: the current policy's
 // helper (with the current identity) and every older record - so a policy
 // change between login and logout never strands a helper credential. It is
-// the login delete of auth logout, config delete-server and config
-// update-server, through DeleteAndRecord in internal/token. The keychain and
+// the login delete of auth logout and auth delete-profile, through
+// DeleteAndRecord in internal/token. The keychain and
 // file store are deleted unconditionally and independently of policy: the two
 // stores hold separate credentials and a directory's store may have changed
 // between the login and the logout. No backend's failure short-circuits
@@ -1190,7 +1205,7 @@ func deleteHelperRecords(dir string, records []HelperRecord, st *helperRecords, 
 // construct a store per record; a caller that already holds the right
 // execStore (DeleteToken) uses eraseCredential on it directly.
 func eraseHelperCredential(dir string, e HelperRecord) (deleted bool, err error) {
-	return newExecStore(e.Helper, dir).eraseCredential(credhelper.Request{ServerURL: e.CanonicalURL, Name: e.Name})
+	return newExecStore(e.Helper, dir, nil).eraseCredential(credhelper.Request{ServerURL: e.CanonicalURL, Name: e.Name})
 }
 
 // CanonicalServerIdentity derives the full canonical cache identity from a
@@ -1296,7 +1311,9 @@ func CheckStorePolicy(p string) error { return checkPolicy(p) }
 // pin, and writes no pin, which is what the login path needs - the login
 // resolves the backend itself and the pin it ends with is written by its
 // own last step, after the credential commits. The notice it returns is
-// always empty; the login's decision owns every disclosure.
+// always empty; the login's decision owns every disclosure. A login only
+// stores through it: a credential helper's get through it is always refused
+// (the empty config carries no binding stamp).
 func OpenResolvedStore(backend, dir string) (CredStore, string, error) {
 	store, err := openStoreResolved(backend, dir, func() (*Config, error) { return &Config{}, nil })
 	return store, "", err
@@ -1375,15 +1392,22 @@ func storeValueText(v string) string {
 // It never probes the keychain and never writes the pin: only a login
 // decides where a directory keeps its credentials. An `auto` directory
 // with no pin is answered from what its entries have stored, and entries
-// is called only then. Nothing stored opens the file store, whose read
-// answers "not logged in"; credentials in both stores are an error.
+// is called only then, and for a credential helper, whose reads are judged
+// against the config it returns. Nothing stored opens the file store, whose
+// read answers "not logged in"; credentials in both stores are an error.
 func openStoreResolved(p, dir string, entries func() (*Config, error)) (CredStore, error) {
 	backend, byAuto, err := resolveBackend(p, dir, entries)
 	if err != nil {
 		return nil, err
 	}
 	if name, ok := execHelperName(backend); ok {
-		return newExecStore(name, dir), nil
+		// The helper's reads are judged against the config the caller loaded,
+		// the one entries returns.
+		cfg, err := entries()
+		if err != nil {
+			return nil, err
+		}
+		return newExecStore(name, dir, cfg), nil
 	}
 	if backend == backendKeychain {
 		return newPinnedKeyringStore(dir, byAuto), nil
@@ -1435,6 +1459,56 @@ func readerBackend(dir string, cfg *Config) (string, error) {
 	}
 	backend, _, err := resolveBackend(p, dir, func() (*Config, error) { return cfg, nil })
 	return backend, err
+}
+
+// CheckCredentialsFileVersion is the refusal of the version of dir's
+// credentials.yaml when a reader of cfg reads it (the store it resolves is the
+// file store, or resolving the store read the file): CONFIG_VERSION when
+// another version of the CLI wrote it, and the VALIDATION refusal in the form
+// of a parse error when its version is not an integer or it keeps a name in
+// the section of the other kind. It is nil for any other store, an absent
+// file, a file of this version, or a file this build cannot read for another
+// reason, which the read that needs it refuses. A command that must refuse
+// such a file before it revokes, deletes or signs in calls it first.
+func CheckCredentialsFileVersion(dir string, cfg *Config) error {
+	backend, err := readerBackend(dir, cfg)
+	switch {
+	case isCredentialsFileRefusal(err):
+		return err
+	case err != nil || backend != backendFile:
+		return nil
+	}
+	if _, err := newFileStore(dir, &noticeBuffer{}).readFile(); isCredentialsFileRefusal(err) {
+		return err
+	}
+	return nil
+}
+
+// isCredentialsFileRefusal reports whether err refuses a credential file as
+// a whole: CONFIG_VERSION (IsCredentialFileVersionError), a credentials.yaml
+// version that is not an integer, or a credentials.yaml that keeps a name in
+// the section of the other kind.
+func isCredentialsFileRefusal(err error) bool {
+	return IsCredentialFileVersionError(err) || errors.Is(err, errCredentialsVersionNotInteger) ||
+		errors.Is(err, errCredentialsMisplacedEntry)
+}
+
+// CheckCredentialFilesVersion is the CONFIG_VERSION refusal of the credential
+// files a login in dir reads and writes under cfg when another version of the
+// CLI wrote one of them: credentials.yaml as CheckCredentialsFileVersion
+// judges it, then the record of an unfinished credential store change. It is
+// nil when neither is of another version. The exec plugin asks it before it
+// keeps a login of its own: a login it could not save is never signed in for.
+func CheckCredentialFilesVersion(dir string, cfg *Config) error {
+	// A version that is not an integer is not another version's file: the
+	// exec plugin's read of the file refuses it.
+	if err := CheckCredentialsFileVersion(dir, cfg); IsCredentialFileVersionError(err) {
+		return err
+	}
+	if _, _, err := LoadTransition(dir, cfg); IsCredentialFileVersionError(err) {
+		return err
+	}
+	return nil
 }
 
 // keyringProbeTimeout bounds keyringUsable: on macOS the underlying `security`

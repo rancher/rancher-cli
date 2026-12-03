@@ -26,7 +26,7 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 		user      = "u-abc12"
 	)
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: serverURL, TokenUserID: user}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: serverURL, User: config.UserByID(user)}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
@@ -86,7 +86,7 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 					cluster = "<id>"
 				}
 				want := h.head + "; " + strings.TrimPrefix(tc.clause, "; ") + h.choice + "; " + tc.facts + "or to log in without a terminal, pipe an API token of Rancher user '" + user + "' to: " + tc.login +
-					"; or write the kubeconfig again from a profile that holds a login with: rancher --profile <entry> kubeconfig --cluster " + cluster
+					"; or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster " + cluster
 				assert.Equal(t, want, clierr.ExpandRemedies(ce.Message, ""))
 				assert.NotContains(t, ce.Message, "create kubeconfig")
 				assert.NotContains(t, ce.Message, "sets no --name")

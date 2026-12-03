@@ -90,7 +90,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 	ran := false
 	err := config.WithPluginLoginLock(ctx, t.dir, in.serverID, func() error {
 		ran = true
-		cfg, err := config.Load(config.FilePath(t.dir))
+		cfg, err := config.LoadForPlugin(t.dir, t.anchorStamp())
 		if err != nil {
 			return fromBelow(err)
 		}
@@ -129,7 +129,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 			// A call whose --name identifies a plugin login entry logs that
 			// entry in, so the entry it reads next time holds the login;
 			// the lookup's binding names the entry the --name identified.
-			if identified := lookup.Entry(); cfg.Servers[identified].Provenance == clierr.ProvenanceExecLogin {
+			if identified := lookup.Entry(); cfg.Entry(identified).Provenance == clierr.ProvenanceExecLogin {
 				entry = identified
 			}
 		}
@@ -137,7 +137,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		// A name the plugin would create comes from the server URL's host,
 		// and a host can hold a character a terminal removes when it prints
 		// a command. An entry already stored keeps refreshing its login.
-		if _, exists := cfg.Servers[target]; !exists {
+		if _, exists := cfg.LookupEntry(target); !exists {
 			if p, bad := config.EntryNameProblem(target); bad {
 				return t.user.entryNameCharacters(cfg, p)
 			}
@@ -152,7 +152,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		// an entry another call logged in for another user, or through
 		// another auth config, while this one waited is never written over.
 		// The caller signs in instead.
-		if s, ok := cfg.Servers[target]; ok && (t.user.otherOwner(s.TokenUserID) || t.user.otherAuthConfig(s.TokenAuthConfig)) {
+		if s, ok := cfg.LookupEntry(target); ok && (t.user.otherOwner(s.User.ID) || t.user.otherAuthConfig(s.AuthConfig)) {
 			return errNoStoredCredential
 		}
 		// Decided for the entry the login will write, suffix included.
@@ -255,7 +255,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 			Name: entry, CollisionSuffix: true, CanonicalURL: in.serverID, CA: ca, SignedInWithSkipVerify: skippedVerify,
 			Provenance: clierr.ProvenanceExecLogin, TokenRef: cred.Ref, TokenUserID: owner, TokenAuthConfig: recorded,
 			Bearer: cred.Token, ExpiresAt: cred.ExpiresAt,
-			OwnsEntry: true, Decision: &decision, ReadOnlyStoreIsFailure: true,
+			OwnsEntry: true, Decision: &decision, Reading: config.ReadForPlugin,
 			Policy: decision.Policy, ObservedDeclaration: cfg.CredentialStore,
 			Declaration: config.DeclarationFor(cfg.CredentialStore, "", decision.Policy),
 			OpenStore:   t.loginStoreOpener(),
@@ -310,7 +310,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		return Token{}, nil, err
 	}
 	if acquired && len(records) > 0 {
-		rep := RetireSuperseded(ctx, t.dir, entry, in.serverID, cred, records)
+		rep := RetireSuperseded(ctx, config.ReadForPlugin, t.dir, entry, in.serverID, cred, records)
 		warnings = append(warnings, rep.Warnings...)
 	}
 	return result, warnings, nil
@@ -337,7 +337,7 @@ func (u userCheck) entryNameCharacters(cfg *config.Config, p config.NameProblem)
 	if !p.InvalidUTF8 {
 		why = fmt.Sprintf("the server URL's host holds U+%04X, which is removed when a name is printed", p.Rune)
 	}
-	return withMarker(clierr.New(clierr.CodeValidation, why+"; the kubectl plugin cannot create its login entry for it; <url> stands for the server's address; "+remedy), errNoFixInKubeconfig)
+	return withMarker(clierr.New(clierr.CodeValidation, why+"; the exec plugin cannot create a kubectl login for it; <url> stands for the server's address; "+remedy), errNoFixInKubeconfig)
 }
 
 // freshCredentialError names a rejection of the credential this login just
@@ -378,6 +378,14 @@ func storeDecision(dir string, cfg *config.Config, entry string) (config.StoreDe
 	}
 	if err := config.CheckOrphanCredentials(dir, cfg, entry); err != nil {
 		return config.StoreDecision{}, plaintextDisclosure{}, err
+	}
+	// The orphan check reads no record for an entry that exists: the record
+	// of a plugin login this login refreshes is read here, and one another
+	// version of the CLI wrote refuses the login before its sign-in.
+	if _, exists := cfg.LookupEntry(entry); exists {
+		if err := config.CheckIdentityRecordVersion(dir, entry); err != nil {
+			return config.StoreDecision{}, plaintextDisclosure{}, err
+		}
 	}
 	backend, err := config.LoginStoreChange(dir, cfg, entry, policy, config.DeclarationFor(cfg.CredentialStore, "", policy))
 	if err != nil {

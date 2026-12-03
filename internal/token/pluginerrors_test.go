@@ -79,8 +79,8 @@ var pluginErrorRows = []pluginErrorRow{
 	{clierr.CodeRBAC, "the login cannot create tokens", "the permission is Rancher's to grant, not the exec block's", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeTLSTrust, "a certificate the CLI does not trust", "the message names the CA to pass to the server entry or the exec block; the choice of CA is not a kubectl change", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeNotFound, "the server answered not found", "the object is on the server; nothing in the exec block names another", hasMarker(errNoFixInKubeconfig)},
-	{clierr.CodeConflict, "the exec block names an entry whose URL cannot be used, the config file changed under the call, or the directory declares another credential store",
-		"no argument of the exec block answers it; the message says to repair the entry or to run the call again", hasMarker(errNoFixInKubeconfig)},
+	{clierr.CodeConflict, "the exec block names an entry whose URL cannot be used, the config file changed under the call, the binding stamp file does not match config.yaml, or the directory declares another credential store",
+		"no argument of the exec block answers it; the message says to repair the entry, to log in again or to run the call again", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeLockTimeout, "another process holds the credential store or the plugin login", "run the call again; no argument changes it", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeCredentialReplaced, "another process replaced the credential this call was using", "run the call again; no argument changes it", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeCredentialTransitionIncomplete, "a credential store change is unfinished", "the change is finished with a rancher command, not by the exec block", hasMarker(errNoFixInKubeconfig)},
@@ -88,9 +88,18 @@ var pluginErrorRows = []pluginErrorRow{
 	{clierr.CodeLoginIncomplete, "a login that ended before it was stored", "the login is repeated; no argument changes it", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeCapabilityUnsupported, "an auth config this CLI cannot sign in with, or a Rancher too old for token reuse",
 		"a terminal does not make the auth config usable and the server's version is not the exec block's", unsupportedOrMarked},
-	{clierr.CodeValidation, "the plugin cannot name its login entry for this server (a name too long, or a host the name cannot hold), or the CA file a server entry saves cannot be read",
-		"the entry's name is derived from the server's address and the CA path is saved in config.yaml; the exec block changes neither", hasMarker(errNoFixInKubeconfig)},
+	{clierr.CodeValidation, "the plugin cannot name its login entry for this server (a name too long, or a host the name cannot hold), or the CA file a server entry saves cannot be read, or the profiles at the server hold different CAs, or a config.yaml whose `version` is present and is not an integer, that has a name under the key of the other kind (`profiles`, `pluginLogins`), or that still has `servers` or `currentServer`, or a credentials.yaml whose `version` is not an integer or that has a name under the key of the other kind",
+		"the entry's name is derived from the server's address; the CA path, the CAs of the profiles, the `version` line and the keys are in config.yaml or credentials.yaml; the exec block changes none of them", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeAmbiguousSelection, "several plugin logins record one user", "choosing among them takes a rancher command; no argument of the exec block picks one", hasMarker(errNoFixInKubeconfig)},
+	{clierr.CodeConfigVersion, "an identity record the plugin login reads before its sign-in (under the name it would write, of the plugin login it refreshes, or of another login on a credential store change) was written by another version",
+		"the newer build is the remedy; no argument of the exec block changes it", identityRecordVersionRefusal},
+}
+
+// identityRecordVersionRefusal matches the CONFIG_VERSION refusal of an
+// identity record only: the plugin never returns CONFIG_VERSION for a
+// config.yaml of another version, which it ignores.
+func identityRecordVersionRefusal(err error) bool {
+	return errors.Is(err, errNoFixInKubeconfig) && config.IsIdentityRecordVersionError(err)
 }
 
 var (
@@ -222,6 +231,17 @@ func TestTheHookRefusesAnErrorWithNoClassAndNoRow(t *testing.T) {
 	assert.Empty(t, pluginErrorVerdict(&url.Error{Op: "Get", URL: "https://r.example.com", Err: io.EOF}))
 	assert.Empty(t, pluginErrorVerdict(flowErrorf("a failure of the sign-in flow: %w", io.EOF)))
 	assert.Empty(t, pluginErrorVerdict(marked(errors.New("check the server URL"), errFixInKubeconfig)))
+}
+
+// TestTheHookRefusesAConfigFileVersionRefusalFromThePlugin asserts that the
+// CONFIG_VERSION row covers the refusal of an identity record alone: the
+// refusal of a config.yaml of another version, raised below the plugin and
+// returned by it, is refused by the hook.
+func TestTheHookRefusesAConfigFileVersionRefusalFromThePlugin(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	assert.NotEmpty(t, classedVerdict(fromBelow(config.ErrConfigVersion(config.FilePath(dir), nil, config.ConfigVersion))))
+	assert.NotEmpty(t, classedVerdict(fromBelow(config.ErrConfigVersion(config.FilePath(dir), new(int64(3)), config.ConfigVersion))))
 }
 
 // TestAnErrorHoldingNoCauseHasNoClassWhateverItsCode asserts that the class
@@ -384,7 +404,7 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 	noneCanAnswer := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{configs: []string{"local", "openldap"}})
 	someCanAnswer := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{
 		configs: []string{"local", "okta"}, noTerminal: []clierr.Candidate{{ID: "okta", Name: "okta"}}})
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod":  {URL: serverURL},
 		"other": {URL: "https://other.example.com"},
 		"bad":   {URL: "https://user:pw@r.example.com"},
@@ -439,7 +459,7 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 			says: []string{"pipe an API token of Rancher user '" + user + "'"}},
 		{name: "no terminal, the CA is inline", err: noTerminalRow(needs, noTerminalCall{name: "prod-c-1", caCert: pem, caFrom: config.CASource{Kind: config.CASourceFlag}}),
 			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "run kubectl once in a terminal and sign in",
-			says: []string{"this exec entry carries the CA inline and --cacert needs a file; " + config.CAFileMeaning}},
+			says: []string{"this exec block carries the CA inline and --cacert needs a file; " + config.CAFileMeaning}},
 		{name: "no terminal, a menu no auth config can answer", err: noTerminalRow(noneCanAnswer, noTerminalCall{name: "prod-c-1"}),
 			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "run kubectl once in a terminal and sign in"},
 		{name: "no terminal, a menu some auth configs can answer", err: noTerminalRow(someCanAnswer, noTerminalCall{name: "prod-c-1"}),
@@ -470,7 +490,7 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 			code: clierr.CodeAuth, class: clierr.ClassAfterLogin},
 		{name: "a --name at another server, with an entry registered at the call's server", err: entryOnOtherServerError(cfg, "other", serverURL, clusterID),
 			code: clierr.CodeConflict, class: clierr.ClassFixInKubeconfig, first: "correct --name or --server in the exec block"},
-		{name: "a --name at another server, with no entry registered at the call's server", err: entryOnOtherServerError(&config.Config{Servers: map[string]config.Server{"other": cfg.Servers["other"]}}, "other", serverURL, clusterID),
+		{name: "a --name at another server, with no entry registered at the call's server", err: entryOnOtherServerError(&config.Config{Profiles: map[string]config.Server{"other": cfg.Entry("other")}}, "other", serverURL, clusterID),
 			code: clierr.CodeConflict, class: clierr.ClassFixInKubeconfig, first: "correct --name or --server in the exec block"},
 		{name: "an unreadable --cacert", err: caReadError(config.CASource{Kind: config.CASourceFlag}, false, fs.ErrNotExist),
 			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "reading --cacert: "},
@@ -478,8 +498,8 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "reading --cacerts: "},
 		{name: "an unreadable RANCHER_CLI_CACERT", err: caReadError(config.CASource{Kind: config.CASourceVariable}, false, fs.ErrNotExist),
 			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "reading " + config.EnvCACert + ": "},
-		{name: "an unreadable CA saved on a server entry", err: caReadError(config.CASource{Kind: config.CASourceEntry, Entry: "prod"}, false, fs.ErrNotExist),
-			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"reading the CA of server entry 'prod': the file does not exist"}},
+		{name: "an unreadable CA saved on a profile", err: caReadError(config.CASource{Kind: config.CASourceEntry, Entry: "prod"}, false, fs.ErrNotExist),
+			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"reading the CA of profile 'prod': the file does not exist"}},
 		{name: "a --name whose entry holds a URL that cannot be used", err: unusableEntryError(cfg, "bad", serverURL, clusterID, true),
 			code: clierr.CodeConflict, class: clierr.ClassNoFixInKubeconfig},
 		{name: "the config file changed under the call", err: configChangedError("prod", "other"), code: clierr.CodeConflict, class: clierr.ClassNoFixInKubeconfig},

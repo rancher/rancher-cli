@@ -29,7 +29,7 @@ func repinFixture(t *testing.T) string {
 	resetKeyringUsableCache()
 	t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
 
-	cfg := &Config{CredentialStore: "auto", CurrentServer: "prod", Servers: map[string]Server{
+	cfg := &Config{CredentialStore: "auto", DefaultProfile: "prod", Profiles: map[string]Server{
 		"prod":    {URL: "https://r.ex"},
 		"staging": {URL: "https://staging.ex"},
 	}}
@@ -450,8 +450,8 @@ func TestWhenTheOldCopyAndThePinBothFailTheLoginStopsPaused(t *testing.T) {
 
 	cfg, lerr := Load(FilePath(dir))
 	require.NoError(t, lerr)
-	assert.NotEmpty(t, cfg.Servers["prod"].CacheBindingID, "the first write advanced the id")
-	assert.Equal(t, PauseLocked, cfg.Servers["prod"].CacheWritesPaused, "and the pin step left keeps cache writes paused")
+	assert.NotEmpty(t, cfg.Entry("prod").CacheBindingID, "the first write advanced the id")
+	assert.Equal(t, PauseLocked, cfg.Entry("prod").CacheWritesPaused, "and the pin step left keeps cache writes paused")
 	assert.NotEmpty(t, cfg.CredentialTransitionID, "the change is still in effect")
 	m, rerr := readTransition(dir)
 	require.NoError(t, rerr)
@@ -504,7 +504,7 @@ func seedActiveDelete(t *testing.T, dir, entry string) {
 	id, err := newTransitionID()
 	require.NoError(t, err)
 	m := transitionManifest{Version: transitionVersion, ID: id, Steps: []transitionStep{{
-		Kind: transitionDelete, Entry: entry, Source: backendKeychain,
+		Kind: transitionDelete, Entry: entry, EntryKind: stepEntryKind(entry), Source: backendKeychain,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "the-old-copy"),
 		SourceAccountID: mustAccount(t),
 	}}}
@@ -522,7 +522,7 @@ func settledFixture(t *testing.T) string {
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]Server{
+	cfg := &Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]Server{
 		"prod": {URL: "https://r.ex"},
 	}}
 	cfg.SetPath(FilePath(dir))
@@ -619,7 +619,7 @@ func TestALoginThatNamesAStoreChangesOnlyItsOwnCredential(t *testing.T) {
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]Server{
+	cfg := &Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]Server{
 		"prod":    {URL: "https://r.ex"},
 		"staging": {URL: "https://staging.ex"},
 	}}
@@ -679,7 +679,7 @@ func TestAChangeIntoTheFileStoreMovesNoOtherEntry(t *testing.T) {
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "keychain", CurrentServer: "prod", Servers: map[string]Server{
+	cfg := &Config{CredentialStore: "keychain", DefaultProfile: "prod", Profiles: map[string]Server{
 		"prod":    {URL: "https://r.ex"},
 		"staging": {URL: "https://staging.ex"},
 	}}
@@ -756,7 +756,7 @@ func TestAnEntryInBothStoresRefusesTheChange(t *testing.T) {
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{Servers: map[string]Server{
+	cfg := &Config{Profiles: map[string]Server{
 		"prod":  {URL: "https://r.ex"},
 		"other": {URL: "https://other.ex"},
 	}}
@@ -806,7 +806,7 @@ func TestTheFilePrePinStatesWhatIsAlreadyTrue(t *testing.T) {
 			resetKeyringUsableCache()
 			t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
 
-			cfg := &Config{CredentialStore: "auto", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+			cfg := &Config{CredentialStore: "auto", Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 			cfg.SetPath(FilePath(dir))
 			require.NoError(t, cfg.Write())
 			if tc.fileTokens {
@@ -829,57 +829,6 @@ func TestTheFilePrePinStatesWhatIsAlreadyTrue(t *testing.T) {
 	}
 }
 
-// TestACreateOnlyDestinationStillDeclaresTheStore asserts the one path
-// where a login that stored nothing still writes config.yaml: a helper
-// that creates credentials on demand cannot be given one, and the login
-// warns and succeeds. The directory still records the store it was told
-// to keep, the change that removes the old copy is put into effect, the
-// entry stops naming a token that is scheduled for deletion, and the
-// cache records of the previous login stop being valid.
-func TestACreateOnlyDestinationStillDeclaresTheStore(t *testing.T) {
-	t.Setenv(EnvCredentialStore, "")
-	keyring.MockInit()
-	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "file", Servers: map[string]Server{"prod": {
-		URL: "https://r.ex", CacheBindingID: "before",
-		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, TokenUserID: "user-a",
-		CredentialExpiresAt: "2026-10-01T00:00:00Z",
-	}}}
-	cfg.SetPath(FilePath(dir))
-	require.NoError(t, cfg.Write())
-	require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "prod", URL: "https://r.ex"}, "prod-old"))
-
-	in := PersistLoginInput{
-		Name: "prod", CanonicalURL: "https://r.ex", Bearer: "id:new",
-		Provenance: clierr.ProvenanceDerived, Policy: "exec:vault",
-		ObservedDeclaration: "file",
-		Declaration:         DeclarationFor("file", "exec:vault", "exec:vault"),
-		OpenStore:           fileOpen(readOnlyStore{}),
-	}
-	out, err := PersistLoginCredential(t.Context(), dir, in)
-	require.ErrorIs(t, err, ErrTokenStoreUnsupported)
-	assert.Equal(t, clierr.ConfigWritten, out.ConfigState)
-
-	after, lerr := Load(FilePath(dir))
-	require.NoError(t, lerr)
-	assert.Equal(t, "exec:vault", after.CredentialStore, "the directory records the store it was told to keep")
-	assert.NotEmpty(t, after.CredentialTransitionID, "the change that removes the old copy is in effect")
-	entry := after.Servers["prod"]
-	assert.Nil(t, entry.TokenRef, "the entry stops naming a token scheduled for deletion")
-	assert.Empty(t, entry.TokenUserID)
-	assert.Empty(t, entry.CredentialExpiresAt)
-	assert.NotEqual(t, "before", entry.CacheBindingID, "and the previous login's cache records stop being valid")
-	assert.False(t, entry.Paused(), "a change with delete steps only is resumed in the write that puts it into effect")
-}
-
-// readOnlyStore is a credential helper that creates credentials on demand
-// and cannot be given one to keep.
-type readOnlyStore struct{ failStore }
-
-func (readOnlyStore) SetTokenWithOutcome(ServerRef, string, PriorCredential) (CommitOutcome, error) {
-	return CommitOutcome{State: clierr.CredentialNotWritten}, ErrTokenStoreUnsupported
-}
-
 // joinWarnings is the warnings as one string, for an assertion about what
 // a login said without depending on how many lines it took.
 func joinWarnings(warnings []string) string {
@@ -899,7 +848,7 @@ func TestTheLoginOpensThePhysicalBackendItResolved(t *testing.T) {
 	t.Setenv(EnvCredentialStore, "auto")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "auto", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &Config{CredentialStore: "auto", Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, WritePin(dir, backendKeychain))
@@ -1021,7 +970,7 @@ func TestAnOldCopyAnotherDirectoryOwnsIsLeftAlone(t *testing.T) {
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "keychain", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &Config{CredentialStore: "keychain", Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -1030,7 +979,7 @@ func TestAnOldCopyAnotherDirectoryOwnsIsLeftAlone(t *testing.T) {
 	account := seedKeychainCredential(t, dir, "prod", "ours")
 	require.NoError(t, keyringSet(keychainAccount(account, "prod"), "another-directorys"))
 
-	old, notice, err := oldCopyOf(dir, "prod", "https://r.ex", backendKeychain)
+	old, notice, err := oldCopyOf(dir, nil, "prod", "https://r.ex", backendKeychain)
 	require.NoError(t, err)
 	assert.Empty(t, notice)
 	assert.Empty(t, old.token, "no step is recorded for a slot this directory no longer holds")
@@ -1066,7 +1015,7 @@ func TestAnOldCopyThatCannotBeReadFlipsThePinInstead(t *testing.T) {
 	resetKeyringUsableCache()
 	t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
 
-	cfg := &Config{CredentialStore: "auto", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &Config{CredentialStore: "auto", Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, WritePin(dir, backendFile))
@@ -1111,80 +1060,6 @@ func TestTheRemainingStepsRunBeforeTheLastWrite(t *testing.T) {
 
 	assert.Equal(t, backendFile, pinAt["entry"], "the pin has not moved yet when the id advances")
 	assert.Equal(t, backendKeychain, pinAt["resume"], "and has before the write that resumes cache writes")
-}
-
-// TestACreateOnlyDestinationNamesItsWrite asserts the write on the
-// warn-and-succeed path is named by what it carries. It is a rollback
-// only when it carries nothing but the restored entry; when the login
-// named a store it carries the declaration, the change's id and the
-// binding id, and a test that fails the declaration write has to be able
-// to fail this one too.
-func TestACreateOnlyDestinationNamesItsWrite(t *testing.T) {
-	seed := func(t *testing.T) (string, PersistLoginInput) {
-		t.Helper()
-		t.Setenv(EnvCredentialStore, "")
-		keyring.MockInit()
-		dir := t.TempDir()
-		cfg := &Config{CredentialStore: "file", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
-		cfg.SetPath(FilePath(dir))
-		require.NoError(t, cfg.Write())
-		require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "prod", URL: "https://r.ex"}, "prod-old"))
-		return dir, PersistLoginInput{
-			Name: "prod", CanonicalURL: "https://r.ex", Bearer: "id:new",
-			Provenance: clierr.ProvenanceDerived, Policy: "exec:vault",
-			ObservedDeclaration: "file",
-			Declaration:         DeclarationFor("file", "exec:vault", "exec:vault"),
-			OpenStore:           fileOpen(readOnlyStore{}),
-		}
-	}
-
-	t.Run("the write that declares is named for it", func(t *testing.T) {
-		dir, in := seed(t)
-		var steps []string
-		restore := SetPersistWriteHookForTest(func(step string) error {
-			steps = append(steps, step)
-			return nil
-		})
-		defer restore()
-
-		_, err := PersistLoginCredential(t.Context(), dir, in)
-		require.ErrorIs(t, err, ErrTokenStoreUnsupported)
-		assert.Equal(t, []string{"entry", "declaration"}, steps,
-			"the entry write, then the write that carries the declaration")
-	})
-
-	t.Run("and failing it by that name is reported", func(t *testing.T) {
-		dir, in := seed(t)
-		restore := SetPersistWriteHookForTest(func(step string) error {
-			if step == "declaration" {
-				return errors.New("config directory is full")
-			}
-			return nil
-		})
-		defer restore()
-
-		out, err := PersistLoginCredential(t.Context(), dir, in)
-		require.Error(t, err)
-		assert.Equal(t, clierr.ConfigRollbackFailed, out.ConfigState)
-		require.NotNil(t, out.ConfigRecovery)
-		assert.Equal(t, "prod", out.ConfigRecovery.Entry)
-	})
-
-	t.Run("a login that declares nothing still rolls back", func(t *testing.T) {
-		dir, in := seed(t)
-		in.Policy, in.Declaration = "file", ""
-		var steps []string
-		restore := SetPersistWriteHookForTest(func(step string) error {
-			steps = append(steps, step)
-			return nil
-		})
-		defer restore()
-
-		_, err := PersistLoginCredential(t.Context(), dir, in)
-		require.ErrorIs(t, err, ErrTokenStoreUnsupported)
-		assert.Equal(t, []string{"entry", "rollback"}, steps,
-			"nothing but the restored entry, so it is a rollback")
-	})
 }
 
 // readerResolves is what a reader that takes no lock gets for an entry at
@@ -1246,7 +1121,7 @@ func TestAPinNamingAThirdStoreIsWrittenBeforeTheCommit(t *testing.T) {
 			resetKeyringUsableCache()
 			t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
 
-			cfg := &Config{CredentialStore: tc.declared, Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+			cfg := &Config{CredentialStore: tc.declared, Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 			cfg.SetPath(FilePath(dir))
 			require.NoError(t, cfg.Write())
 			if tc.pin != "" {
@@ -1255,7 +1130,7 @@ func TestAPinNamingAThirdStoreIsWrittenBeforeTheCommit(t *testing.T) {
 			old := "prod-keychain-old"
 			if tc.helper {
 				old = "prod-helper-old"
-				require.NoError(t, newExecStore("fake", dir).SetToken(ServerRef{Name: "prod", URL: "https://r.ex"}, old))
+				require.NoError(t, newExecStore("fake", dir, nil).SetToken(ServerRef{Name: "prod", URL: "https://r.ex"}, old))
 			} else {
 				seedKeychainCredential(t, dir, "prod", old)
 			}
@@ -1374,7 +1249,7 @@ func TestAnAutoUpgradeStaysOnTheFileStoreWhileAnotherEntryIsThere(t *testing.T) 
 			assert.Equal(t, "auto", after.CredentialStore)
 			warnings := joinWarnings(out.Warnings)
 			assert.Contains(t, warnings, "this directory keeps 1 other credential in the plaintext file "+CredentialsFilePath(dir)+" (staging)")
-			assert.Contains(t, warnings, "log that entry out, then log in again")
+			assert.Contains(t, warnings, "log that profile or kubectl login out, then log in again")
 			if tc.wantNotice != "" {
 				assert.Contains(t, warnings, tc.wantNotice)
 			}
@@ -1393,7 +1268,7 @@ func TestAFailedLoginKeepsTheKeychainPrePin(t *testing.T) {
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "auto", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &Config{CredentialStore: "auto", Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 	seedKeychainCredential(t, dir, "prod", "prod-keychain")
@@ -1430,7 +1305,7 @@ func TestACredentialLeftInTheKeychainIsNeverServedAgainByAChange(t *testing.T) {
 	assert.Equal(t, "id:new", storedFileToken(t, dir), "the login stays on the file store")
 	assert.Equal(t, backendFile, ReadPin(dir))
 	assert.Contains(t, joinWarnings(out.Warnings), "has 1 other credential left in the keychain from an earlier login (staging)")
-	assert.Contains(t, joinWarnings(out.Warnings), "log that entry out with the keychain reachable, then log in again")
+	assert.Contains(t, joinWarnings(out.Warnings), "log that profile or kubectl login out with the keychain reachable, then log in again")
 	assert.Contains(t, readerResolves(t, dir, "staging", "https://staging.ex"), ErrNoToken.Error())
 
 	cfg, lerr := Load(FilePath(dir))
@@ -1439,7 +1314,7 @@ func TestACredentialLeftInTheKeychainIsNeverServedAgainByAChange(t *testing.T) {
 		_, err := LoginStoreChange(dir, cfg, "prod", "keychain", "keychain")
 		return err
 	}
-	require.ErrorContains(t, byName(), "the keychain still holds a credential of staging from an earlier login")
+	require.ErrorContains(t, byName(), "the keychain still has a credential of staging from an earlier login")
 	assert.Equal(t, backendFile, ReadPin(dir), "the refusal wrote nothing")
 
 	_, _, derr := DeleteLoginToken(t.Context(), dir, ServerRef{Name: "staging", URL: "https://staging.ex"}, "auto")
@@ -1473,7 +1348,7 @@ func TestTheLockRefusesAChangeIntoAStoreWithACredentialLeftThere(t *testing.T) {
 		want string
 	}{
 		{name: "a keychain copy another entry was logged out of", to: backendKeychain, keychainLeft: true,
-			want: "the keychain still holds a credential of staging from an earlier login"},
+			want: "the keychain still has a credential of staging from an earlier login"},
 		{name: "a helper that would answer for another entry", to: "exec:fake",
 			want: "the credential helper fake may answer for staging: after the change staging would be served a credential it never logged in with"},
 		{name: "a helper, from a directory that has stored nothing", to: "exec:fake", bare: true,
@@ -1491,7 +1366,7 @@ func TestTheLockRefusesAChangeIntoAStoreWithACredentialLeftThere(t *testing.T) {
 			if tc.bare {
 				declared, prodOld = "", ""
 			}
-			cfg := &Config{CredentialStore: declared, Servers: map[string]Server{
+			cfg := &Config{CredentialStore: declared, Profiles: map[string]Server{
 				"prod": {URL: "https://r.ex"}, "staging": {URL: "https://staging.ex"},
 			}}
 			cfg.SetPath(FilePath(dir))
@@ -1527,7 +1402,7 @@ func TestTheLockRefusesAChangeIntoAStoreWithACredentialLeftThere(t *testing.T) {
 			require.NoError(t, lerr)
 			assert.Equal(t, declared, after.CredentialStore, "the declaration is unchanged")
 			assert.Empty(t, after.CredentialTransitionID)
-			assert.Equal(t, cfg.Servers["prod"].URL, after.Servers["prod"].URL)
+			assert.Equal(t, cfg.Entry("prod").URL, after.Entry("prod").URL)
 			assert.NoFileExists(t, TransitionPath(dir), "no change was recorded")
 			assert.NoFileExists(t, PinPath(dir), "no pin was written")
 			assert.Zero(t, configWrites, "the refusal comes before any write of the config file")

@@ -135,8 +135,8 @@ func TestExecStoreSetTokenUnsupportedRemovesIntent(t *testing.T) {
 
 func TestExecStoreUnsupportedPersistFailureIsHardError(t *testing.T) {
 	// The unsupported sentinel may ONLY be returned once its intent removal
-	// is durably persisted - otherwise login would warn-and-succeed while a
-	// stale intent keeps a nothing-storing helper on every future delete.
+	// is durably persisted - otherwise a stale intent keeps a nothing-storing
+	// helper on every future delete.
 	useFakeHelper(t, "unsupported")
 	dir := t.TempDir()
 	st, err := OpenStore("exec:fake", dir)

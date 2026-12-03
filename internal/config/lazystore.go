@@ -104,6 +104,15 @@ func (l *lazyStore) GetToken(ref ServerRef) (string, error) {
 	return s.GetToken(ref)
 }
 
+// GetTokenFor implements ConfigBoundReader through the resolved backend.
+func (l *lazyStore) GetTokenFor(ref ServerRef, cfg *Config) (string, error) {
+	s, err := l.backend()
+	if err != nil {
+		return "", err
+	}
+	return GetTokenFor(s, cfg, ref)
+}
+
 func (l *lazyStore) SetToken(ref ServerRef, token string) error {
 	s, err := l.backend()
 	if err != nil {

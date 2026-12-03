@@ -124,7 +124,7 @@ func TestKeyringSetTokenWithoutIdentityRefuses(t *testing.T) {
 	ks := newPinnedKeyringStore(dir, false)
 
 	out, err := ks.SetTokenWithOutcome(ServerRef{Name: "prod"}, "new", PriorCredential{})
-	require.ErrorContains(t, err, "no credential identity for the entry")
+	require.ErrorContains(t, err, "no identity record for the profile or kubectl login")
 	assert.Equal(t, CommitNotWritten, out.State)
 }
 

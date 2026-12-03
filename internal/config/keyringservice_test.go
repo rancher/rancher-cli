@@ -23,7 +23,7 @@ func TestCredentialUnderTheOldKeychainServiceReadsAsLoggedOut(t *testing.T) {
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CurrentServer: "prod", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &Config{DefaultProfile: "prod", Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -87,5 +87,5 @@ func TestKeyringProbeUsesTheKeyringService(t *testing.T) {
 func TestIdentityErrorNamesTheKeyringService(t *testing.T) {
 	t.Parallel()
 	err := identityError(t.TempDir(), "prod", "unreadable")
-	require.ErrorContains(t, err, "delete any cli.rancher.io keychain entry")
+	require.ErrorContains(t, err, "delete the cli.rancher.io keychain entry")
 }

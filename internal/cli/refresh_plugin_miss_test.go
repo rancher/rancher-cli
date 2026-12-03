@@ -30,7 +30,7 @@ func storedLoginEnv(t *testing.T, ext bool, expiresAt string) (dir string, srv *
 	dir = recordingEnv(t)
 	srv = newFactsServer(t)
 	t.Setenv(config.EnvCACert, srv.ca)
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: srv.URL}, storedLoginToken))

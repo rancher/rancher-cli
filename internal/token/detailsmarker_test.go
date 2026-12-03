@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/output/style"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/testrancher"
@@ -111,7 +112,7 @@ func TestAFailedAuthDeleteTokenLeavesNoMarkerInStructuredOutput(t *testing.T) {
 	for _, format := range []string{"json", "yaml"} {
 		got := renderedAsTheErrorPath(t, err, format)
 		assert.True(t, decodedHolds(t, got, "rancher --config '"), "%s output names the directory: %q", format, got)
-		assert.True(t, decodedHolds(t, got, "config update-server 'prod' --cacert <file>"), "%s output holds the command: %q", format, got)
+		assert.True(t, decodedHolds(t, got, string(config.SetServerCAWords)+" 'prod'"+string(config.CAFileFlag)), "%s output holds the command: %q", format, got)
 		assert.False(t, leaksMarker(t, got), "%s output holds a character of the remedy marker: %q", format, got)
 	}
 }

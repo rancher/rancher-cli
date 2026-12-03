@@ -108,9 +108,9 @@ func (s *ChangeRecordStatus) TextLines() []string {
 	var lines []string
 	switch s.State {
 	case ChangeRecordActive:
-		lines = append(lines, "state: active - unfinished; the next auth login, auth logout, config delete-server or config update-server --url retries the work left")
+		lines = append(lines, "state: active - unfinished; the next auth login, auth logout or auth delete-profile retries the work left")
 	case ChangeRecordAbandoned:
-		lines = append(lines, "state: abandoned - a change that never started; the next auth login, auth logout, config delete-server or config update-server --url removes it")
+		lines = append(lines, "state: abandoned - a change that never started; the next auth login, auth logout or auth delete-profile removes it")
 	default:
 		lines = append(lines, "state: damaged - "+s.Error)
 	}

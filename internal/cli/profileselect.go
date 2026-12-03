@@ -24,8 +24,8 @@ const (
 	profileChecked
 	// profileSelfChecked: the command takes the selection itself and reports
 	// a name that no server entry has in its own way (auth login creates it with
-	// --url; auth logout, auth status and auth set-default-profile read
-	// the entry).
+	// --url; auth logout, auth status, auth set-default-profile, auth
+	// set-server-ca and auth delete-profile read the entry).
 	profileSelfChecked
 	// profileWarned: the command opens the directory but uses no profile; a
 	// name that no server entry has adds one warning and the run goes on.
@@ -49,6 +49,8 @@ var profileSelfCheckedCommands = map[string]string{
 	"auth logout":              "names the entry to log out of by argument, --all or the selection",
 	"auth status":              "reads the entry of the selection and reports an unknown name as the error of a profile",
 	"auth set-default-profile": "takes the profile to set as its argument or --clear; a typed --profile must equal the argument and the environment variable is ignored",
+	"auth set-server-ca":       "takes the profile as its argument; a typed --profile must equal the argument and the environment variable is ignored",
+	"auth delete-profile":      "takes the profile to delete as its argument; a typed --profile must equal the argument and the environment variable is ignored",
 }
 
 // profileClassOf is the class of the command described by d. Every command
@@ -93,7 +95,7 @@ func profileUsageError(d runtime.Descriptor, in *Input) *clierr.Error {
 	}
 	if profileClassOf(d) == profileRefused {
 		cmd := clierr.DirectoryFree(d.Name + " --help")
-		return clierr.New(clierr.CodeValidation, d.Name+": --profile does not apply; the exec plugin uses the server entry its kubeconfig names").
+		return clierr.New(clierr.CodeValidation, d.Name+": --profile does not apply; the exec plugin uses the profile or kubectl login its kubeconfig names").
 			WithHint(cmd)
 	}
 	if _, empty := config.NewSelection(in.String("profile"), true); empty {

@@ -240,6 +240,15 @@ func TestRevokeLeftOutKeepsTheListCommand(t *testing.T) {
 	on := Revoke(TokenRef{Kind: TokenKindExt, Name: "a'b"}).On("https://rancher.example")
 	assert.Equal(t, "the token stays on https://rancher.example; log in there and run: rancher get tokens; "+LeftOutNote, plain(on.String()))
 	assert.Equal(t, "rancher get tokens", plain(on.Field()))
+	for _, kind := range []TokenKind{TokenKindExt, TokenKindV3} {
+		named := Revoke(TokenRef{Kind: kind, Name: "a'b"}).ProfilePlaceholder("<p>")
+		list := "rancher --profile <p> get tokens"
+		if kind == TokenKindV3 {
+			list = "rancher --profile <p> get management-tokens"
+		}
+		assert.Equal(t, list, plain(named.Field()), "a left-out revoke's list runs with the revoke's profile")
+		assert.Equal(t, "find it with: "+list+"; "+LeftOutNote, plain(named.String()))
+	}
 
 	k := RevokeKubeconfig("kc")
 	assert.Equal(t, "rancher delete kubeconfig 'kc' --apply --yes", plain(k.String()))
@@ -495,53 +504,52 @@ func TestAProfileNameThatIsAlsoAFlagLeavesTheCommandOut(t *testing.T) {
 	assert.Equal(t, "rancher auth login 'x ('; "+note, ExpandRemediesLeavingProfile(NewCommand("auth login").Arg("x (").String()+" (see "+plain+")", "", note))
 }
 
-// TestRemediesThatNameAServerEntryGetNoProfileOfTheRun asserts that the
-// expansion writes the directory and no --profile into a remedy of config
-// add-server, config update-server or config delete-server that has a name
-// (also one after "--", with flags first, and a placeholder), and writes the
-// run's --profile into one with no name and into a command that is no such
-// command.
-func TestRemediesThatNameAServerEntryGetNoProfileOfTheRun(t *testing.T) {
+// TestRemediesThatNameAProfileGetNoProfileOfTheRun asserts that the expansion
+// writes the directory and no --profile into a remedy of auth set-server-ca
+// or auth delete-profile that has a name (also one after "--", with flags
+// first, and a placeholder), and writes the run's --profile into one with no
+// name and into a command that takes no profile name.
+func TestRemediesThatNameAProfileGetNoProfileOfTheRun(t *testing.T) {
 	t.Parallel()
 	const dir, profile = " --config 'd'", " --profile 'bob'"
-	for _, words := range []CommandWord{"config update-server", "config delete-server", "config add-server"} {
+	for _, words := range []CommandWord{"auth set-server-ca", "auth delete-profile"} {
 		named := NewCommand(words).Arg("e").String()
 		assert.Equal(t, "rancher --config 'd' "+string(words)+" 'e'", ExpandRemediesProfile(named, dir, profile), "%s", words)
 		placeholder := NewCommand(words).Placeholder("<name>").String()
 		assert.Equal(t, "rancher --config 'd' "+string(words)+" <name>", ExpandRemediesProfile(placeholder, dir, profile), "%s", words)
 	}
-	dashed := NewCommand("config update-server").Arg("-x").FlagText(" --cacert <file>").String()
-	assert.Equal(t, "rancher --config 'd' config update-server --cacert <file> -- '-x'", ExpandRemediesProfile(dashed, dir, profile))
-	assert.Equal(t, "rancher --config 'd' --profile 'bob' config list-servers", ExpandRemediesProfile(NewCommand("config list-servers").String(), dir, profile))
-	assert.Equal(t, "rancher --config 'd' --profile 'bob' config update-server --cacert <file>", ExpandRemediesProfile(NewCommand("config update-server").FlagText(" --cacert <file>").String(), dir, profile))
-	mixed := "run " + NewCommand("config update-server").Arg("e").String() + "; or " + NewCommand("access clusters").String()
-	assert.Equal(t, "run rancher --config 'd' config update-server 'e'; or rancher --config 'd' --profile 'bob' access clusters", ExpandRemediesProfile(mixed, dir, profile))
+	dashed := NewCommand("auth set-server-ca").Arg("-x").FlagText(" --cacert <file>").String()
+	assert.Equal(t, "rancher --config 'd' auth set-server-ca --cacert <file> -- '-x'", ExpandRemediesProfile(dashed, dir, profile))
+	assert.Equal(t, "rancher --config 'd' --profile 'bob' config status", ExpandRemediesProfile(NewCommand("config status").String(), dir, profile))
+	assert.Equal(t, "rancher --config 'd' --profile 'bob' auth set-server-ca --cacert <file>", ExpandRemediesProfile(NewCommand("auth set-server-ca").FlagText(" --cacert <file>").String(), dir, profile))
+	mixed := "run " + NewCommand("auth set-server-ca").Arg("e").String() + "; or " + NewCommand("access clusters").String()
+	assert.Equal(t, "run rancher --config 'd' auth set-server-ca 'e'; or rancher --config 'd' --profile 'bob' access clusters", ExpandRemediesProfile(mixed, dir, profile))
 }
 
-// TestTheClauseOfAServerEntryRemedyEndsOutsideQuotes asserts that a remedy of
-// config update-server with a dashed entry name, written after "--" with its
-// flags first, is found as one that names an entry when a flag value holds
+// TestTheClauseOfAProfileRemedyEndsOutsideQuotes asserts that a remedy of
+// auth set-server-ca with a dashed profile name, written after "--" with its
+// flags first, is found as one that names a profile when a flag value holds
 // "; " or " -- ": under a plain profile it gets the directory and no --profile,
 // under a profile that is also a flag it is kept, and a remedy with no name
 // whose flag value holds " -- " still gets the profile.
-func TestTheClauseOfAServerEntryRemedyEndsOutsideQuotes(t *testing.T) {
+func TestTheClauseOfAProfileRemedyEndsOutsideQuotes(t *testing.T) {
 	t.Parallel()
 	const dir, profile, note = " --config 'd'", " --profile 'bob'", "the note"
-	dashed := NewCommand("config update-server").Arg("-o").FlagValue("--cacert", "/a; b/ca.pem").String()
-	want := "rancher --config 'd' config update-server --cacert '/a; b/ca.pem' -- '-o'"
+	dashed := NewCommand("auth set-server-ca").Arg("-o").FlagValue("--cacert", "/a; b/ca.pem").String()
+	want := "rancher --config 'd' auth set-server-ca --cacert '/a; b/ca.pem' -- '-o'"
 	assert.Equal(t, want, ExpandRemediesProfile(dashed, dir, profile))
 	assert.Equal(t, "run: "+want, ExpandRemediesLeavingProfile("run: "+dashed, dir, note))
 	assert.Equal(t, "run: "+want+"; or: rancher --config 'd' access clusters",
 		ExpandRemediesProfile("run: "+dashed+"; or: "+NewCommand("access clusters").String(), dir, ""))
 
-	unnamed := NewCommand("config update-server").FlagValue("--cacert", "/a -- b/ca.pem").String()
-	assert.Equal(t, "rancher --config 'd' --profile 'bob' config update-server --cacert '/a -- b/ca.pem'",
+	unnamed := NewCommand("auth set-server-ca").FlagValue("--cacert", "/a -- b/ca.pem").String()
+	assert.Equal(t, "rancher --config 'd' --profile 'bob' auth set-server-ca --cacert '/a -- b/ca.pem'",
 		ExpandRemediesProfile(unnamed, dir, profile), "a -- inside a quoted value is no end of flags")
 	assert.Equal(t, note, ExpandRemediesLeavingProfile(unnamed, dir, note))
 
-	nameless := NewCommand("config update-server").FlagValue("--cacert", "/a b").String()
+	nameless := NewCommand("auth set-server-ca").FlagValue("--cacert", "/a b").String()
 	for _, prose := range []string{". see -- more", ": see -- more", " then -- x"} {
-		assert.Equal(t, "rancher --config 'd' --profile 'bob' config update-server --cacert '/a b'"+prose,
+		assert.Equal(t, "rancher --config 'd' --profile 'bob' auth set-server-ca --cacert '/a b'"+prose,
 			ExpandRemediesProfile(nameless+prose, dir, profile), "prose after a remedy with no name: %q", prose)
 	}
 }
@@ -584,15 +592,15 @@ func TestTheLeftOutClauseLeavesNoWordsBeforeIt(t *testing.T) {
 	const note, dir = "the note", " --config 'd'"
 	plain := NewCommand("access clusters").String()
 	login := NewCommand("auth login").Arg("e").String()
-	update := NewCommand("config update-server").Arg("e").FlagText(" --cacert <file>").String()
+	update := NewCommand("auth set-server-ca").Arg("e").FlagText(" --cacert <file>").String()
 	for name, tc := range map[string]struct{ in, want string }{
 		"an apostrophe in the prose": {
 			"save with: " + update + ", where <file> holds the server's CA; or run: " + plain,
-			"save with: rancher --config 'd' config update-server 'e' --cacert <file>, where <file> holds the server's CA; " + note,
+			"save with: rancher --config 'd' auth set-server-ca 'e' --cacert <file>, where <file> holds the server's CA; " + note,
 		},
 		"no separator": {
 			"save with: " + update + " or run: " + plain,
-			"save with: rancher --config 'd' config update-server 'e' --cacert <file>; " + note,
+			"save with: rancher --config 'd' auth set-server-ca 'e' --cacert <file>; " + note,
 		},
 		"a comma and a full stop": {
 			"log in with: " + login + ", or run: " + plain + ".",
@@ -632,7 +640,7 @@ func TestTheLeftOutClauseLeavesNoWordsBeforeIt(t *testing.T) {
 		},
 		"an aside dash after a flag and its value": {
 			"save with: " + update + " - or run: " + plain,
-			"save with: rancher --config 'd' config update-server 'e' --cacert <file>; " + note,
+			"save with: rancher --config 'd' auth set-server-ca 'e' --cacert <file>; " + note,
 		},
 		"a quoted value with a separator before the first left-out remedy": {
 			"the entry 'x; y' is gone; or 'a; b' then run: " + plain,
@@ -654,5 +662,26 @@ func TestTheLeftOutClauseLeavesNoWordsBeforeIt(t *testing.T) {
 		got := ExpandRemediesLeavingProfile(tc.in, dir, note)
 		assert.Equal(t, tc.want, got, name)
 		assert.Equal(t, 1, strings.Count(got, note), name)
+	}
+}
+
+// TestOnlyTheWholeFlagsAllAndClearOpenARemedyWithItsOwnProfile asserts that a
+// remedy of a command that takes a profile name opens with RancherOwnProfile
+// for --all and --clear, and with Rancher for a flag whose name only starts
+// with one of them.
+func TestOnlyTheWholeFlagsAllAndClearOpenARemedyWithItsOwnProfile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		cmd  Command
+		want string
+	}{
+		{"--all", NewCommand("auth logout").Flag("--all"), RancherOwnProfile},
+		{"--clear", NewCommand("auth set-default-profile").Flag("--clear"), RancherOwnProfile},
+		{"--clear-cacert", NewCommand("auth set-server-ca").FlagText(" --clear-cacert"), Rancher},
+		{"--all-servers", NewCommand("auth logout").FlagText(" --all-servers"), Rancher},
+		{"no flag", NewCommand("auth logout"), Rancher},
+	} {
+		assert.Equal(t, tc.want, tc.cmd.opener(), tc.name)
 	}
 }

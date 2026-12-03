@@ -31,10 +31,10 @@ func TestKubeconfigInstallHintLeavesOutTheStepsForAnEntryThatCannotBePrinted(t *
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := installHint("rancher-dev", tc.value, "c-1", "/d", recordsURL, false)
-			assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry "+clierr.ShellQuote(clierr.IDText(tc.value))+"; "+clierr.LeftOutNote, got)
+			assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from profile "+clierr.ShellQuote(clierr.IDText(tc.value))+"; "+clierr.LeftOutNote, got)
 		})
 	}
-	assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry 'prod': rancher --config '/d' --profile 'prod' kubeconfig --cluster 'c-1'",
+	assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from profile 'prod': rancher --config '/d' --profile 'prod' kubeconfig --cluster 'c-1'",
 		installHint("rancher-dev", "prod", "c-1", "/d", recordsURL, false))
 }
 
@@ -55,25 +55,20 @@ func TestKubeconfigInstallHintLeavesOutTheCommandForAClusterThatCannotBePrinted(
 	assert.Contains(t, installHint("rancher-dev", "", "c-1", "/d", recordsURL, false), "and RANCHER_CLI_TOKEN set: rancher --config '/d' kubeconfig --cluster 'c-1'")
 }
 
-// TestKubeconfigNoOwnerNoticeLeavesOutTheStepsForAnEntryThatCannotBePrinted
-// asserts the notice of a login that records no owner gives no login, removal
-// or kubeconfig command for an entry name that cannot be printed, and says so
-// once.
-func TestKubeconfigNoOwnerNoticeLeavesOutTheStepsForAnEntryThatCannotBePrinted(t *testing.T) {
+// TestKubeconfigUnknownUserRefusalLeavesOutTheStepsForAProfileThatCannotBePrinted
+// asserts the refusal of a profile that records no Rancher user gives no
+// login or kubeconfig command for a profile name that cannot be printed, and
+// says so once.
+func TestKubeconfigUnknownUserRefusalLeavesOutTheStepsForAProfileThatCannotBePrinted(t *testing.T) {
 	t.Parallel()
-	cfg := &config.Config{Servers: map[string]config.Server{}}
 	for _, tc := range refusedValues {
-		for name, plugin := range map[string]bool{"a user entry": false, "a plugin login entry": true} {
-			t.Run(tc.name+", "+name, func(t *testing.T) {
-				t.Parallel()
-				notice := clierr.ExpandRemedies(NoOwnerNoticeForTest(cfg, tc.value, tc.value, "c-1", plugin), "")
-				assert.NotContains(t, notice, "auth login")
-				assert.NotContains(t, notice, "auth logout")
-				assert.NotContains(t, notice, "config delete-server")
-				assert.NotContains(t, notice, "kubeconfig --cluster")
-				assert.Equal(t, 1, strings.Count(notice, clierr.LeftOutNote), notice)
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			message := clierr.ExpandRemedies(UnknownUserRefusalMessageForTest(tc.value, "c-1"), "")
+			assert.NotContains(t, message, "auth login")
+			assert.NotContains(t, message, "kubeconfig --cluster")
+			assert.Equal(t, 1, strings.Count(message, clierr.LeftOutNote), message)
+		})
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
-	"github.com/rancher/rancher-cli/internal/config"
 )
 
 // TestPrepareConnectingPreflightsWithTheVariableAndKeepsTheSavedCA asserts
@@ -72,72 +71,4 @@ func TestPrepareConnectingNamesTheUnreadableCA(t *testing.T) {
 	require.ErrorContains(t, err, "reading --cacert: ")
 	require.ErrorContains(t, err, "the file does not exist")
 	assert.NotContains(t, err.Error(), "saved.pem")
-}
-
-// TestCommitCreateRecordsAVariableConnectedLoginOnAnEntryWithNoCA asserts
-// the new entry's record: set when the login connected with the variable and
-// the entry saves no CA, never set when it saves one.
-func TestCommitCreateRecordsAVariableConnectedLoginOnAnEntryWithNoCA(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		probe Probe
-		want  bool
-	}{
-		{"no CA, variable", Probe{CanonicalURL: "https://r.ex", FromEnvironment: true}, true},
-		{"no CA, no variable", Probe{CanonicalURL: "https://r.ex"}, false},
-		{"a CA, variable", Probe{CanonicalURL: "https://r.ex", CASelector: cmdtest.CAPem1, CABytes: cmdtest.CAPem1, FromEnvironment: true}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.probe.CASelector != "" {
-				tc.probe.CASelector = cmdtest.WriteCAFile(t, cmdtest.CAPem1)
-			}
-			cfg := writableCfg(t, map[string]config.Server{}, "")
-			_, err := commitCreate(cfg, "qa1", tc.probe)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, cfg.Servers["qa1"].CAFromEnvironment)
-		})
-	}
-}
-
-// TestCommitUpdateClearsTheVariableRecord asserts every write that replaces
-// or clears the entry's CA or URL drops the record that a login connected
-// with the variable, that --clear-cacert on a marked entry with no CA is a
-// change, and that an update that touches neither keeps the record.
-func TestCommitUpdateClearsTheVariableRecord(t *testing.T) {
-	marked := config.Server{URL: "https://qa1.example.com", CAFromEnvironment: true}
-	for _, tc := range []struct {
-		name        string
-		probe       Probe
-		clear       bool
-		wantChanged []string
-		wantMarked  bool
-	}{
-		{"a new CA", Probe{CanonicalURL: marked.URL, CASelector: cmdtest.CAPem1, CABytes: cmdtest.CAPem1}, false, []string{"ca"}, false},
-		{"--clear-cacert on a marked entry with no CA", Probe{CanonicalURL: marked.URL}, true, []string{"ca"}, false},
-		{"a URL change", Probe{CanonicalURL: "https://qa2.example.com"}, false, []string{"url"}, false},
-		{"nothing asked for", Probe{CanonicalURL: marked.URL}, false, nil, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := writableCfg(t, map[string]config.Server{"qa1": marked}, "qa1")
-			src := srcOf(marked)
-			src.ClearCA = tc.clear
-			if tc.probe.CASelector != "" {
-				tc.probe.CASelector = cmdtest.WriteCAFile(t, cmdtest.CAPem1)
-			}
-			out, err := commitUpdate(cfg, "qa1", src, tc.probe)
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantChanged, out.ChangedFields)
-			assert.Equal(t, tc.wantMarked, cfg.Servers["qa1"].CAFromEnvironment)
-		})
-	}
-
-	t.Run("--clear-cacert on an entry that is not marked is no change", func(t *testing.T) {
-		plain := config.Server{URL: "https://qa1.example.com"}
-		cfg := writableCfg(t, map[string]config.Server{"qa1": plain}, "qa1")
-		src := srcOf(plain)
-		src.ClearCA = true
-		out, err := commitUpdate(cfg, "qa1", src, Probe{CanonicalURL: plain.URL})
-		require.NoError(t, err)
-		assert.True(t, out.Unchanged)
-	})
 }

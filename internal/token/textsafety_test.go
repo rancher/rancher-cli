@@ -103,10 +103,12 @@ func textSafetyDeletion(value func(path string) string) *Deletion {
 	const serverURL = "https://rancher.invalid"
 	server := config.CanonicalServerIdentity(serverURL)
 	owner := value("TokenUserID")
-	view := &config.Config{Servers: map[string]config.Server{
-		"prod":   {URL: serverURL, TokenUserID: owner},
-		"plugin": {URL: serverURL, TokenUserID: owner, Provenance: clierr.ProvenanceExecLogin},
-	}}
+	view := &config.Config{Profiles: map[string]config.Server{
+		"prod": {URL: serverURL, User: config.UserByID(owner)},
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-plugin": {URL: serverURL, User: config.UserByID(owner), Provenance: clierr.ProvenanceExecLogin},
+		}}
 	ref := func(p string) *TokenRef { return &TokenRef{Kind: TokenKindExt, Name: value(p)} }
 	return &Deletion{
 		cfg: view, view: view, removed: map[string]bool{},
@@ -114,7 +116,7 @@ func textSafetyDeletion(value func(path string) string) *Deletion {
 			{source: sourceCache, ref: ref("cacheRef"), server: server, revoked: true},
 			{source: sourceSuperseded, ref: ref("supersededRef"), server: server, reason: reasonFailed, errText: value("revokeError")},
 			{source: sourceCache, ref: ref("nextLoginRef"), server: server, owner: owner, entry: "prod", reason: reasonFailed, errText: "the server refused"},
-			{source: sourceCache, ref: ref("pluginRef"), server: server, owner: owner, entry: "plugin", reason: reasonFailed, errText: "the server refused"},
+			{source: sourceCache, ref: ref("pluginRef"), server: server, owner: owner, entry: "exec-login-plugin", reason: reasonFailed, errText: "the server refused"},
 			{source: sourceLogin, ref: ref("pastedRef"), server: server, reason: reasonUserSupplied, loginTarget: "prod"},
 		},
 	}
@@ -227,7 +229,7 @@ func TestRevocationWarningsKeepStoredNamesAndEscapeTheOwner(t *testing.T) {
 			escapedOwner := strconv.Quote(hostileValue("TokenUserID"))
 			assert.True(t, holding(hostileValue("supersededRef"), hostileValue("revokeError")), "a warning holds the ref and the revoke error as they are: %q", got.Warnings)
 			assert.True(t, holding("recorded on prod", "the next login of prod as "+escapedOwner), "a warning holds the escaped owner of the user's entry: %q", got.Warnings)
-			assert.True(t, holding("recorded on plugin", "the next kubectl sign-in through plugin as "+escapedOwner), "a warning holds the escaped owner of the plugin's entry: %q", got.Warnings)
+			assert.True(t, holding("recorded on exec-login-plugin", "the exec plugin's next sign-in through exec-login-plugin as "+escapedOwner), "a warning holds the escaped owner of the plugin's entry: %q", got.Warnings)
 		})
 	}
 }

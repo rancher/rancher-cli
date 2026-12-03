@@ -24,9 +24,9 @@ func storedLogin(t *testing.T, url, caPEM string, provenance clierr.Provenance, 
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: url}, "token-x:y"))
 	cfg := &config.Config{
-		CurrentServer: "prod",
-		Servers: map[string]config.Server{"prod": {
-			URL: url, CA: caPEM, Provenance: provenance, TokenAuthConfig: authConfig,
+		DefaultProfile: "prod",
+		Profiles: map[string]config.Server{"prod": {
+			URL: url, CA: caPEM, Provenance: provenance, AuthConfig: authConfig,
 		}},
 	}
 	eff, err := cfg.Effective(store)

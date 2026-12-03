@@ -11,10 +11,10 @@ import (
 // noFilterNoteCommands are the commands whose descriptor sets NoFilterNote,
 // each with the reason it prints no filter note.
 var noFilterNoteCommands = map[string]string{
-	"auth logout":          "its text has the lines of a certificate failure with their hidden characters removed",
-	"auth delete-token":    "its text has the lines of a certificate failure with their hidden characters removed",
-	"config delete-server": "its text has the lines of a certificate failure with their hidden characters removed",
-	"config update-server": "its text has the lines of a certificate failure with their hidden characters removed",
+	"auth logout":         "its text has the lines of a certificate failure with their hidden characters removed",
+	"auth delete-token":   "its text has the lines of a certificate failure with their hidden characters removed",
+	"auth delete-profile": "its text has the lines of a certificate failure with their hidden characters removed",
+	"auth set-server-ca":  "a TLS_TRUST refusal has the lines of a certificate failure with their hidden characters removed",
 }
 
 // TestNoFilterNoteIsSetOnlyOnTheListedCommands asserts, over every command the

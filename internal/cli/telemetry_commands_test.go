@@ -45,7 +45,7 @@ func TestTelemetryCommandsRunUnderEnvAndConfigReadOnly(t *testing.T) {
 			if source == "env" {
 				t.Setenv(config.EnvReadOnly, "1")
 			} else {
-				require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("readOnly: true\n"), 0o600))
+				writeConfig(t, dir, "readOnly: true\n")
 			}
 			for _, verb := range telemetryVerbs {
 				_, stderr, code := runTelemetry(t, verb)
@@ -120,7 +120,7 @@ func TestTelemetryEnvelopes(t *testing.T) {
 	assert.Equal(t, "default", env.Data["decidedBy"])
 
 	for _, key := range []string{"true", "false", "maybe", ""} {
-		require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("telemetry: "+strings.TrimSpace(quote(key))+"\n"), 0o600))
+		writeConfig(t, dir, "telemetry: "+strings.TrimSpace(quote(key))+"\n")
 		stdout, stderr, code = runTelemetry(t, "status")
 		require.Equal(t, 0, code, stderr)
 		env = decode(stdout)
@@ -152,7 +152,7 @@ func TestTelemetryEnvelopes(t *testing.T) {
 
 	t.Cleanup(telemetry.SetEnabledForTest())
 	t.Setenv(telemetry.EnvTelemetry, "")
-	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("telemetry: maybe\n"), 0o600))
+	writeConfig(t, dir, "telemetry: maybe\n")
 	stdout, stderr, code = runTelemetry(t, "on")
 	require.Equal(t, 0, code, stderr)
 	env = decode(stdout)
@@ -161,14 +161,14 @@ func TestTelemetryEnvelopes(t *testing.T) {
 	assert.Equal(t, "true", env.Data["configKey"])
 	assert.Empty(t, env.Warnings)
 
-	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("telemetry: \"a b\\nc\"\n"), 0o600))
+	writeConfig(t, dir, "telemetry: \"a b\\nc\"\n")
 	stdout, stderr, code = runTelemetry(t, "off")
 	require.Equal(t, 0, code, stderr)
 	env = decode(stdout)
 	assert.Equal(t, "a b\nc", env.Data["replacedValue"])
 	assert.Equal(t, []any{"events", "serverFacts", "configDirectoryId", "uploadState"}, env.Data["cleared"])
 
-	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("telemetry: [a]\n"), 0o600))
+	writeConfig(t, dir, "telemetry: [a]\n")
 	for _, verb := range telemetryVerbs {
 		_, stderr, code = runTelemetry(t, verb)
 		assert.Equal(t, 1, code, "%s stops on a config that fails to load", verb)

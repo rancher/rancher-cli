@@ -35,7 +35,7 @@
   `app uninstall` with `--apply` finds that what the dry-run preview read has
   changed (the message ends "run the command again to see a new preview"), and
   the exec plugin finds that `config.yaml` changed during a call and `--name`
-  now identifies another entry or none (the message starts "config.yaml changed
+  now identifies another profile or kubectl login (a login the kubectl exec plugin keeps for itself, under `pluginLogins`), or none (the message starts "config.yaml changed
   while this call was running"). Any other CONFLICT from a check in the CLI
   carries its own `retryable`. A timeout, a 502 or a 504 on a write whose
   request was sent is not retryable, nor is a 500 or a 503 whose body is not a
@@ -83,15 +83,34 @@
   the run named none; pass `--profile <name>` (never run
   `auth set-default-profile` or `auth login --default` for the user).
 
+- `HELPER_CANNOT_STORE` (exit `2`): `auth login` signed in, the directory's
+  credential helper cannot store a credential, nothing was stored and the
+  token the login created was revoked. Do not retry the same login; tell the
+  user to run the `auth login <name> --url <url> --from-helper` command the
+  message gives, which records the user of the credential the helper has.
+
+- `HELPER_HAS_NO_CREDENTIAL` (exit `2`): `auth login --from-helper` found no
+  credential in the credential helper for that profile and server; nothing was
+  stored or recorded. The helper must have one, or create one, first: tell the user,
+  never retry.
+
+- `CONFIG_VERSION` (exit `15`): a file of the config directory was written by
+  another release of the CLI; `details` names the file (`file`), the version
+  number it has (`foundVersion`, null for none) and the version number this
+  release writes (`expectedVersion`). A file from an earlier release: follow
+  the steps in the message. A file from a newer release: run the newer
+  release that wrote it. Never edit the file, and never remove the config
+  directory because a newer release wrote the file.
+
 - `CREDENTIAL_STORE_UNAVAILABLE` (exit `14`, retryable) means the keychain
   or credential helper this directory uses cannot be read or written right
   now: a locked keychain, a cancelled keychain prompt, no D-Bus session bus
   on Linux (rancher-cli does not start one), a helper that is missing or
-  failing. The message names the store, the entry, the cause and
+  failing. The message names the store, the profile or kubectl login, the cause and
   the remedy (on macOS: unlock the keychain with `security unlock-keychain`,
   or approve the prompt). That remedy needs the person at the keyboard: tell
   the user, and run the command again only after they have acted. It is
-  never a reason to try another server entry, store or `--config`.
+  never a reason to try another profile, store or `--config`.
 - A `NOT_FOUND` list that was cut (`candidatesTotal` is present): `candidates`
   has the first 10 for a project, cluster, cloud credential or pod (the entries
   that contain what was typed first, each part by id), and the first 10 that

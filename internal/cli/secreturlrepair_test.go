@@ -71,30 +71,6 @@ func (f repairFixture) run(t *testing.T, stdin string, argv ...string) string {
 	return stdout
 }
 
-// TestAfterTheRepairTheTokenOfAnEntryIsListedWithTheRouteThatDeletesIt asserts
-// that after config update-server of an entry whose URL cannot be used, the
-// token recorded on it is still listed by the repair, and by the login that
-// follows, with the route that deletes it where it lives: the record names a
-// server that cannot be used, so no login retires it.
-func TestAfterTheRepairTheTokenOfAnEntryIsListedWithTheRouteThatDeletesIt(t *testing.T) {
-	f := newRepairFixture(t)
-	writeSecretStored(t, f.dir, secretStored{name: "x", url: "{url}/pq@x", stubCA: true, token: true}, f.fill)
-	const route = "rancher delete token 'token-abc12' --apply --yes"
-
-	updated := f.run(t, "", "-o", "json", "config", "update-server", "x", "--url", "{url}", "--cacert", "{pem}")
-	assert.Contains(t, withoutRunDirectory(strings.Join(envelopeWarnings(t, updated), "\n")), route, "the repair says how to delete the token")
-
-	stdout, stderr, code := runWithStdin(t, fillAll(f.fill, []string{"auth", "login", "x", "--token-stdin", "--no-verify"}), "id:y")
-	require.Zero(t, code, "stdout: %s stderr: %s", stdout, stderr)
-	login := withoutRunDirectory(stdout + stderr)
-	assert.Contains(t, login, "the superseded token ext/token-abc12 was not retired: the server recorded for token 'token-abc12' cannot be used: ")
-	assert.Contains(t, login, route, "the login says how to delete the token")
-	assert.NotContains(t, login, "auth login 'x'", "no login retires it")
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	assert.Empty(t, *f.deletes, "nothing is sent")
-}
-
 // TestTheWarningOfATokenWithNoServerDoesNotSayItStaysOnTheServer asserts that
 // a token of a cache record that names no server is listed with the route
 // that deletes it, and not with the text for a token of an entry whose URL

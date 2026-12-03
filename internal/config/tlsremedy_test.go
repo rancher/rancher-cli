@@ -17,19 +17,19 @@ import (
 // the current entry rather than the effective one.
 func TestEffectiveWordsACertificateFailureForTheConnection(t *testing.T) {
 	c := &Config{
-		CurrentServer: "prod",
-		Servers: map[string]Server{
+		DefaultProfile: "prod",
+		Profiles: map[string]Server{
 			"prod": {URL: "https://prod.example.com", CA: "PROD-CA"},
 			"odd'": {URL: "https://odd.example.com"},
 		},
 	}
-	odd := &Config{CurrentServer: "odd'", Servers: c.Servers}
+	odd := &Config{DefaultProfile: "odd'", Profiles: c.Profiles}
 	save := func(name string) string {
-		return "; <file> is a file that holds the server's CA certificate; save it for this entry with: " + clierr.Rancher + " config update-server " + name + " --cacert <file>"
+		return "; <file> is a file that holds the server's CA certificate; save it for the profiles at this server with: " + clierr.RancherOwnProfile + " " + string(SetServerCAWords) + " " + name + " --cacert <file>"
 	}
 	variableOnEntry := func(name string) string {
-		return "; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; <file> is a file that holds the server's CA certificate; to save a CA for this entry, run: " +
-			clierr.Rancher + " config update-server " + name + " --cacert <file>"
+		return "; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; <file> is a file that holds the server's CA certificate; to save a CA for the profiles at this server, run: " +
+			clierr.RancherOwnProfile + " " + string(SetServerCAWords) + " " + name + " --cacert <file>"
 	}
 	for _, tc := range []struct {
 		name    string
@@ -38,13 +38,13 @@ func TestEffectiveWordsACertificateFailureForTheConnection(t *testing.T) {
 		want    tlstrust.Remedy
 	}{
 		{"a named entry", c, "", "",
-			tlstrust.Remedy{CA: save("'prod'"), URL: "the server URL saved for entry 'prod'", Fix: "a different CA"}},
+			tlstrust.Remedy{CA: save("'prod'"), URL: "the server URL saved for profile 'prod'", Fix: "a different CA"}},
 		{"a named entry with no saved CA", odd, "", "",
-			tlstrust.Remedy{CA: "; <file> is a file that holds the server's CA certificate; " + clierr.LeftOutNote, URL: `the server URL saved for entry 'odd'\'''`, Fix: "a different CA"}},
+			tlstrust.Remedy{CA: "; <file> is a file that holds the server's CA certificate; " + clierr.LeftOutNote, URL: `the server URL saved for profile 'odd'\'''`, Fix: "a different CA"}},
 		{"a named entry and the variable", c, "", "ENV-CA",
-			tlstrust.Remedy{CA: variableOnEntry("'prod'"), URL: "the server URL saved for entry 'prod'", Fix: "a different CA"}},
+			tlstrust.Remedy{CA: variableOnEntry("'prod'"), URL: "the server URL saved for profile 'prod'", Fix: "a different CA"}},
 		{"the same URL as the entry", c, "https://prod.example.com/", "",
-			tlstrust.Remedy{CA: save("'prod'"), URL: "the server URL saved for entry 'prod'", Fix: "a different CA"}},
+			tlstrust.Remedy{CA: save("'prod'"), URL: "the server URL saved for profile 'prod'", Fix: "a different CA"}},
 		{"RANCHER_CLI_URL with no entry", &Config{}, "https://env.example.com", "",
 			tlstrust.Remedy{CA: "; set RANCHER_CLI_CACERT to it", URL: "RANCHER_CLI_URL", Fix: "a different CA"}},
 		{"RANCHER_CLI_URL with no entry and the variable", &Config{}, "https://env.example.com", "ENV-CA",

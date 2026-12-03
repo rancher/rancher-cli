@@ -8,8 +8,6 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,7 +171,7 @@ func testHoldsString(t *testing.T, dir, name, text string) (found, testExists bo
 // with no row fails, and so does a row whose site is gone, a row whose test
 // or subtest name is not in the source, and two rows that share one subtest.
 // Four sites at the time of writing: the sign-in with token reuse off, the
-// legacy shim's login with no cluster, the plugin-created login and a stored
+// legacy shim's login with no cluster, the kubectl login and a stored
 // login's child token. Gap: the guard finds the subtest's name in the named
 // test, and cannot show that the subtest reaches the producer.
 func TestEveryProducerOfAFreshTokenHasARealCallRow(t *testing.T) {
@@ -264,23 +262,15 @@ func leftoverRows(t *testing.T) []leftoverRow {
 		text, _ := ResidualRecovery(f, "prod", "m", persisted)
 		return text
 	}
+	refused := func(f clierr.TokenFate) string {
+		text, _ := residualRecovery(f, "prod", "m", false, loginAgain{refused: true})
+		return text
+	}
 	marked := func(kind clierr.TokenKind) clierr.TokenFate {
 		return clierr.TokenFate{Outcome: clierr.CreateUnknown, Kind: kind, Marked: true}
 	}
 	signIn := func(f clierr.TokenFate, userID string) string {
 		return signInRecovery(&f, nil, "m", userID, "", "")
-	}
-	// readOnly runs FinishUnsupportedStore, the finalizer a read-only
-	// credential helper reaches, against a server whose delete answers 500.
-	readOnly := func(cred LoginCredential) string {
-		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		cred.client, cred.base, cred.parent = srv.Client(), srv.URL, t.Context()
-		var st LoginStates
-		FinishUnsupportedStore(cred, "prod", &st)
-		require.Len(t, st.Warnings, 2)
-		return st.Warnings[1]
 	}
 	known := func(ref *TokenRef, search *clierr.UnmarkedTokenSearch) clierr.TokenFate {
 		f := clierr.TokenFate{Outcome: clierr.CreateKnown, Kind: ref.Kind, Ref: ref, Marked: search == nil, Cleanup: &failed}
@@ -295,11 +285,9 @@ func leftoverRows(t *testing.T) []leftoverRow {
 		return d.manualWarning(it)
 	}
 	search := FateOf(clierr.CreateKnown, TokenKindV3, nil, false, "", "", RevokeOutcome{}, browser).Search
-	storedSAML := LoginCredential{Provenance: ProvenanceDerived, SessionTokenCleanup: RevokeOutcome{Ref: v3Ref, Result: ResultFailed, Error: "500"}, SessionTokenUnmarked: true, SessionTokenSearch: browser}
 
 	waitCovers := []string{"token.directWaitCancelled", "token.freshToken.leftover", "token.signInLeftover"}
 	v3Covers := []string{"token.v3AdminRemedy", "token.v3AdminDelete"}
-	finishCovers := []string{"token.FinishUnsupportedStore", "token.ResidualRecovery"}
 	rows := []leftoverRow{
 		{name: "a cancelled wait, an ext token whose owner the create named", text: wait(CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: extRef, UserID: "u-abc12"}),
 			noun: "the token it created could not be revoked", person: owner, command: deleteExt, covers: waitCovers},
@@ -355,6 +343,22 @@ func leftoverRows(t *testing.T) []leftoverRow {
 		{name: "the recovery of a failed login that stored nothing, a marked token of unknown kind, who revokes", text: residual(marked(""), false),
 			noun: "no credential was stored; " + login, marker: "[op:m]", person: "an administrator can revoke one from the management-token list", command: listMgmt, covers: []string{"token.ResidualRecovery"}},
 
+		{name: "the recovery of a login refused again, an ext token", text: refused(known(extRef, nil)),
+			noun: "no credential was stored; ", person: "log in to a profile as the token's owner or an administrator (<new-name> stands for its name), then revoke ext/token-abc with: ",
+			command: "rancher --profile <new-name> " + deleteExt, covers: []string{"token.refusedLoginRecovery"}},
+		{name: "the recovery of a login refused again, a v3 token", text: refused(known(v3Ref, nil)),
+			noun: "no credential was stored; v3/token-v3 expires", person: "to delete it sooner, log in to a profile as an administrator (<new-name> stands for its name), then run: ",
+			command: "rancher --profile <new-name> delete management-token 'token-v3' --apply --yes --allow-deprecated", covers: []string{"token.refusedLoginRecovery"}},
+		{name: "the recovery of a login refused again, a marked ext token with no name", text: refused(marked(clierr.TokenKindExt)),
+			noun: "a leftover token created by this login", marker: "[op:m]", person: "log in to a profile as the token's owner or an administrator (<new-name> stands for its name), then list tokens with: ",
+			command: "rancher --profile <new-name> get tokens", covers: []string{"token.refusedLoginRecovery", "token.markedTokenSteps"}},
+		{name: "the recovery of a login refused again, a marked v3 token with no name", text: refused(marked(clierr.TokenKindV3)),
+			noun: "a leftover token created by this login", marker: "[op:m]", person: "log in to a profile as an administrator (<new-name> stands for its name), then list tokens with: ",
+			command: "rancher --profile <new-name> get management-tokens", covers: []string{"token.refusedLoginRecovery", "token.markedTokenSteps"}},
+		{name: "the recovery of a login refused again, a marked token of unknown kind", text: refused(marked("")),
+			noun: "a leftover token created by this login", marker: "[op:m]", person: "an administrator can also list management tokens with: rancher --profile <new-name> get management-tokens",
+			command: "rancher --profile <new-name> get tokens", covers: []string{"token.refusedLoginRecovery", "token.markedTokenSteps"}},
+
 		{name: "a failed sign-in, a marked ext token with no name and a known owner", text: signIn(marked(clierr.TokenKindExt), "u-1"),
 			noun: "the session token: ", marker: "[op:m]", person: "user 'u-1' can list tokens from a directory signed in as user 'u-1'", command: listExt,
 			covers: []string{"token.signInRecovery", "token.signInLeftover"}},
@@ -367,19 +371,6 @@ func leftoverRows(t *testing.T) []leftoverRow {
 		{name: "a failed sign-in, a marked token of unknown kind and owner, an administrator", text: signIn(marked(""), ""),
 			noun: "the session token: ", marker: "[op:m]", person: administer, command: listMgmt,
 			covers: []string{"token.signInRecovery", "token.signInLeftover"}},
-
-		{name: "a read-only credential store, a SAML kubeconfig token", text: readOnly(storedSAML),
-			noun: "the transient kubeconfig token v3/token-v3", person: admin, command: deleteV3, covers: slices.Concat(finishCovers, v3Covers)},
-		{name: "a read-only credential store, a v3 session token", text: readOnly(LoginCredential{Provenance: ProvenanceDerived, SessionTokenCleanup: RevokeOutcome{Ref: v3Ref, Result: ResultFailed, Error: "500"}}),
-			noun: "the transient session token v3/token-v3", person: admin, command: deleteV3, covers: slices.Concat(finishCovers, v3Covers)},
-		{name: "a read-only credential store, an ext session token", text: readOnly(LoginCredential{Provenance: ProvenanceDerived, SessionTokenCleanup: RevokeOutcome{Ref: extRef, Result: ResultFailed, Error: "500"}}),
-			noun: "the transient session token ext/token-abc", command: deleteExt, own: ownReason,
-			whole:  "the transient session token ext/token-abc created by this login could not be revoked (500); no credential was stored; " + login + "; then revoke ext/token-abc with: rancher delete token 'token-abc' --apply --yes",
-			covers: finishCovers},
-		{name: "a read-only credential store, a derived token", text: readOnly(LoginCredential{Provenance: ProvenanceDerived, Ref: extRef, Token: "ext/token-abc:secret"}),
-			noun: "the derived token ext/token-abc", command: deleteExt, own: ownReason,
-			whole:  "the derived token ext/token-abc created by this login could not be revoked (500 Internal Server Error); no credential was stored; " + login + "; then revoke ext/token-abc with: rancher delete token 'token-abc' --apply --yes",
-			covers: finishCovers},
 
 		{name: "a kept superseded token, an ext token with a known owner", text: kept(extRef, "u-abc12", serverURL),
 			noun: "the superseded token ext/token-abc was not retired", person: "revoke it as user 'u-abc12' with: ", command: deleteExt, covers: []string{"token.keptWarning"}},
@@ -465,26 +456,26 @@ func TestEveryLeftoverTokenMessageOfEveryPackageThatBuildsOneNamesTheTokenTheCom
 // says, it builds no message about a token, or it names a person
 // another way. Keys are package.Function or package.Receiver.Method.
 var leftoverNotMessages = map[string]string{
-	"token.FailLogin":                          "calls the Revoke method of the login credential, which deletes the token the login made; the recovery text comes from ResidualRecovery, covered by its rows",
-	"auth.loginCmd.authenticateAndStore":       "builds the warning of auth login through LoginTokenWarning and ResidualRecovery, covered by the rows of those two for an ext, a v3 and a SAML kubeconfig token; login_test.go asserts the warning's noun and command for a v3 session token and a SAML kubeconfig token, and that the warning of an ext session token says it could not be revoked",
-	"clierr.Revoke":                            "returns the delete command of a token, with its list command, for a message to name; it builds no message",
-	"clierr.RecoverySequence":                  "a list of commands to run in order, not a message about a token",
-	"config.AdviseRecord":                      "chooses between the sequence of RecoverySequence and the text of noServerText, recordServerText or EntryOrigin, and writes no text of its own",
-	"configcmd.configDeleteServerCmd.Describe": "the help text of config delete-server; it names no token",
-	"configcmd.keptTokenNotice":                "the warning for a token the rewrite of a URL keeps in the cache: it names auth list-tokens and, for a record not of the owner kind, auth delete-token with the shown key, which need no person: the token is revoked through a usable entry; TestCacheRecordsAcrossConfigChanges asserts that the warning names each token it keeps once and the commands it names",
-	"configcmd.tokenRecovery":                  "returns the recovery commands for the recovery list of config status -o json: commands alone, no sentence",
-	"token.Deletion.advise":                    "returns the advice of config.AdviseRecord for a delete plan item and writes no text of its own",
-	"token.Deletion.recovery":                  "returns the commands of a deletion for the result data, not a message",
-	"token.RetireSuperseded":                   "the literal is the reason keptWarning wraps; the message itself is built by keptWarning, v3Remedy and unusableServerKept",
-	"token.clusterSignIn.warning":              "the sign-in's warning for its login token, built only through LoginTokenWarning and signInLeftover, whose rows assert the noun, the command and the person",
-	"token.deleteTokenCmd.Execute":             "the literal is the warning for an unreadable cache; no token is known to name",
-	"token.recoveryHint":                       "returns the hint command only, not a message",
-	"token.recoveryText":                       "joins the recovery of ResidualRecovery for each token of a failed login; the failed-login golden files assert the whole text",
-	"token.revokedClause":                      "the ext branch is the operator's own token and the command runs as that operator; the v3 branch names the administrator",
-	"token.samlAuth":                           "the literal is the error for a failed build of the delete request in the SAML sign-in; it names no token",
-	"token.signInRevokedClause":                "the clause of a cancelled or refused sign-in; its command and person come from signInLeftover through freshToken.leftover, whose rows (the cancelled-wait rows) assert them for a named ext token and a named v3 token; a token that was revoked, or that has no name, gets no command",
-	"token.tokenCmd.pluginLogin":               "builds the warning for the plugin-created login only through LoginTokenWarning and signInLeftover, whose rows assert the noun, the command and the person",
-	"token.v3Remedy":                           "the text for a v3 token the CLI cannot delete, used for a superseded token and for a token of a delete plan, built through v3AdminDelete, which names the administrator",
+	"auth.deleteProfileCmd.Describe":     "the help text of auth delete-profile; it names no token",
+	"token.FailLogin":                    "calls the Revoke method of the login credential, which deletes the token the login made; the recovery text comes from ResidualRecovery, covered by its rows",
+	"auth.loginCmd.authenticateAndStore": "builds the warning of auth login through LoginTokenWarning and ResidualRecovery, covered by the rows of those two for an ext, a v3 and a SAML kubeconfig token; login_test.go asserts the warning's noun and command for a v3 session token and a SAML kubeconfig token, and that the warning of an ext session token says it could not be revoked",
+	"clierr.Revoke":                      "returns the delete command of a token, with its list command, for a message to name; it builds no message",
+	"clierr.RecoverySequence":            "a list of commands to run in order, not a message about a token",
+	"config.AdviseRecord":                "chooses between the sequence of RecoverySequence and the text of noServerText, recordServerText or EntryOrigin, and writes no text of its own",
+	"configcmd.tokenRecovery":            "returns the recovery commands for the recovery list of config status -o json: commands alone, no sentence",
+	"token.Deletion.advise":              "returns the advice of config.AdviseRecord for a delete plan item and writes no text of its own",
+	"token.Deletion.recovery":            "returns the commands of a deletion for the result data, not a message",
+	"token.RetireSuperseded":             "the literal is the reason keptWarning wraps; the message itself is built by keptWarning, v3Remedy and unusableServerKept",
+	"token.clusterSignIn.warning":        "the sign-in's warning for its login token, built only through LoginTokenWarning and signInLeftover, whose rows assert the noun, the command and the person",
+	"token.deleteTokenCmd.Execute":       "the literal is the warning for an unreadable cache; no token is known to name",
+	"token.recoveryHint":                 "returns the hint command only, not a message",
+	"token.residualRecovery":             "the body of ResidualRecovery, with the login a failed first login names in place of a login of the name alone; the rows that cover ResidualRecovery and the failed-login golden files assert its text",
+	"token.recoveryText":                 "joins the recovery of ResidualRecovery for each token of a failed login; the failed-login golden files assert the whole text",
+	"token.revokedClause":                "the ext branch is the operator's own token and the command runs as that operator; the v3 branch names the administrator",
+	"token.samlAuth":                     "the literal is the error for a failed build of the delete request in the SAML sign-in; it names no token",
+	"token.signInRevokedClause":          "the clause of a cancelled or refused sign-in; its command and person come from signInLeftover through freshToken.leftover, whose rows (the cancelled-wait rows) assert them for a named ext token and a named v3 token; a token that was revoked, or that has no name, gets no command",
+	"token.tokenCmd.pluginLogin":         "builds the warning for the kubectl login only through LoginTokenWarning and signInLeftover, whose rows assert the noun, the command and the person",
+	"token.v3Remedy":                     "the text for a v3 token the CLI cannot delete, used for a superseded token and for a token of a delete plan, built through v3AdminDelete, which names the administrator",
 }
 
 // leftoverTestRow names the rows of a message that package token cannot
@@ -567,7 +558,7 @@ func testRowsHolding(t *testing.T, dir, name string, texts ...string) (rows int,
 // leftoverMessageCalls are the builders every message about a token the CLI
 // could not delete goes through, and the two that build the recovery commands
 // and the advice for a token record.
-var leftoverMessageCalls = []string{"signInLeftover", "v3AdminRemedy", "v3Remedy", "v3AdminDelete", "Revoke", "RecoverySequence", "AdviseRecord", "LoginTokenWarning", "ResidualRecovery"}
+var leftoverMessageCalls = []string{"signInLeftover", "v3AdminRemedy", "v3Remedy", "v3AdminDelete", "Revoke", "RecoverySequence", "AdviseRecord", "LoginTokenWarning", "ResidualRecovery", "residualRecovery"}
 
 // leftoverMessageWords are the words of a message about a token the CLI could
 // not delete, or about the command that deletes it: a function that holds a

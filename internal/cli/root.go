@@ -69,11 +69,9 @@ func buildEntries() []entry {
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewTokenCommand(d.dir, d.store, d.anchor) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewListTokensCommand(d.dir, d.store) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewDeleteTokenCommand(d.dir, d.store) }},
-		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewServerLs(d.dir) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewSetDefaultProfileFor(d.dir, d.selection) }},
-		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigAddServer(d.dir) }},
-		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigUpdateServer(d.dir) }},
-		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigDeleteServer(d.dir) }},
+		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewSetServerCAFor(d.dir, d.selection) }},
+		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewDeleteProfileFor(d.dir, d.selection) }},
 		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigPath(d.dir) }},
 		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigInfo(d.dir) }},
 		{group: "config", make: func(d runDeps) runtime.Command { return configcmd.NewConfigEdit(d.dir) }},
@@ -1032,7 +1030,7 @@ func buildWiredRegistry(version string) (wiredRegistry, error) {
 	// Unnamed ("") sections are positional bookmarks - no desc.
 	groupDescs := map[string]string{
 		"auth":      "Authenticate with a Rancher server, manage API tokens, and inspect the session.",
-		"config":    "Manage local CLI configuration: server list, active context, credential store, editor, and shell completion.",
+		"config":    "Manage local CLI configuration: config file path, status and editing, credential store, kubectl plugin token reuse, and shell completion.",
 		"skill":     "Install, remove, and check the agent skills that come with rancher-cli.",
 		"telemetry": "Control and inspect usage recording: status, turn on, turn off, delete, list and send events.",
 		"create":    "Create Rancher resources. Most commands in this group have their own flags for one kind; `rancher create resource -f <file|->` creates any kind `rancher schema` lists (one document per run; a few kinds must be created with their dedicated command, and the refusal names it).",

@@ -61,8 +61,8 @@ func newV3Dir(t *testing.T) v3Dir {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	d := v3Dir{dir: t.TempDir(), f: f, login: v3LoginOn(t, srv), unscoped: v3LoginOn(t, srv), scoped: v3LoginOn(t, srv)}
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]config.Server{
-		"prod": {URL: srv.URL, Provenance: clierr.ProvenanceLegacySession, TokenRef: d.login.Ref, TokenUserID: d.login.UserID,
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{
+		"prod": {URL: srv.URL, Provenance: clierr.ProvenanceLegacySession, TokenRef: d.login.Ref, User: config.UserByID(d.login.UserID),
 			CredentialExpiresAt: d.login.ExpiresAt, CacheBindingID: "b1"},
 	}}
 	cfg.SetPath(config.FilePath(d.dir))
@@ -117,6 +117,6 @@ func TestLogoutDeletesAnUnscopedV3TokenAndTheV3Login(t *testing.T) {
 	_, alive := d.f.TokenOwner(d.scoped.Ref.Name)
 	assert.True(t, alive, "Rancher refuses a cluster-scoped token on every path that names no cluster")
 	cfg := mustLoad(t, d.dir)
-	require.Len(t, cfg.Servers["prod"].SupersededTokens, 1, "the token not revoked stays recorded")
-	assert.Equal(t, d.scoped.Ref.Name, cfg.Servers["prod"].SupersededTokens[0].Ref.Name)
+	require.Len(t, cfg.Entry("prod").SupersededTokens, 1, "the token not revoked stays recorded")
+	assert.Equal(t, d.scoped.Ref.Name, cfg.Entry("prod").SupersededTokens[0].Ref.Name)
 }

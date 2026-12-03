@@ -13,6 +13,16 @@ import (
 	"github.com/rancher/rancher-cli/internal/runtime"
 )
 
+// addProfileForTests writes the profile name at url into the config.yaml of
+// dir.
+func addProfileForTests(t *testing.T, dir, name, url string) {
+	t.Helper()
+	cfg, err := config.Load(config.FilePath(dir))
+	require.NoError(t, err)
+	cmdtest.SetEntry(cfg, name, config.Server{URL: url})
+	require.NoError(t, cfg.Write())
+}
+
 // changeRow decodes config status's credentialStoreChange field, or nil
 // when the result has none.
 func changeRow(t *testing.T, res runtime.Result) map[string]any {
@@ -78,7 +88,7 @@ func TestConfigStatusReportsTheCredentialStoreChange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, _ := cmdtest.FilePolicyDir(t)
-			addServerForUpdateTests(t, dir, "qa1", "https://qa1.example.com")
+			addProfileForTests(t, dir, "qa1", "https://qa1.example.com")
 			if tc.setup != nil {
 				tc.setup(t, dir)
 			}

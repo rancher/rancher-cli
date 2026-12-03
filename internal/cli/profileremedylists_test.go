@@ -37,7 +37,7 @@ var notEntryNameCommands = map[string]string{
 // view for the server entries when it completes the first or the second
 // argument, and each command of the config and auth families with an argument
 // called name, except the ones notEntryNameCommands lists. The second rule
-// finds config add-server, which has no entry to offer. The limit of the
+// finds a command that creates an entry, which has no entry to offer. The limit of the
 // derivation: a command outside config and auth that takes the name of an entry
 // that does not exist yet (to add, create, rename or copy one) and has no
 // completer is not found, since no descriptor field tells such an argument from
@@ -104,8 +104,8 @@ var entryNameCommandsOfTheTree = sync.OnceValue(func() []string {
 })
 
 // TestEveryCommandThatTakesAnEntryNameGetsNoProfileInItsRemedies asserts that
-// the commands found by entryNameCommands in the command tree are the six that
-// take a server entry or profile name, and that a remedy for each of them
+// the commands found by entryNameCommands in the command tree are the five that
+// take a profile name, and that a remedy for each of them
 // written with a name, a dashed name, a placeholder, --all or --clear gets no
 // --profile of the run. A new command that takes an entry name fails it until
 // the remedy rule lists the command.
@@ -116,8 +116,7 @@ func TestEveryCommandThatTakesAnEntryNameGetsNoProfileInItsRemedies(t *testing.T
 	require.NoError(t, err)
 	found := entryNameCommands(t.Context(), wr.reg.Commands())
 	assert.Equal(t, []string{
-		"auth login", "auth logout", "auth set-default-profile",
-		"config add-server", "config delete-server", "config update-server",
+		"auth delete-profile", "auth login", "auth logout", "auth set-default-profile", "auth set-server-ca",
 	}, found, "the commands of the tree that take an entry name; a new one needs the remedy rule and this list")
 	flagsOf := map[string][]runtime.ArgSpec{}
 	for _, cmd := range wr.reg.Commands() {
@@ -193,7 +192,7 @@ func TestACommandThatTakesAnEntryNameIsFoundAndItsRemediesCarryTheProfile(t *tes
 		}
 		assert.Equal(t, want, formsThatCarryTheProfile(d.Name, d.Flags), d.Name)
 	}
-	assert.Empty(t, formsThatCarryTheProfile("config update-server", nil))
+	assert.Empty(t, formsThatCarryTheProfile("auth set-server-ca", nil))
 	assert.Empty(t, formsThatCarryTheProfile("auth logout", []runtime.ArgSpec{{Name: "all"}}))
 }
 

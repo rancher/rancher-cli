@@ -1,7 +1,6 @@
 package token
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -15,8 +14,8 @@ import (
 // may be another one.
 func misreadEntryURL(cfg *config.Config, server string) (string, bool) {
 	plain := config.DisplayServerURL(server)
-	for _, name := range slices.Sorted(maps.Keys(cfg.Servers)) {
-		if raw := cfg.Servers[name].URL; config.DisplayStoredRecordServer(raw, server) != plain {
+	for _, name := range cfg.EntryNames() {
+		if raw := cfg.Entry(name).URL; config.DisplayStoredRecordServer(raw, server) != plain {
 			return raw, true
 		}
 	}

@@ -149,8 +149,8 @@ func (s *statusServer) command(t *testing.T) runtime.Command {
 	dir := t.TempDir()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.Servers = map[string]config.Server{"default": {URL: s.URL, CA: s.fix.pem}}
-	cfg.CurrentServer = "default"
+	cfg.Profiles, cfg.PluginLogins = map[string]config.Server{"default": {URL: s.URL, CA: s.fix.pem}}, nil
+	cfg.DefaultProfile = "default"
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "default"}, "stored:token"))
@@ -370,8 +370,8 @@ func TestAuthStatusSendsNoTokenReadForATokenWithoutAName(t *testing.T) {
 			dir := t.TempDir()
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			cfg.Servers = map[string]config.Server{"default": {URL: srv.URL, CA: srv.fix.pem}}
-			cfg.CurrentServer = "default"
+			cfg.Profiles, cfg.PluginLogins = map[string]config.Server{"default": {URL: srv.URL, CA: srv.fix.pem}}, nil
+			cfg.DefaultProfile = "default"
 			require.NoError(t, cfg.Write())
 			cmd := &authCheckCmd{
 				dir: dir, store: config.NewFileStore(dir),

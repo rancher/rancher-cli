@@ -89,15 +89,16 @@ func (c *callClients) signInClient() (*http.Client, error) {
 // storedLoginRefusal is, for a call that passes --skip-verify, the lead of
 // the refusal of sc's stored login when the server's certificate does not
 // verify, and the remedy that refusal names. The remedy is the call's own,
-// then the command that saves the CA on the server entry whose CA the call
-// reads: the entry the CA came from, else caEntry, the entry whose CA the
-// call would read (caForServer), else sc's entry. A CA from --cacerts or
-// from RANCHER_CLI_CACERT overrides the entry's. For --cacerts the remedy
-// says to remove the flag, and to unset the variable as well when it is set;
-// for the variable it says that the variable overrides the CA saved on the
-// entry. A plugin login entry without SignedInWithSkipVerify also gets the
-// command that deletes it, then the next kubectl call signs in with
-// --skip-verify.
+// then the command that saves the CA for the profiles at the server, named by
+// the profile whose CA the call reads: the entry the CA came from, else
+// caEntry, the entry whose CA the call would read (caForServer), else sc's
+// entry. A CA from --cacerts or from RANCHER_CLI_CACERT overrides the saved
+// one. For --cacerts the remedy says to remove the flag, and to unset the
+// variable as well when it is set; for the variable it says that the
+// variable overrides the saved CA. When that entry is a plugin login no
+// command saves its CA, and the clause is left out. A plugin login without
+// SignedInWithSkipVerify also gets the commands that remove it, then the
+// next kubectl call signs in with --skip-verify.
 func (c *callClients) storedLoginRefusal(sc storedCredential, caEntry string) (lead string, remedy tlstrust.Remedy) {
 	entry := sc.name
 	switch {
@@ -107,38 +108,39 @@ func (c *callClients) storedLoginRefusal(sc storedCredential, caEntry string) (l
 		entry = caEntry
 	}
 	remedy = c.callRemedy()
-	quoted := clierr.ShellQuote(entry)
-	save := clierr.NewCommand("config update-server").Arg(entry).FlagText(config.CAFileFlag)
+	save := clierr.NewCommand(config.SetServerCAWords).Arg(entry).FlagText(config.CAFileFlag)
 	meaning := "; " + config.CAFileMeaning
 	switch {
+	case config.IsExecLoginEntryName(entry):
+		// No command saves a kubectl login's CA.
 	case !save.OK():
 		// The whole clause is left out, with the note that says so.
 		remedy.CA = clierr.Text(remedy.CA, clierr.Lead(" with: "), save)
 	case c.caFrom.Kind == config.CASourceVariable:
 		// The variable's remedy already says what <file> is.
-		remedy.CA = clierr.Text(remedy.CA, "; or save the CA on server entry "+quoted+
-			" (while "+config.EnvCACert+" is set, it overrides a CA saved on a server entry)", clierr.Lead(" with: "), save)
+		remedy.CA = clierr.Text(remedy.CA, "; or save the CA for the profiles at this server"+
+			" (while "+config.EnvCACert+" is set, it overrides a saved CA)", clierr.Lead(" with: "), save)
 	case c.caFrom.Kind == config.CASourceFlag && config.EnvCACertFor(c.server) != "":
 		remedy.CA = clierr.Text(remedy.CA, ", or remove "+caFlagName(c.shim)+" from the command, unset "+config.EnvCACert+
-			" and save the CA on server entry "+quoted, clierr.Lead(" with: "), save, meaning)
+			" and save the CA for the profiles at this server", clierr.Lead(" with: "), save, meaning)
 	case c.caFrom.Kind == config.CASourceFlag:
-		remedy.CA = clierr.Text(remedy.CA, ", or remove "+caFlagName(c.shim)+" from the command and save the CA on server entry "+quoted,
+		remedy.CA = clierr.Text(remedy.CA, ", or remove "+caFlagName(c.shim)+" from the command and save the CA for the profiles at this server",
 			clierr.Lead(" with: "), save, meaning)
 	case c.caFrom.Kind == config.CASourceEntry:
-		remedy.CA = clierr.Text(remedy.CA, ", or replace the CA saved on server entry "+quoted, clierr.Lead(" with: "), save, meaning)
+		remedy.CA = clierr.Text(remedy.CA, ", or replace the CA saved for the profiles at this server", clierr.Lead(" with: "), save, meaning)
 	default:
-		remedy.CA = clierr.Text(remedy.CA, ", or save the CA on server entry "+quoted, clierr.Lead(" with: "), save, meaning)
+		remedy.CA = clierr.Text(remedy.CA, ", or save the CA for the profiles at this server", clierr.Lead(" with: "), save, meaning)
 	}
 	if sc.entry.Provenance == clierr.ProvenanceExecLogin && !sc.entry.SignedInWithSkipVerify {
-		remove := clierr.NewCommand(config.DeleteServerWords).Arg(sc.name)
+		remove := config.PluginLoginRemoval(sc.name)
 		if remove.OK() {
-			remedy.CA = clierr.Text(remedy.CA, "; or delete server entry "+clierr.ShellQuote(sc.name), clierr.Lead(" with: "), remove,
+			remedy.CA = clierr.Text(remedy.CA, "; or remove kubectl login "+clierr.ShellQuote(sc.name), clierr.Lead(" with: "), remove,
 				"; then run kubectl again to sign in with --skip-verify")
 		} else {
 			remedy.CA = clierr.Text(remedy.CA, clierr.Lead(" with: "), remove)
 		}
 	}
-	lead = "the stored login of server entry " + clierr.ShellQuote(sc.name) +
+	lead = "the stored login of " + config.EntryLabel(sc.name) +
 		" is sent only over a connection that verifies the server, and --skip-verify does not change that; "
 	return lead, remedy
 }

@@ -43,15 +43,17 @@ func plainLoginInput(name string) cmdtest.Input {
 }
 
 func noCANotice(name string) string {
-	return "server entry '" + name + "' has no saved CA and this login used RANCHER_CLI_CACERT; " +
-		"commands run without that variable will not trust the server (logout uses the variable for this entry); " +
-		config.CAFileMeaning + "; to save the CA, run: " + clierr.Rancher + " config update-server '" + name + "' --cacert <file>"
+	return clierr.Text("profile '"+name+"' has no saved CA and this login used RANCHER_CLI_CACERT; "+
+		"commands run without that variable will not trust the server (logout uses the variable for this profile); "+
+		config.CAFileMeaning+"; to save the CA for every profile at this server, run: ",
+		clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagText(config.CAFileFlag))
 }
 
 func differentCANotice(name string) string {
-	return "server entry '" + name + "' keeps its saved CA, which differs from RANCHER_CLI_CACERT that this login used; " +
-		"commands run without that variable, and logout, use the saved CA, and fail if it does not fit the server; " +
-		config.CAFileMeaning + "; to replace it, run: " + clierr.Rancher + " config update-server '" + name + "' --cacert <file>"
+	return clierr.Text("profile '"+name+"' keeps the CA saved for the profiles at its server, which differs from the CA in RANCHER_CLI_CACERT that this login used; "+
+		"commands run without that variable, and logout, use the saved CA and fail when it does not verify the server; "+
+		config.CAFileMeaning, clierr.Lead("; to replace it for every profile at this server, run: "),
+		clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagText(config.CAFileFlag))
 }
 
 func hasNotice(res runtime.Result, text string) bool {
@@ -83,7 +85,7 @@ func TestLoginURLNewEntryConnectsWithTheVariableAndSavesNoCA(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	got := cfg.Servers["prod"]
+	got := cfg.Entry("prod")
 	assert.Empty(t, got.CA, "the variable is never saved")
 	assert.Empty(t, got.CAFingerprint)
 	assert.True(t, got.CAFromEnvironment)
@@ -130,8 +132,8 @@ func TestLoginURLWithoutTheVariableRecordsNothing(t *testing.T) {
 	assert.Empty(t, noticesOfTheVariable(res))
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, fix.pem, cfg.Servers["prod"].CA, "--cacert is saved")
-	assert.False(t, cfg.Servers["prod"].CAFromEnvironment)
+	assert.Equal(t, fix.pem, cfg.Entry("prod").CA, "--cacert is saved")
+	assert.False(t, cfg.Entry("prod").CAFromEnvironment)
 }
 
 // TestLoginURLHTTPGivesNoVariableNotice asserts no CA applies to an http://
@@ -145,7 +147,7 @@ func TestLoginURLHTTPGivesNoVariableNotice(t *testing.T) {
 	assert.Empty(t, noticesOfTheVariable(res))
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.False(t, cfg.Servers["dev"].CAFromEnvironment)
+	assert.False(t, cfg.Entry("dev").CAFromEnvironment)
 }
 
 // TestLoginURLWarnsEvenWhenThePreflightCannotReachTheServer asserts the
@@ -182,7 +184,7 @@ func TestLoginKnownEntryKeepsItsSavedCAWhenTheVariableDiffers(t *testing.T) {
 			assert.True(t, hasNotice(res, differentCANotice("prod")), "warnings: %v", res.Warnings)
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			got := cfg.Servers["prod"]
+			got := cfg.Entry("prod")
 			assert.Equal(t, saved, got.CA)
 			assert.Equal(t, "f1", got.CAFingerprint)
 			assert.False(t, got.CAFromEnvironment, "the entry has a CA")
@@ -219,22 +221,22 @@ func TestLoginKnownEntryWithNoCARecordsAndClearsTheVariable(t *testing.T) {
 	assert.True(t, hasNotice(res, noCANotice("prod")), "warnings: %v", res.Warnings)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.True(t, cfg.Servers["prod"].CAFromEnvironment)
-	assert.Empty(t, cfg.Servers["prod"].CA)
+	assert.True(t, cfg.Entry("prod").CAFromEnvironment)
+	assert.Empty(t, cfg.Entry("prod").CA)
 
 	t.Setenv(config.EnvCACert, "")
 	seedServer(t, dir, "plain", "http://127.0.0.1:1", "", false)
 	marked, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	e := marked.Servers["plain"]
+	e := marked.Entry("plain")
 	e.CAFromEnvironment = true
-	marked.Servers["plain"] = e
+	cmdtest.SetEntry(marked, "plain", e)
 	require.NoError(t, marked.Write())
 	_, err = tlsLoginCmd(dir, store).Execute(t.Context(), plainLoginInput("plain"), cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, err)
 	cfg, err = config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.False(t, cfg.Servers["plain"].CAFromEnvironment, "a login that connected without the variable clears the record")
+	assert.False(t, cfg.Entry("plain").CAFromEnvironment, "a login that connected without the variable clears the record")
 }
 
 // TestLoginWithTheVariableStillConflictsWhenTheSavedCAChanges asserts a
@@ -249,9 +251,9 @@ func TestLoginWithTheVariableStillConflictsWhenTheSavedCAChanges(t *testing.T) {
 	changed := otherCA(t)
 	cmd.beforeCommitHook = func() {
 		cfg, _ := config.Load(config.FilePath(dir))
-		e := cfg.Servers["prod"]
+		e := cfg.Entry("prod")
 		e.CA = changed
-		cfg.Servers["prod"] = e
+		cmdtest.SetEntry(cfg, "prod", e)
 		_ = cfg.Write()
 	}
 
@@ -281,7 +283,7 @@ func TestLoginExplicitCacertThatDiffersFromTheSavedCAStaysAConflict(t *testing.T
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.Equal(t, saved, cfg.Servers["prod"].CA, "unchanged")
+	assert.Equal(t, saved, cfg.Entry("prod").CA, "unchanged")
 }
 
 // TestLoginUnreadableSavedCABlocksTheLoginUnderTheVariable asserts an
@@ -353,7 +355,8 @@ func TestLoginUnknownAuthorityUnderTheVariableNamesTheVariable(t *testing.T) {
 		{"--url, known entry", true, func() cmdtest.Input { return urlLoginInput("prod", url) },
 			"the CA came from RANCHER_CLI_CACERT - pass --cacert <file> to this login, or unset RANCHER_CLI_CACERT, or set it to the server's CA; " + config.CAFileMeaning},
 		{"plain", true, func() cmdtest.Input { return plainLoginInput("prod") },
-			"the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; " + config.CAFileMeaning + "; to save a CA for this entry, run: " + clierr.Rancher + " config update-server 'prod' --cacert <file>"},
+			clierr.Text("the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; "+config.CAFileMeaning+"; to save a CA for the profiles at this server, run: ",
+				clierr.NewCommand(config.SetServerCAWords).Arg("prod").FlagText(config.CAFileFlag))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, store := cmdtest.FilePolicyDir(t)
@@ -376,7 +379,7 @@ func TestLoginUnknownAuthorityUnderTheVariableNamesTheVariable(t *testing.T) {
 			assert.Contains(t, ce.Message, tc.remedy)
 			assert.Contains(t, ce.Message, "obtain the certificate from a source you trust")
 			assert.NotContains(t, ce.Message, "and pass it with --cacert")
-			assert.NotContains(t, ce.Message, "save it for this entry with")
+			assert.NotContains(t, ce.Message, "save it for the profiles at this server with")
 			assert.NotContains(t, ce.Message, "is already registered")
 			assert.Empty(t, ce.Hint)
 			assert.Empty(t, p.notices, "no trust card is shown")
@@ -384,7 +387,7 @@ func TestLoginUnknownAuthorityUnderTheVariableNamesTheVariable(t *testing.T) {
 			cfg, lerr := config.Load(config.FilePath(dir))
 			require.NoError(t, lerr)
 			if !tc.known {
-				assert.NotContains(t, cfg.Servers, "prod", "a failed preflight registers nothing")
+				assert.NotContains(t, cfg.EntryNames(), "prod", "a failed preflight registers nothing")
 			}
 		})
 	}

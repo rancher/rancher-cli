@@ -16,6 +16,7 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/ui"
@@ -55,6 +56,9 @@ type recordsSetup struct {
 	failRead   error
 	cluster    string
 	exec       string
+	// identity and identityErr are the stubFactory's token read.
+	identity    string
+	identityErr error
 }
 
 // runRecords runs kubeconfig for s and returns the exec entry, the
@@ -71,29 +75,26 @@ func runRecords(t *testing.T, s recordsSetup) (*clientcmdapi.ExecConfig, []strin
 	t.Setenv(config.EnvCredentialStore, s.envStore)
 	dir := t.TempDir()
 	cfg := s.cfg
+	cfg.Profiles, cfg.PluginLogins = maps.Clone(cfg.Profiles), maps.Clone(cfg.PluginLogins)
 	if !s.unowned {
-		servers := maps.Clone(cfg.Servers)
 		for _, e := range s.loggedIn {
-			entry := servers[e]
-			entry.TokenUserID = "u-" + e
-			servers[e] = entry
+			entry := cfg.Entry(e)
+			entry.User = config.UserByID("u-" + e)
+			cmdtest.SetEntry(&cfg, e, entry)
 		}
-		cfg.Servers = servers
 	}
 	if s.authConfig != "" {
-		servers := maps.Clone(cfg.Servers)
 		for _, e := range s.loggedIn {
-			entry := servers[e]
-			entry.TokenAuthConfig = s.authConfig
-			servers[e] = entry
+			entry := cfg.Entry(e)
+			entry.AuthConfig = s.authConfig
+			cmdtest.SetEntry(&cfg, e, entry)
 		}
-		cfg.Servers = servers
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	file := config.NewFileStore(dir)
 	for _, e := range s.loggedIn {
-		require.NoError(t, file.SetToken(config.ServerRef{Name: e, URL: cfg.Servers[e].URL}, "tok-"+e))
+		require.NoError(t, file.SetToken(config.ServerRef{Name: e, URL: cfg.Entry(e).URL}, "tok-"+e))
 	}
 	loaded, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
@@ -115,7 +116,7 @@ func runRecords(t *testing.T, s recordsSetup) (*clientcmdapi.ExecConfig, []strin
 	var notices bytes.Buffer
 	io := runtime.IO{RemedyDir: config.CanonicalDir(dir)}
 	p := ui.New(&notices, nil, true, false).WithNoticeRewrite(io.ExpandText)
-	res, err := newTestCommand(dir, store, stubFactory{}).(runtime.ReadCommand).Execute(t.Context(), execInput{s: in}, p)
+	res, err := newTestCommand(dir, store, stubFactory{identity: s.identity, identityErr: s.identityErr}).(runtime.ReadCommand).Execute(t.Context(), execInput{s: in}, p)
 	var lines []string
 	if out := strings.TrimSuffix(notices.String(), "\n"); out != "" {
 		lines = strings.Split(out, "\n")
@@ -135,7 +136,7 @@ func runRecords(t *testing.T, s recordsSetup) (*clientcmdapi.ExecConfig, []strin
 func prodCurrent(extra map[string]config.Server) config.Config {
 	servers := map[string]config.Server{"prod": {URL: recordsURL}}
 	maps.Copy(servers, extra)
-	return config.Config{CurrentServer: "prod", Servers: servers}
+	return *cmdtest.WithEntries(&config.Config{DefaultProfile: "prod"}, servers)
 }
 
 // envValue returns the exec entry's value for name, and whether it is set.
@@ -204,7 +205,7 @@ func TestKubeconfigRecordsARelativeDirectoryAbsolute(t *testing.T) {
 	t.Chdir(wd)
 	realWD, err := os.Getwd()
 	require.NoError(t, err)
-	cfg := prodCurrent(nil)
+	cfg := prodCurrent(map[string]config.Server{"prod": {URL: recordsURL, User: config.UserByID("u-prod")}})
 	cfg.SetPath(config.FilePath("acct"))
 	require.NoError(t, cfg.Write())
 	want := filepath.Join(realWD, "acct")
@@ -220,15 +221,16 @@ func TestKubeconfigRecordsARelativeDirectoryAbsolute(t *testing.T) {
 // TestKubeconfigNoticesFollowTheExecPluginsLookup asserts one notice per
 // outcome of the exec plugin's own lookup, by value, with every remedy as
 // the invocation prints it: the session's own login says nothing more;
-// another login - under RANCHER_CLI_TOKEN, the plugin's login entry, or an
-// entry literally named <current>-<id> - is named; none answering names
-// the ways to get one; the plugin's refusal is relayed with its remedies;
+// another login - under RANCHER_CLI_TOKEN, or the plugin's login entry - is
+// named; none answering names the ways to get one; the plugin's refusal is
+// relayed with its remedies, an entry literally named <current>-<id> that
+// holds another user's login included;
 // a failed read is a notice and the file is still written. The
 // machine-specific line closes every run.
 func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 	keyring.MockInit()
-	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"}
-	prodOfUser := config.Server{URL: recordsURL, TokenUserID: "u-1"}
+	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("u-1")}
+	prodOfUser := config.Server{URL: recordsURL, User: config.UserByID("u-1")}
 	for _, tc := range []struct {
 		name  string
 		setup recordsSetup
@@ -242,15 +244,17 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 			}},
 		{name: "the plugin's login entry under RANCHER_CLI_TOKEN", setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod": prodOfUser, "exec-login-r": plugin})), loggedIn: []string{"exec-login-r"}, unowned: true, envToken: true},
 			want: func(string) string {
-				return "this kubeconfig authenticates through the exec plugin's own login entry 'exec-login-r', not through RANCHER_CLI_TOKEN"
+				return "this kubeconfig authenticates through the kubectl login 'exec-login-r', not through RANCHER_CLI_TOKEN"
 			}},
-		{name: "an entry named <current>-<id> with its own login", setup: recordsSetup{cfg: prodCurrent(map[string]config.Server{"prod-c-1": {URL: recordsURL}}), loggedIn: []string{"prod", "prod-c-1"}},
-			want: func(string) string {
-				return "this kubeconfig authenticates through the stored login of 'prod-c-1', not through the login of 'prod'"
+		{name: "an entry named <current>-<id> with another user's login", setup: recordsSetup{cfg: prodCurrent(map[string]config.Server{"prod-c-1": {URL: recordsURL}}), loggedIn: []string{"prod", "prod-c-1"}},
+			want: func(dir string) string {
+				return "kubectl's exec plugin will refuse this kubeconfig: profile 'prod-c-1' has the login of Rancher user 'u-prod-c-1', and this exec block names user 'u-prod' with --user-id; " +
+					"pipe an API token of 'u-prod' to: rancher --config '" + dir + "' auth login 'prod-c-1' --token-stdin; " +
+					"or regenerate the kubeconfig from a profile that has the login of 'u-prod' with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
 			}},
 		{name: "an entry named <current>-<id> answered by the plugin's login entry", setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod": prodOfUser, "prod-c-1": prodOfUser, "exec-login-r": plugin})), loggedIn: []string{"prod", "exec-login-r"}, unowned: true},
 			want: func(string) string {
-				return "this kubeconfig authenticates through the exec plugin's own login entry 'exec-login-r', not through the login of 'prod'"
+				return "this kubeconfig authenticates through the kubectl login 'exec-login-r', not through the login of 'prod'"
 			}},
 		{name: "an entry named <current>-<id> that nothing answers for", setup: recordsSetup{cfg: prodCurrent(map[string]config.Server{"prod-c-1": {URL: recordsURL}}), loggedIn: []string{"prod"}},
 			want: func(dir string) string {
@@ -266,24 +270,25 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 			}},
 		{name: "an entry named <current>-<id> at another URL", setup: recordsSetup{cfg: prodCurrent(map[string]config.Server{"prod-c-1": {URL: "https://other.example.com"}}), loggedIn: []string{"prod"}},
 			want: func(dir string) string {
-				return "kubectl's exec plugin will refuse this kubeconfig: the exec block names server entry 'prod-c-1', which is registered at https://other.example.com, but this call runs for " + recordsURL +
+				return "kubectl's exec plugin will refuse this kubeconfig: the exec block names profile 'prod-c-1', which is at https://other.example.com, but this call runs for " + recordsURL +
 					"; correct --name or --server in the exec block; or to use 'prod-c-1', regenerate the kubeconfig from it: if it has no login, run: rancher --config '" + dir + "' auth login 'prod-c-1'; " +
 					"then rancher --config '" + dir + "' --profile 'prod-c-1' kubeconfig --cluster 'c-1'; " +
-					"to use " + recordsURL + ", regenerate it from an entry registered there with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
+					"to use " + recordsURL + ", regenerate it from a profile or kubectl login at that server with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
 			}},
 		{name: "two user entries with logins answer no call that names none", setup: recordsSetup{envURL: recordsURL, envToken: true,
-			cfg: config.Config{Servers: map[string]config.Server{"a": {URL: recordsURL}, "b": {URL: recordsURL}}}, loggedIn: []string{"a", "b"}},
+			cfg: config.Config{Profiles: map[string]config.Server{"a": {URL: recordsURL}, "b": {URL: recordsURL}}}, loggedIn: []string{"a", "b"}},
 			want: func(dir string) string {
 				return "no stored login in " + dir + " answers for this kubeconfig: kubectl will sign in on first use when it has a terminal; " +
 					"for unattended use, pipe an API token to: rancher --config '" + dir + "' auth login 'r.example.com' --url '" + recordsURL + "' --token-stdin; " +
 					"or, for a kubeconfig that carries its own token, run: rancher --config '" + dir + "' create kubeconfig --clusters 'c-1' --apply --yes"
 			}},
-		{name: "a store that cannot be read, under RANCHER_CLI_TOKEN", setup: recordsSetup{cfg: prodCurrent(nil), envToken: true, failRead: errors.New("keychain locked")},
+		{name: "a store that cannot be read, under RANCHER_CLI_TOKEN", setup: recordsSetup{cfg: prodCurrent(map[string]config.Server{"prod": prodOfUser}), envToken: true, failRead: errors.New("keychain locked")},
 			want: func(string) string {
 				return "could not check the stored login for 'prod' (keychain locked); kubectl's exec plugin fails the same way until it can"
 			}},
 		{name: "a store that cannot be read, for a --name that identifies no entry", setup: recordsSetup{envURL: recordsURL, envToken: true,
-			cfg: withReuse(config.Config{Servers: map[string]config.Server{"a": {URL: recordsURL}, "exec-login-r": plugin}}), failRead: errors.New("keychain locked")},
+			cfg: withReuse(config.Config{Profiles: map[string]config.Server{"a": {URL: recordsURL}}, PluginLogins: map[string]config.Server{"exec-login-r": plugin}}), failRead: errors.New("keychain locked"),
+			identity: "u-1"},
 			want: func(string) string {
 				return "could not check the stored login for 'r.example.com-c-1' (keychain locked); kubectl's exec plugin fails the same way until it can"
 			}},
@@ -378,7 +383,7 @@ func TestKubeconfigInstallHintAndMachineNotice(t *testing.T) {
 			}},
 		{name: "a bare name", exec: "rancher-dev",
 			hint: func(dir, _ string) string {
-				return "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry 'prod': rancher --config '" + dir +
+				return "rancher-dev was not found; restore it, or regenerate this kubeconfig from profile 'prod': rancher --config '" + dir +
 					"' --profile 'prod' kubeconfig --cluster 'c-1'"
 			},
 			notice: func(dir, _ string) string {
@@ -386,7 +391,7 @@ func TestKubeconfigInstallHintAndMachineNotice(t *testing.T) {
 			}},
 		{name: "a path and a store value", exec: "/opt/bin/rancher", envStore: "file",
 			hint: func(dir, cmd string) string {
-				return cmd + " was not found; restore it, or regenerate this kubeconfig from entry 'prod': rancher --config '" + dir +
+				return cmd + " was not found; restore it, or regenerate this kubeconfig from profile 'prod': rancher --config '" + dir +
 					"' --profile 'prod' kubeconfig --cluster 'c-1'"
 			},
 			notice: func(dir, cmd string) string {
@@ -417,7 +422,7 @@ func TestKubeconfigHostileCharacters(t *testing.T) {
 	t.Setenv(config.EnvCredentialStore, "")
 	hostile := "a\nb\x1b[31m\u202e"
 	dir := filepath.Join(t.TempDir(), "d"+hostile)
-	cfg := prodCurrent(nil)
+	cfg := prodCurrent(map[string]config.Server{"prod": {URL: recordsURL, User: config.UserByID("u-prod")}})
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	cmdPath := filepath.Join(t.TempDir(), "bin"+hostile)
@@ -451,14 +456,14 @@ func TestKubeconfigHostileCharacters(t *testing.T) {
 // own commands name the directory. The refusal is followed by the line
 // that says characters a terminal cannot show were left out or replaced.
 func TestKubeconfigEntryNameCannotInjectTheDirectory(t *testing.T) {
-	name := "b" + clierr.Rancher + " auth"
-	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"}
+	name := "exec-login-b" + clierr.Rancher + " auth"
+	plugin := config.Server{URL: recordsURL, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("u-1")}
 	_, lines, dir, err := runRecords(t, recordsSetup{
-		cfg:      withReuse(prodCurrent(map[string]config.Server{"prod": {URL: recordsURL, TokenUserID: "u-1"}, "a": plugin, name: plugin})),
-		loggedIn: []string{"a", name}, unowned: true})
+		cfg:      withReuse(prodCurrent(map[string]config.Server{"prod": {URL: recordsURL, User: config.UserByID("u-1")}, "exec-login-a": plugin, name: plugin})),
+		loggedIn: []string{"exec-login-a", name}, unowned: true})
 	require.NoError(t, err)
 	require.Len(t, lines, 3)
-	assert.Contains(t, lines[0], "('a', 'brancher auth')")
+	assert.Contains(t, lines[0], "('exec-login-a', 'exec-login-brancher auth')")
 	assert.Equal(t, 3, strings.Count(lines[0], "rancher --config '"+dir+"'"), "the refusal's own three commands")
 	assert.Equal(t, 3, strings.Count(lines[0], "--config"))
 	assert.Equal(t, "characters a terminal cannot show were left out or replaced", lines[1])
@@ -542,7 +547,7 @@ func TestKubeconfigInstallHintIsPrintable(t *testing.T) {
 	kc := loadKubeconfig(t, res)
 	require.Len(t, kc.AuthInfos, 1)
 	for _, ai := range kc.AuthInfos {
-		assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from entry 'prod'; "+clierr.LeftOutNote, ai.Exec.InstallHint,
+		assert.Equal(t, "rancher-dev was not found; restore it, or regenerate this kubeconfig from profile 'prod'; "+clierr.LeftOutNote, ai.Exec.InstallHint,
 			"a cluster id with a control character leaves the command out")
 		assert.NotContains(t, ai.Exec.InstallHint, "\x1b")
 		assert.NotContains(t, ai.Exec.InstallHint, "\u202e")

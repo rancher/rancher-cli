@@ -219,7 +219,7 @@ const clusterRequiredMessageWithUserID = "--cluster is required; pass a cluster 
 // clusterRequiredServerClause is what the refusal adds when a --server was
 // typed: what the hint lists, and the server as scheme and host.
 func clusterRequiredServerClause(shown string) string {
-	return "; the command in the hint lists the clusters of the current server, and --server (" + shown + ") does not change that"
+	return "; the command in the hint lists the clusters of the server that command connects to, and --server (" + shown + ") does not change that"
 }
 
 // TestGetTokenBrokenConfigMakesEveryCacheHitAMiss asserts the rule that
@@ -347,7 +347,7 @@ func TestGetTokenCreatesFromStoredLoginCredential(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -383,7 +383,7 @@ func TestGetTokenLegacyFallbackCachesWithBoundedTTL(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -423,7 +423,7 @@ func TestGetTokenFallsBackToInteractiveWhenCreateRejected(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -473,7 +473,7 @@ func TestGetTokenCreateTimeoutSurfacesAsGenericTransportError(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -508,7 +508,7 @@ func TestGetTokenFallsBackToInteractiveWithNoStoredCredential(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -539,7 +539,7 @@ func TestGetTokenCachesCreatedExpiry(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -572,7 +572,7 @@ func TestGetTokenSkipsCacheWhenCreateCarriesNoExpiry(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -608,8 +608,8 @@ func TestZeroExpiryCachedWhenAllowed(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "stored-login-token"))
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -656,7 +656,7 @@ func TestGetTokenCreateScopesToCluster(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -702,7 +702,7 @@ func TestGetTokenClusterDisplayNameResolves(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prodserver"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prodserver": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prodserver": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -738,7 +738,7 @@ func TestGetTokenClusterMissErrorsWithoutCreating(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prodserver"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prodserver": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prodserver": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -779,7 +779,7 @@ func TestGetTokenClusterIDWinsOverAnotherClustersDisplayName(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prodserver"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prodserver": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prodserver": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -870,7 +870,7 @@ func TestCacheReadErrorNoticedOnce(t *testing.T) {
 		dir := t.TempDir()
 		base := config.NewFileStore(dir)
 		require.NoError(t, base.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-		cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 
@@ -895,7 +895,7 @@ func TestStoredTokenForServerIdentifiedEntryWinsOutright(t *testing.T) {
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-a"}, "tok-a"))
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-z"}, "tok-z"))
 	cfg := &config.Config{
-		Servers: map[string]config.Server{
+		Profiles: map[string]config.Server{
 			"prod-a": {URL: "https://r.ex"},
 			"prod-z": {URL: "https://r.ex"},
 		},
@@ -930,7 +930,7 @@ func TestGetTokenSurfacesRealCreateFailureNotInteractive(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -985,8 +985,8 @@ func TestAnUnnamedLookupReadsNoUserEntry(t *testing.T) {
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
 	for _, current := range []string{"", "prod-b"} {
 		cfg := &config.Config{
-			CurrentServer: current,
-			Servers: map[string]config.Server{
+			DefaultProfile: current,
+			Profiles: map[string]config.Server{
 				"prod-a": {URL: "https://r.ex"},
 				"prod-b": {URL: "https://r.ex"},
 			},
@@ -1006,9 +1006,11 @@ func TestAnUnnamedLookupAnswersOnlyFromAPluginLogin(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
 	cfg := &config.Config{TokenReuse: true,
-		Servers: map[string]config.Server{
+		Profiles: map[string]config.Server{
+			"prod-b": {URL: "https://r.ex"},
+		},
+		PluginLogins: map[string]config.Server{
 			"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
-			"prod-b":       {URL: "https://r.ex"},
 		},
 	}
 	_, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
@@ -1037,17 +1039,19 @@ func TestStoredTokenForServerStopsOnACredentialIdentityError(t *testing.T) {
 	}{
 		{"replaced by another directory", clierr.New(clierr.CodeCredentialReplaced, "the stored credential for 'exec-login-a' was replaced").WithCause(config.ErrCredentialIdentity)},
 		{"a login that did not settle", clierr.Retryable(clierr.CodeLoginIncomplete, "a login for 'exec-login-a' is in progress").WithCause(config.ErrCredentialIdentity)},
-		{"a record that cannot be read", clierr.New(clierr.CodeValidation, "the credential identity record for 'exec-login-a' is unreadable").WithCause(config.ErrCredentialIdentity)},
+		{"a record that cannot be read", clierr.New(clierr.CodeValidation, "the identity record for 'exec-login-a' is unreadable").WithCause(config.ErrCredentialIdentity)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			base := config.NewFileStore(t.TempDir())
 			require.NoError(t, base.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
 			store := entryErrStore{CredStore: base, entry: "exec-login-a", err: tc.err}
-			cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-				"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
-				"prod-b":       {URL: "https://r.ex"},
-			}}
+			cfg := &config.Config{TokenReuse: true, Profiles: map[string]config.Server{
+				"prod-b": {URL: "https://r.ex"},
+			},
+				PluginLogins: map[string]config.Server{
+					"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
+				}}
 
 			got, ok, serr := lookupStored(cfg, store, "https://r.ex", "", "", false)
 			require.ErrorIs(t, serr, tc.err)
@@ -1092,10 +1096,12 @@ func TestIsLoginIncomplete(t *testing.T) {
 // user entry is never reached by a call that names nothing.
 func TestStoredTokenForServerUnreachableStoreOfThePluginLogin(t *testing.T) {
 	unreachable := errors.New(`keyring get "exec-login-a": dbus: no session bus`)
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-		"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
-		"prod-b":       {URL: "https://r.ex"},
-	}}
+	cfg := &config.Config{TokenReuse: true, Profiles: map[string]config.Server{
+		"prod-b": {URL: "https://r.ex"},
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
+		}}
 	base := config.NewFileStore(t.TempDir())
 	require.NoError(t, base.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
 
@@ -1123,7 +1129,7 @@ func TestStoredTokenForServerNamePicksNamedServer(t *testing.T) {
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-a"}, "tok-a"))
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
 	cfg := &config.Config{
-		Servers: map[string]config.Server{
+		Profiles: map[string]config.Server{
 			"prod-a": {URL: "https://r.ex"},
 			"prod-b": {URL: "https://r.ex"},
 		},
@@ -1145,8 +1151,10 @@ func TestStoredTokenForServerIgnoreCurrentContextSkipsLegacyNamedEntry(t *testin
 	store := config.NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "legacy:zed"}, "tok-legacy"))
 	cfg := &config.Config{TokenReuse: true,
-		Servers: map[string]config.Server{
-			"legacy:zed":   {URL: "https://r.ex"},
+		Profiles: map[string]config.Server{
+			"legacy:zed": {URL: "https://r.ex"},
+		},
+		PluginLogins: map[string]config.Server{
 			"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
 		},
 	}
@@ -1174,8 +1182,8 @@ func TestStoredTokenForServerShimIgnoresTheCurrentServer(t *testing.T) {
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-a"}, "tok-a"))
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod-b"}, "tok-b"))
 	cfg := &config.Config{
-		CurrentServer: "prod-b",
-		Servers: map[string]config.Server{
+		DefaultProfile: "prod-b",
+		Profiles: map[string]config.Server{
 			"prod-a": {URL: "https://r.ex"},
 			"prod-b": {URL: "https://r.ex"},
 		},
@@ -1199,7 +1207,7 @@ func TestStoredTokenForServerShimIgnoresTheCurrentServer(t *testing.T) {
 func TestStoredTokenForServerMatchesEquivalentURLSpellings(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "tok"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"exec-login-prod": {URL: "https://host", Provenance: clierr.ProvenanceExecLogin}}}
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: "https://host", Provenance: clierr.ProvenanceExecLogin}}}
 
 	got, ok, serr := lookupStored(cfg, store, "HTTPS://HOST:443", "", "", false)
 	require.NoError(t, serr)
@@ -1509,8 +1517,8 @@ func TestResolveConnConfigFallback(t *testing.T) {
 	acmeCA := "-----BEGIN CERTIFICATE-----\nMIICertDataAcme\n-----END CERTIFICATE-----\n"
 	otherCA := "-----BEGIN CERTIFICATE-----\nMIICertDataOther\n-----END CERTIFICATE-----\n"
 	cfg := &config.Config{
-		CurrentServer: "acme",
-		Servers: map[string]config.Server{
+		DefaultProfile: "acme",
+		Profiles: map[string]config.Server{
 			"acme":  {URL: "https://config.example", CA: acmeCA},
 			"other": {URL: "https://other.example", CA: otherCA},
 		},
@@ -2419,10 +2427,12 @@ func TestBasicAuthTrimsPaddedUsername(t *testing.T) {
 }
 
 // TestCaForServerDeterministicWithMultipleMatches asserts that
-// when multiple cfg.Servers entries share a host, caForServer must
+// when multiple entries share a host, caForServer must
 // return the same CA on every call regardless of Go's non-deterministic map
 // iteration order: the lexicographically first entry name wins, also when
 // that entry has no CA and another has one, and the default is no preference.
+// The profiles at the server win over a kubectl login there, whose CA is used
+// only when no profile is at the server.
 func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 	t.Parallel()
 	caAlpha := "-----BEGIN CERTIFICATE-----\nMIICalpha\n-----END CERTIFICATE-----\n"
@@ -2431,7 +2441,7 @@ func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 	t.Run("sorted name wins", func(t *testing.T) {
 		t.Parallel()
 		cfg := &config.Config{
-			Servers: map[string]config.Server{
+			Profiles: map[string]config.Server{
 				"alpha": {URL: "https://shared.example", CA: caAlpha},
 				"zeta":  {URL: "https://shared.example", CA: caZeta},
 			},
@@ -2446,8 +2456,8 @@ func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 	t.Run("the default server does not win over sorted order", func(t *testing.T) {
 		t.Parallel()
 		cfg := &config.Config{
-			CurrentServer: "zeta",
-			Servers: map[string]config.Server{
+			DefaultProfile: "zeta",
+			Profiles: map[string]config.Server{
 				"alpha": {URL: "https://shared.example", CA: caAlpha},
 				"zeta":  {URL: "https://shared.example", CA: caZeta},
 			},
@@ -2460,7 +2470,7 @@ func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 	t.Run("the first entry by name gives its CA also when it has none", func(t *testing.T) {
 		t.Parallel()
 		cfg := &config.Config{
-			Servers: map[string]config.Server{
+			Profiles: map[string]config.Server{
 				"alpha": {URL: "https://shared.example"},
 				"zeta":  {URL: "https://shared.example", CA: caZeta},
 			},
@@ -2468,6 +2478,29 @@ func TestCaForServerDeterministicWithMultipleMatches(t *testing.T) {
 		got, entry := caForServer(cfg, "https://shared.example", "")
 		assert.Empty(t, got)
 		assert.Equal(t, "alpha", entry)
+	})
+
+	t.Run("the profiles at the server win over a kubectl login there", func(t *testing.T) {
+		t.Parallel()
+		cfg := &config.Config{
+			Profiles:     map[string]config.Server{"zeta": {URL: "https://shared.example", CA: caZeta}},
+			PluginLogins: map[string]config.Server{config.ExecLoginPrefix + "shared.example": {URL: "https://shared.example", CA: caAlpha}},
+		}
+		got, entry := caForServer(cfg, "https://shared.example", "")
+		assert.Equal(t, caZeta, got)
+		assert.Equal(t, "zeta", entry)
+	})
+
+	t.Run("a kubectl login's CA when no profile is at the server", func(t *testing.T) {
+		t.Parallel()
+		login := config.ExecLoginPrefix + "shared.example"
+		cfg := &config.Config{
+			Profiles:     map[string]config.Server{"zeta": {URL: "https://other.example", CA: caZeta}},
+			PluginLogins: map[string]config.Server{login: {URL: "https://shared.example", CA: caAlpha}},
+		}
+		got, entry := caForServer(cfg, "https://shared.example", "")
+		assert.Equal(t, caAlpha, got)
+		assert.Equal(t, login, entry)
 	})
 }
 
@@ -2526,8 +2559,8 @@ func TestResolveConnReadsNoCredential(t *testing.T) {
 			// If a credential is read, GetToken for "unrelated" errors → resolveConn
 			// propagates the error and the test catches it.
 			cfg := &config.Config{
-				CurrentServer: "unrelated",
-				Servers:       map[string]config.Server{"unrelated": {URL: "https://unrelated.example.com"}},
+				DefaultProfile: "unrelated",
+				Profiles:       map[string]config.Server{"unrelated": {URL: "https://unrelated.example.com"}},
 			}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
@@ -2552,8 +2585,8 @@ func TestResolveConnReadsNoCredential(t *testing.T) {
 func TestResolveConnIgnoreCurrentContextRequiresServer(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "unrelated",
-		Servers:       map[string]config.Server{"unrelated": {URL: "https://unrelated.example.com"}},
+		DefaultProfile: "unrelated",
+		Profiles:       map[string]config.Server{"unrelated": {URL: "https://unrelated.example.com"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -2921,7 +2954,7 @@ func seedEntry(t *testing.T, dir string, store config.CredStore, name string, s 
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.Servers[name] = s
+	setEntry(cfg, name, s)
 	cfg.TokenReuse = reuse
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -2942,7 +2975,7 @@ func TestStoredTokenForServerReadsOnlyThePluginLoginForACallThatNamesNone(t *tes
 	store := config.NewFileStore(dir)
 	plugin := config.Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "p"}}
 	user := config.Server{URL: "https://r.ex"}
-	cfg := &config.Config{Servers: map[string]config.Server{"exec-login-r.ex": plugin, "zz-user": user}, CurrentServer: "exec-login-r.ex", TokenReuse: true}
+	cfg := &config.Config{Profiles: map[string]config.Server{"zz-user": user}, PluginLogins: map[string]config.Server{"exec-login-r.ex": plugin}, DefaultProfile: "exec-login-r.ex", TokenReuse: true}
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-r.ex", URL: "https://r.ex"}, "ext/p:s"))
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "zz-user", URL: "https://r.ex"}, "ext/u:s"))
 
@@ -3013,11 +3046,12 @@ func TestStoredCredTokenClassifiesRejections(t *testing.T) {
 				require.NoError(t, err)
 				bearer = cred.Token
 			}
-			seedEntry(t, dir, store, "e", config.Server{URL: srv.URL, Provenance: tc.provenance}, bearer, true)
+			name := kindName("e", tc.provenance)
+			seedEntry(t, dir, store, name, config.Server{URL: srv.URL, Provenance: tc.provenance}, bearer, true)
 			base := f.LoginCount()
 			var notices bytes.Buffer
 			p := ui.New(&notices, newLineReader(), true, false)
-			_, _, _, err := tokenCmd{dir: dir, store: store}.storedCredToken(t.Context(), clientsOver(srv.Client()), srv.URL, tc.cluster, "e", false, p)
+			_, _, _, err := tokenCmd{dir: dir, store: store}.storedCredToken(t.Context(), clientsOver(srv.Client()), srv.URL, tc.cluster, name, false, p)
 			switch tc.want {
 			case "rejected":
 				require.ErrorIs(t, err, errStoredCredentialRejected)
@@ -3025,7 +3059,7 @@ func TestStoredCredTokenClassifiesRejections(t *testing.T) {
 			case "plugin":
 				rej, ok := errors.AsType[*pluginCredentialRejected](err)
 				require.True(t, ok, "%v", err)
-				assert.Equal(t, "e", rej.name)
+				assert.Equal(t, name, rej.name)
 			case "rbac":
 				ce, ok := errors.AsType[*clierr.Error](err)
 				require.True(t, ok, "%v", err)
@@ -3067,8 +3101,9 @@ func TestStoredCredTokenPluginLaneFailsClosed(t *testing.T) {
 			require.NoError(t, err)
 			dir := t.TempDir()
 			store := config.NewFileStore(dir)
-			seedEntry(t, dir, store, "e", config.Server{URL: srv.URL, Provenance: tc.provenance}, cred.Token, true)
-			tok, _, _, err := tokenCmd{dir: dir, store: store}.storedCredToken(t.Context(), clientsOver(srv.Client()), srv.URL, "c-test", "e", false, ui.Discard())
+			name := kindName("e", tc.provenance)
+			seedEntry(t, dir, store, name, config.Server{URL: srv.URL, Provenance: tc.provenance}, cred.Token, true)
+			tok, _, _, err := tokenCmd{dir: dir, store: store}.storedCredToken(t.Context(), clientsOver(srv.Client()), srv.URL, "c-test", name, false, ui.Discard())
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				assert.Empty(t, tok.Token)
@@ -3118,7 +3153,7 @@ func TestGetTokenUser401FallsBackToScopedInteractiveNeverPluginLogin(t *testing.
 	f, srv := newTokenFacade(t, testrancher.Options{})
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	seedEntry(t, dir, store, "prod", config.Server{URL: srv.URL}, "ext/stale:s", true)
+	seedEntry(t, dir, store, "prod", config.Server{URL: srv.URL, CacheBindingID: "b1"}, "ext/stale:s", true)
 	cmd := newTokenCommandForTest(t, dir, store).(runtime.ReadCommand)
 	res, err := cmd.Execute(t.Context(), tin{s: map[string]string{"server": srv.URL, "cluster": "c-test", "name": "prod", "auth-provider": "localProvider"}},
 		ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true))
@@ -3130,7 +3165,7 @@ func TestGetTokenUser401FallsBackToScopedInteractiveNeverPluginLogin(t *testing.
 	assert.Contains(t, descs[0], "[op:", "the sign-in's tokens are marked")
 	assert.Equal(t, "ExecCredential", res.Kind)
 	cfg, _ := config.Load(config.FilePath(dir))
-	for name := range cfg.Servers {
+	for name := range cfg.Entries() {
 		assert.False(t, config.IsExecLoginEntryName(name), "no plugin login entry appears beside a stale user credential")
 	}
 	_, err = store.GetToken(config.ServerRef{Name: config.ExecLoginEntryName(srv.URL), URL: srv.URL})
@@ -3157,7 +3192,7 @@ func TestGetTokenCreateForbiddenIsRBACNotInteractive(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	_, err := newTokenCommandForTest(t, dir, store).(runtime.ReadCommand).Execute(t.Context(),
@@ -3175,7 +3210,7 @@ func TestStoredTokenForServerBlankTokenIsNotACredential(t *testing.T) {
 	store := config.NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-a"}, "  \n"))
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-b"}, "tok-b"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
 		"exec-login-a": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
 		"exec-login-b": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin},
 	}}

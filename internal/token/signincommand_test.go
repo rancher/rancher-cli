@@ -85,7 +85,7 @@ func TestExecPluginSignInOverSAMLWithAClusterWorks(t *testing.T) {
 // TestExecPluginWarnsOfALoginTokenItCouldNotDelete asserts the warning on
 // each of the three sign-ins that create a login token, with forced single
 // logout in the fake: the plugin's sign-in with token reuse off, its
-// plugin-created login with token reuse on, and a call that names a
+// kubectl login with token reuse on, and a call that names a
 // kubeconfig token (SAML), whose noun is Rancher's own.
 func TestExecPluginWarnsOfALoginTokenItCouldNotDelete(t *testing.T) {
 	t.Run("token reuse off", func(t *testing.T) {
@@ -325,7 +325,7 @@ func TestOtherProducersKeepTheirCancelledWaitDetails(t *testing.T) {
 					parent, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0,
 						ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true))
 					require.NoError(t, err)
-					seedEntry(t, x.dir, x.store, "stored", config.Server{URL: x.url, TokenRef: parent.Ref, TokenUserID: parent.UserID}, parent.Token, false)
+					seedEntry(t, x.dir, x.store, "stored", config.Server{URL: x.url, TokenRef: parent.Ref, User: config.UserByID(parent.UserID)}, parent.Token, false)
 				}
 				t.Setenv(execInfoEnv, d.execInfo(t))
 				ctx, cancel := context.WithCancel(t.Context())

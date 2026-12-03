@@ -43,8 +43,9 @@ var actionTimeout = 5 * time.Minute
 // one context snapshot per invocation - a concurrent `auth login` cannot
 // swap identity between Plan and Execute.
 type clientFactory struct {
-	dir   string
-	store config.CredStore
+	dir     string
+	store   config.CredStore
+	reading config.Reading
 
 	once       sync.Once
 	eff        config.Effective
@@ -110,6 +111,13 @@ func newClientFactory(dir string, store config.CredStore) *clientFactory {
 	}
 }
 
+// withReading makes the factory load config.yaml the way the command reads it
+// (configReading); a factory built without it reads it strictly.
+func (f *clientFactory) withReading(r config.Reading) *clientFactory {
+	f.reading = r
+	return f
+}
+
 // withSelection makes the factory resolve the server entry the selection
 // names, in place of the default.
 func (f *clientFactory) withSelection(sel config.Selection) *clientFactory {
@@ -119,7 +127,7 @@ func (f *clientFactory) withSelection(sel config.Selection) *clientFactory {
 
 func (f *clientFactory) resolve() (config.Effective, error) {
 	f.once.Do(func() {
-		cfg, err := config.Load(config.FilePath(f.dir))
+		cfg, err := f.reading.Load(f.dir, "")
 		if err != nil {
 			f.resolveErr = err
 			return
@@ -692,7 +700,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 				return renderDepsError(c, io, err)
 			}
 			io.RemedyDir = remedyDirOf(d, in, dir)
-			store, anchor, err := openDirectory(dir, d.SecretInput)
+			store, anchor, err := openDirectory(dir, d.SecretInput, configReading(d))
 			if err != nil {
 				return renderDepsError(c, io, err)
 			}
@@ -711,7 +719,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			// handles for every notice recorded outside a Result, in that
 			// order - wired here so renderErr/renderResult can drain them
 			// ahead of rendering.
-			f := newClientFactory(dir, store).withSelection(run.sel)
+			f := newClientFactory(dir, store).withReading(configReading(d)).withSelection(run.sel)
 			sources := noticeSources{f}
 			if run.notices != nil {
 				sources = append(sources, run.notices)

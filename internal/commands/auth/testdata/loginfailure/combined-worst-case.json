@@ -5,13 +5,12 @@
     "error": {
       "code": "GENERIC",
       "message": "storing the accepted certificate for prod: disk full",
-      "hint": "rancher auth login 'prod'",
+      "hint": "rancher auth login 'prod' --url '$SERVER'",
       "retryable": false,
       "details": {
         "primary": {
           "code": "GENERIC",
           "message": "storing the accepted certificate for prod: disk full",
-          "hint": "rancher auth login 'prod'",
           "retryable": false
         },
         "stage": "commit",
@@ -22,10 +21,10 @@
           "state": "compensationFailed",
           "priorSource": "none",
           "compensationError": "keychain locked",
-          "command": "rancher auth logout 'prod'",
+          "command": "rancher auth login 'prod' --url '$SERVER'",
           "dataLossRisk": "removes the credential for prod from every backend (keychain, file, credential helper), including a credential from an earlier login"
         },
-        "operationMarker": "8ae6c6982195",
+        "operationMarker": "99e7d6cef792",
         "sessionToken": {
           "outcome": "known",
           "kind": "v3",
@@ -34,7 +33,7 @@
             "name": "fac-token-1"
           },
           "marked": true,
-          "createdAt": "2026-11-02T02:21:16Z",
+          "createdAt": "2026-12-03T10:59:39Z",
           "cleanup": {
             "ref": {
               "kind": "v3",
@@ -52,7 +51,7 @@
             "name": "fac-token-2"
           },
           "marked": true,
-          "createdAt": "2026-11-02T02:21:16Z",
+          "createdAt": "2026-12-03T10:59:39Z",
           "cleanup": {
             "ref": {
               "kind": "ext",
@@ -62,7 +61,7 @@
             "error": "500 Internal Server Error"
           }
         },
-        "recovery": "no credential was stored; log in again with: rancher auth login 'prod'; v3/fac-token-1 expires at 2026-11-02T18:21:16Z; an administrator can delete it sooner with: rancher delete management-token 'fac-token-1' --apply --yes --allow-deprecated; no credential was stored; log in again with: rancher auth login 'prod'; then revoke ext/fac-token-2 with: rancher delete token 'fac-token-2' --apply --yes; the file entry for prod may still hold this login's token; restoring the earlier value failed (keychain locked)"
+        "recovery": "no credential was stored; log in again with: rancher auth login 'prod' --url '$SERVER'; v3/fac-token-1 expires at 2026-12-04T02:59:39Z; an administrator can delete it sooner with: rancher delete management-token 'fac-token-1' --apply --yes --allow-deprecated; no credential was stored; log in again with: rancher auth login 'prod' --url '$SERVER'; then revoke ext/fac-token-2 with: rancher delete token 'fac-token-2' --apply --yes; the file entry for prod may still have this login's token; restoring the earlier value failed (keychain locked); profile 'prod' was not created"
       }
     }
   }

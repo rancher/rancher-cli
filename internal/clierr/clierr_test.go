@@ -29,6 +29,7 @@ func TestExitCodeMapping(t *testing.T) {
 		CodeNoDefaultProfile:     2,
 		CodePrimeRequired:        9,
 		CodeTLSTrust:             10,
+		CodeConfigVersion:        15,
 	}
 	for code, want := range cases {
 		t.Run(code, func(t *testing.T) {
@@ -87,10 +88,13 @@ func TestCodesDescribeEveryCode(t *testing.T) {
 // from the enum. The count asserts the full enum: 10 originals plus
 // LOCK_TIMEOUT, PRIME_REQUIRED, TLS_TRUST, CAPABILITY_UNSUPPORTED,
 // INTERRUPTED, CREDENTIAL_REPLACED, LOGIN_INCOMPLETE,
-// CREDENTIAL_TRANSITION_INCOMPLETE and CREDENTIAL_STORE_UNAVAILABLE.
+// CREDENTIAL_TRANSITION_INCOMPLETE, CREDENTIAL_STORE_UNAVAILABLE,
+// CONFIG_VERSION, NO_DEFAULT_PROFILE, HELPER_CANNOT_STORE and
+// HELPER_HAS_NO_CREDENTIAL.
 func TestAllCodesDropsNotImplemented(t *testing.T) {
 	codes := AllCodes()
-	assert.Len(t, codes, 20)
+	assert.Len(t, codes, 23)
+	assert.Contains(t, codes, CodeConfigVersion)
 	assert.NotContains(t, codes, "NOT_IMPLEMENTED")
 	assert.Contains(t, codes, CodeLockTimeout)
 	assert.Contains(t, codes, CodePrimeRequired)
@@ -100,6 +104,8 @@ func TestAllCodesDropsNotImplemented(t *testing.T) {
 	assert.Contains(t, codes, CodeLoginIncomplete)
 	assert.Contains(t, codes, CodeCredentialTransitionIncomplete)
 	assert.Contains(t, codes, CodeCredentialStoreUnavailable)
+	assert.Contains(t, codes, CodeHelperCannotStore)
+	assert.Contains(t, codes, CodeHelperHasNoCredential)
 }
 
 // TestCredentialCodesRetryability asserts the pair a caller branches on: a
@@ -137,6 +143,8 @@ func TestExitCodeTableUnaffectedByTextRendering(t *testing.T) {
 		CodeAmbiguousSelection:             2,
 		CodeNotLoggedIn:                    2,
 		CodeNoDefaultProfile:               2,
+		CodeHelperCannotStore:              2,
+		CodeHelperHasNoCredential:          2,
 		CodeAuth:                           3,
 		CodeCredentialReplaced:             3,
 		CodeLoginIncomplete:                3,
@@ -149,6 +157,7 @@ func TestExitCodeTableUnaffectedByTextRendering(t *testing.T) {
 		CodeTLSTrust:                       10,
 		CodeCapabilityUnsupported:          11,
 		CodeCredentialStoreUnavailable:     14,
+		CodeConfigVersion:                  15,
 		CodeInterrupted:                    130,
 		CodeGeneric:                        1,
 	}
@@ -562,4 +571,34 @@ func TestRedactURLUserinfoFailsClosed(t *testing.T) {
 			assert.Equal(t, tc.want, RedactURLUserinfo(tc.in))
 		})
 	}
+}
+
+// TestConfigVersionDetailsCarryBothVersions asserts the details of
+// CONFIG_VERSION as an agent decodes them: file, foundVersion present and
+// null for a file with no version, an integer otherwise, and
+// expectedVersion; and the indented line the default format shows.
+func TestConfigVersionDetailsCarryBothVersions(t *testing.T) {
+	decode := func(d ConfigVersionDetails) map[string]any {
+		raw, err := json.Marshal(New(CodeConfigVersion, "x").WithDetails(d))
+		require.NoError(t, err)
+		var env struct {
+			Details map[string]any `json:"details"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &env))
+		return env.Details
+	}
+	none := decode(ConfigVersionDetails{File: "/d/config.yaml", ExpectedVersion: 2})
+	assert.Equal(t, "/d/config.yaml", none["file"])
+	assert.Contains(t, none, "foundVersion")
+	assert.Nil(t, none["foundVersion"])
+	assert.InDelta(t, 2, none["expectedVersion"], 0)
+
+	three := int64(3)
+	newer := decode(ConfigVersionDetails{File: "/d/config.yaml", FoundVersion: &three, ExpectedVersion: 2})
+	assert.InDelta(t, 3, newer["foundVersion"], 0)
+
+	lines := ConfigVersionDetails{File: "/d/config.yaml", ExpectedVersion: 2}.TextDetails()
+	require.Len(t, lines, 1)
+	assert.Equal(t, []DetailPart{ValuePart("file: ", "/d/config.yaml"), LabelPart(" (no version"),
+		ValuePart("; this release writes ", "2"), LabelPart(")")}, lines[0].Parts)
 }

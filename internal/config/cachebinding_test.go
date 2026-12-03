@@ -30,8 +30,8 @@ func seedStampedConfig(t *testing.T) (dir string, cfg *Config, stamp string) {
 	t.Helper()
 	dir = t.TempDir()
 	cfg = &Config{
-		CurrentServer: "prod",
-		Servers:       map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}},
+		DefaultProfile: "prod",
+		Profiles:       map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}},
 	}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -41,50 +41,58 @@ func seedStampedConfig(t *testing.T) (dir string, cfg *Config, stamp string) {
 }
 
 // TestConfigWriteStampsWhatCanInvalidateARecord asserts the rule the
-// binding stamp is written by: a write that changes which entries exist,
-// which URL one answers for, which cache binding id one carries, which
-// owner one records, the current server or the token-reuse setting
-// advances the stamp, and a write that changes anything else does not. A
-// cache record's validity depends on exactly those six, so a write that
-// touches none of them cannot invalidate one, and stamping it would throw
-// away every warm hit in the directory for nothing.
+// binding stamp is written by: a write that changes which profiles and which
+// plugin logins exist (an entry moved between the two maps included), which
+// URL one answers for, which cache binding id one carries, which user or auth
+// config one records, or the token-reuse setting advances the stamp, and a
+// write that changes anything else does not. A cache record's validity
+// depends on exactly those inputs (recordInputs): a write that touches none
+// of them cannot invalidate one, and stamping it would throw away every warm
+// hit in the directory for nothing.
 func TestConfigWriteStampsWhatCanInvalidateARecord(t *testing.T) {
+	const login = "exec-login-r.ex"
 	for _, tc := range []struct {
 		name    string
 		mutate  func(*Config)
 		stamped bool
+		// withLogin writes the plugin login login before the stamp the row
+		// compares with.
+		withLogin bool
+		// misplaced is a write no load accepts: an entry in the map of the
+		// other kind, which only a hand edit makes.
+		misplaced bool
 	}{
 		{name: "an entry is added", stamped: true, mutate: func(c *Config) {
-			c.Servers["staging"] = Server{URL: "https://s.ex"}
+			c.SetEntry("staging", Server{URL: "https://s.ex"})
 		}},
 		{name: "an entry is removed", stamped: true, mutate: func(c *Config) {
-			delete(c.Servers, "prod")
+			c.DeleteEntry("prod")
 		}},
 		{name: "an entry is re-addressed", stamped: true, mutate: func(c *Config) {
-			e := c.Servers["prod"]
+			e := c.Entry("prod")
 			e.URL = "https://moved.ex"
-			c.Servers["prod"] = e
+			c.SetEntry("prod", e)
 		}},
 		{name: "a cache binding id advances", stamped: true, mutate: func(c *Config) {
-			e := c.Servers["prod"]
+			e := c.Entry("prod")
 			e.CacheBindingID = "b2"
-			c.Servers["prod"] = e
+			c.SetEntry("prod", e)
 		}},
 		{name: "an entry's recorded owner changes", stamped: true, mutate: func(c *Config) {
-			e := c.Servers["prod"]
-			e.TokenUserID = "u-abc12"
-			c.Servers["prod"] = e
+			e := c.Entry("prod")
+			e.User = UserByID("u-abc12")
+			c.SetEntry("prod", e)
 		}},
 		{name: "an entry's recorded owner is written with its own value", mutate: func(c *Config) {
-			e := c.Servers["prod"]
-			e.TokenUserID = ""
-			c.Servers["prod"] = e
+			e := c.Entry("prod")
+			e.User = UserByID("")
+			c.SetEntry("prod", e)
 		}},
-		{name: "the current server pointer moves", stamped: true, mutate: func(c *Config) {
-			c.CurrentServer = ""
+		{name: "the default profile is cleared, which no record is bound to", mutate: func(c *Config) {
+			c.DefaultProfile = ""
 		}},
-		{name: "the current server pointer is written with its own value", mutate: func(c *Config) {
-			c.CurrentServer = "prod"
+		{name: "the default profile is written with its own value", mutate: func(c *Config) {
+			c.DefaultProfile = "prod"
 		}},
 		{name: "a completion preference changes", mutate: func(c *Config) {
 			c.Completion.Network = true
@@ -96,23 +104,66 @@ func TestConfigWriteStampsWhatCanInvalidateARecord(t *testing.T) {
 			c.TokenReuse = false
 		}},
 		{name: "an entry's trust changes", mutate: func(c *Config) {
-			e := c.Servers["prod"]
+			e := c.Entry("prod")
 			e.CA, e.CAFingerprint = "pem", "f0"
-			c.Servers["prod"] = e
+			c.SetEntry("prod", e)
 		}},
 		{name: "nothing changes", mutate: func(*Config) {}},
+		{name: "a plugin login is added", stamped: true, mutate: func(c *Config) {
+			c.SetEntry(login, Server{URL: "https://r.ex", CacheBindingID: "p1"})
+		}},
+		{name: "a plugin login is removed", stamped: true, withLogin: true, mutate: func(c *Config) {
+			c.DeleteEntry(login)
+		}},
+		{name: "a plugin login is re-addressed", stamped: true, withLogin: true, mutate: func(c *Config) {
+			e := c.Entry(login)
+			e.URL = "https://moved.ex"
+			c.SetEntry(login, e)
+		}},
+		{name: "a plugin login's cache binding id advances", stamped: true, withLogin: true, mutate: func(c *Config) {
+			e := c.Entry(login)
+			e.CacheBindingID = "p2"
+			c.SetEntry(login, e)
+		}},
+		{name: "a plugin login's user is recorded", stamped: true, withLogin: true, mutate: func(c *Config) {
+			e := c.Entry(login)
+			e.User = UserByID("u-abc12")
+			c.SetEntry(login, e)
+		}},
+		{name: "a plugin login's auth config is recorded", stamped: true, withLogin: true, mutate: func(c *Config) {
+			e := c.Entry(login)
+			e.AuthConfig = "local"
+			c.SetEntry(login, e)
+		}},
+		{name: "a profile's auth config is recorded", stamped: true, mutate: func(c *Config) {
+			e := c.Entry("prod")
+			e.AuthConfig = "local"
+			c.SetEntry("prod", e)
+		}},
+		{name: "a plugin login is moved into the profiles", stamped: true, withLogin: true, misplaced: true, mutate: func(c *Config) {
+			c.Profiles[login] = c.PluginLogins[login]
+			delete(c.PluginLogins, login)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, cfg, before := seedStampedConfig(t)
 			require.NotEmpty(t, before)
+			if tc.withLogin {
+				cfg.SetEntry(login, Server{URL: "https://r.ex", CacheBindingID: "p1"})
+				require.NoError(t, cfg.Write())
+				before = stampOnDisk(t, dir)
+			}
 
 			tc.mutate(cfg)
 			require.NoError(t, cfg.Write())
 
 			after := stampOnDisk(t, dir)
-			reloaded, err := Load(FilePath(dir))
-			require.NoError(t, err)
-			assert.Equal(t, after, reloaded.BindingStamp, "the file and the config always carry the same value")
+			assert.Equal(t, after, cfg.BindingStamp, "the file and the config always carry the same value")
+			if !tc.misplaced {
+				reloaded, err := Load(FilePath(dir))
+				require.NoError(t, err)
+				assert.Equal(t, after, reloaded.BindingStamp, "the file and the config always carry the same value")
+			}
 			if tc.stamped {
 				assert.NotEqual(t, before, after, "a write that can invalidate a record advances the stamp")
 				return
@@ -134,7 +185,7 @@ func TestConfigWriteStampsTheFileBeforeTheConfig(t *testing.T) {
 	require.NoError(t, os.Remove(FilePath(dir)))
 	require.NoError(t, os.Mkdir(FilePath(dir), 0o700))
 
-	cfg.Servers["staging"] = Server{URL: "https://s.ex"}
+	cfg.SetEntry("staging", Server{URL: "https://s.ex"})
 	require.Error(t, cfg.Write())
 
 	after := stampOnDisk(t, dir)
@@ -304,7 +355,7 @@ func TestCanonicalDirResolvesEverySpellingOfOneDirectory(t *testing.T) {
 			return cachedCred{Version: cacheRecordVersion, Dir: recDir, Name: "prod", Server: "https://r.ex",
 				Kind: recordOwnCredential, Identified: "prod", Entry: "prod", BindingID: "b1"}
 		}
-		cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+		cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 		require.True(t, (&CacheAnchor{Dir: canon, Cfg: cfg}).valid(rec(canon)), "the control case is a hit")
 
 		unresolvable := &CacheAnchor{Dir: "", Cfg: cfg}
@@ -341,7 +392,11 @@ func testAnchor(t *testing.T, dir string) *CacheAnchor {
 func TestCacheRecordValidity(t *testing.T) {
 	const dir = "/tmp/dir"
 	cfg := func(stamp string, servers map[string]Server) *Config {
-		return &Config{BindingStamp: stamp, Servers: servers}
+		c := &Config{BindingStamp: stamp}
+		for n, s := range servers {
+			c.SetEntry(n, s)
+		}
+		return c
 	}
 	bound := map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}
 	own := func(change func(*cachedCred)) cachedCred {
@@ -415,11 +470,12 @@ func TestCacheRecordValidity(t *testing.T) {
 			rec:  own(nil),
 		},
 		{
-			name: "an entry whose login predates the binding id",
+			// An entry with no binding id comes from a hand edit or another
+			// version: two empty ids are not the same binding.
+			name: "an entry with no binding id",
 			rec:  own(func(r *cachedCred) { r.BindingID = "" }),
 			a: &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1",
 				map[string]Server{"prod": {URL: "https://r.ex"}})},
-			valid: true,
 		},
 		{
 			name:  "no entry, and the server has none either",
@@ -443,7 +499,7 @@ func TestCacheRecordValidity(t *testing.T) {
 				return r
 			}(),
 			a: &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: &Config{BindingStamp: "s1", TokenReuse: true,
-				Servers: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b2"}}}},
+				PluginLogins: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b2"}}}},
 		},
 		{
 			name: "no entry, and another server's entry exists",
@@ -487,7 +543,7 @@ func TestCachedHitBoundsItsRetry(t *testing.T) {
 	seed := func(t *testing.T) (dir string, cfg *Config) {
 		t.Helper()
 		dir = t.TempDir()
-		cfg = &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+		cfg = &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 		cfg.SetPath(FilePath(dir))
 		require.NoError(t, cfg.Write())
 		return dir, cfg
@@ -548,7 +604,7 @@ func TestCachedHitBoundsItsRetry(t *testing.T) {
 // kubectl call and multiplied by the harness's fan-out.
 func TestCacheHitReadsTheStampTwice(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -557,13 +613,13 @@ func TestCacheHitReadsTheStampTwice(t *testing.T) {
 	defer restore()
 
 	anchor := testAnchor(t, dir)
-	require.Equal(t, []string{"stampread", "configload"}, ops,
-		"the invocation's own pair: the stamp read first, then the load it anchors")
+	require.Equal(t, []string{"stampread", "configload", "versionread"}, ops,
+		"the invocation's own pair: the stamp read first, then the load it anchors, with its parse for the version")
 
 	_, hit, err := CachedHit(anchor, func(*CacheAnchor) (string, bool, error) { return "tok", true, nil })
 	require.NoError(t, err)
 	require.True(t, hit)
-	assert.Equal(t, []string{"stampread", "configload", "stampread"}, ops,
+	assert.Equal(t, []string{"stampread", "configload", "versionread", "stampread"}, ops,
 		"a hit adds one stamp read before the credential is returned, and no load")
 }
 
@@ -589,7 +645,7 @@ func TestAConfigWriteReplacesANonRegularStampPath(t *testing.T) {
 	// write that has to get past the bad path.
 	reloaded, lerr := Load(FilePath(dir))
 	require.NoError(t, lerr)
-	reloaded.Servers["prod"] = Server{URL: "https://r.ex"}
+	reloaded.SetEntry("prod", Server{URL: "https://r.ex"})
 	require.NoError(t, reloaded.Write(), "the login that repairs the directory is not blocked by it")
 
 	stamp, sok := readBindingStamp(dir)

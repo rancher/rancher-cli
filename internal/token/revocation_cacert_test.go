@@ -28,7 +28,7 @@ func newTLSRevFixture(t *testing.T) (*revFixture, string) {
 	t.Cleanup(srv.Close)
 	x := &revFixture{t: t, f: f, srv: srv, url: srv.URL, dir: t.TempDir()}
 	x.store = config.NewFileStore(x.dir)
-	cfg := &config.Config{Servers: map[string]config.Server{}, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(x.dir))
 	require.NoError(t, cfg.Write())
 	return x, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
@@ -38,9 +38,9 @@ func newTLSRevFixture(t *testing.T) (*revFixture, string) {
 func (x *revFixture) withCA(name, ca string, fromEnvironment bool) {
 	x.t.Helper()
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers[name]
+		s := cfg.Entry(name)
 		s.CA, s.CAFromEnvironment = ca, fromEnvironment
-		cfg.Servers[name] = s
+		setEntry(cfg, name, s)
 	})
 }
 
@@ -133,7 +133,7 @@ func TestLogoutAllWithTheVariableRevokesEveryEntryItRevokesWithout(t *testing.T)
 func TestTrustForRanksAnEntryThatConnectsWithTheVariableAfterOneWithACA(t *testing.T) {
 	const url = "https://r.ex"
 	build := func(entries map[string]config.Server) *config.Config {
-		cfg := &config.Config{Servers: entries}
+		cfg := withEntries(&config.Config{}, entries)
 		return cfg
 	}
 	pick := func(entries map[string]config.Server) string {
@@ -172,13 +172,13 @@ func TestAManualRecoveryForANoEntryTokenAsksForThePrivateCA(t *testing.T) {
 
 	t.Run("noEntry", func(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
-		x.login("prod", "alice")
+		x.login("exec-login-prod", "alice")
 		ct := x.token("alice")
 		x.cache("k", ct, x.serverWide(), true)
 		x.edit(func(cfg *config.Config) {
-			s := cfg.Servers["prod"]
+			s := cfg.Entry("exec-login-prod")
 			s.URL = "https://elsewhere.ex"
-			cfg.Servers["prod"] = s
+			setEntry(cfg, "exec-login-prod", s)
 		})
 		req := x.req(DeleteForDeleteToken)
 		req.Select = func(config.CachedRecord) bool { return true }
@@ -207,8 +207,12 @@ func TestAManualRecoveryForANoEntryTokenAsksForThePrivateCA(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
 		x.login("prod", "alice")
 		ct := x.token("alice")
-		x.cache("k", ct, x.own("prod"), true)
-		d, err := x.localDelete(x.req(DeleteForUpdateServer, "prod"))
+		x.edit(func(cfg *config.Config) {
+			s := cfg.Entry("prod")
+			s.SupersededTokens = []config.SupersededToken{{Ref: *ct.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z", Server: "https://elsewhere.ex"}}
+			setEntry(cfg, "prod", s)
+		})
+		d, err := x.localDelete(x.req(DeleteForLogout, "prod"))
 		require.NoError(t, err)
 		d.RevokeTokens(t.Context())
 		rep := d.Report()

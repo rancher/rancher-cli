@@ -34,7 +34,7 @@ func newMadeFrom(t *testing.T) *testrancher.MadeFrom {
 // writeEntries replaces dir's config with these entries, declared file.
 func writeEntries(t *testing.T, dir string, reuse bool, servers map[string]config.Server) {
 	t.Helper()
-	cfg := &config.Config{CredentialStore: "file", TokenReuse: reuse, Servers: servers}
+	cfg := withEntries(&config.Config{CredentialStore: "file", TokenReuse: reuse}, servers)
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 }
@@ -86,22 +86,23 @@ func TestEveryRecordIsBoundToWhatItsLookupRead(t *testing.T) {
 		t.Run("paused="+paused, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(config.EnvCredentialStore, "")
-			// "a-guess" holds nothing; prod holds the credential once the
-			// test stores it. Both are plugin login entries, with token reuse
-			// on, and prod is the current server, which no record is bound to.
+			// exec-login-a-guess holds nothing; exec-login-prod holds the
+			// credential once the test stores it. Both are plugin logins, with
+			// token reuse on, and the default names exec-login-prod, which no
+			// record is bound to.
 			plugin := func(id string) config.Server {
 				return config.Server{URL: m.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: id, CacheWritesPaused: paused}
 			}
-			writeEntries(t, dir, true, map[string]config.Server{"a-guess": plugin("guess-id"), "prod": plugin("prod-id")})
+			writeEntries(t, dir, true, map[string]config.Server{"exec-login-a-guess": plugin("guess-id"), "exec-login-prod": plugin("exec-login-prod-id")})
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			cfg.CurrentServer = "prod"
+			cfg.DefaultProfile = "exec-login-prod"
 			require.NoError(t, cfg.Write())
 			store := config.NewFileStore(dir)
 			cmd := tokenCmd{dir: dir, store: store, anchor: anchorFor(dir)}
 			unnamed := diskRecord{
 				Kind:          "server",
-				Entries:       &[]diskEntry{{Name: "a-guess", BindingID: "guess-id"}, {Name: "prod", BindingID: "prod-id"}},
+				Entries:       &[]diskEntry{{Name: "exec-login-a-guess", BindingID: "guess-id"}, {Name: "exec-login-prod", BindingID: "exec-login-prod-id"}},
 				CurrentServer: new(""), TokenReuse: new(true),
 			}
 			check := func(t *testing.T, b config.CacheBinding, want diskRecord, pausedEntry string) {
@@ -121,42 +122,42 @@ func TestEveryRecordIsBoundToWhatItsLookupRead(t *testing.T) {
 			// the URL.
 			_, _, b, err := cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "", false, ui.Discard())
 			require.ErrorIs(t, err, errNoStoredCredential)
-			check(t, b, unnamed, "a-guess")
+			check(t, b, unnamed, "exec-login-a-guess")
 
 			// Nothing stored, prod identified: prod and the setting.
-			_, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "prod", false, ui.Discard())
+			_, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "exec-login-prod", false, ui.Discard())
 			require.ErrorIs(t, err, errNoStoredCredential)
 			check(t, b, diskRecord{
-				Kind: "identifiedEntry", Identified: "prod", Entry: "prod", BindingID: "prod-id",
-				Entries: &[]diskEntry{{Name: "a-guess", BindingID: "guess-id"}, {Name: "prod", BindingID: "prod-id"}}, TokenReuse: new(true),
-			}, "prod")
+				Kind: "identifiedEntry", Identified: "exec-login-prod", Entry: "exec-login-prod", BindingID: "exec-login-prod-id",
+				Entries: &[]diskEntry{{Name: "exec-login-a-guess", BindingID: "guess-id"}, {Name: "exec-login-prod", BindingID: "exec-login-prod-id"}}, TokenReuse: new(true),
+			}, "exec-login-prod")
 
-			require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: m.URL}, "alice"))
+			require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod", URL: m.URL}, "alice"))
 
 			// Two plugin login entries: the unnamed call signs in, whichever
 			// holds a credential.
 			_, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "", false, ui.Discard())
 			require.ErrorIs(t, err, errNoStoredCredential)
-			check(t, b, unnamed, "a-guess")
+			check(t, b, unnamed, "exec-login-a-guess")
 
 			// With prod the only plugin login entry its credential answers
 			// the unnamed call: that one entry.
-			writeEntries(t, dir, true, map[string]config.Server{"prod": plugin("prod-id")})
+			writeEntries(t, dir, true, map[string]config.Server{"exec-login-prod": plugin("exec-login-prod-id")})
 			tok, _, b, err := cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "", false, ui.Discard())
 			require.NoError(t, err)
 			assert.Equal(t, b, tok.binding, "the token carries the binding it was made under")
 			check(t, b, diskRecord{
 				Kind:          "server",
-				Entries:       &[]diskEntry{{Name: "prod", BindingID: "prod-id"}},
+				Entries:       &[]diskEntry{{Name: "exec-login-prod", BindingID: "exec-login-prod-id"}},
 				CurrentServer: new(""), TokenReuse: new(true),
-			}, "prod")
+			}, "exec-login-prod")
 
 			// prod's own credential answers the call that identifies it:
 			// prod alone.
-			tok, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "prod", false, ui.Discard())
+			tok, _, b, err = cmd.storedCredToken(t.Context(), clientsOver(m.Client()), m.URL, "", "exec-login-prod", false, ui.Discard())
 			require.NoError(t, err)
 			assert.Equal(t, b, tok.binding, "the token carries the binding it was made under")
-			check(t, b, diskRecord{Kind: "ownCredential", Identified: "prod", Entry: "prod", BindingID: "prod-id", TokenReuse: new(true)}, "prod")
+			check(t, b, diskRecord{Kind: "ownCredential", Identified: "exec-login-prod", Entry: "exec-login-prod", BindingID: "exec-login-prod-id", TokenReuse: new(true)}, "exec-login-prod")
 		})
 	}
 }
@@ -191,9 +192,9 @@ func TestThePluginLoginsRecordsAreBoundToWhatItsLookupRead(t *testing.T) {
 		// Another process's cache writes for the entry are paused now.
 		cfg, lerr := config.Load(config.FilePath(x.dir))
 		require.NoError(t, lerr)
-		e := cfg.Servers[x.entryName()]
+		e := cfg.Entry(x.entryName())
 		e.CacheWritesPaused = config.PauseLocked
-		cfg.Servers[x.entryName()] = e
+		setEntry(cfg, x.entryName(), e)
 		require.NoError(t, cfg.Write())
 
 		tok, _, err := x.command(x.store).pluginLogin(t.Context(), x.command(x.store).pluginInput(x.url, x.url, "", "c-test", clientsOver(x.client()),
@@ -226,7 +227,7 @@ func pausedOnDisk(t *testing.T, dir string) bool {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	return cfg.Servers["prod"].Paused()
+	return cfg.Entry("prod").Paused()
 }
 
 // TestAMissOnAPausedEntryResumesWhatNobodyCleared asserts the exec
@@ -314,7 +315,7 @@ func TestAPausedMissNeverWaitsOnTheCacheLock(t *testing.T) {
 }
 
 // TestThePluginLoginsOwnRecordWaitsForItsLastWrite asserts that the record
-// the plugin-created login writes for the token it made is bound to its
+// the kubectl login writes for the token it made is bound to its
 // entry as the login's last write left it: when that write failed, the
 // entry is still paused, the record is refused like any other, and the
 // same call's resume clears the pause for the next one.

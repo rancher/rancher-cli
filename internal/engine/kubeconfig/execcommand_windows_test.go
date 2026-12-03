@@ -57,7 +57,7 @@ func TestKubeconfigRecordsAWindowsDirectoryAsSpelled(t *testing.T) {
 	t.Setenv(config.EnvToken, "")
 	t.Setenv(config.EnvCredentialStore, "")
 	dir := strings.ToUpper(t.TempDir())
-	cfg := prodCurrent(nil)
+	cfg := prodCurrent(map[string]config.Server{"prod": {URL: recordsURL, User: config.UserByID("u-prod")}})
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	var notices bytes.Buffer

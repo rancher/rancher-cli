@@ -54,12 +54,14 @@ func profileCompletionEnv(t *testing.T) (*profileCompletionServer, string) {
 		t.Setenv(name, "")
 	}
 	cfg := &config.Config{
-		CurrentServer:   "alice",
+		DefaultProfile:  "alice",
 		CredentialStore: "file",
 		Completion:      config.CompletionConfig{Network: true},
-		Servers: map[string]config.Server{
-			"alice":                      {URL: ts.URL},
-			"bob":                        {URL: ts.URL},
+		Profiles: map[string]config.Server{
+			"alice": {URL: ts.URL},
+			"bob":   {URL: ts.URL},
+		},
+		PluginLogins: map[string]config.Server{
 			"exec-login-x":               {URL: ts.URL},
 			config.ExecLoginPrefix + "y": {URL: ts.URL},
 		},

@@ -69,20 +69,27 @@ exec rancher --rancher-completion-proto=2 get pod --rancher-completion-cur= --ge
 # A completion request never runs the command, wherever a "--" sits, and
 # neither does a line from an outdated script (no protocol marker): it writes
 # one line to stderr pointing to `rancher completion --help`, nothing to
-# stdout, and exits 0. add-server with --apply would write config.yaml;
-# neither line may.
-exec rancher --rancher-completion-proto=2 config add-server --url https://example.invalid --apply -- myserver --rancher-completion-cur= --generate-shell-completion
-! stdout 'added'
-! grep myserver $RANCHER_CLI_CONFIG_DIR/config.yaml
-exec rancher config add-server --url https://example.invalid --apply -- myserver --generate-shell-completion
+# stdout, and exits 0. auth delete-profile acme would remove the acme profile
+# from config.yaml; neither line may.
+exec rancher --rancher-completion-proto=2 auth delete-profile -- acme --rancher-completion-cur= --generate-shell-completion
+! stdout 'deleted'
+grep 'acme:' $RANCHER_CLI_CONFIG_DIR/config.yaml
+exec rancher auth delete-profile -- acme --generate-shell-completion
 stderr '^The rancher completion script in this shell is out of date\. To regenerate it, see: rancher completion --help$'
 ! stdout .
-! grep myserver $RANCHER_CLI_CONFIG_DIR/config.yaml
+grep 'acme:' $RANCHER_CLI_CONFIG_DIR/config.yaml
 
 # After a "--" a leaf offers what it accepts at that argument slot.
 exec rancher --rancher-completion-proto=2 completion -- --rancher-completion-cur=z --generate-shell-completion
 stdout '(?m)^zsh$'
 ! stdout '(?m)^bash$'
+
+# The live profile has the test server's URL and CA, and its login token is
+# logged out again: the exec-credential record seeded below is its only
+# credential.
+stdin token.txt
+exec rancher auth login live --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json
+exec rancher auth logout live -o json
 
 # Enable live completion and point at the per-script facade for the remaining
 # tests.
@@ -92,13 +99,12 @@ env RANCHER_CLI_CACERT=$TEST_RANCHER_CACERT
 
 # exec-credential-only + display-name cluster → cluster flag-value site returns empty.
 # seedexeccache provides exec-credential capability only (no management token in store).
-# The record is the default profile's own (the server entry live, added below):
+# The record is the default profile's own (the profile live, seeded above):
 # the kubectl cache serves a record only for the profile the line names or the
 # default, and nothing when no profile resolves.
 # Proto sentinel + words (--cluster flag last, no value in argv) +
 # --rancher-completion-cur=testcluster → ParseArgTail sees --cluster as last flag
 # → SiteFlagValue(cluster). The management cluster list is refused under an exec-credential-only token.
-exec rancher config add-server live --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT
 exec rancher auth set-default-profile live
 seedexeccache live c-test
 exec rancher --rancher-completion-proto=2 get namespace --cluster --rancher-completion-cur=testcluster --generate-shell-completion
@@ -173,9 +179,12 @@ cp garbage-config.yaml $RANCHER_CLI_CONFIG_DIR/config.yaml
 exec rancher --rancher-completion-proto=2 auth set-default-profile --rancher-completion-cur= --generate-shell-completion
 ! stdout .
 
+-- token.txt --
+e2e:secret
 -- seed-config.yaml --
-currentServer: acme
-servers:
+version: 2
+defaultProfile: acme
+profiles:
   acme:
     url: https://acme.example.com
 

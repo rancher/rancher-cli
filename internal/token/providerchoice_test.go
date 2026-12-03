@@ -63,7 +63,7 @@ func runProviderChoice(t *testing.T, srv *httptest.Server, lane string, p runtim
 	cfg := &config.Config{CredentialStore: "file", TokenReuse: lane == "plugin login"}
 	if unfinished {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
-		require.NoError(t, os.WriteFile(config.TransitionPath(dir), []byte("version: 1\nid: "+unfinishedChangeID+"\nsteps:\n- kind: pin\n  target: file\n"), 0o600))
+		require.NoError(t, os.WriteFile(config.TransitionPath(dir), []byte("version: 2\nid: "+unfinishedChangeID+"\nsteps:\n- kind: pin\n  target: file\n"), 0o600))
 		cfg.CredentialTransitionID = unfinishedChangeID
 	}
 	cfg.SetPath(config.FilePath(dir))

@@ -289,7 +289,7 @@ func newContractHarness(t *testing.T) *contractHarness {
 	t.Setenv(config.EnvURL, h.base)
 	t.Setenv(config.EnvCACert, string(pemFromServer(t, hs)))
 	t.Setenv(config.EnvToken, "token-abc:secret")
-	seed := &config.Config{CurrentServer: "x", Servers: map[string]config.Server{"x": {URL: h.base}}}
+	seed := &config.Config{DefaultProfile: "x", Profiles: map[string]config.Server{"x": {URL: h.base}}}
 	seed.SetPath(config.FilePath(cfgDir))
 	require.NoError(t, seed.Write())
 	h.manifest = filepath.Join(t.TempDir(), "cm.yaml")
@@ -634,16 +634,19 @@ func TestNotLoggedInIsTheSameWhicheverClientReadsFirst(t *testing.T) {
 		hint    string
 	}{
 		{"blank machine", nil, "NOT_LOGGED_IN",
-			"not logged in and no RANCHER_CLI_URL set; <url> is the address of your Rancher server; add a server with: rancher auth login --url <url>", ""},
+			"not logged in and no RANCHER_CLI_URL set; <url> is the address of your Rancher server; create a profile with: rancher auth login --url <url>", ""},
 		{"server without a credential", map[string]config.Server{"x": {URL: h.base}}, "NOT_LOGGED_IN",
 			`not logged in to "x"`, "rancher auth login 'x'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(config.EnvConfigDir, dir)
-			seed := &config.Config{Servers: tc.servers}
+			seed := &config.Config{}
+			for n, s := range tc.servers {
+				setEntry(seed, n, s)
+			}
 			if len(tc.servers) > 0 {
-				seed.CurrentServer = "x"
+				seed.DefaultProfile = "x"
 			}
 			seed.SetPath(config.FilePath(dir))
 			require.NoError(t, seed.Write())

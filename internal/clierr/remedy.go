@@ -97,7 +97,6 @@ func ExpandRemediesProfile(s, dir, profile string) string {
 	if !strings.Contains(s, RemedyMarker) && !strings.Contains(s, ProfileMarker) {
 		return s
 	}
-	s = openEntryNameRemediesAsOwn(s)
 	s = strings.ReplaceAll(s, RancherOwnProfile, "rancher"+dir)
 	return strings.ReplaceAll(s, Rancher, "rancher"+dir+profile)
 }
@@ -111,7 +110,7 @@ func ExpandRemediesProfile(s, dir, profile string) string {
 // the last remedy kept, so a value in that remedy that holds one is never cut;
 // with none, it starts right after that remedy's last flag, value or placeholder.
 func ExpandRemediesLeavingProfile(s, dir, note string) string {
-	pieces, openers := SplitRemedies(openEntryNameRemediesAsOwn(s))
+	pieces, openers := SplitRemedies(s)
 	first := slices.Index(openers, Rancher)
 	if first < 0 {
 		return ExpandRemediesProfile(s, dir, "")
@@ -262,75 +261,6 @@ func commandEnd(s string, mask []bool, limit int) int {
 		return limit
 	}
 	return end
-}
-
-// serverEntryCommands are the config commands that take the name of a server
-// entry as their argument. A remedy of one with a name never gets the run's
-// --profile: it names its entry itself and the command never reads a profile.
-// Its builders open it with Rancher; the expansion finds it by its words.
-var serverEntryCommands = map[CommandWord]bool{
-	"config add-server": true, "config update-server": true, "config delete-server": true,
-}
-
-// openEntryNameRemediesAsOwn is s with every remedy that opens with Rancher
-// and is one of serverEntryCommands with a name opened with
-// RancherOwnProfile. The name is the first word after the command when it
-// does not start with a dash, or the word after "--" in the clause when the
-// flags come first.
-func openEntryNameRemediesAsOwn(s string) string {
-	pieces, openers := SplitRemedies(s)
-	if !slices.Contains(openers, Rancher) {
-		return s
-	}
-	var b strings.Builder
-	for k, piece := range pieces {
-		b.WriteString(piece)
-		if k == len(openers) {
-			break
-		}
-		opener := openers[k]
-		if opener == Rancher && namesAServerEntry(pieces[k+1]) {
-			opener = RancherOwnProfile
-		}
-		b.WriteString(opener)
-	}
-	return b.String()
-}
-
-// namesAServerEntry reports whether the text that follows the word rancher of
-// a remedy starts a command of serverEntryCommands that has a name.
-func namesAServerEntry(after string) bool {
-	rest, ok := strings.CutPrefix(after, " ")
-	if !ok {
-		return false
-	}
-	for command := range serverEntryCommands {
-		args, found := strings.CutPrefix(rest, string(command)+" ")
-		if !found {
-			continue
-		}
-		mask := quotedMask(args)
-		clause := args[:commandEnd(args, mask, clauseEnd(args, mask))]
-		word, _, _ := strings.Cut(clause, " ")
-		return word != "" && !strings.HasPrefix(word, "-") || slices.Contains(unquotedWords(clause, mask), "--")
-	}
-	return false
-}
-
-// unquotedWords is the words of s, cut at the white space outside the quotes
-// of mask.
-func unquotedWords(s string, mask []bool) []string {
-	var words []string
-	start := 0
-	for i := 0; i <= len(s); i++ {
-		if i == len(s) || isWordEnd(s, mask, i) {
-			if i > start {
-				words = append(words, s[start:i])
-			}
-			start = i + 1
-		}
-	}
-	return words
 }
 
 // DirectoryFreeCommands are the top-level commands that read no config

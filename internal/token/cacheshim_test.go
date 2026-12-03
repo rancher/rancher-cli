@@ -28,13 +28,13 @@ func TestTheShimCachesWhatItMadeOnAMiss(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv(config.EnvCredentialStore, "")
-			cfg := &config.Config{CredentialStore: tc.decl, TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: m.URL, Provenance: clierr.ProvenanceExecLogin}}}
+			cfg := &config.Config{CredentialStore: tc.decl, TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: m.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 			if tc.pin != "" {
 				require.NoError(t, config.WritePin(dir, tc.pin))
 			}
-			require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: m.URL}, "alice"))
+			require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "exec-login-prod", URL: m.URL}, "alice"))
 
 			shim := func() (string, string) {
 				var notices bytes.Buffer
@@ -72,9 +72,9 @@ func TestTheShimCachesItsInteractiveFallback(t *testing.T) {
 			t.Setenv(config.EnvCredentialStore, "")
 			servers := map[string]config.Server{}
 			if tc.entry {
-				servers["prod"] = config.Server{URL: srv.URL}
+				servers["prod"] = config.Server{URL: srv.URL, CacheBindingID: "b1"}
 			}
-			cfg := &config.Config{CredentialStore: "file", Servers: servers}
+			cfg := withEntries(&config.Config{CredentialStore: "file"}, servers)
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 
@@ -106,8 +106,8 @@ func TestTheShimCachesItsFallbackWhenNoStoreWasRead(t *testing.T) {
 	f, srv := newTokenFacade(t, testrancher.Options{})
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
-	cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{
-		"exec-login": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"},
+	cfg := &config.Config{CredentialStore: "file", PluginLogins: map[string]config.Server{
+		"exec-login-x": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

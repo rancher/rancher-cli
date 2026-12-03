@@ -66,7 +66,7 @@ func TestDeleteTokenAllReportsWhatItDeletedKeptAndRevoked(t *testing.T) {
 	assert.Equal(t, "deleted 1 cached credentials", lines[0])
 	assert.Equal(t, "cached credential two kept: the exec plugin wrote a new token to it meanwhile", lines[1])
 	assert.Equal(t, "tokens on "+config.CanonicalServerIdentity(x.url)+":", lines[2])
-	assert.Empty(t, x.load().Servers["prod"].SupersededTokens, "confirmed revokes are settled")
+	assert.Empty(t, x.load().Entry("prod").SupersededTokens, "confirmed revokes are settled")
 }
 
 // TestDeleteTokenByNameRecordsAndRevokes asserts a named delete: only the
@@ -192,7 +192,7 @@ func TestDeleteTokenThatCannotTakeTheCacheLockDeletesNothing(t *testing.T) {
 			assert.Equal(t, []string{"k"}, x.cacheKeys(), "the record stays")
 			assert.Len(t, x.f.DeleteRequests(), deletes, "nothing is revoked")
 			assert.True(t, x.alive(ct))
-			assert.Empty(t, x.load().Servers["prod"].SupersededTokens, "nothing is written")
+			assert.Empty(t, x.load().Entry("prod").SupersededTokens, "nothing is written")
 		})
 	}
 }

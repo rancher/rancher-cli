@@ -237,8 +237,8 @@ func TestCompletionAfterDoubleDashOffersTheArgumentSlot(t *testing.T) {
 	t.Setenv(config.EnvCredentialStore, "file")
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "prod",
-		Servers: map[string]config.Server{
+		DefaultProfile: "prod",
+		Profiles: map[string]config.Server{
 			"prod": {URL: "https://prod.invalid"},
 			"qa":   {URL: "https://qa.invalid"},
 		},
@@ -261,7 +261,7 @@ func TestCompletionAfterDoubleDashOffersTheArgumentSlot(t *testing.T) {
 		{"a config-local slot past the declared arguments", completionLine{typed: []string{"auth", "set-default-profile", "--", "qa"}}, nil},
 		{"too many words after the dashes", completionLine{typed: []string{"completion", "--", "bash", "zsh"}}, nil},
 		{"the dashes are a flag value before the command name", completionLine{typed: []string{"-c", "--", "completion"}}, nil},
-		{"the dashes are a flag value and a flag name follows", completionLine{typed: []string{"config", "add-server", "--url", "--", "name"}, current: "--no-i"}, []string{"--no-input"}},
+		{"the dashes are a flag value and a flag name follows", completionLine{typed: []string{"auth", "login", "--url", "--", "name"}, current: "--no-i"}, []string{"--no-input"}},
 		{"a bool value before the dashes", completionLine{typed: []string{"completion", "--apply", "true", "--"}}, nil},
 		{"partial word", completionLine{typed: []string{"completion", "--"}, current: "z"}, []string{"zsh"}},
 		{"a flag before the dashes", completionLine{typed: []string{"completion", "--apply", "--"}}, shells},
@@ -330,9 +330,9 @@ func TestCompletionAfterDoubleDashReadsFlagsFromBeforeIt(t *testing.T) {
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -387,7 +387,7 @@ func TestCompletionFlagAsAFlagValueIsAnOrdinaryLine(t *testing.T) {
 		wantMsg  string
 	}{
 		{"a cluster named by the word", []string{"get", "pod", "--cluster", "--generate-shell-completion", "--namespace", "x", "mypod"}, 3, "GET /v1/management.cattle.io.clusters on the Rancher server: the server rejected the credential (401)"},
-		{"a URL given as the word", []string{"config", "add-server", "--url", "--generate-shell-completion", "--apply", "myserver"}, 2, "the server URL in --url cannot be used: it must be absolute (scheme://host)"},
+		{"a URL given as the word", []string{"auth", "login", "--url", "--generate-shell-completion", "--apply", "myserver"}, 2, "the server URL in --url cannot be used: it must be absolute (scheme://host)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

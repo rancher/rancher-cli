@@ -32,6 +32,11 @@
 {"line":["auth","login","--credential-store","v"],"kind":"runs","command":"auth login","flags":{"credential-store":"v"},"exit":0}
 {"line":["auth","login","--credential-store=v"],"kind":"runs","command":"auth login","flags":{"credential-store":"v"},"exit":0}
 {"line":["auth","login","-credential-store","v"],"kind":"runs","command":"auth login","flags":{"credential-store":"v"},"exit":0}
+{"line":["auth","login","--from-helper"],"kind":"runs","command":"auth login","flags":{"from-helper":true},"exit":0}
+{"line":["auth","login","--from-helper="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --from-helper= has an empty value; a bool flag typed with = takes true or false","  hint: write --from-helper or --from-helper=true|false"]}
+{"line":["auth","login","--from-helper=false"],"kind":"runs","command":"auth login","flags":{"from-helper":false},"exit":0}
+{"line":["auth","login","--from-helper= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --from-helper= has an empty value; a bool flag typed with = takes true or false","  hint: write --from-helper or --from-helper=true|false"]}
+{"line":["auth","login","-from-helper"],"kind":"runs","command":"auth login","flags":{"from-helper":true},"exit":0}
 {"line":["auth","login"],"kind":"runs","command":"auth login","exit":0}
 {"line":["auth","login","--help"],"kind":"help","command":"auth login","exit":0,"helpPath":"auth-login.txt"}
 {"line":["auth","login","x"],"kind":"runs","command":"auth login","args":["x"],"exit":0}

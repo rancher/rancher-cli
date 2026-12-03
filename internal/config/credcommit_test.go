@@ -70,7 +70,7 @@ func TestCommitTokenFileStoreReplacesExistingTokenCompensateRestores(t *testing.
 
 func TestCommitTokenExecStoreNeverCompensates(t *testing.T) {
 	dir := t.TempDir()
-	var store CredStore = newExecStore("does-not-exist", dir)
+	var store CredStore = newExecStore("does-not-exist", dir, nil)
 	ref := ServerRef{Name: "prod", URL: "https://r.ex"}
 
 	out, err := CommitToken(store, ref, "new-token", PriorCredential{})

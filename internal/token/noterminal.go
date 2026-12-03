@@ -151,31 +151,76 @@ func (t tokenCmd) unsupportedConfigRemedy(err error, call noTerminalCall) error 
 	if !ok {
 		return err
 	}
-	cfg, pending := t.remedyConfig()
+	cfg, pending, verr := t.remedyConfig()
+	if verr != nil {
+		return verr
+	}
 	login := NoTerminalLogin(cfg, call.name, call.clusterID, call.serverURL, call.caCert, call.caFrom, call.shim)
 	msg := ce.Message
-	if !login.hasHint() {
+	refusal, newer := cfg.IgnoredFileRefusal()
+	switch {
+	case refusal != nil:
+		msg += "; " + ignoredFileSteps("", refusal, newer, login, "to log in with an API token, pipe it", call)
+	case !login.hasHint():
 		msg += "; " + login.Instruction("to log in with an API token, pipe it")
 	}
 	out := clierr.New(ce.Code, clierr.NoteOnce(msg)).WithCause(err).WithCandidates(ce.Candidates)
-	if login.hasHint() {
+	if refusal == nil && login.hasHint() {
 		out = out.WithHintCommand(login.Hint())
 	}
 	return pending.Apply(out)
 }
 
+// ignoredFileSteps is the way to a credential without a sign-in in a
+// directory whose config.yaml another version wrote, which the exec plugin
+// ignores: every other command refuses that file, so its refusal comes first,
+// opened by opening ("" for none), and only the commands that work once it is
+// followed come after it. For an earlier version's file that is the piped
+// login, asked for by prose, then, for the legacy form, which names no
+// profile, the kubeconfig written from the profile the login makes. A newer
+// version's file is used by running the version that wrote it, and no
+// command of this version follows. The text has no hint: no command in it
+// runs as written while the file is there.
+func ignoredFileSteps(opening string, refusal *clierr.Error, newer bool, login LoginRemedy, prose string, call noTerminalCall) string {
+	text := opening + "this directory's config file is refused by every command except the kubectl plugin: " + refusal.Message
+	if newer {
+		return text
+	}
+	text += ". After those steps: " + login.Instruction(prose)
+	if call.shim && !login.regeneratesKubeconfig {
+		clusterID := call.clusterID
+		if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
+			clusterID = ""
+		}
+		kubeconfig := kubeconfigRemedyForNewEntry(clusterID)
+		if login.Named {
+			kubeconfig = kubeconfigRemedy(login.name, clusterID)
+		}
+		text = clierr.Text(text+"; then write the kubeconfig", clierr.Lead(" with: "), kubeconfig)
+	}
+	return text
+}
+
 // remedyConfig is the config in the directory, nil when it cannot be read,
-// and the store change it leaves unfinished.
-func (t tokenCmd) remedyConfig() (*config.Config, config.UnfinishedChange) {
+// and the store change it leaves unfinished. A config.yaml whose version is
+// not an integer, or whose body no build of this version writes, is the third
+// result, which the caller returns in place of
+// its own refusal, as every other load of the call does; the file then
+// changed during the call, since the call's first load read it.
+func (t tokenCmd) remedyConfig() (*config.Config, config.UnfinishedChange, error) {
 	var (
 		pending config.UnfinishedChange
 		cfg     *config.Config
 	)
-	if loaded, lerr := config.Load(config.FilePath(t.dir)); lerr == nil {
+	loaded, lerr := config.LoadForPlugin(t.dir, t.anchorStamp())
+	switch {
+	case config.IsConfigValidationRefusal(lerr):
+		return nil, pending, fromBelow(lerr)
+	case lerr == nil:
 		cfg = loaded
 		pending = config.UnfinishedChangeOf(t.dir, cfg)
 	}
-	return cfg, pending
+	return cfg, pending, nil
 }
 
 // noTerminalError builds the remedies both refusals share: head says what
@@ -184,7 +229,10 @@ func (t tokenCmd) remedyConfig() (*config.Config, config.UnfinishedChange) {
 // kubeconfig the call could use, and note (when set). cause is kept as the
 // new error's cause.
 func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, choice string, candidates []clierr.Candidate, note string) error {
-	cfg, pending := t.remedyConfig()
+	cfg, pending, verr := t.remedyConfig()
+	if verr != nil {
+		return verr
+	}
 	login := NoTerminalLogin(cfg, call.name, call.clusterID, call.serverURL, call.caCert, call.caFrom, call.shim)
 	of, signIn := "", "sign in"
 	user := call.userID
@@ -214,19 +262,28 @@ func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, 
 	if choice != "" {
 		msg += "; " + choice
 	}
-	msg += "; " + login.Instruction("or to log in without a terminal, pipe an API token"+of)
-	if !login.regeneratesKubeconfig {
-		clusterID := call.clusterID
-		if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
-			clusterID = ""
+	refusal, newer := cfg.IgnoredFileRefusal()
+	switch {
+	case refusal != nil:
+		// Every other command refuses the file: the piped login and the
+		// kubeconfig written from a profile work only after its steps.
+		msg += "; " + ignoredFileSteps("or, without a terminal: ", refusal, newer, login, "to log in without a terminal, pipe an API token"+of, call)
+	default:
+		msg += "; " + login.Instruction("or to log in without a terminal, pipe an API token"+of)
+		if !login.regeneratesKubeconfig {
+			clusterID := call.clusterID
+			if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
+				clusterID = ""
+			}
+			msg = clierr.Text(msg+"; or write the kubeconfig again from a profile that has a login (<entry> stands for its name)",
+				clierr.Lead(" with: "), kubeconfigRemedy("", clusterID))
 		}
-		msg = clierr.Text(msg+"; or write the kubeconfig again from a profile that holds a login", clierr.Lead(" with: "), kubeconfigRemedy("", clusterID))
 	}
 	if note != "" {
 		msg += "; " + note
 	}
 	out := clierr.New(code, clierr.NoteOnce(msg)).WithCause(cause).WithCandidates(candidates)
-	if login.hasHint() {
+	if refusal == nil && login.hasHint() {
 		out = out.WithHintCommand(login.Hint())
 	}
 	return pending.Apply(out)
@@ -283,7 +340,7 @@ func AuthLoginRemedyOf(err error, cfg *config.Config, name, serverURL, caSelecto
 	if _, ok := errors.AsType[*clierr.Error](err); !ok {
 		return LoginRefusalRemedy{}, false
 	}
-	login := NoTerminalLogin(cfg, name, "", serverURL, caSelector, config.CASource{}, false)
+	login := NoTerminalLogin(cfg, name, "", serverURL, caSelector, config.CASource{Kind: config.CASourceLoginFlag}, false)
 	return LoginRefusalRemedy{Instruction: login.Instruction(lead), Hint: login.Hint().Field(), Fallback: fallback}, true
 }
 
@@ -358,8 +415,8 @@ type LoginRemedy struct {
 	InlineCA bool
 	// CASource is where an inline CA came from: RANCHER_CLI_CACERT, or the
 	// server entry whose config.yaml record carries it, for a login of
-	// another server than the exec block's; otherwise the exec block
-	// carries it.
+	// another server than the exec block's; the --cacert of auth login, for
+	// its own remedy; otherwise the exec block carries it.
 	CASource config.CASource
 	// regeneratesKubeconfig reports that steps already end with the kubeconfig
 	// written again from the entry the login makes.
@@ -487,7 +544,7 @@ func NoTerminalLogin(cfg *config.Config, name, clusterID, serverURL, caCert stri
 	named := loginEntry != "" && config.ValidateEntryName(loginEntry) == nil
 	existing := false
 	if cfg != nil {
-		if s, ok := cfg.Servers[loginEntry]; ok {
+		if s, ok := cfg.LookupEntry(loginEntry); ok {
 			// auth login refuses a name registered at another server, and
 			// for one registered here it uses the entry's own CA and
 			// refuses a --cacert that differs from it.

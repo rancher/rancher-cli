@@ -86,6 +86,7 @@ var surfaceConcepts = []surfaceConcept{
 	{"for", "for"},
 	{"force", "force"},
 	{"from-file", "from-file"},
+	{"from-helper", "from-helper"},
 	{"from-literal", "from-literal"},
 	{"global", "global"},
 	{"global-role", "global-role"},

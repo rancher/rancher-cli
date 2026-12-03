@@ -59,7 +59,7 @@ func newRecordFixtureWith(t *testing.T, reuse bool, wrap func(http.Handler) http
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return &recordFixture{t: t, f: f, srv: srv, dir: dir, store: config.NewFileStore(dir)}
@@ -83,13 +83,13 @@ func (r *recordFixture) login(entry, url, user string, plugin bool) {
 		url = r.srv.URL
 	}
 	r.edit(func(cfg *config.Config) {
-		s := cfg.Servers[entry]
+		s := cfg.Entry(entry)
 		s.URL = url
 		if plugin {
 			s.Provenance = clierr.ProvenanceExecLogin
 		}
 		require.NoError(r.t, config.AdvanceCacheBinding(&s))
-		cfg.Servers[entry] = s
+		setEntry(cfg, entry, s)
 	})
 	require.NoError(r.t, r.store.SetToken(config.ServerRef{Name: entry, URL: url}, acquireFor(r.t, r.srv, user)))
 }
@@ -158,7 +158,7 @@ func TestCacheHitFollowsTheEntryTheNameIdentifies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRecordFixture(t, false)
 			r.login("prod", "", "alice", false)
-			r.edit(func(cfg *config.Config) { cfg.CurrentServer = "prod" })
+			r.edit(func(cfg *config.Config) { cfg.DefaultProfile = "prod" })
 
 			first := "alice"
 			if tc.signIn {
@@ -197,11 +197,11 @@ func (r *recordFixture) loginAside(entry, user string) error {
 	if err != nil {
 		return err
 	}
-	s := cfg.Servers[entry]
+	s := cfg.Entry(entry)
 	if err := config.AdvanceCacheBinding(&s); err != nil {
 		return err
 	}
-	cfg.Servers[entry] = s
+	setEntry(cfg, entry, s)
 	if err := cfg.Write(); err != nil {
 		return err
 	}
@@ -214,10 +214,10 @@ func (r *recordFixture) logout(entry string) {
 	r.t.Helper()
 	var url string
 	r.edit(func(cfg *config.Config) {
-		s := cfg.Servers[entry]
+		s := cfg.Entry(entry)
 		url = s.URL
 		require.NoError(r.t, config.AdvanceCacheBinding(&s))
-		cfg.Servers[entry] = s
+		setEntry(cfg, entry, s)
 	})
 	require.NoError(r.t, r.store.DeleteToken(config.ServerRef{Name: entry, URL: url}))
 }
@@ -228,10 +228,10 @@ func (r *recordFixture) deleteServer(entry string) {
 	r.t.Helper()
 	var url string
 	r.edit(func(cfg *config.Config) {
-		url = cfg.Servers[entry].URL
-		delete(cfg.Servers, entry)
-		if cfg.CurrentServer == entry {
-			cfg.CurrentServer = ""
+		url = cfg.Entry(entry).URL
+		cfg.DeleteEntry(entry)
+		if cfg.DefaultProfile == entry {
+			cfg.DefaultProfile = ""
 		}
 	})
 	require.NoError(r.t, r.store.DeleteToken(config.ServerRef{Name: entry, URL: url}))
@@ -243,11 +243,11 @@ func (r *recordFixture) moveURL(entry, url string) {
 	r.t.Helper()
 	var was string
 	r.edit(func(cfg *config.Config) {
-		s := cfg.Servers[entry]
+		s := cfg.Entry(entry)
 		was = s.URL
 		s.URL = url
 		require.NoError(r.t, config.AdvanceCacheBinding(&s))
-		cfg.Servers[entry] = s
+		setEntry(cfg, entry, s)
 	})
 	require.NoError(r.t, r.store.DeleteToken(config.ServerRef{Name: entry, URL: was}))
 }
@@ -324,13 +324,13 @@ func recordSetups() map[string]recordSetup {
 			r.edit(func(cfg *config.Config) {
 				s := config.Server{URL: r.srv.URL}
 				require.NoError(r.t, config.AdvanceCacheBinding(&s))
-				cfg.Servers["staging"] = s
+				setEntry(cfg, "staging", s)
 			})
 			build(r)
 		}
 	}
 	current := func(r *recordFixture, entry string) {
-		r.edit(func(cfg *config.Config) { cfg.CurrentServer = entry })
+		r.edit(func(cfg *config.Config) { cfg.DefaultProfile = entry })
 	}
 	reuse := func(r *recordFixture, on bool) {
 		r.edit(func(cfg *config.Config) { cfg.TokenReuse = on })
@@ -340,16 +340,16 @@ func recordSetups() map[string]recordSetup {
 	// plugin login of that user.
 	records := func(r *recordFixture, entry, user string) {
 		r.edit(func(cfg *config.Config) {
-			s := cfg.Servers[entry]
-			s.TokenUserID = "user-" + user
-			cfg.Servers[entry] = s
+			s := cfg.Entry(entry)
+			s.User = config.UserByID("user-" + user)
+			setEntry(cfg, entry, s)
 		})
 	}
 	noLogin := func(r *recordFixture, entry string) {
 		r.edit(func(cfg *config.Config) {
 			s := config.Server{URL: r.srv.URL}
 			require.NoError(r.t, config.AdvanceCacheBinding(&s))
-			cfg.Servers[entry] = s
+			setEntry(cfg, entry, s)
 		})
 	}
 	out := map[string]recordSetup{}
@@ -379,7 +379,7 @@ func recordSetups() map[string]recordSetup {
 			noLogin(r, "prod")
 			records(r, "prod", "carol")
 		})},
-		{name: "the plugin-created login beside another plugin login entry", call: "prod-c-test", noRecord: true, build: withStaging(func(r *recordFixture) {
+		{name: "the kubectl login beside another plugin login entry", call: "prod-c-test", noRecord: true, build: withStaging(func(r *recordFixture) {
 			// A plugin login entry of the same user under another name - one
 			// moved here from another URL - holds no login, so the lookup
 			// falls back to it, finds nothing, and the plugin-created login
@@ -388,21 +388,21 @@ func recordSetups() map[string]recordSetup {
 			noLogin(r, "prod")
 			records(r, "prod", "carol")
 			r.edit(func(cfg *config.Config) {
-				s := config.Server{URL: r.srv.URL, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-carol"}
+				s := config.Server{URL: r.srv.URL, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-carol")}
 				require.NoError(r.t, config.AdvanceCacheBinding(&s))
-				cfg.Servers[pluginEntry] = s
+				setEntry(cfg, pluginEntry, s)
 			})
 		})},
-		{name: "the plugin-created login for another plugin login entry", call: pluginEntry + "-c-test", build: withStaging(func(r *recordFixture) {
+		{name: "the kubectl login for another plugin login entry", call: pluginEntry + "-c-test", build: withStaging(func(r *recordFixture) {
 			// The call names a plugin login entry with no login; the
-			// plugin-created login stores its sign-in in the URL's own
+			// kubectl login stores its sign-in in the URL's own
 			// plugin login entry, and the record is bound to the entry the
 			// call names, the setting and both plugin login entries.
 			reuse(r, true)
 			r.edit(func(cfg *config.Config) {
 				s := config.Server{URL: r.srv.URL, Provenance: clierr.ProvenanceExecLogin}
 				require.NoError(r.t, config.AdvanceCacheBinding(&s))
-				cfg.Servers[pluginEntry] = s
+				setEntry(cfg, pluginEntry, s)
 			})
 		})},
 		{name: "an identified call's sign-in", call: "prod-c-test", build: withStaging(func(r *recordFixture) {
@@ -429,7 +429,7 @@ func recordSetups() map[string]recordSetup {
 			reuse(r, true)
 			r.login(pluginEntry, "", "svc", true)
 		})},
-		{name: "an unnamed plugin-created login on a bare install", call: "kube-c-test", build: func(r *recordFixture) {
+		{name: "an unnamed kubectl login on a bare install", call: "kube-c-test", build: func(r *recordFixture) {
 			reuse(r, true)
 		}},
 		{name: "the legacy shim", call: "alice", shim: true, build: withStaging(func(r *recordFixture) {
@@ -466,7 +466,7 @@ func TestCacheRecordAcrossChanges(t *testing.T) {
 		namedHere    = change{"a login creating the entry named like --name at the URL", func(r *recordFixture, call string) { r.login(call, "", "bob", false) }}
 		namedThere   = change{"a login creating the entry named like --name at another URL", func(r *recordFixture, call string) { r.login(call, otherServerURL, "bob", false) }}
 		useStaging   = change{"auth set-default-profile staging", func(r *recordFixture, _ string) {
-			r.edit(func(cfg *config.Config) { cfg.CurrentServer = "staging" })
+			r.edit(func(cfg *config.Config) { cfg.DefaultProfile = "staging" })
 		}}
 		reuseOn = change{"config set-token-reuse on", func(r *recordFixture, _ string) {
 			r.edit(func(cfg *config.Config) { cfg.TokenReuse = true })
@@ -520,13 +520,13 @@ func TestCacheRecordAcrossChanges(t *testing.T) {
 		{"the plugin-created login", loginStaging, true},
 		{"the plugin-created login", useStaging, true},
 
-		{"the plugin-created login beside another plugin login entry", noChange, false},
-		{"the plugin-created login beside another plugin login entry", deletePlugin, false},
+		{"the kubectl login beside another plugin login entry", noChange, false},
+		{"the kubectl login beside another plugin login entry", deletePlugin, false},
 
-		{"the plugin-created login for another plugin login entry", noChange, true},
-		{"the plugin-created login for another plugin login entry", loginStaging, true},
-		{"the plugin-created login for another plugin login entry", loginPlugin, false},
-		{"the plugin-created login for another plugin login entry", reuseOff, false},
+		{"the kubectl login for another plugin login entry", noChange, true},
+		{"the kubectl login for another plugin login entry", loginStaging, true},
+		{"the kubectl login for another plugin login entry", loginPlugin, false},
+		{"the kubectl login for another plugin login entry", reuseOff, false},
 
 		{"an identified call's sign-in", loginProd, false},
 		{"an identified call's sign-in", reuseOn, false},
@@ -558,8 +558,8 @@ func TestCacheRecordAcrossChanges(t *testing.T) {
 		{"the plugin's login entry answering an unnamed call", loginStaging, true},
 		{"the plugin's login entry answering an unnamed call", reuseOff, false},
 
-		{"an unnamed plugin-created login on a bare install", createProd, true},
-		{"an unnamed plugin-created login on a bare install", elsewhere, true},
+		{"an unnamed kubectl login on a bare install", createProd, true},
+		{"an unnamed kubectl login on a bare install", elsewhere, true},
 
 		{"the legacy shim", loginStaging, true},
 		{"the legacy shim", loginProd, true},
@@ -606,7 +606,7 @@ func TestCacheRecordAcrossChanges(t *testing.T) {
 }
 
 // TestPluginCreatedLoginRecordTakesIDsFromItsOwnLookup asserts that the
-// record of a plugin-created login made for a call that identifies prod is
+// record of a kubectl login made for a call that identifies prod is
 // bound to prod's id as the login's lookup read it, under the plugin-login
 // lock, before it found prod empty. A login of prod that completes between
 // that read and the plugin-created login's own writes leaves the login's
@@ -632,7 +632,7 @@ func TestPluginCreatedLoginRecordTakesIDsFromItsOwnLookup(t *testing.T) {
 	r.edit(func(cfg *config.Config) {
 		s := config.Server{URL: r.srv.URL}
 		require.NoError(t, config.AdvanceCacheBinding(&s))
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 
 	got, err := r.call("prod-c-test", true)
@@ -657,7 +657,7 @@ func TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain(t *testing.T) {
 	r := newRecordFixture(t, true)
 	r.login("prod", "", "bob", false)
 	r.login(pluginEntry, "", "alice", true)
-	r.edit(func(cfg *config.Config) { cfg.CurrentServer = "prod" })
+	r.edit(func(cfg *config.Config) { cfg.DefaultProfile = "prod" })
 	got, err := r.call("kube-c-test", false)
 	require.NoError(t, err)
 	require.Equal(t, "alice", got)
@@ -673,7 +673,7 @@ func TestACacheHitJudgedBeforeSetDefaultProfileJudgesAgain(t *testing.T) {
 			// After the record was judged against the earlier load, before
 			// the stamp is confirmed.
 			switched = true
-			r.edit(func(cfg *config.Config) { cfg.CurrentServer = "staging" })
+			r.edit(func(cfg *config.Config) { cfg.DefaultProfile = "staging" })
 		}
 		return tok, true, nil
 	})
@@ -702,7 +702,7 @@ func TestLegacyShimRecordsNeverIdentifyAnEntry(t *testing.T) {
 	r.edit(func(cfg *config.Config) {
 		s := config.Server{URL: otherServerURL}
 		require.NoError(t, config.AdvanceCacheBinding(&s))
-		cfg.Servers[config.LegacyCachePrefix+"alice"] = s
+		setEntry(cfg, config.LegacyCachePrefix+"alice", s)
 	})
 	cached, hit := r.cachedOwner("alice", true)
 	assert.True(t, hit, "the shim's record is not judged by an identification the shim never makes")
@@ -712,7 +712,7 @@ func TestLegacyShimRecordsNeverIdentifyAnEntry(t *testing.T) {
 // TestAPluginCreatedLoginBesideAnotherPluginEntryLeavesNoRecord asserts
 // that a call identifying a user entry that records carol, with no login, on
 // a URL whose one plugin login entry records carol and holds no login either,
-// gets its token from the plugin-created login and caches nothing: that login
+// gets its token from the kubectl login and caches nothing: that login
 // adds the URL's second plugin login entry of carol, and the lookup of the
 // same call refuses a URL with more than one for one user, so a record would
 // be served where the uncached call is refused.
@@ -723,19 +723,19 @@ func TestAPluginCreatedLoginBesideAnotherPluginEntryLeavesNoRecord(t *testing.T)
 		plugin bool
 	}{{"prod", false}, {pluginEntry, true}} {
 		r.edit(func(cfg *config.Config) {
-			s := config.Server{URL: r.srv.URL, TokenUserID: "user-carol"}
+			s := config.Server{URL: r.srv.URL, User: config.UserByID("user-carol")}
 			if e.plugin {
 				s.Provenance = clierr.ProvenanceExecLogin
 			}
 			require.NoError(t, config.AdvanceCacheBinding(&s))
-			cfg.Servers[e.name] = s
+			setEntry(cfg, e.name, s)
 		})
 	}
 
 	var notices bytes.Buffer
 	got, err := r.callTo("prod-c-test", true, &notices)
 	require.NoError(t, err)
-	assert.Equal(t, "carol", got, "the plugin-created login answers this call")
+	assert.Equal(t, "carol", got, "the kubectl login answers this call")
 	assert.NotContains(t, notices.String(), "cach", "the skipped write says nothing; the next call's refusal does")
 	cfg, err := config.Load(config.FilePath(r.dir))
 	require.NoError(t, err)
@@ -796,15 +796,15 @@ func TestAPauseOfAnotherBoundEntryIsNamedAndResumed(t *testing.T) {
 		}},
 		{name: "a call answered by the plugin's login entry", call: "prod-c-test", reuse: true, paused: pluginEntry, build: func(r *recordFixture) {
 			r.edit(func(cfg *config.Config) {
-				s := config.Server{URL: r.srv.URL, TokenUserID: "user-svc"}
+				s := config.Server{URL: r.srv.URL, User: config.UserByID("user-svc")}
 				require.NoError(r.t, config.AdvanceCacheBinding(&s))
-				cfg.Servers["prod"] = s
+				setEntry(cfg, "prod", s)
 			})
 			r.login(pluginEntry, "", "svc", true)
 			r.edit(func(cfg *config.Config) {
-				s := cfg.Servers[pluginEntry]
-				s.TokenUserID = "user-svc"
-				cfg.Servers[pluginEntry] = s
+				s := cfg.Entry(pluginEntry)
+				s.User = config.UserByID("user-svc")
+				setEntry(cfg, pluginEntry, s)
 			})
 		}},
 	}
@@ -815,9 +815,9 @@ func TestAPauseOfAnotherBoundEntryIsNamedAndResumed(t *testing.T) {
 				r := newRecordFixture(t, tc.reuse)
 				tc.build(r)
 				r.edit(func(cfg *config.Config) {
-					s := cfg.Servers[tc.paused]
+					s := cfg.Entry(tc.paused)
 					s.CacheWritesPaused = config.PauseLocked
-					cfg.Servers[tc.paused] = s
+					setEntry(cfg, tc.paused, s)
 				})
 				if held {
 					other := flock.New(config.LockPath(r.dir))
@@ -836,11 +836,11 @@ func TestAPauseOfAnotherBoundEntryIsNamedAndResumed(t *testing.T) {
 				require.NoError(t, err)
 				if held {
 					assert.Contains(t, notices.String(), "not caching: a credential change for "+tc.paused+" has not finished")
-					assert.True(t, cfg.Servers[tc.paused].Paused(), "the pause stays while the lock is held")
+					assert.True(t, cfg.Entry(tc.paused).Paused(), "the pause stays while the lock is held")
 					return
 				}
 				assert.NotContains(t, notices.String(), "not caching")
-				assert.False(t, cfg.Servers[tc.paused].Paused(), "the call resumed the paused entry's cache writes")
+				assert.False(t, cfg.Entry(tc.paused).Paused(), "the call resumed the paused entry's cache writes")
 			})
 		}
 	}
@@ -848,7 +848,7 @@ func TestAPauseOfAnotherBoundEntryIsNamedAndResumed(t *testing.T) {
 
 // TestASignInForAnotherPluginLoginEntryIsCachedForTheEntryItNames
 // asserts that a call naming a plugin login entry with no login, other
-// than the URL's own, has the plugin-created login store its sign-in in
+// than the URL's own, has the kubectl login store its sign-in in
 // that entry, and the record it gets: the record of that entry's own
 // credential, bound to the entry with the id the login's last write gave
 // it and to the token-reuse setting, so the next call is served from the
@@ -858,7 +858,7 @@ func TestASignInForAnotherPluginLoginEntryIsCachedForTheEntryItNames(t *testing.
 	r.edit(func(cfg *config.Config) {
 		s := config.Server{URL: r.srv.URL, Provenance: clierr.ProvenanceExecLogin}
 		require.NoError(t, config.AdvanceCacheBinding(&s))
-		cfg.Servers[pluginEntry] = s
+		setEntry(cfg, pluginEntry, s)
 	})
 	name := pluginEntry + "-c-test"
 	got, err := r.call(name, true)
@@ -882,7 +882,7 @@ func TestASignInForAnotherPluginLoginEntryIsCachedForTheEntryItNames(t *testing.
 	// The login made the entry's own credential the one the next lookup
 	// reads, so the record is that credential's: the entry and the setting.
 	assert.Equal(t, diskRecord{Kind: "ownCredential", Identified: pluginEntry, Entry: pluginEntry,
-		BindingID: cfg.Servers[pluginEntry].CacheBindingID, TokenReuse: new(true)}, rec)
+		BindingID: cfg.Entry(pluginEntry).CacheBindingID, TokenReuse: new(true)}, rec)
 
 	got, err = r.call(name, false)
 	require.NoError(t, err, "the next call, with no terminal, is served from the cache")

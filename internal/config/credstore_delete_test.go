@@ -81,7 +81,7 @@ func TestDeleteLoginTokenErasesThroughRecordedHelpers(t *testing.T) {
 	// policy "auto" (env-free logout) and must STILL erase via the helper.
 	keyring.MockInit()
 	useFakeHelper(t, "ok")
-	dir := t.TempDir()
+	dir := stampedDir(t)
 	st, err := OpenStore("exec:fake", dir)
 	require.NoError(t, err)
 	require.NoError(t, st.SetToken(execRef(), "id:s"))
@@ -224,7 +224,7 @@ func TestDeleteOrphanedRecordErasesRecordedIdentity(t *testing.T) {
 }
 
 // TestDeleteLoginTokenNoOpEraseNotReported asserts that
-// when the helper holds no credential for the identity, the delete still runs
+// when the helper has no credential for the identity, the delete still runs
 // the idempotent erase, but must NOT report the helper in deletedFrom - the
 // output could not distinguish a no-op from an actual deletion. The policy
 // names the helper, so the identity is a delete target even with no

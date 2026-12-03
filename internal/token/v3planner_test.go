@@ -51,7 +51,7 @@ func (x *revFixture) v3Token(user string) LoginCredential {
 func (x *revFixture) v3Login(name, user string) LoginCredential {
 	x.t.Helper()
 	cred := x.v3Token(user)
-	x.entry(name, config.Server{Provenance: clierr.ProvenanceLegacySession, TokenRef: cred.Ref, TokenUserID: cred.UserID, CredentialExpiresAt: cred.ExpiresAt})
+	x.entry(name, config.Server{Provenance: clierr.ProvenanceLegacySession, TokenRef: cred.Ref, User: config.UserByID(cred.UserID), CredentialExpiresAt: cred.ExpiresAt})
 	require.NoError(x.t, x.store.SetToken(config.ServerRef{Name: name, URL: x.url}, cred.Token))
 	return cred
 }
@@ -101,7 +101,7 @@ func TestAnUnscopedV3CacheTokenIsDeletedWithItsOwnBearer(t *testing.T) {
 	}{
 		{"auth logout", func(x *revFixture) LocalDelete { return x.req(DeleteForLogout, "prod") }},
 		{"auth logout --all", func(x *revFixture) LocalDelete { return x.req(DeleteForLogoutAll, "prod") }},
-		{"config delete-server", func(x *revFixture) LocalDelete { return x.req(DeleteForDeleteServer, "prod") }},
+		{"config delete-server", func(x *revFixture) LocalDelete { return x.req(DeleteForDeleteProfile, "prod") }},
 		{"auth delete-token", func(x *revFixture) LocalDelete { return x.deleteTokenReq() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -120,7 +120,7 @@ func TestAnUnscopedV3CacheTokenIsDeletedWithItsOwnBearer(t *testing.T) {
 			assert.Equal(t, ct.Token, logouts[0].Bearer)
 			assert.Empty(t, deletes, "logout deleted it; no delete follows")
 			assert.False(t, x.alive(ct))
-			assert.Empty(t, x.load().Servers["prod"].SupersededTokens)
+			assert.Empty(t, x.load().Entry("prod").SupersededTokens)
 			assert.Empty(t, x.cacheKeys())
 		})
 	}
@@ -162,10 +162,10 @@ func TestAV3CacheTokenThatIsNotUnscopedWithItsBearerIsNotSent(t *testing.T) {
 // names keeps reason noEntry and the administrator's delete.
 func TestAV3CacheTokenWithNoEntryIsNoEntry(t *testing.T) {
 	x := newRevFixture(t, v3Options)
-	x.entry("prod", config.Server{Provenance: clierr.ProvenanceDerived, TokenUserID: "user-alice"})
+	x.entry("prod", config.Server{Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-alice")})
 	ct := x.v3Token("alice")
 	x.cacheOn("k", ct, "", x.own("prod"))
-	x.edit(func(cfg *config.Config) { delete(cfg.Servers, "prod") })
+	x.edit(func(cfg *config.Config) { cfg.DeleteEntry("prod") })
 	before := len(x.f.DeleteRequests())
 
 	_, rep, err := x.run(x.req(DeleteForLogoutAll))
@@ -175,34 +175,6 @@ func TestAV3CacheTokenWithNoEntryIsNoEntry(t *testing.T) {
 	assert.Equal(t, "manual", n.Retry)
 	assert.Equal(t, []string{v3AdminDeleteCommand(ct.Ref.Name)}, n.Recovery)
 	assert.Len(t, x.f.DeleteRequests(), before)
-}
-
-// TestUpdateServerKeepsEveryV3Token asserts config update-server sends
-// nothing for a v3 token of either scope or a v3 login: each keeps reason
-// v3 with the administrator's delete, because the record it moves to holds
-// no bearer.
-func TestUpdateServerKeepsEveryV3Token(t *testing.T) {
-	x := newRevFixture(t, v3Options)
-	login := x.v3Login("prod", "alice")
-	unscoped, scoped := x.v3Token("alice"), x.v3Token("alice")
-	x.cacheOn("unscoped", unscoped, "", x.own("prod"))
-	x.cacheOn("scoped", scoped, "c-1", x.own("prod"))
-	before := len(x.f.DeleteRequests())
-
-	d, err := x.localDelete(x.req(DeleteForUpdateServer, "prod"))
-	require.NoError(t, err)
-	d.RevokeTokens(t.Context())
-	assert.Empty(t, d.Settle(t.Context()))
-	rep := d.Report()
-	assert.Len(t, x.f.DeleteRequests(), before, "update-server sends nothing")
-	assert.Empty(t, rep.Revoked)
-	for _, c := range []LoginCredential{login, unscoped, scoped} {
-		n := notRevoked(t, rep, c.Ref.Name)
-		assert.Equal(t, "v3", n.Reason, c.Ref.Name)
-		assert.Equal(t, "manual", n.Retry, c.Ref.Name)
-		assert.Equal(t, []string{v3AdminDeleteCommand(c.Ref.Name)}, n.Recovery, c.Ref.Name)
-		assert.True(t, x.alive(c))
-	}
 }
 
 // TestAV3LoginIsDeletedWithItselfLast asserts a v3 login with its stored
@@ -225,12 +197,12 @@ func TestAV3LoginIsDeletedWithItselfLast(t *testing.T) {
 		assert.Equal(t, login.Token, logouts[0].Bearer)
 		assert.Empty(t, deletes)
 		assert.False(t, x.alive(login))
-		assert.Empty(t, x.load().Servers["prod"].SupersededTokens)
+		assert.Empty(t, x.load().Entry("prod").SupersededTokens)
 	})
 	t.Run("no stored login", func(t *testing.T) {
 		x := newRevFixture(t, v3Options)
 		cred := x.v3Token("alice")
-		x.entry("prod", config.Server{Provenance: clierr.ProvenanceLegacySession, TokenRef: cred.Ref, TokenUserID: cred.UserID})
+		x.entry("prod", config.Server{Provenance: clierr.ProvenanceLegacySession, TokenRef: cred.Ref, User: config.UserByID(cred.UserID)})
 		before := len(x.f.DeleteRequests())
 
 		d, rep, err := x.run(x.req(DeleteForLogout, "prod"))
@@ -245,7 +217,7 @@ func TestAV3LoginIsDeletedWithItselfLast(t *testing.T) {
 	})
 	t.Run("a name the v3 pattern rejects", func(t *testing.T) {
 		x := newRevFixture(t, v3Options)
-		x.entry("prod", config.Server{Provenance: clierr.ProvenanceLegacySession, TokenRef: &TokenRef{Kind: TokenKindV3, Name: "Bad_Name"}, TokenUserID: "user-alice"})
+		x.entry("prod", config.Server{Provenance: clierr.ProvenanceLegacySession, TokenRef: &TokenRef{Kind: TokenKindV3, Name: "Bad_Name"}, User: config.UserByID("user-alice")})
 		require.NoError(t, x.store.SetToken(config.ServerRef{Name: "prod", URL: x.url}, "Bad_Name:secret"))
 		before := len(x.f.DeleteRequests())
 
@@ -265,10 +237,10 @@ func TestAV3SupersededRecordOfTheStoredLogin(t *testing.T) {
 	loggedOut := func(x *revFixture) LoginCredential {
 		login := x.v3Login("prod", "alice")
 		x.edit(func(cfg *config.Config) {
-			s := cfg.Servers["prod"]
+			s := cfg.Entry("prod")
 			s.TokenRef, s.LoggedOutAt = nil, "2026-10-01T00:00:00Z"
 			s.SupersededTokens = []config.SupersededToken{{Ref: *login.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"}}
-			cfg.Servers["prod"] = s
+			setEntry(cfg, "prod", s)
 		})
 		return login
 	}
@@ -284,7 +256,7 @@ func TestAV3SupersededRecordOfTheStoredLogin(t *testing.T) {
 		require.Len(t, logouts, 1)
 		assert.Equal(t, login.Token, logouts[0].Bearer, "the record is sent with the stored login as its own bearer")
 		assert.Empty(t, deletes)
-		assert.Empty(t, x.load().Servers["prod"].SupersededTokens)
+		assert.Empty(t, x.load().Entry("prod").SupersededTokens)
 	})
 	t.Run("the login stays stored", func(t *testing.T) {
 		x := newRevFixture(t, v3Options)
@@ -320,7 +292,7 @@ func TestAV3SupersededRecordOfTheStoredLogin(t *testing.T) {
 	t.Run("a stored login whose name the v3 pattern rejects", func(t *testing.T) {
 		x := newRevFixture(t, v3Options)
 		ref := TokenRef{Kind: TokenKindV3, Name: "Bad_Name"}
-		x.entry("prod", config.Server{Provenance: clierr.ProvenanceLegacySession, TokenUserID: "user-alice", LoggedOutAt: "2026-10-01T00:00:00Z",
+		x.entry("prod", config.Server{Provenance: clierr.ProvenanceLegacySession, User: config.UserByID("user-alice"), LoggedOutAt: "2026-10-01T00:00:00Z",
 			SupersededTokens: []config.SupersededToken{{Ref: ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"}}})
 		require.NoError(t, x.store.SetToken(config.ServerRef{Name: "prod", URL: x.url}, "Bad_Name:secret"))
 		before := len(x.f.DeleteRequests())
@@ -336,9 +308,9 @@ func TestAV3SupersededRecordOfTheStoredLogin(t *testing.T) {
 		login := loggedOut(x)
 		other := x.v3Token("alice")
 		x.edit(func(cfg *config.Config) {
-			s := cfg.Servers["prod"]
+			s := cfg.Entry("prod")
 			s.SupersededTokens = append(s.SupersededTokens, config.SupersededToken{Ref: *other.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"})
-			cfg.Servers["prod"] = s
+			setEntry(cfg, "prod", s)
 		})
 		_, rep, err := x.run(x.req(DeleteForLogout, "prod"))
 		require.NoError(t, err)
@@ -388,7 +360,7 @@ func TestAV3TokenNotDeletedIsManualWithTheAdministratorsDelete(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newRevFixture(t, v3Options)
 			login := x.v3Login("prod", "alice")
-			require.NotEmpty(t, x.load().Servers["prod"].TokenUserID, "the owner is known")
+			require.NotEmpty(t, x.load().Entry("prod").User.ID, "the owner is known")
 			x.f.SetDeleteMode(login.Ref.Name, tc.mode)
 
 			d, rep, err := x.run(x.req(DeleteForLogout, "prod"))
@@ -485,9 +457,9 @@ func TestAV3LoginIsTheBearerOfAnExtRecordBeforeItsOwnLogout(t *testing.T) {
 	login := x.v3Login("prod", "alice")
 	old := x.token("alice")
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.SupersededTokens = []config.SupersededToken{{Ref: *old.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"}}
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	before := len(x.f.DeleteRequests())
 

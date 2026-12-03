@@ -7,20 +7,22 @@
 [!unix] skip 'ttyin (real pty) is unix-only'
 env RANCHER_CLI_CREDENTIAL_STORE=file
 
-# A first login learns the plugin login entry's name; then the entry is
-# removed, so the next login creates it again.
+# A first login learns the plugin login entry's name; then the entry's tokens
+# are revoked and the entry is removed from config.yaml by hand, so the next
+# login creates it again.
 exec rancher config set-token-reuse on -o json
 ttyin -stdin creds.txt
 exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name first --auth-provider localProvider
 exec rancher config status -o json
-jsonget stdout 'data.servers|@keys|0' entry.txt
+jsonget stdout 'data.pluginLogins|@keys|0' entry.txt
 setenvfrom ENTRY entry.txt
-exec rancher config add-server other --url https://127.0.0.1:1
+stdin token.txt
+exec rancher auth login other --url https://127.0.0.1:1 --token-stdin --no-verify
 exec rancher auth set-default-profile other
-exec rancher config delete-server $ENTRY -o json
-exec rancher config list-servers -o json
-jsonquery stdout 'data.#' 1
-jsonquery stdout data.0.name other
+exec rancher auth logout $ENTRY -o json
+exec sh -c 'awk -v entry="$1" -f rmplugin.awk "$2" > "$2.new" && mv "$2.new" "$2"' sh $ENTRY $RANCHER_CLI_CONFIG_DIR/config.yaml
+! grep 'exec-login' $RANCHER_CLI_CONFIG_DIR/config.yaml
+grep '^  other:$' $RANCHER_CLI_CONFIG_DIR/config.yaml
 
 # The directory recorded storing a credential under that name through the
 # helper "gone", which is not installed: the login refuses before it asks
@@ -30,12 +32,11 @@ cp $RANCHER_CLI_CONFIG_DIR/credhelper-provenance.yaml records-before.yaml
 ttyin -stdin creds.txt
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name second --auth-provider localProvider
 stderr 'error \(CREDENTIAL_STORE_UNAVAILABLE, retryable\)'
-stderr 'the credential helper gone holds a credential stored under'
+stderr 'the credential helper gone has a credential stored under'
 stderr 'if gone is gone for good, remove the .* record for gone from'
 ! stderr 'Enter username'
-exec rancher config list-servers -o json
-jsonquery stdout 'data.#' 1
-jsonquery stdout data.0.name other
+! grep 'exec-login' $RANCHER_CLI_CONFIG_DIR/config.yaml
+grep '^  other:$' $RANCHER_CLI_CONFIG_DIR/config.yaml
 cmp $RANCHER_CLI_CONFIG_DIR/credhelper-provenance.yaml records-before.yaml
 
 # The helper "fake" is installed and fails to erase: the login signs in,
@@ -47,18 +48,35 @@ env FAKEHELPER_STATE=$WORK/helper-state.json
 ttyin -stdin creds.txt
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name third --auth-provider localProvider
 stderr 'error \(CREDENTIAL_STORE_UNAVAILABLE, retryable\)'
-stderr 'the credential helper fake holds a credential stored under'
+stderr 'the credential helper fake has a credential stored under'
 stderr 'stage: commit'
 stderr 'config: notWritten'
 stderr 'session token .*cleanup: revoked'
 stderr 'derived token .*cleanup: revoked'
 stderr 'cluster token .*cleanup: revoked'
 ! stderr 'cleanup: (not|failed|unknown)'
-exec rancher config list-servers -o json
-jsonquery stdout 'data.#' 1
-jsonquery stdout data.0.name other
+! grep 'exec-login' $RANCHER_CLI_CONFIG_DIR/config.yaml
+grep '^  other:$' $RANCHER_CLI_CONFIG_DIR/config.yaml
 cmp $RANCHER_CLI_CONFIG_DIR/credhelper-provenance.yaml records-before.yaml
 
+-- token.txt --
+e2e:secret
 -- creds.txt --
 e2e-user
 e2e-pass
+-- rmplugin.awk --
+# Drops the plugin login named by the variable entry from config.yaml, and the
+# pluginLogins key with it when no other login is left.
+/^[^ ]/ {
+	inp = ($0 == "pluginLogins:")
+	drop = 0
+	if (inp) { hdr = $0; next }
+	print
+	next
+}
+inp && /^  [^ ]/ {
+	drop = ($0 == "  " entry ":")
+	if (!drop && hdr != "") { print hdr; hdr = "" }
+}
+drop { next }
+{ print }

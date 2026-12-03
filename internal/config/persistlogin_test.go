@@ -28,13 +28,23 @@ const persistRestoreBase = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFIC
 
 func persistFixture(t *testing.T, existing *Server) (dir string, cfgPath string) {
 	t.Helper()
+	return persistFixtureAt(t, "prod", existing)
+}
+
+// pluginEntryName is the plugin login the plugin caller's tests write: a
+// plugin login's name carries ExecLoginPrefix.
+const pluginEntryName = "exec-login-r.ex"
+
+// persistFixtureAt is persistFixture with the existing entry under name.
+func persistFixtureAt(t *testing.T, name string, existing *Server) (dir string, cfgPath string) {
+	t.Helper()
 	dir = t.TempDir()
 	t.Setenv(EnvCredentialStore, "")
 	// The file policy is explicit: under auto the login would probe the
 	// keychain and commit to it rather than to the store the test injected.
-	cfg := &Config{Servers: map[string]Server{"other": {URL: "https://other.ex"}}, CurrentServer: "other", TokenReuse: true, CredentialStore: "file"}
+	cfg := &Config{Profiles: map[string]Server{"other": {URL: "https://other.ex"}}, DefaultProfile: "other", TokenReuse: true, CredentialStore: "file"}
 	if existing != nil {
-		cfg.Servers["prod"] = *existing
+		cfg.SetEntry(name, *existing)
 	}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -53,14 +63,14 @@ func pluginInput(dir, name string, store CredStore) PersistLoginInput {
 	return PersistLoginInput{Name: name, CollisionSuffix: true, CanonicalURL: "https://r.ex", CA: persistRestoreBase,
 		Provenance: clierr.ProvenanceExecLogin, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-new"},
 		TokenUserID: "user-a", Bearer: "ext/token-new:s", ExpiresAt: "2026-10-01T00:00:00Z",
-		OwnsEntry: true, ReadOnlyStoreIsFailure: true, OpenStore: fileOpen(store),
+		OwnsEntry: true, OpenStore: fileOpen(store),
 		Decision: &StoreDecision{RequireSetting: true, Policy: "file", DisclosedPlaintextPath: CredentialsFilePath(dir)},
 		Now:      func() time.Time { return time.Date(2026, 9, 4, 18, 0, 0, 0, time.UTC) }}
 }
 
 func loginInput(dir string, store CredStore) PersistLoginInput {
 	in := pluginInput(dir, "prod", store)
-	in.CollisionSuffix, in.OwnsEntry, in.ReadOnlyStoreIsFailure = false, false, false
+	in.CollisionSuffix, in.OwnsEntry = false, false
 	in.Provenance = clierr.ProvenanceDerived
 	in.Decision = nil
 	return in
@@ -69,7 +79,7 @@ func loginInput(dir string, store CredStore) PersistLoginInput {
 func derivedEntry() *Server {
 	return &Server{URL: "https://r.ex", CA: persistRestoreBase, CAFingerprint: "f0",
 		Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"},
-		TokenUserID: "user-a", CredentialExpiresAt: "2026-09-20T08:00:00Z"}
+		User: UserByID("user-a"), CredentialExpiresAt: "2026-09-20T08:00:00Z"}
 }
 
 // testCertificateAndFingerprint returns a self-signed certificate as PEM
@@ -93,14 +103,18 @@ func testCertificateAndFingerprint(t *testing.T) (pemText, fingerprint string) {
 func TestPersistSuccessWritesEntryOnceAndRecordsThePriorToken(t *testing.T) {
 	for _, caller := range []string{"login", "plugin"} {
 		t.Run(caller, func(t *testing.T) {
-			dir, path := persistFixture(t, derivedEntry())
+			name, entry := "prod", derivedEntry()
+			if caller == "plugin" {
+				name, entry.Provenance = pluginEntryName, clierr.ProvenanceExecLogin
+			}
+			dir, path := persistFixtureAt(t, name, entry)
 			writes := 0
 			restore := SetPersistWriteHookForTest(func(string) error { writes++; return nil })
 			t.Cleanup(restore)
 			store := NewFileStore(dir)
 			in := loginInput(dir, store)
 			if caller == "plugin" {
-				in = pluginInput(dir, "prod", store)
+				in = pluginInput(dir, name, store)
 			}
 			out, err := PersistLoginCredential(t.Context(), dir, in)
 			require.NoError(t, err)
@@ -116,10 +130,10 @@ func TestPersistSuccessWritesEntryOnceAndRecordsThePriorToken(t *testing.T) {
 
 			cfg, err := Load(path)
 			require.NoError(t, err)
-			got := cfg.Servers["prod"]
+			got := cfg.Entry(name)
 			assert.Equal(t, in.Provenance, got.Provenance)
 			assert.Equal(t, "token-new", got.TokenRef.Name)
-			assert.Equal(t, "user-a", got.TokenUserID)
+			assert.Equal(t, "user-a", got.User.ID)
 			assert.Equal(t, "2026-10-01T00:00:00Z", got.CredentialExpiresAt)
 			assert.Equal(t, persistRestoreBase, got.CA, "an update never changes trust")
 			assert.Equal(t, "f0", got.CAFingerprint)
@@ -130,10 +144,10 @@ func TestPersistSuccessWritesEntryOnceAndRecordsThePriorToken(t *testing.T) {
 			assert.Equal(t, "2026-09-20T08:00:00Z", got.SupersededTokens[0].ExpiresAt)
 			assert.Equal(t, "2026-09-04T18:00:00Z", got.SupersededTokens[0].SupersededAt)
 			assert.Equal(t, got.SupersededTokens, out.SupersededTokens)
-			assert.Equal(t, "other", cfg.CurrentServer, "CurrentServer never changes")
+			assert.Equal(t, "other", cfg.DefaultProfile, "CurrentServer never changes")
 			assert.Equal(t, "other", out.CurrentServer)
 			assert.True(t, out.CurrentServerValid)
-			tok, err := store.GetToken(ServerRef{Name: "prod", URL: "https://r.ex"})
+			tok, err := store.GetToken(ServerRef{Name: name, URL: "https://r.ex"})
 			require.NoError(t, err)
 			assert.Equal(t, "ext/token-new:s", tok)
 		})
@@ -157,7 +171,7 @@ func TestPersistNeverRecordsAPriorTokenTheCLIDidNotCreate(t *testing.T) {
 			require.NoError(t, err)
 			cfg, err := Load(path)
 			require.NoError(t, err)
-			assert.Empty(t, cfg.Servers["prod"].SupersededTokens)
+			assert.Empty(t, cfg.Entry("prod").SupersededTokens)
 		})
 	}
 }
@@ -174,9 +188,9 @@ func TestPersistCreatesAnAbsentEntryForThePluginCallerOnly(t *testing.T) {
 	assert.Equal(t, "exec-login-r.ex", out.Name)
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	require.Contains(t, cfg.Servers, "exec-login-r.ex", "the absent entry was created")
-	assert.Equal(t, persistRestoreBase, cfg.Servers["exec-login-r.ex"].CA)
-	assert.Empty(t, cfg.Servers["exec-login-r.ex"].SupersededTokens)
+	require.Contains(t, cfg.EntryNames(), "exec-login-r.ex", "the absent entry was created")
+	assert.Equal(t, persistRestoreBase, cfg.Entry("exec-login-r.ex").CA)
+	assert.Empty(t, cfg.Entry("exec-login-r.ex").SupersededTokens)
 
 	// A same-URL plugin entry is reused, never duplicated.
 	out, err = PersistLoginCredential(t.Context(), dir, pluginInput(dir, "exec-login-r.ex", store))
@@ -184,12 +198,12 @@ func TestPersistCreatesAnAbsentEntryForThePluginCallerOnly(t *testing.T) {
 	assert.Equal(t, "exec-login-r.ex", out.Name)
 	cfg, err = Load(path)
 	require.NoError(t, err)
-	assert.Len(t, cfg.Servers, 2, "the same-URL entry is reused, never duplicated")
+	assert.Equal(t, 2, cfg.EntryCount(), "the same-URL entry is reused, never duplicated")
 
 	// A different-URL collision takes the next free suffix.
 	cfg, _ = Load(path)
-	cfg.Servers["exec-login-x"] = Server{URL: "https://elsewhere.ex"}
-	cfg.Servers["exec-login-x-2"] = Server{URL: "https://elsewhere2.ex"}
+	cfg.SetEntry("exec-login-x", Server{URL: "https://elsewhere.ex"})
+	cfg.SetEntry("exec-login-x-2", Server{URL: "https://elsewhere2.ex"})
 	require.NoError(t, cfg.Write())
 	out, err = PersistLoginCredential(t.Context(), dir, pluginInput(dir, "exec-login-x", store))
 	require.NoError(t, err)
@@ -207,7 +221,11 @@ func TestPersistCreatesAnAbsentEntryForThePluginCallerOnly(t *testing.T) {
 func TestPersistEntryWriteFailureTouchesNothing(t *testing.T) {
 	for _, caller := range []string{"login", "plugin"} {
 		t.Run(caller, func(t *testing.T) {
-			dir, path := persistFixture(t, derivedEntry())
+			name, entry := "prod", derivedEntry()
+			if caller == "plugin" {
+				name, entry.Provenance = pluginEntryName, clierr.ProvenanceExecLogin
+			}
+			dir, path := persistFixtureAt(t, name, entry)
 			before, _ := os.ReadFile(path)
 			restore := SetPersistWriteHookForTest(func(step string) error {
 				if step == "entry" {
@@ -219,7 +237,7 @@ func TestPersistEntryWriteFailureTouchesNothing(t *testing.T) {
 			store := NewFileStore(dir)
 			in := loginInput(dir, store)
 			if caller == "plugin" {
-				in = pluginInput(dir, "prod", store)
+				in = pluginInput(dir, name, store)
 			}
 			out, err := PersistLoginCredential(t.Context(), dir, in)
 			require.ErrorContains(t, err, "disk full")
@@ -227,7 +245,7 @@ func TestPersistEntryWriteFailureTouchesNothing(t *testing.T) {
 			assert.Nil(t, out.Commit)
 			after, _ := os.ReadFile(path)
 			assert.Equal(t, string(before), string(after))
-			_, gerr := store.GetToken(ServerRef{Name: "prod"})
+			_, gerr := store.GetToken(ServerRef{Name: name})
 			require.ErrorIs(t, gerr, ErrNoToken)
 		})
 	}
@@ -289,16 +307,16 @@ func TestPersistRollsBackOnEveryErrorCarryingCommit(t *testing.T) {
 			cfg, lerr := Load(path)
 			require.NoError(t, lerr)
 			if tc.existing == nil {
-				_, present := cfg.Servers[name]
+				_, present := cfg.LookupEntry(name)
 				assert.False(t, present, "a created entry is removed")
 			} else {
-				got := cfg.Servers[name]
+				got := cfg.Entry(name)
 				assert.NotEqual(t, before.CacheBindingID, got.CacheBindingID, "all but the id, which never moves back")
 				assert.False(t, got.Paused(), "and the rollback, the change's last write, resumes cache writes")
 				before.CacheBindingID = got.CacheBindingID
 				assert.Equal(t, before, got, "an updated entry is restored to its snapshot")
 			}
-			assert.Equal(t, "other", cfg.CurrentServer)
+			assert.Equal(t, "other", cfg.DefaultProfile)
 		})
 	}
 }
@@ -324,48 +342,29 @@ func TestPersistKeepsACreatedEntryWhenTheCallerCannotClearTheStore(t *testing.T)
 	assert.True(t, out.Commit.HelperRecordRetained)
 	assert.Equal(t, clierr.BackendExec, out.Commit.Backend)
 	cfg, _ := Load(path)
-	got, present := cfg.Servers["exec-login-r.ex"]
+	got, present := cfg.LookupEntry("exec-login-r.ex")
 	require.True(t, present)
 	assert.Equal(t, "https://r.ex", got.URL)
 	assert.Equal(t, clierr.ProvenanceExecLogin, got.Provenance)
 	assert.Nil(t, got.TokenRef, "the entry never names a token the caller will revoke")
-	assert.Empty(t, got.TokenUserID)
+	assert.Empty(t, got.User.ID)
 	assert.Empty(t, got.CredentialExpiresAt)
 	assert.Len(t, got.CacheBindingID, randomIDLen, "the handle carries the id the change's first write gave it")
 	assert.False(t, got.Paused(), "and its write, the change's last, resumes cache writes")
 }
 
-// TestPersistReadOnlyHelperForLoginRestoresAndReturnsTheSentinel
-// asserts auth login's warn-and-succeed input: the entry goes back to its
-// snapshot, nothing is stored, the sentinel is returned for the caller,
-// and a pending guided-trust CA is still applied to the restored entry.
-func TestPersistReadOnlyHelperForLoginRestoresAndReturnsTheSentinel(t *testing.T) {
-	dir, path := persistFixture(t, derivedEntry())
-	st := failStore{CredStore: NewFileStore(dir),
-		out: CommitOutcome{Backend: clierr.BackendExec, State: CommitNotWritten, PriorSource: clierr.PriorUnknown},
-		err: errors.Join(ErrTokenStoreUnsupported, errors.New("helper: read-only"))}
-	in := loginInput(dir, st)
-	in.PendingTrust = &PendingTrust{CA: "-----BEGIN CERTIFICATE-----\nNEW\n-----END CERTIFICATE-----\n", Fingerprint: "f1"}
-	out, err := PersistLoginCredential(t.Context(), dir, in)
-	require.ErrorIs(t, err, ErrTokenStoreUnsupported)
-	assert.Equal(t, clierr.ConfigWritten, out.ConfigState)
-	cfg, _ := Load(path)
-	got := cfg.Servers["prod"]
-	assert.Equal(t, "token-old", got.TokenRef.Name, "metadata restored from the snapshot")
-	assert.Empty(t, got.SupersededTokens)
-	assert.Equal(t, in.PendingTrust.CA, got.CA, "trust the user accepted is persisted as today")
-	assert.Equal(t, "f1", got.CAFingerprint)
-}
-
 // TestPersistRollbackFailureReportsConfigRecovery asserts a failed
 // rollback write leaves the entry as written, reports rollbackFailed, and
-// carries the entry, the exact prior snapshot, and the delete-server
-// command; a create carries no prior.
+// carries the entry, the exact prior snapshot, and the command that removes
+// the entry (auth delete-profile for a profile, config edit for a kubectl
+// login); a create carries no prior.
 func TestPersistRollbackFailureReportsConfigRecovery(t *testing.T) {
 	for _, existing := range []*Server{derivedEntry(), nil} {
 		label, name := "update", "prod"
+		wantCommand := clierr.RancherOwnProfile + " " + string(DeleteProfileWords) + " " + clierr.ShellQuote(name)
 		if existing == nil {
 			label, name = "create", "exec-login-r.ex"
+			wantCommand = clierr.Rancher + " " + string(EditWords)
 		}
 		t.Run(label, func(t *testing.T) {
 			dir, path := persistFixture(t, existing)
@@ -382,9 +381,9 @@ func TestPersistRollbackFailureReportsConfigRecovery(t *testing.T) {
 			assert.Equal(t, clierr.ConfigRollbackFailed, out.ConfigState)
 			require.NotNil(t, out.ConfigRecovery)
 			assert.Equal(t, name, out.ConfigRecovery.Entry)
-			assert.Equal(t, clierr.Rancher+" config delete-server "+clierr.ShellQuote(name), out.ConfigRecovery.Command)
+			assert.Equal(t, wantCommand, out.ConfigRecovery.Command)
 			cfg, _ := Load(path)
-			assert.Equal(t, "token-new", cfg.Servers[name].TokenRef.Name, "the entry stays as written after the failed rollback")
+			assert.Equal(t, "token-new", cfg.Entry(name).TokenRef.Name, "the entry stays as written after the failed rollback")
 			if existing == nil {
 				assert.Nil(t, out.ConfigRecovery.Prior)
 				return
@@ -396,7 +395,7 @@ func TestPersistRollbackFailureReportsConfigRecovery(t *testing.T) {
 			assert.Equal(t, "f0", prior.CAFingerprint)
 			assert.Equal(t, existing.Provenance, prior.Provenance)
 			assert.Equal(t, existing.TokenRef, prior.TokenRef)
-			assert.Equal(t, existing.TokenUserID, prior.TokenUserID)
+			assert.Equal(t, existing.User.ID, prior.TokenUserID)
 			assert.Equal(t, existing.CredentialExpiresAt, prior.CredentialExpiresAt)
 		})
 	}
@@ -437,7 +436,7 @@ func TestPersistRecoveryCommandQuotesAHostileEntryName(t *testing.T) {
 	existing := derivedEntry()
 	dir, path := persistFixture(t, nil)
 	cfg, _ := Load(path)
-	cfg.Servers[hostile] = *existing
+	cfg.SetEntry(hostile, *existing)
 	require.NoError(t, cfg.Write())
 	restore := SetPersistWriteHookForTest(func(step string) error {
 		if step == "rollback" {
@@ -451,12 +450,12 @@ func TestPersistRecoveryCommandQuotesAHostileEntryName(t *testing.T) {
 	in.Name = hostile
 	out, _ := PersistLoginCredential(t.Context(), dir, in)
 	require.NotNil(t, out.ConfigRecovery)
-	assert.Equal(t, clierr.Rancher+" config delete-server 'prod it; rm -rf /'", out.ConfigRecovery.Command)
+	assert.Equal(t, clierr.RancherOwnProfile+" "+string(DeleteProfileWords)+" 'prod it; rm -rf /'", out.ConfigRecovery.Command)
 	cmd := exec.Command("/bin/sh", "-c", "printf '%s\\n' "+strings.TrimPrefix(clierr.ExpandRemedies(out.ConfigRecovery.Command, ""), "rancher "))
 	cmd.Env = testfs.EnvWithoutGit()
 	words, err := cmd.Output()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"config", "delete-server", hostile}, strings.Split(strings.TrimRight(string(words), "\n"), "\n"))
+	assert.Equal(t, append(strings.Fields(string(DeleteProfileWords)), hostile), strings.Split(strings.TrimRight(string(words), "\n"), "\n"))
 }
 
 // TestPersistRevalidationAbortsBeforeAnyWrite asserts the plugin
@@ -558,10 +557,10 @@ func TestPersistPreCheckRunsUnderTheLockBeforeAnyWrite(t *testing.T) {
 	before, _ := os.ReadFile(path)
 	in := loginInput(dir, NewFileStore(dir))
 	in.PreCheck = func(cfg *Config) error {
-		if _, ok := cfg.Servers["prod"]; !ok {
+		if _, ok := cfg.LookupEntry("prod"); !ok {
 			return errors.New("missing")
 		}
-		return clierr.New(clierr.CodeConflict, "server entry \"prod\" changed during login")
+		return clierr.New(clierr.CodeConflict, "profile \"prod\" changed during login")
 	}
 	_, err := PersistLoginCredential(t.Context(), dir, in)
 	require.ErrorContains(t, err, "changed during login")
@@ -593,8 +592,8 @@ func TestPersistPendingTrustWriteFailureCompensatesAndRestores(t *testing.T) {
 	tok, _ := store.GetToken(ServerRef{Name: "prod", URL: "https://r.ex"})
 	assert.Equal(t, "ext/token-old:s", tok, "the prior credential is back")
 	cfg, _ := Load(path)
-	assert.Equal(t, "token-old", cfg.Servers["prod"].TokenRef.Name)
-	assert.Equal(t, persistRestoreBase, cfg.Servers["prod"].CA)
+	assert.Equal(t, "token-old", cfg.Entry("prod").TokenRef.Name)
+	assert.Equal(t, persistRestoreBase, cfg.Entry("prod").CA)
 }
 
 // TestPersistSuccessStatesAreSuccessForEveryBackend asserts the nil-error
@@ -604,8 +603,8 @@ func TestPersistPendingTrustWriteFailureCompensatesAndRestores(t *testing.T) {
 func TestPersistSuccessStatesAreSuccessForEveryBackend(t *testing.T) {
 	t.Run("exec helperNonAtomic", func(t *testing.T) {
 		useFakeHelper(t, "ok")
-		dir, _ := persistFixture(t, derivedEntry())
-		in := pluginInput(dir, "prod", nil)
+		dir, _ := persistFixtureAt(t, pluginEntryName, execLoginEntry(persistRestoreBase, false))
+		in := pluginInput(dir, pluginEntryName, nil)
 		in.OpenStore = func(string, string) (CredStore, string, error) { return OpenResolvedStore("exec:fake", dir) }
 		out, err := PersistLoginCredential(t.Context(), dir, in)
 		require.NoError(t, err)
@@ -802,13 +801,13 @@ func TestPersistIdentityRevertFailureRollsTheEntryBack(t *testing.T) {
 
 	after, lerr := Load(path)
 	require.NoError(t, lerr)
-	got := after.Servers["prod"]
+	got := after.Entry("prod")
 	assert.NotEqual(t, snapshot.CacheBindingID, got.CacheBindingID, "all but the id, which never moves back")
 	assert.False(t, got.Paused())
 	want := *snapshot
 	want.CacheBindingID = got.CacheBindingID
 	assert.Equal(t, want, got, "a login that stored nothing leaves the entry as it found it")
-	assert.Equal(t, "token-old", after.Servers["prod"].TokenRef.Name)
+	assert.Equal(t, "token-old", after.Entry("prod").TokenRef.Name)
 }
 
 // TestPersistKeychainUnreadablePriorRefusesTheLogin asserts that a
@@ -872,13 +871,13 @@ func TestUpdateServerEntryWritesOnlyWhenChanged(t *testing.T) {
 	writes := 0
 	restore := SetPersistWriteHookForTest(func(string) error { writes++; return nil })
 	t.Cleanup(restore)
-	require.NoError(t, UpdateServerEntry(t.Context(), dir, "prod", func(*Server) bool { return false }))
+	require.NoError(t, UpdateServerEntry(t.Context(), ReadStrict, dir, "prod", func(*Server) bool { return false }))
 	assert.Equal(t, 0, writes)
-	require.NoError(t, UpdateServerEntry(t.Context(), dir, "prod", func(s *Server) bool { s.LoggedOutAt = "now"; return true }))
+	require.NoError(t, UpdateServerEntry(t.Context(), ReadStrict, dir, "prod", func(s *Server) bool { s.LoggedOutAt = "now"; return true }))
 	assert.Equal(t, 1, writes)
 	cfg, _ := Load(path)
-	assert.Equal(t, "now", cfg.Servers["prod"].LoggedOutAt)
-	err := UpdateServerEntry(t.Context(), dir, "nope", func(*Server) bool { return true })
+	assert.Equal(t, "now", cfg.Entry("prod").LoggedOutAt)
+	err := UpdateServerEntry(t.Context(), ReadStrict, dir, "nope", func(*Server) bool { return true })
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -890,7 +889,7 @@ func declaredFixture(t *testing.T, declared string) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv(EnvCredentialStore, "")
-	cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}}, CurrentServer: "prod", CredentialStore: declared}
+	cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}, DefaultProfile: "prod", CredentialStore: declared}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return dir
@@ -1100,7 +1099,7 @@ func TestAnUndisclosedPlaintextCommitIsAbortedOnABareDirectory(t *testing.T) {
 			keyringUsable = func() error { return errNoKeychainSession }
 			resetKeyringUsableCache()
 			t.Cleanup(func() { keyringUsable = old; resetKeyringUsableCache() })
-			cfg := &Config{Servers: map[string]Server{}, TokenReuse: true}
+			cfg := &Config{Profiles: map[string]Server{}, TokenReuse: true}
 			cfg.SetPath(FilePath(dir))
 			require.NoError(t, cfg.Write())
 
@@ -1134,7 +1133,7 @@ func TestALoginPassesATypedStoreErrorThroughRatherThanAborting(t *testing.T) {
 	keyring.MockInit()
 	t.Setenv(EnvCredentialStore, "")
 	dir := t.TempDir()
-	cfg := &Config{Servers: map[string]Server{"staging": {URL: "https://s.ex"}, "qa": {URL: "https://q.ex"}}, TokenReuse: true}
+	cfg := &Config{Profiles: map[string]Server{"staging": {URL: "https://s.ex"}, "qa": {URL: "https://q.ex"}}, TokenReuse: true}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "staging", URL: "https://s.ex"}, "staging-tok"))

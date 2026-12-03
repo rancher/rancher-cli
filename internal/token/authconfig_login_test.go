@@ -397,7 +397,7 @@ func TestAnEntryWithNoIDSendsNoConfigName(t *testing.T) {
 			require.Error(t, err)
 		default:
 			dir := t.TempDir()
-			cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: name == "get-token plugin login", CredentialStore: "file"}
+			cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: name == "get-token plugin login", CredentialStore: "file"}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 			cmd := tokenCmd{dir: dir, store: config.NewFileStore(dir), anchor: anchorFor(dir)}
@@ -456,7 +456,7 @@ func TestTwoAzureConfigsUseTheChosenOnesClientEndpointsAndName(t *testing.T) {
 }
 
 // TestAnAzureSignInOfTheGetTokenLoginsSendsTheConfigName asserts the OAuth
-// path's login request carries configName for the plugin-created login and
+// path's login request carries configName for the kubectl login and
 // for the direct sign-in of get-token, which share the sign-in with auth
 // login.
 func TestAnAzureSignInOfTheGetTokenLoginsSendsTheConfigName(t *testing.T) {

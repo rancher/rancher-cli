@@ -213,7 +213,7 @@ func TestStatusConfigKeyCases(t *testing.T) {
 		{name: "invalid", yaml: `telemetry: maybe`, key: "maybe", state: "on", decidedBy: "default", wantInText: `telemetry: "maybe"`, warns: true},
 		{name: "space and newline", yaml: "telemetry: \"a b\\nc\"", key: "a b\nc", state: "on", decidedBy: "default", wantInText: `telemetry: "a b\nc"`, warns: true},
 		{name: "empty", yaml: `telemetry: ""`, key: "", state: "on", decidedBy: "default", wantInText: `telemetry: ""`, warns: true},
-		{name: "absent", yaml: `currentServer: ""`, state: "on", decidedBy: "default"},
+		{name: "absent", yaml: `defaultProfile: ""`, state: "on", decidedBy: "default"},
 		{name: "null", yaml: `telemetry:`, state: "on", decidedBy: "default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -283,7 +283,7 @@ func TestStatusVariableValues(t *testing.T) {
 			controlsEnv(t)
 			t.Setenv(telemetry.EnvTelemetry, tc.value)
 			dir := newDir(t)
-			writeConfig(t, dir, "currentServer: \"\"\n")
+			writeConfig(t, dir, "defaultProfile: \"\"\n")
 			res, err := execute(t, NewStatus(dir, telemetry.ExperimentView{}, releaseVersion))
 			require.NoError(t, err)
 			d := dataMap(t, res)

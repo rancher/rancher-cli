@@ -64,11 +64,11 @@ func TestThePluginSendsNothingForAnEntryThatCannotBeUsed(t *testing.T) {
 		return append([]string{"auth", "get-token", "--server", "https://admin:1234", "--cluster", "c-2"}, extra...)
 	}
 	for _, tc := range []pluginRow{
-		{name: "the identified entry", argv: get("--name", "x"), url: "{url}/pq@x", reason: rawAt, opening: "the call names server entry 'x' and runs for <unusable URL>;"},
+		{name: "the identified entry", argv: get("--name", "x"), url: "{url}/pq@x", reason: rawAt, opening: "the call names profile 'x' and runs for <unusable URL>;"},
 		{name: "the identified entry, a usable entry at the server", argv: get("--name", "x"), url: "{url}/pq@x", usable: true, vouched: true, reason: rawAt,
-			opening: "the call names server entry 'x' and runs for {url};"},
-		{name: "the entries that record the user", argv: get("--user-id", "u-abc12"), url: "{url}/pq@x", reason: rawAt, opening: "the call runs for <unusable URL>, where server entry 'x' is registered;"},
-		{name: "the ranked entries of the URL", argv: get(), url: "{url}/pq@x", reason: rawAt, opening: "the call runs for <unusable URL>, where server entry 'x' is registered;"},
+			opening: "the call names profile 'x' and runs for {url};"},
+		{name: "the entries that record the user", argv: get("--user-id", "u-abc12"), url: "{url}/pq@x", reason: rawAt, opening: "the call runs for <unusable URL>, the server of profile 'x';"},
+		{name: "the ranked entries of the URL", argv: get(), url: "{url}/pq@x", reason: rawAt, opening: "the call runs for <unusable URL>, the server of profile 'x';"},
 		{name: "the plugin login entry after an identified entry with no login", argv: get("--name", "y"), url: "{url}/pq@x", reuse: true, usable: true, signsIn: true},
 		{name: "the same with a user", argv: get("--name", "y", "--user-id", "u-abc12"), url: "{url}/pq@x", reuse: true, usable: true, signsIn: true},
 		{name: "an identified entry with no login, no token reuse", argv: get("--name", "y"), url: "{url}/pq@x", usable: true, signsIn: true},
@@ -102,7 +102,7 @@ func TestThePluginSendsNothingForAnEntryThatCannotBeUsed(t *testing.T) {
 				require.NoError(t, err)
 				cfg.TokenReuse = tc.reuse
 				if tc.usable {
-					cfg.Servers["y"] = config.Server{URL: srv.URL, TokenUserID: "u-abc12"}
+					setEntry(cfg, "y", config.Server{URL: srv.URL, User: config.UserByID("u-abc12")})
 				}
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
@@ -135,12 +135,12 @@ func TestThePluginSendsNothingForAnEntryThatCannotBeUsed(t *testing.T) {
 			ce := renderedError(t, "", stderr[strings.Index(stderr, "error ("):])
 			assert.Equal(t, string(clierr.CodeConflict), ce.Code, "stderr: %s", stderr)
 			assert.Contains(t, ce.Message, "cannot be used: "+tc.reason)
-			assert.Contains(t, ce.Message, "the server URL in server entry '"+map[bool]string{false: "x", true: "exec-login-o"}[tc.reuse]+"'")
+			assert.Contains(t, ce.Message, "the server URL in profile '"+map[bool]string{false: "x", true: "exec-login-o"}[tc.reuse]+"'")
 			if tc.opening != "" {
 				assert.True(t, strings.HasPrefix(ce.Message, strings.ReplaceAll(tc.opening, "{url}", srv.URL)), "message: %s", ce.Message)
 			}
 			if tc.vouched {
-				assert.Contains(t, ce.Message, "to use "+srv.URL+", regenerate it from an entry registered there")
+				assert.Contains(t, ce.Message, "to use "+srv.URL+", regenerate it from a profile or kubectl login at that server")
 			} else {
 				assert.NotContains(t, ce.Message, "to use ")
 			}

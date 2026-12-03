@@ -83,7 +83,7 @@ func newOwnerFixture(t *testing.T, reuse bool, opts testrancher.Options) *ownerF
 	x.srv = httptest.NewServer(x.f)
 	t.Cleanup(x.srv.Close)
 	x.dir = t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: reuse, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(x.dir))
 	require.NoError(t, cfg.Write())
 	x.store = &readRecorder{CredStore: config.NewFileStore(x.dir)}
@@ -108,13 +108,13 @@ func (x *ownerFixture) entry(name, user, owner string, plugin bool) {
 	x.t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(x.t, err)
-	s := cfg.Servers[name]
-	s.URL, s.TokenUserID = x.srv.URL, owner
+	s := cfg.Entry(name)
+	s.URL, s.User = x.srv.URL, config.UserByID(owner)
 	if plugin {
 		s.Provenance = clierr.ProvenanceExecLogin
 	}
 	require.NoError(x.t, config.AdvanceCacheBinding(&s))
-	cfg.Servers[name] = s
+	setEntry(cfg, name, s)
 	require.NoError(x.t, cfg.Write())
 	if user != "" {
 		require.NoError(x.t, x.store.SetToken(config.ServerRef{Name: name, URL: x.srv.URL}, acquireFor(x.t, x.srv, user)))
@@ -137,7 +137,7 @@ func (x *ownerFixture) stored(name string) (string, config.Server) {
 		tok, err = "", nil
 	}
 	require.NoError(x.t, err)
-	return tok, cfg.Servers[name]
+	return tok, cfg.Entry(name)
 }
 
 // seen is a copy of the requests received so far.
@@ -238,6 +238,12 @@ func (x *ownerFixture) revoked() int {
 	return n
 }
 
+// pluginLoginRemovalText is the commands that remove the kubectl login entry,
+// as an invocation prints them.
+func pluginLoginRemovalText(entry string) string {
+	return clierr.ExpandRemedies(config.PluginLoginRemoval(entry).String(), "")
+}
+
 // refusal is err's message with every remedy written for the default
 // directory.
 func refusal(t *testing.T, err error) (*clierr.Error, string) {
@@ -260,8 +266,8 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		_, err := x.call("prod-c-test", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "server entry 'prod' holds the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
-			"pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin; or regenerate the kubeconfig from an entry that holds the login of 'user-alice' with: "+
+		assert.Equal(t, "profile 'prod' has the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
+			"pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin; or regenerate the kubeconfig from a profile that has the login of 'user-alice' with: "+
 			"rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 		assert.Equal(t, "rancher auth login 'prod' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 		assert.Empty(t, x.seen(), "no request is made with the other user's login")
@@ -271,7 +277,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		x.entry("prod", "bob", "user-bob", false)
 		cfg, err := config.Load(config.FilePath(x.dir))
 		require.NoError(t, err)
-		cfg.CurrentServer = "prod"
+		cfg.DefaultProfile = "prod"
 		require.NoError(t, cfg.Write())
 		_, err = x.call("prod-c-test", "user-alice", "", nil)
 		_, msg := refusal(t, err)
@@ -301,14 +307,14 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 			_, err := x.call(x.pluginEntry()+"-c-test", "user-alice", "alice", nil)
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			state := "holds the login of Rancher user 'user-bob'"
+			state := "has the login of Rancher user 'user-bob'"
 			if !holds {
 				state = "was last logged in as Rancher user 'user-bob'"
 			}
-			assert.Equal(t, "server entry '"+x.pluginEntry()+"', a plugin login entry, "+state+", and this exec block names user 'user-alice' with --user-id; "+
-				"remove '"+x.pluginEntry()+"' with: rancher auth logout '"+x.pluginEntry()+"'; then rancher config delete-server '"+x.pluginEntry()+"'; "+
+			assert.Equal(t, config.EntryLabel(x.pluginEntry())+" "+state+", and this exec block names user 'user-alice' with --user-id; "+
+				"remove '"+x.pluginEntry()+"' with: "+pluginLoginRemovalText(x.pluginEntry())+"; "+
 				"<name> stands for a name of your choice; the next call signs in as 'user-alice' in a terminal; or it uses a login piped to: rancher auth login <name> --url '"+x.serverID()+"' --token-stdin; "+
-				"or regenerate the kubeconfig from an entry that holds the login of 'user-alice' with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+				"or regenerate the kubeconfig from a profile that has the login of 'user-alice' with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 			assert.Empty(t, ce.Hint, "removing an entry is no hint")
 			assert.Empty(t, x.seen(), "no request, and no sign-in")
 			after, afterEntry := x.stored(x.pluginEntry())
@@ -323,8 +329,8 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		_, err := x.call("prod-c-test", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "server entry 'prod' records Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
-			"set --user-id 'user-bob' in the exec block, or give --name of an entry that records 'user-alice'; "+
+		assert.Equal(t, "profile 'prod' records Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
+			"set --user-id 'user-bob' in the exec block, or give --name of a profile or kubectl login that records 'user-alice'; "+
 			"or regenerate the kubeconfig with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 		assert.Empty(t, x.seen(), "no request is made")
 	})
@@ -365,7 +371,7 @@ func TestUserIDCreatedTokenOwnerIsChecked(t *testing.T) {
 		_, err := x.call("prod-c-test", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "the stored login of server entry 'prod' belongs to Rancher user 'user-bob', not to 'user-alice', which this exec block names with --user-id; "+
+		assert.Equal(t, "the stored login of profile 'prod' belongs to Rancher user 'user-bob', not to 'user-alice', which this exec block names with --user-id; "+
 			"the token created from it was revoked; pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin", msg)
 		assert.Equal(t, "rancher auth login 'prod' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 		assert.Equal(t, 1, x.revoked(), "the created token is revoked")
@@ -377,12 +383,12 @@ func TestUserIDCreatedTokenOwnerIsChecked(t *testing.T) {
 		_, err := x.call("prod-c-test", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeGeneric, ce.Code)
-		assert.Equal(t, "the token create response for server entry 'prod' named no owner; it cannot be checked against --user-id 'user-alice'; the token was revoked", msg)
+		assert.Equal(t, "the token create response for profile 'prod' named no owner; it cannot be checked against --user-id 'user-alice'; the token was revoked", msg)
 		assert.Equal(t, 1, x.revoked())
 		assert.False(t, x.cached("prod-c-test", "user-alice"))
 	})
 	removal := func(x *ownerFixture, entry string) string {
-		return "remove '" + entry + "' with: rancher auth logout '" + entry + "'; then rancher config delete-server '" + entry + "'; " +
+		return "remove '" + entry + "' with: " + pluginLoginRemovalText(entry) + "; " +
 			"<name> stands for a name of your choice; the next call signs in as 'user-alice' in a terminal; or it uses a login piped to: rancher auth login <name> --url '" + x.serverID() +
 			"' --token-stdin"
 	}
@@ -393,7 +399,7 @@ func TestUserIDCreatedTokenOwnerIsChecked(t *testing.T) {
 		before, beforeEntry := x.stored(x.pluginEntryOf("user-alice"))
 		_, err := x.call("prod-c-test", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
-		assert.Equal(t, "the stored login of server entry '"+x.pluginEntryOf("user-alice")+"' belongs to Rancher user 'user-bob', "+
+		assert.Equal(t, "the stored login of "+config.EntryLabel(x.pluginEntryOf("user-alice"))+" belongs to Rancher user 'user-bob', "+
 			"not to 'user-alice', which this exec block names with --user-id; the token created from it was revoked; "+removal(x, x.pluginEntryOf("user-alice")), msg)
 		assert.Empty(t, ce.Hint)
 		after, afterEntry := x.stored(x.pluginEntryOf("user-alice"))
@@ -406,7 +412,7 @@ func TestUserIDCreatedTokenOwnerIsChecked(t *testing.T) {
 		x.entry(x.pluginEntry(), "bob", "", true)
 		_, err := x.call(x.pluginEntry()+"-c-test", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
-		assert.Equal(t, "the stored login of server entry '"+x.pluginEntry()+"' belongs to Rancher user 'user-bob', not to 'user-alice', which this exec block names with --user-id; "+
+		assert.Equal(t, "the stored login of "+config.EntryLabel(x.pluginEntry())+" belongs to Rancher user 'user-bob', not to 'user-alice', which this exec block names with --user-id; "+
 			"the token created from it was revoked; "+removal(x, x.pluginEntry()), msg)
 		assert.Empty(t, ce.Hint)
 		assert.Equal(t, 1, x.revoked())
@@ -416,7 +422,7 @@ func TestUserIDCreatedTokenOwnerIsChecked(t *testing.T) {
 		x.entry(x.pluginEntryOf("user-alice"), "bob", "user-alice", true)
 		_, err := x.call("kube-c-test", "user-alice", "", nil)
 		_, msg := refusal(t, err)
-		assert.True(t, strings.HasPrefix(msg, "the stored login of server entry '"+x.pluginEntryOf("user-alice")+"' belongs to Rancher user 'user-bob'"), msg)
+		assert.True(t, strings.HasPrefix(msg, "the stored login of "+config.EntryLabel(x.pluginEntryOf("user-alice"))+" belongs to Rancher user 'user-bob'"), msg)
 		assert.False(t, x.cached("kube-c-test", "user-alice"))
 	})
 	t.Run("the chosen plugin login entry's login of the user", func(t *testing.T) {
@@ -438,7 +444,7 @@ func TestUserIDFailsClosedWithoutExtTokens(t *testing.T) {
 	_, err := x.call("prod-c-test", "user-alice", "", nil)
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeCapabilityUnsupported, ce.Code)
-	assert.Equal(t, "this Rancher does not serve ext.cattle.io; no token create reports whose login server entry 'prod' holds, and --user-id 'user-alice' cannot be checked; Rancher 2.14 or later is required", msg)
+	assert.Equal(t, "this Rancher does not serve ext.cattle.io; no token create response names the Rancher user of the login of profile 'prod', and --user-id 'user-alice' cannot be checked; Rancher 2.14 or later is required", msg)
 	assert.False(t, x.cached("prod-c-test", "user-alice"))
 
 	got, err := x.call("prod-c-test", "", "", nil)
@@ -476,7 +482,7 @@ func TestUserIDNeverReadsOrWritesAnotherUsersPluginLoginEntry(t *testing.T) {
 			assert.Equal(t, pluginBefore, pluginAfter)
 			own, ownEntry := x.stored(x.pluginEntryOf("user-carol"))
 			assert.NotEmpty(t, own, "the call's own plugin login entry is logged in")
-			assert.Equal(t, "user-carol", ownEntry.TokenUserID)
+			assert.Equal(t, "user-carol", ownEntry.User.ID)
 			assert.True(t, x.cached(name, "user-carol"), "the token is cached under the name and the user id")
 
 			_, err = x.call(name, "user-carol", "", nil)
@@ -486,9 +492,9 @@ func TestUserIDNeverReadsOrWritesAnotherUsersPluginLoginEntry(t *testing.T) {
 			assert.True(t, x.cached(name, "user-carol"), "another user's entry changing does not end the record")
 			cfg, lerr := config.Load(config.FilePath(x.dir))
 			require.NoError(t, lerr)
-			s := cfg.Servers[x.pluginEntryOf("user-carol")]
+			s := cfg.Entry(x.pluginEntryOf("user-carol"))
 			require.NoError(t, config.AdvanceCacheBinding(&s))
-			cfg.Servers[x.pluginEntryOf("user-carol")] = s
+			setEntry(cfg, x.pluginEntryOf("user-carol"), s)
 			require.NoError(t, cfg.Write())
 			assert.False(t, x.cached(name, "user-carol"), "a change of the user's own entry does")
 		})
@@ -502,7 +508,7 @@ func TestUserIDNeverReadsOrWritesAnotherUsersPluginLoginEntry(t *testing.T) {
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in as 'user-carol'; "+
 			"or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
-			"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that holds a login with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+			"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
 		assert.Equal(t, "rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 	})
 }
@@ -599,7 +605,7 @@ func TestUserIDPluginCreatedLoginChecksBothCreates(t *testing.T) {
 		assert.Equal(t, "user-carol", got)
 		login, s := x.stored(x.pluginEntryOf("user-carol"))
 		assert.NotEmpty(t, login, "the entry is named for the server and the user")
-		assert.Equal(t, "user-carol", s.TokenUserID)
+		assert.Equal(t, "user-carol", s.User.ID)
 		_, hostOnly := x.stored(x.pluginEntry())
 		assert.Empty(t, hostOnly.URL, "the host-only name is for calls without --user-id")
 		assert.Empty(t, x.ownerReviews(), "both creates name the owner")
@@ -644,7 +650,7 @@ func TestUserIDPluginCreatedLoginChecksBothCreates(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "user-carol", got)
 				assert.NotEmpty(t, login)
-				assert.Equal(t, "user-carol", s.TokenUserID, "the owner the check established is recorded")
+				assert.Equal(t, "user-carol", s.User.ID, "the owner the check established is recorded")
 				return
 			}
 			_, msg := refusal(t, err)
@@ -663,7 +669,7 @@ func TestUserIDPluginCreatedLoginChecksBothCreates(t *testing.T) {
 			assert.Equal(t, "user-carol", got)
 			login, s := x.stored(named)
 			assert.NotEmpty(t, login, "the entry the --name identifies is the one logged in")
-			assert.Equal(t, "user-carol", s.TokenUserID)
+			assert.Equal(t, "user-carol", s.User.ID)
 			_, other := x.stored(x.pluginEntry())
 			assert.Empty(t, other.URL, "no other plugin login entry is written")
 		})

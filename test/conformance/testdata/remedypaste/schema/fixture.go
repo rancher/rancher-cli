@@ -17,8 +17,8 @@ func texts() []string {
 		clierr.NewCommand("get pod").Arg(name()).FlagValue("--cluster", name()).String(),
 		clierr.NewCommand("get pod").Arg(name()).FlagValue("--nope", name()).String(), // hit
 		clierr.NewCommand("inspekt cluster").Arg(name()),                              // hit
-		clierr.NewCommand("config update-server"),                                     // hit
-		clierr.NewCommand("config update-server").Arg(name()).FlagText(" --url <url>"),
+		clierr.NewCommand("auth set-server-ca"),                                       // hit
+		clierr.NewCommand("auth set-server-ca").Arg(name()).FlagText(" --clear-cacert"),
 		clierr.Text("to ask", clierr.Lead(", run: "), clierr.NewCommand("get nothing-here")), // hit
 		"to ask, run: rancher get nothing-here",                                              // hit
 		"to ask, run: rancher get user <Name>",                                               // hit
@@ -27,8 +27,8 @@ func texts() []string {
 		"to ask, run: rancher get users -o json",
 		clierr.Rancher + " get pod x --cluster c1",
 		clierr.Rancher + " get user " + clierr.ShellQuote(name()) + " -o json",
-		clierr.Rancher + " config update-server" + clierr.ShellQuoteArgs(" --url <url>", name()),
-		clierr.Rancher + " config update-server", // hit
+		clierr.Rancher + " auth set-server-ca" + clierr.ShellQuoteArgs(" --clear-cacert", name()),
+		clierr.Rancher + " auth set-server-ca", // hit
 		clierr.Rancher + " revoke" + clierr.ShellQuoteArgs(" --role x --dry-run", name()),
 		clierr.Rancher + " inspekt cluster" + clierr.ShellQuoteArgs("", name()), // hit
 		builder(name(), flagsFrom()),                                            // hit

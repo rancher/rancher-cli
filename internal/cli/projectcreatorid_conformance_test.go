@@ -238,7 +238,7 @@ func TestCreateResourceProjectManifestRefusalsInTheEnvelope(t *testing.T) {
 			t.Setenv(config.EnvCredentialStore, "file")
 			require.NoError(t, os.Unsetenv(config.EnvURL))
 			require.NoError(t, os.Unsetenv(config.EnvToken))
-			cfg := &config.Config{CredentialStore: "file", CurrentServer: "x", Servers: map[string]config.Server{"x": {URL: srv.URL, CA: string(pemFromServer(t, srv))}}}
+			cfg := &config.Config{CredentialStore: "file", DefaultProfile: "x", Profiles: map[string]config.Server{"x": {URL: srv.URL, CA: string(pemFromServer(t, srv))}}}
 			cfg.SetPath(config.FilePath(cfgDir))
 			require.NoError(t, cfg.Write())
 			require.NoError(t, config.NewFileStore(cfgDir).SetToken(config.ServerRef{Name: "x", URL: srv.URL}, "u-guard:secret"))

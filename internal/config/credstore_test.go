@@ -73,7 +73,7 @@ func TestTheReadPathNeverProbesAndNeverPins(t *testing.T) {
 			t.Setenv(EnvCredentialStore, "")
 			keyring.MockInit()
 			dir := t.TempDir()
-			cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+			cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 			cfg.SetPath(FilePath(dir))
 			require.NoError(t, cfg.Write())
 			ref := ServerRef{Name: "prod", URL: "https://r.ex"}

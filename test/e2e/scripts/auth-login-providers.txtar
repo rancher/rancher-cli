@@ -4,20 +4,21 @@
 # is CAPABILITY_UNSUPPORTED and names it, the server change requested and the
 # API token login that works, a miss still names the unsupported type, the
 # candidates stay the supported auth configs, and --auth-provider accepts an
-# auth config's name. Every login here is a new name with --url, the
-# delegated path: the piped login comes first, the undo of the registration is
-# the alternative that ends the message, and the hint is the piped login. The
-# message and hint are read from the JSON envelope into files.
+# auth config's name. Every login here is a new name with --url, which
+# writes no profile before its sign-in succeeds: the refusal ends with the
+# piped login, which repeats --url and --cacert. The CA the tests pass is
+# inline: the message says --cacert needs a file, the command names <file>,
+# and there is no hint. The message is read from the JSON envelope into a
+# file.
 
 # a new name with --url, naming the auth config by its name
 ! exec rancher auth login gh1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider github --no-input -o json
 jsonquery stderr data.error.code CAPABILITY_UNSUPPORTED
 jsonget stderr data.error.message msg.txt
-grep '^--auth-provider github names an auth config this CLI cannot sign in with: github \(githubProvider\); advertised by the server but not supported by this CLI: githubProvider \(server change requested: rancher/rancher#57034\); to sign in as a user of one of them, create an API token in the Rancher UI and log in with it using auth login --token-stdin; to log in with an API token, pipe it to: .*auth login ''gh1'' --url ''https?://[^'']+'' --token-stdin; or undo the registration with: .*config delete-server ''gh1''$' msg.txt
+grep '^--auth-provider github names an auth config this CLI cannot sign in with: github \(githubProvider\); advertised by the server but not supported by this CLI: githubProvider \(server change requested: rancher/rancher#57034\); to sign in as a user of one of them, create an API token in the Rancher UI and log in with it using auth login --token-stdin; the --cacert of this login carries the CA inline and --cacert needs a file; <file> is a file that holds the server''s CA certificate; to log in with an API token, pipe it to: .*auth login ''gh1'' --url ''https?://[^'']+'' --cacert <file> --token-stdin$' msg.txt
 jsonquery stderr 'data.error.candidates.#(id=="local").id' local
-# the hint is the login of an API token piped to it, valid as printed
-jsonget stderr data.error.hint hint.txt
-grep 'auth login ''gh1'' --url ''https?://[^'']+'' --token-stdin$' hint.txt
+# no hint: the login command names <file>, which is not valid as printed
+jsonquery stderr data.error.hint ''
 
 # a new name with --url, naming the same auth config by its provider type
 ! exec rancher auth login gh2 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider githubProvider --no-input -o json
@@ -40,6 +41,5 @@ jsonquery stderr 'data.error.candidates.#(id=="local").id' local
 ! exec rancher auth login loc --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider local --no-input -o json
 jsonquery stderr data.error.code AUTH
 jsonget stderr data.error.message msg.txt
-grep '^interactive login required for auth config local; run without --no-input, or to log in with an API token, pipe it to: .*auth login ''loc'' --url ''https?://[^'']+'' --token-stdin; or undo the registration with: .*config delete-server ''loc''$' msg.txt
-jsonget stderr data.error.hint hint.txt
-grep 'auth login ''loc'' --url ''https?://[^'']+'' --token-stdin$' hint.txt
+grep '^interactive login required for auth config local; the --cacert of this login carries the CA inline and --cacert needs a file; <file> is a file that holds the server''s CA certificate; run without --no-input, or to log in with an API token, pipe it to: .*auth login ''loc'' --url ''https?://[^'']+'' --cacert <file> --token-stdin$' msg.txt
+jsonquery stderr data.error.hint ''

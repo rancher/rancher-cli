@@ -198,9 +198,9 @@ func chartsFixture(t *testing.T, srv *httptest.Server) {
 	certPath := filepath.Join(dir, "ca.pem")
 	require.NoError(t, os.WriteFile(certPath, pemFromServer(t, srv), 0o600))
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL, CA: certPath}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL, CA: certPath}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

@@ -23,7 +23,7 @@ func orphanDir(t *testing.T) string {
 	t.Setenv(config.EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{"prod": {URL: "https://prod.ex"}}}
+	cfg := &config.Config{CredentialStore: "file", Profiles: map[string]config.Server{"prod": {URL: "https://prod.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return dir
@@ -44,11 +44,11 @@ func loginWithURL(t *testing.T, dir string, reached *bool) (map[string]any, []st
 }
 
 // TestALoginRegisteringANewNameRemovesACredentialLeftUnderIt asserts what
-// `auth login --url` does with a credential stored under the name it is
-// about to register when config.yaml has no such entry: it writes the
-// entry before the sign-in, so it removes that credential first, under the
-// same lock, and says so in its warnings. Left beside the new entry, it
-// would count as the entry's: an unpinned directory would read as keeping
+// `auth login --url` does with a credential stored under the name it creates
+// when config.yaml has no such entry: after the sign-in, under the lock of
+// the profile write, it removes that credential before it writes the
+// profile, and says so in its warnings. Left beside the new profile, it
+// would count as the profile's: an unpinned directory would read as keeping
 // credentials in both stores until a logout.
 func TestALoginRegisteringANewNameRemovesACredentialLeftUnderIt(t *testing.T) {
 	dir := orphanDir(t)
@@ -65,8 +65,8 @@ func TestALoginRegisteringANewNameRemovesACredentialLeftUnderIt(t *testing.T) {
 	for _, w := range warnings {
 		joined += w + "\n"
 	}
-	assert.Contains(t, joined, "removed a credential stored under acme that no entry named, from the keychain")
-	assert.Contains(t, joined, "removed a credential stored under acme that no entry named, from the plaintext file "+config.CredentialsFilePath(dir))
+	assert.Contains(t, joined, "removed a credential stored under acme that no profile or kubectl login named, from the keychain")
+	assert.Contains(t, joined, "removed a credential stored under acme that no profile or kubectl login named, from the plaintext file "+config.CredentialsFilePath(dir))
 	ids, ierr := config.IdentityEntries(dir)
 	require.NoError(t, ierr)
 	assert.NotContains(t, ids, "acme", "the keychain copy and its record are gone")
@@ -77,8 +77,8 @@ func TestALoginRegisteringANewNameRemovesACredentialLeftUnderIt(t *testing.T) {
 
 // TestALoginRegisteringANewNameRefusesAnOrphanInAnUnreachableKeychain
 // asserts the one case the removal cannot make: an orphan under the name in
-// a keychain this process cannot reach. The login is refused as
-// CREDENTIAL_STORE_UNAVAILABLE before the sign-in and before the entry is
+// a keychain this process cannot reach. The login signs in, then is refused
+// as CREDENTIAL_STORE_UNAVAILABLE at the removal, before the profile is
 // written, with the way out.
 func TestALoginRegisteringANewNameRefusesAnOrphanInAnUnreachableKeychain(t *testing.T) {
 	dir := orphanDir(t)
@@ -94,19 +94,19 @@ func TestALoginRegisteringANewNameRefusesAnOrphanInAnUnreachableKeychain(t *test
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, clierr.CodeCredentialStoreUnavailable, ce.Code)
 	require.ErrorContains(t, err, "then run this command again, or use a different --config")
-	assert.False(t, reached, "refused before the sign-in")
+	assert.True(t, reached, "the removal runs after the sign-in")
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.NotContains(t, cfg.Servers, "acme", "and before the entry was written")
+	assert.NotContains(t, cfg.EntryNames(), "acme", "refused before the profile was written")
 }
 
 // TestAnAbandonedURLLoginLeavesNoHelperOrphanToServe asserts the removal
-// reaches the credential helper a directory reads from on the `--url`
-// path. The registration writes the entry before the sign-in; a helper
-// credential left under that name and URL - recorded, from an earlier
-// entry of that name - would be served to every reader of the new entry,
-// and for as long as the login stays abandoned. The registration erases it
-// through the helper first and says so.
+// reaches the credential helper a directory reads from on the `--url` path.
+// A login abandoned before its sign-in finishes writes no profile, so a
+// helper credential left under that name and URL - recorded, from an earlier
+// profile of that name - is served to no reader. The next login that
+// creates the profile erases it through the helper before it writes the
+// profile, and a reader of the profile gets that login's credential.
 func TestAnAbandonedURLLoginLeavesNoHelperOrphanToServe(t *testing.T) {
 	t.Setenv("PATH", cmdtest.BuildFakeHelper(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKEHELPER_MODE", "ok")
@@ -114,34 +114,39 @@ func TestAnAbandonedURLLoginLeavesNoHelperOrphanToServe(t *testing.T) {
 	t.Setenv(config.EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "exec:fake", Servers: map[string]config.Server{"prod": {URL: "https://prod.ex"}}}
+	cfg := &config.Config{CredentialStore: "exec:fake", Profiles: map[string]config.Server{"prod": {URL: "https://prod.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	hs, _, err := config.OpenResolvedStore("exec:fake", dir)
 	require.NoError(t, err)
 	require.NoError(t, hs.SetToken(config.ServerRef{Name: "acme", URL: "https://acme.ex"}, "acme-orphan-helper"))
 
+	in := cmdtest.Input{Str: map[string]string{"url": "https://acme.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}}
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
 	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", errors.New("server unreachable") }
-	_, lerr := cmd.Execute(t.Context(),
-		cmdtest.Input{Str: map[string]string{"url": "https://acme.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}},
-		cmdtest.StdinPrompter("id:sec\n"))
-	require.Error(t, lerr, "the login is abandoned after its registration")
-
+	_, lerr := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
+	require.Error(t, lerr, "the login is abandoned before its sign-in finishes")
 	after, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	require.Contains(t, after.Servers, "acme", "the registration wrote the entry")
+	require.NotContains(t, after.EntryNames(), "acme", "an abandoned login writes no profile")
+
+	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", nil }
+	_, lerr = cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:new\n"))
+	require.NoError(t, lerr)
+	after, err = config.Load(config.FilePath(dir))
+	require.NoError(t, err)
 	store, err := config.OpenStoreFor(after, dir)
 	require.NoError(t, err)
-	_, gerr := store.GetToken(config.ServerRef{Name: "acme", URL: after.Servers["acme"].URL})
-	require.ErrorIs(t, gerr, config.ErrNoToken, "a reader of acme is not served the credential no entry named")
+	tok, gerr := store.GetToken(config.ServerRef{Name: "acme", URL: after.Entry("acme").URL})
+	require.NoError(t, gerr)
+	assert.Equal(t, "id:new", tok, "a reader of acme is served the new login's credential, not the one no profile named")
 }
 
-// TestARefusedURLLoginStillSaysWhatItsRegistrationRemoved asserts that no
-// removal is silent: the registration removes a credential left under the
-// new name before the store-change check runs, and when that check then
-// refuses the login, the refusal carries the removal's notice.
-func TestARefusedURLLoginStillSaysWhatItsRegistrationRemoved(t *testing.T) {
+// TestARefusedURLLoginRemovesNothing asserts that a login refused before its
+// sign-in (here by the store-change check) removes nothing: a credential
+// left under the new name stays where it was, and the refusal carries no
+// removal notice.
+func TestARefusedURLLoginRemovesNothing(t *testing.T) {
 	dir := orphanDir(t)
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: "https://prod.ex"}, "prod-tok"))
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "acme"}, "acme-orphan-file"))
@@ -157,7 +162,12 @@ func TestARefusedURLLoginStillSaysWhatItsRegistrationRemoved(t *testing.T) {
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	require.ErrorContains(t, err, "the credential of prod is still in the plaintext file")
 	assert.False(t, reached)
-	assert.Contains(t, ce.Warnings(), "removed a credential stored under acme that no entry named, from the plaintext file "+config.CredentialsFilePath(dir))
+	for _, w := range ce.Warnings() {
+		assert.NotContains(t, w, "removed a credential")
+	}
+	tok, gerr := config.NewFileStore(dir).GetToken(config.ServerRef{Name: "acme"})
+	require.NoError(t, gerr)
+	assert.Equal(t, "acme-orphan-file", tok, "the credential left under acme stays")
 }
 
 // TestAnAbandonedURLLoginKeepsAnExistingEntrysCredential asserts the
@@ -180,14 +190,14 @@ func TestAnAbandonedURLLoginKeepsAnExistingEntrysCredential(t *testing.T) {
 	assert.Equal(t, "prod-tok", tok, "the logged-in entry's credential survives")
 }
 
-// TestAURLLoginErasesAnOrphanFromAHelperItDoesNotUse asserts the
-// registration `auth login --url` makes erases a leftover credential from a
+// TestAURLLoginErasesAnOrphanFromAHelperItDoesNotUse asserts the login
+// `auth login --url` makes of a new name erases a leftover credential from a
 // helper this directory's records name even though the login stores
 // somewhere else: on a directory that declares no store, a reader whose
 // RANCHER_CLI_CREDENTIAL_STORE names that helper would be served the
-// credential from the entry write on, and for as long as the login stays
-// abandoned. The helper holds nothing under the name afterwards, and that
-// reader finds no stored token.
+// credential from the profile write on. A login abandoned before its sign-in
+// finishes writes no profile and erases nothing; the login that creates the
+// profile erases it, and the helper has nothing under the name afterwards.
 func TestAURLLoginErasesAnOrphanFromAHelperItDoesNotUse(t *testing.T) {
 	t.Setenv("PATH", cmdtest.BuildFakeHelper(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKEHELPER_MODE", "ok")
@@ -201,18 +211,15 @@ func TestAURLLoginErasesAnOrphanFromAHelperItDoesNotUse(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, hs.SetToken(config.ServerRef{Name: "acme", URL: "https://acme.ex"}, "acme-orphan-helper"))
 
+	in := cmdtest.Input{Str: map[string]string{"url": "https://acme.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}}
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
 	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", errors.New("server unreachable") }
-	_, lerr := cmd.Execute(t.Context(),
-		cmdtest.Input{Str: map[string]string{"url": "https://acme.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}},
-		cmdtest.StdinPrompter("id:sec\n"))
-	require.Error(t, lerr, "the login is abandoned after its registration")
-	assert.Empty(t, cmdtest.HelperCreds(t, statePath), "the helper no longer holds the orphan")
+	_, lerr := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
+	require.Error(t, lerr, "the login is abandoned before its sign-in finishes")
+	assert.NotEmpty(t, cmdtest.HelperCreds(t, statePath), "an abandoned login erases nothing")
 
-	t.Setenv(config.EnvCredentialStore, "exec:fake")
-	cfg, store, serr := config.LoadAndStore(dir, false)
-	require.NoError(t, serr)
-	require.Contains(t, cfg.Servers, "acme", "the registration wrote the entry")
-	_, gerr := store.GetToken(config.ServerRef{Name: "acme", URL: cfg.Servers["acme"].URL})
-	require.ErrorIs(t, gerr, config.ErrNoToken, "a reader whose variable names the helper is not served the orphan")
+	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", nil }
+	_, lerr = cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
+	require.NoError(t, lerr)
+	assert.Empty(t, cmdtest.HelperCreds(t, statePath), "the helper no longer holds the orphan")
 }

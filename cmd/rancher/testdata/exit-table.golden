@@ -309,13 +309,27 @@ stderr:
 $ rancher get cluster
 exit: 2
 stderr:
-> error (NOT_LOGGED_IN): not logged in and no RANCHER_CLI_URL set; <url> is the address of your Rancher server; add a server with: rancher --config '<TMP>/cfg' auth login --url <url>
+> error (NOT_LOGGED_IN): not logged in and no RANCHER_CLI_URL set; <url> is the address of your Rancher server; create a profile with: rancher --config '<TMP>/cfg' auth login --url <url>
 
 $ rancher get cluster
 config.yaml: "not: [valid yaml\n"
 exit: 1
 stderr:
 > error (GENERIC): parsing <TMP>/cfg/config.yaml: error converting YAML to JSON: yaml: line 1: did not find expected ',' or ']'
+
+$ rancher get cluster
+config.yaml: "currentServer: a\nservers:\n  a:\n    url: https://127.0.0.1:1\n"
+exit: 15
+stderr:
+> error (CONFIG_VERSION): <TMP>/cfg/config.yaml has no version: an earlier release of the CLI wrote it, and this release of the CLI reads only version 2; to use this release, run with the earlier release first: rancher --config '<TMP>/cfg' auth logout --all; then remove the directory '<TMP>/cfg', log in again, and set the settings the old file had again: readOnly, telemetry, completion, the credential store and token reuse
+>   file: <TMP>/cfg/config.yaml (no version; this release writes 2)
+
+$ rancher get cluster
+config.yaml: "version: 3\nprofiles: 7\n"
+exit: 15
+stderr:
+> error (CONFIG_VERSION): <TMP>/cfg/config.yaml is version 3: a newer release of the CLI wrote it, and this release of the CLI reads only version 2; run the newer release that wrote it, or install it
+>   file: <TMP>/cfg/config.yaml (version 3; this release writes 2)
 
 $ rancher get cluster
 env: RANCHER_CLI_URL=https://127.0.0.1:1
@@ -325,36 +339,36 @@ stderr:
 > error (GENERIC): Get "https://127.0.0.1:1/k8s/clusters/local/apis/management.cattle.io/v3/clusters": dial tcp 127.0.0.1:1: <dial error>
 
 $ rancher get cluster
-config.yaml: "servers:\n  a:\n    url: https://127.0.0.1:1\n  b:\n    url: https://127.0.0.1:1\n"
+config.yaml: "version: 2\nprofiles:\n  a:\n    url: https://127.0.0.1:1\n  b:\n    url: https://127.0.0.1:1\n"
 exit: 2
 stderr:
-> error (NO_DEFAULT_PROFILE): no default profile; the profiles are the server entries a, b; name one with --profile <name>; or make it the default with: rancher --config '<TMP>/cfg' auth set-default-profile <name>; or: rancher --config '<TMP>/cfg' auth login <name> --default
+> error (NO_DEFAULT_PROFILE): no default profile; the profiles are a, b; name one with --profile <name>; or make it the default with: rancher --config '<TMP>/cfg' auth set-default-profile <name>; or: rancher --config '<TMP>/cfg' auth login <name> --default
 >   candidates: a (a), b (b)
 
 $ rancher --profile gone get cluster
-config.yaml: "currentServer: a\nservers:\n  a:\n    url: https://127.0.0.1:1\n"
+config.yaml: "version: 2\ndefaultProfile: a\nprofiles:\n  a:\n    url: https://127.0.0.1:1\n"
 exit: 4
 stderr:
-> error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are the server entries a; list them with: rancher --config '<TMP>/cfg' config list-servers
->   hint: rancher --config '<TMP>/cfg' config list-servers
+> error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are a; list them with: rancher --config '<TMP>/cfg' config status
+>   hint: rancher --config '<TMP>/cfg' config status
 >   candidates: a (a)
 
 $ rancher auth get-token --profile x
 exit: 2
 stderr:
-> error (VALIDATION): auth get-token: --profile does not apply; the exec plugin uses the server entry its kubeconfig names
+> error (VALIDATION): auth get-token: --profile does not apply; the exec plugin uses the profile or kubectl login its kubeconfig names
 >   hint: rancher auth get-token --help
 
 $ rancher token --profile x
 exit: 2
 stderr:
-> error (VALIDATION): token: --profile does not apply; the exec plugin uses the server entry its kubeconfig names
+> error (VALIDATION): token: --profile does not apply; the exec plugin uses the profile or kubectl login its kubeconfig names
 >   hint: rancher token --help
 
 $ rancher get cluster
 env: RANCHER_CLI_PROFILE=a
 env: RANCHER_CLI_TOKEN=id:secret
-config.yaml: "currentServer: a\nservers:\n  a:\n    url: https://127.0.0.1:1\n"
+config.yaml: "version: 2\ndefaultProfile: a\nprofiles:\n  a:\n    url: https://127.0.0.1:1\n"
 exit: 2
 stderr:
 > error (VALIDATION): RANCHER_CLI_PROFILE='a' conflicts with RANCHER_CLI_TOKEN, which may be another user's; remove RANCHER_CLI_PROFILE or unset RANCHER_CLI_TOKEN, or use RANCHER_CLI_URL with the token
@@ -463,7 +477,7 @@ stderr: (empty)
 $ rancher support-bundle
 exit: 2
 stderr:
-> error (NOT_LOGGED_IN): not logged in and no RANCHER_CLI_URL set; <url> is the address of your Rancher server; add a server with: rancher --config '<TMP>/cfg' auth login --url <url>
+> error (NOT_LOGGED_IN): not logged in and no RANCHER_CLI_URL set; <url> is the address of your Rancher server; create a profile with: rancher --config '<TMP>/cfg' auth login --url <url>
 
 $ rancher telemetry
 exit: 0

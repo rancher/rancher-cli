@@ -15,18 +15,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// saveCAClause is the clause of an unknown-authority failure that names the
+// command saving the CA for the profiles at the server of profile name.
+func saveCAClause(name string) string {
+	return clierr.Text("; "+config.CAFileMeaning, clierr.Lead("; save it for the profiles at this server with: "),
+		clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagText(config.CAFileFlag))
+}
+
+// saveCAUnderVariableClause is saveCAClause for a failure of a connection
+// whose CA came from RANCHER_CLI_CACERT.
+func saveCAUnderVariableClause(name string) string {
+	return clierr.Text("; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; "+config.CAFileMeaning,
+		clierr.Lead("; to save a CA for the profiles at this server, run: "),
+		clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagText(config.CAFileFlag))
+}
+
 // TestLoginVerifyWordsACertificateFailureForItsPath asserts the verify step
 // of a login with a piped token, when the server's certificate fails the
 // check the preflight passed, returns TLS_TRUST (exit 10, not retryable)
 // worded for the path - --url for a new entry, or the plain login of an
-// entry - with and without RANCHER_CLI_CACERT. No path offers --no-verify;
-// the --url login keeps the sentence about undoing its registration that
-// follows every verify failure of a registration. Mutations: leave the verify
+// entry - with and without RANCHER_CLI_CACERT. No path offers --no-verify,
+// and the --url login of a new name names no removal: it wrote no profile.
+// Mutations: leave the verify
 // connection's TLSRemedy zero (each path, each variant); add the --no-verify
 // option to either path's TLS_TRUST error.
 func TestLoginVerifyWordsACertificateFailureForItsPath(t *testing.T) {
 	const noVerify = "--no-verify"
-	registrationUndo := "; undo the registration with: " + clierr.Rancher + " config delete-server 'prod'"
 	for _, tc := range []struct {
 		name     string
 		urlPath  bool
@@ -37,9 +51,9 @@ func TestLoginVerifyWordsACertificateFailureForItsPath(t *testing.T) {
 		{name: "--url with the variable", urlPath: true, variable: true,
 			remedy: "; the CA came from RANCHER_CLI_CACERT - pass --cacert <file> to this login, or unset RANCHER_CLI_CACERT, or set it to the server's CA; " + config.CAFileMeaning},
 		{name: "plain login of an entry",
-			remedy: "; " + config.CAFileMeaning + "; save it for this entry with: " + clierr.Rancher + " config update-server 'prod' --cacert <file>"},
+			remedy: saveCAClause("prod")},
 		{name: "plain login of an entry with the variable", variable: true,
-			remedy: "; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; " + config.CAFileMeaning + "; to save a CA for this entry, run: " + clierr.Rancher + " config update-server 'prod' --cacert <file>"},
+			remedy: saveCAUnderVariableClause("prod")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(config.EnvURL, "")
@@ -85,10 +99,6 @@ func TestLoginVerifyWordsACertificateFailureForItsPath(t *testing.T) {
 			assert.Equal(t, tlstrust.KindUnknownAuthority, primary.Kind)
 			want := tlstrust.UnknownAuthorityMessage(primary.IsLeafCertificate(), tc.remedy)
 			assert.NotContains(t, ce.Message, noVerify)
-			if tc.urlPath {
-				assert.Equal(t, want+registrationUndo, ce.Message)
-				return
-			}
 			assert.Equal(t, want, ce.Message)
 		})
 	}
@@ -99,7 +109,7 @@ func TestLoginVerifyWordsACertificateFailureForItsPath(t *testing.T) {
 // any string, or give a path another path's row.
 func TestVerifyTLSRemedyWordsEachLoginRow(t *testing.T) {
 	plain := func(ca string) tlstrust.Remedy {
-		return tlstrust.Remedy{CA: ca, URL: "the server URL saved for entry 'prod'", Fix: "a different CA"}
+		return tlstrust.Remedy{CA: ca, URL: "the server URL saved for profile 'prod'", Fix: "a different CA"}
 	}
 	for _, tc := range []struct {
 		name                   string
@@ -110,9 +120,9 @@ func TestVerifyTLSRemedyWordsEachLoginRow(t *testing.T) {
 		{"--url with the variable", true, true,
 			tlstrust.Remedy{CA: "; the CA came from RANCHER_CLI_CACERT - pass --cacert <file> to this login, or unset RANCHER_CLI_CACERT, or set it to the server's CA; " + config.CAFileMeaning}},
 		{"plain login of an entry", false, false,
-			plain("; " + config.CAFileMeaning + "; save it for this entry with: " + clierr.Rancher + " config update-server 'prod' --cacert <file>")},
+			plain(saveCAClause("prod"))},
 		{"plain login of an entry with the variable", false, true,
-			plain("; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; " + config.CAFileMeaning + "; to save a CA for this entry, run: " + clierr.Rancher + " config update-server 'prod' --cacert <file>")},
+			plain(saveCAUnderVariableClause("prod"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, verifyTLSRemedy(tc.delegated, tc.viaVariable, "prod"))

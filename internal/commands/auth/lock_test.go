@@ -48,11 +48,11 @@ func TestLogoutSerializedUnderConfigLock(t *testing.T) {
 	)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["sentinel"]
+	_, ok := cfg.LookupEntry("sentinel")
 	assert.True(t, ok, "sentinel committed by mutateWhileHeld must survive both logouts")
-	_, ok = cfg.Servers["acme"]
+	_, ok = cfg.LookupEntry("acme")
 	assert.True(t, ok, "server config entry for acme must survive logout (only token is deleted)")
-	_, ok = cfg.Servers["acme2"]
+	_, ok = cfg.LookupEntry("acme2")
 	assert.True(t, ok, "server config entry for acme2 must survive logout (only token is deleted)")
 	_, err = store.GetToken(config.ServerRef{Name: "acme"})
 	require.ErrorIs(t, err, config.ErrNoToken, "acme token must be deleted by logout")

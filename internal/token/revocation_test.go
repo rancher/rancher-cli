@@ -27,9 +27,9 @@ func TestLogoutRevokesItsCacheTokensRecordsAndLoginInOrder(t *testing.T) {
 	old := x.token("alice")
 	login := x.login("prod", "alice")
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.SupersededTokens = []config.SupersededToken{{Ref: *old.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"}}
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	ct := x.token("alice")
 	x.cache("prod-c-1", ct, x.own("prod"), true)
@@ -49,11 +49,11 @@ func TestLogoutRevokesItsCacheTokensRecordsAndLoginInOrder(t *testing.T) {
 	for _, c := range []LoginCredential{old, login, ct} {
 		assert.False(t, x.alive(c))
 	}
-	s := x.load().Servers["prod"]
+	s := x.load().Entry("prod")
 	assert.Nil(t, s.TokenRef)
 	assert.NotEmpty(t, s.LoggedOutAt)
 	assert.Equal(t, clierr.ProvenanceDerived, s.Provenance, "provenance is kept")
-	assert.Equal(t, "user-alice", s.TokenUserID, "the owner is kept")
+	assert.Equal(t, "user-alice", s.User.ID, "the owner is kept")
 	assert.Empty(t, s.SupersededTokens, "confirmed revokes are settled")
 	assert.Empty(t, x.cacheKeys())
 	assert.Equal(t, []string{"prod-c-1"}, d.DeletedCache)
@@ -117,7 +117,7 @@ func TestCacheTokenRows(t *testing.T) {
 	for _, del := range x.f.DeleteRequests()[before:] {
 		assert.NotContains(t, []string{"kubeconfig-u-1", "someone-else", expired.Ref.Name, unnamed.Ref.Name}, del.Name, "nothing is sent for an unrevocable token")
 	}
-	recs := x.load().Servers["prod"].SupersededTokens
+	recs := x.load().Entry("prod").SupersededTokens
 	require.Len(t, recs, 1, "only the v3 token stays recorded")
 	assert.Equal(t, "kubeconfig-u-1", recs[0].Ref.Name)
 	assert.Equal(t, config.CanonicalServerIdentity(x.url), recs[0].Server)
@@ -133,16 +133,16 @@ func TestSupersededRecordRows(t *testing.T) {
 	x.login("prod", "alice")
 	bobs, unknown, other := x.token("bob"), x.token("alice"), x.token("alice")
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.SupersededTokens = []config.SupersededToken{
 			{Ref: *bobs.Ref, UserID: "user-bob", SupersededAt: "2026-10-01T00:00:00Z"},
 			{Ref: *unknown.Ref, SupersededAt: "2026-10-01T00:00:00Z"},
 			{Ref: *other.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z", Server: "https://old.ex"},
 		}
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	pasted := x.token("alice")
-	x.entry("pasted", config.Server{Provenance: clierr.ProvenanceUserSupplied, TokenUserID: "user-alice",
+	x.entry("pasted", config.Server{Provenance: clierr.ProvenanceUserSupplied, User: config.UserByID("user-alice"),
 		SupersededTokens: []config.SupersededToken{{Ref: *x.token("alice").Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"}}})
 	require.NoError(t, x.store.SetToken(config.ServerRef{Name: "pasted", URL: x.url}, pasted.Token))
 
@@ -173,7 +173,7 @@ func TestSupersededRecordRows(t *testing.T) {
 	for _, c := range []LoginCredential{bobs, unknown, other} {
 		assert.True(t, x.alive(c))
 	}
-	assert.Len(t, x.load().Servers["prod"].SupersededTokens, 3, "kept records stay")
+	assert.Len(t, x.load().Entry("prod").SupersededTokens, 3, "kept records stay")
 }
 
 // TestLoginTokenRows asserts the login rows: a pasted login is
@@ -189,7 +189,7 @@ func TestLoginTokenRows(t *testing.T) {
 	x.entry("saml", config.Server{Provenance: clierr.ProvenanceLegacySession})
 	require.NoError(t, x.store.SetToken(config.ServerRef{Name: "saml", URL: x.url}, saml.Token))
 	unread := x.token("alice")
-	x.entry("unread", config.Server{Provenance: clierr.ProvenanceDerived, TokenRef: unread.Ref, TokenUserID: "user-alice"})
+	x.entry("unread", config.Server{Provenance: clierr.ProvenanceDerived, TokenRef: unread.Ref, User: config.UserByID("user-alice")})
 	before := len(x.f.DeleteRequests())
 
 	_, rep, err := x.run(x.req(DeleteForLogout, "pasted", "saml", "unread"))
@@ -208,7 +208,7 @@ func TestLoginTokenRows(t *testing.T) {
 	assert.Equal(t, "unread", nb.Entry)
 	assert.Equal(t, "nextLogin", nb.Retry)
 	assert.Len(t, x.f.DeleteRequests(), before, "nothing is sent")
-	recs := x.load().Servers["unread"].SupersededTokens
+	recs := x.load().Entry("unread").SupersededTokens
 	require.Len(t, recs, 1, "a named login is recorded whatever its bearer")
 	assert.Equal(t, unread.Ref.Name, recs[0].Ref.Name)
 	assert.True(t, x.alive(pasted))
@@ -222,7 +222,7 @@ func TestLoginTokenRows(t *testing.T) {
 func TestAnEntryLoggedOutByAnEarlierVersion(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
 	kept := x.token("alice")
-	x.entry("prod", config.Server{Provenance: clierr.ProvenanceDerived, TokenRef: kept.Ref, TokenUserID: "user-alice", LoggedOutAt: "2026-09-01T00:00:00Z"})
+	x.entry("prod", config.Server{Provenance: clierr.ProvenanceDerived, TokenRef: kept.Ref, User: config.UserByID("user-alice"), LoggedOutAt: "2026-09-01T00:00:00Z"})
 	before := len(x.f.DeleteRequests())
 
 	_, rep, err := x.run(x.req(DeleteForLogout, "prod"))
@@ -232,7 +232,7 @@ func TestAnEntryLoggedOutByAnEarlierVersion(t *testing.T) {
 	assert.Equal(t, "prod", n.Entry)
 	assert.Equal(t, "nextLogin", n.Retry)
 	assert.Len(t, x.f.DeleteRequests(), before)
-	s := x.load().Servers["prod"]
+	s := x.load().Entry("prod")
 	assert.Nil(t, s.TokenRef)
 	require.Len(t, s.SupersededTokens, 1)
 	assert.Equal(t, kept.Ref.Name, s.SupersededTokens[0].Ref.Name)
@@ -261,9 +261,9 @@ func TestEachAnswerToARevoke(t *testing.T) {
 			x.login("prod", "bob")
 			if tc.viaLogin {
 				x.edit(func(cfg *config.Config) {
-					s := cfg.Servers["prod"]
+					s := cfg.Entry("prod")
 					s.SupersededTokens = []config.SupersededToken{{Ref: *target.Ref, UserID: "user-bob", SupersededAt: "2026-10-01T00:00:00Z"}}
-					cfg.Servers["prod"] = s
+					setEntry(cfg, "prod", s)
 				})
 			} else {
 				// The record's owner is not the login's: no retry with it.
@@ -275,7 +275,7 @@ func TestEachAnswerToARevoke(t *testing.T) {
 			require.NoError(t, err)
 			if tc.revoked {
 				assert.Contains(t, revokedNames(rep), target.Ref.Name)
-				assert.Empty(t, x.load().Servers["prod"].SupersededTokens)
+				assert.Empty(t, x.load().Entry("prod").SupersededTokens)
 				return
 			}
 			n := notRevoked(t, rep, target.Ref.Name)
@@ -283,7 +283,7 @@ func TestEachAnswerToARevoke(t *testing.T) {
 			if tc.reason == "failed" {
 				assert.NotEmpty(t, n.Error)
 			}
-			recs := x.load().Servers["prod"].SupersededTokens
+			recs := x.load().Entry("prod").SupersededTokens
 			if !tc.recorded {
 				assert.Empty(t, recs)
 				assert.Empty(t, n.Entry)
@@ -392,7 +392,7 @@ func TestALogoutLeavesRecordsOtherEntriesRead(t *testing.T) {
 	x.cache("dev-own", devs, x.own("dev"), true)
 	x.entry("removed", config.Server{})
 	x.cache("removed-own", gone, x.own("removed"), true)
-	x.edit(func(cfg *config.Config) { delete(cfg.Servers, "removed") })
+	x.edit(func(cfg *config.Config) { cfg.DeleteEntry("removed") })
 	require.NoError(t, x.store.SetCachedCred("bare", bare.Token, time.Now().Add(time.Hour), "bare", "", "", config.CacheBindingForTest(config.CanonicalDir(x.dir), "", "")))
 	before := len(x.f.DeleteRequests())
 
@@ -420,7 +420,7 @@ func TestRecordsAreWrittenBeforeTheDeletes(t *testing.T) {
 	req := x.req(DeleteForLogout, "prod")
 	req.DeleteLogin = func(ctx context.Context, ref config.ServerRef) ([]string, []string, error) {
 		var names []string
-		for _, r := range x.load().Servers["prod"].SupersededTokens {
+		for _, r := range x.load().Entry("prod").SupersededTokens {
 			names = append(names, r.Ref.Name)
 		}
 		assert.ElementsMatch(t, []string{ct.Ref.Name, rewritten.Ref.Name, login.Ref.Name}, names, "every token is recorded before a delete")
@@ -450,10 +450,10 @@ func TestSettleTouchesOnlyAttemptedRecords(t *testing.T) {
 			return
 		}
 		x.edit(func(cfg *config.Config) {
-			s := cfg.Servers["prod"]
+			s := cfg.Entry("prod")
 			s.TokenRef, s.LoggedOutAt = newLogin.Ref, ""
 			s.SupersededTokens = append(s.SupersededTokens, config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-of-the-new-login"}, UserID: "user-alice", SupersededAt: "2026-10-06T00:00:00Z"})
-			cfg.Servers["prod"] = s
+			setEntry(cfg, "prod", s)
 		})
 	}})
 	newLogin = x.token("alice")
@@ -466,7 +466,7 @@ func TestSettleTouchesOnlyAttemptedRecords(t *testing.T) {
 	armed.Store(true)
 	d.RevokeTokens(t.Context())
 	require.Empty(t, d.Settle(t.Context()))
-	s := x.load().Servers["prod"]
+	s := x.load().Entry("prod")
 	assert.Equal(t, newLogin.Ref, s.TokenRef)
 	var names []string
 	for _, r := range s.SupersededTokens {
@@ -512,7 +512,7 @@ func TestAFailedFirstWriteDeletesNothing(t *testing.T) {
 	tok, terr := x.store.GetToken(config.ServerRef{Name: "prod", URL: x.url})
 	require.NoError(t, terr)
 	assert.Equal(t, login.Token, tok)
-	assert.Equal(t, login.Ref, x.load().Servers["prod"].TokenRef)
+	assert.Equal(t, login.Ref, x.load().Entry("prod").TokenRef)
 }
 
 // failingWriteStore makes the config directory read-only inside the first
@@ -557,7 +557,7 @@ func TestAFailedLoginDeleteRestoresTheEntry(t *testing.T) {
 	assert.Equal(t, "manual", n.Retry)
 	assert.Equal(t, []string{clierr.Rancher + " auth logout"}, n.Recovery)
 	assert.True(t, x.alive(login))
-	s := x.load().Servers["prod"]
+	s := x.load().Entry("prod")
 	assert.Equal(t, login.Ref, s.TokenRef)
 	assert.Empty(t, s.LoggedOutAt)
 	assert.Empty(t, s.SupersededTokens)
@@ -609,7 +609,7 @@ func TestBudgetAndCancellation(t *testing.T) {
 		require.Len(t, rep.NotRevoked, 1)
 		assert.Equal(t, "cancelled", rep.NotRevoked[0].Reason)
 		assert.True(t, d.Cancelled())
-		recs := x.load().Servers["prod"].SupersededTokens
+		recs := x.load().Entry("prod").SupersededTokens
 		require.Len(t, recs, 1, "the confirmed revoke is settled, the login's record stays")
 	})
 }

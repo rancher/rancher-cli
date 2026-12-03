@@ -44,8 +44,8 @@ func (x *ownerFixture) entryNames() []string {
 	x.t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(x.t, err)
-	names := make([]string, 0, len(cfg.Servers))
-	for n := range cfg.Servers {
+	names := make([]string, 0, cfg.EntryCount())
+	for n := range cfg.Entries() {
 		names = append(names, n)
 	}
 	slices.Sort(names)
@@ -57,7 +57,7 @@ func (x *ownerFixture) setDefault(name string) {
 	x.t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(x.t, err)
-	cfg.CurrentServer = name
+	cfg.DefaultProfile = name
 	require.NoError(x.t, cfg.Write())
 }
 
@@ -83,7 +83,7 @@ func (x *ownerFixture) removeEntry(name string) {
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(x.t, err)
 	require.NoError(x.t, x.store.DeleteToken(config.ServerRef{Name: name, URL: x.srv.URL}))
-	delete(cfg.Servers, name)
+	cfg.DeleteEntry(name)
 	require.NoError(x.t, cfg.Write())
 }
 
@@ -223,7 +223,7 @@ func TestASignInUnderAUserEntryWithNoRecordedUserStoresNoPluginLogin(t *testing.
 		assert.Equal(t, "user-carol", owner)
 		login, s := x.stored(named)
 		assert.NotEmpty(t, login, "the plugin login entry is logged in")
-		assert.Equal(t, "user-carol", s.TokenUserID)
+		assert.Equal(t, "user-carol", s.User.ID)
 	})
 	t.Run("a user entry with no recorded user and a --user-id", func(t *testing.T) {
 		x := newOwnerFixture(t, true, testrancher.Options{})
@@ -233,7 +233,7 @@ func TestASignInUnderAUserEntryWithNoRecordedUserStoresNoPluginLogin(t *testing.
 		assert.Equal(t, "user-carol", owner)
 		login, s := x.stored(x.pluginEntryOf("user-carol"))
 		assert.NotEmpty(t, login, "the plugin login is saved under the user's name")
-		assert.Equal(t, "user-carol", s.TokenUserID)
+		assert.Equal(t, "user-carol", s.User.ID)
 	})
 }
 
@@ -303,7 +303,7 @@ func TestARecordedUsersSignInIsCheckedInBothLanes(t *testing.T) {
 			if reuse {
 				login, s := x.stored(x.pluginEntry())
 				assert.NotEmpty(t, login, "the plugin login keeps the name without the user")
-				assert.Equal(t, "user-alice", s.TokenUserID, "and records the user")
+				assert.Equal(t, "user-alice", s.User.ID, "and records the user")
 				return
 			}
 			assert.Equal(t, []string{"prod"}, x.entryNames(), "no plugin login is saved")
@@ -314,7 +314,7 @@ func TestARecordedUsersSignInIsCheckedInBothLanes(t *testing.T) {
 			_, err := x.call("prod-c-test", "", "carol", nil)
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			assert.Contains(t, msg, "server entry 'prod', which this exec block names with --name, records user 'user-alice'")
+			assert.Contains(t, msg, "profile 'prod', which this exec block names with --name, records user 'user-alice'")
 			assert.True(t, strings.HasSuffix(msg, "set --name in the exec block to an entry of the user who signed in, or sign in as 'user-alice'"), msg)
 			assert.False(t, x.cached("prod-c-test", ""), "nothing is cached")
 			assert.Equal(t, []string{"prod"}, x.entryNames(), "no plugin login is saved")
@@ -326,7 +326,7 @@ func TestARecordedUsersSignInIsCheckedInBothLanes(t *testing.T) {
 			_, err := x.call("prod-c-test", "user-bob", "bob", nil)
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			assert.Contains(t, msg, "server entry 'prod' records Rancher user 'user-alice'")
+			assert.Contains(t, msg, "profile 'prod' records Rancher user 'user-alice'")
 			assert.Empty(t, x.seen(), "refused before any request")
 		})
 	}
@@ -374,9 +374,9 @@ func TestATypedAuthProviderIsComparedWithTheEntrysRecordedOneOnlyWithAUserID(t *
 		x.entry("prod", "", "user-alice", false)
 		cfg, err := config.Load(config.FilePath(x.dir))
 		require.NoError(t, err)
-		s := cfg.Servers["prod"]
-		s.TokenAuthConfig = "corp-ldap"
-		cfg.Servers["prod"] = s
+		s := cfg.Entry("prod")
+		s.AuthConfig = "corp-ldap"
+		setEntry(cfg, "prod", s)
 		require.NoError(t, cfg.Write())
 		_, _, err = x.callWith(authCall{cluster: "c-test", name: "prod-c-test", userID: "user-alice", authConfig: "openldap"})
 		ce, msg := refusal(t, err)
@@ -390,9 +390,9 @@ func TestATypedAuthProviderIsComparedWithTheEntrysRecordedOneOnlyWithAUserID(t *
 			x.entry("prod", "", "user-alice", false)
 			cfg, err := config.Load(config.FilePath(x.dir))
 			require.NoError(t, err)
-			s := cfg.Servers["prod"]
-			s.TokenAuthConfig = authConfig
-			cfg.Servers["prod"] = s
+			s := cfg.Entry("prod")
+			s.AuthConfig = authConfig
+			setEntry(cfg, "prod", s)
 			require.NoError(t, cfg.Write())
 			return x
 		}

@@ -176,9 +176,18 @@ func (c Command) Profile(name string) Command {
 }
 
 // ProfilePlaceholder is Profile for a profile the text does not know:
-// "rancher --profile <entry> <words>", written unquoted like Placeholder.
+// "rancher --profile <entry> <words>", written unquoted like Placeholder. A
+// revoke's list command, which stands in for a left-out revoke, runs with the
+// same profile.
 func (c Command) ProfilePlaceholder(p CommandWord) Command {
-	c.start = c.withProfile(" --profile " + string(p))
+	text := " --profile " + string(p)
+	for _, start := range []string{Rancher, "rancher"} {
+		if rest, ok := strings.CutPrefix(c.list, start); ok {
+			c.list = Command{start: start}.withProfile(text) + rest
+			break
+		}
+	}
+	c.start = c.withProfile(text)
 	return c
 }
 
@@ -283,6 +292,7 @@ func (c Command) text() string {
 // name of its own.
 var profileNameCommands = map[CommandWord]bool{
 	"auth login": true, "auth logout": true, "auth set-default-profile": true,
+	"auth set-server-ca": true, "auth delete-profile": true,
 }
 
 // TakesProfileName reports whether the command named by words takes a profile
@@ -309,7 +319,10 @@ func (c Command) opener() string {
 		return c.start
 	}
 	ownName := len(c.values) > 0 || slices.ContainsFunc(c.flags, func(f string) bool {
-		return strings.HasPrefix(f, " --all") || strings.HasPrefix(f, " --clear")
+		// The whole flag name: --clear-cacert is not --clear.
+		name, _, _ := strings.Cut(strings.TrimSpace(f), " ")
+		name, _, _ = strings.Cut(name, "=")
+		return name == "--all" || name == "--clear"
 	})
 	if ownName {
 		return RancherOwnProfile

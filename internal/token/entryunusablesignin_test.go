@@ -66,7 +66,7 @@ func TestACallThatLeavesAnEntryWithAnAtSignAfterTheHostOutStartsNoSignIn(t *test
 				}))
 				t.Cleanup(srv.Close)
 				dir := t.TempDir()
-				cfg := &config.Config{CredentialStore: "file", TokenReuse: tc.plugin, Servers: map[string]config.Server{}}
+				cfg := &config.Config{CredentialStore: "file", TokenReuse: tc.plugin, Profiles: map[string]config.Server{}}
 				raw := srv.URL + "/pq@x"
 				rawName := "x"
 				prov := clierr.ProvenanceDerived
@@ -74,10 +74,10 @@ func TestACallThatLeavesAnEntryWithAnAtSignAfterTheHostOutStartsNoSignIn(t *test
 					rawName, prov = "exec-login-x", clierr.ProvenanceExecLogin
 				}
 				if tc.usable {
-					cfg.Servers["y"] = config.Server{URL: srv.URL, Provenance: clierr.ProvenanceDerived, TokenUserID: "u-abc12"}
+					setEntry(cfg, "y", config.Server{URL: srv.URL, Provenance: clierr.ProvenanceDerived, User: config.UserByID("u-abc12")})
 				}
 				ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12"}
-				cfg.Servers[rawName] = config.Server{URL: raw, Provenance: prov, TokenUserID: "u-abc12", TokenRef: &ref}
+				setEntry(cfg, rawName, config.Server{URL: raw, Provenance: prov, User: config.UserByID("u-abc12"), TokenRef: &ref})
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())
 				store := config.NewFileStore(dir)
@@ -104,7 +104,7 @@ func TestACallThatLeavesAnEntryWithAnAtSignAfterTheHostOutStartsNoSignIn(t *test
 				assert.Empty(t, requests, "no request reaches the server")
 				require.True(t, ok, "%v", err)
 				assert.Equal(t, clierr.CodeConflict, ce.Code)
-				assert.Contains(t, ce.Message, "the server URL in server entry '"+rawName+"' cannot be used: it holds an @ after the host")
+				assert.Contains(t, ce.Message, "the server URL in "+config.EntryLabel(rawName)+" cannot be used: it holds an @ after the host")
 				assert.NotContains(t, ce.Message, "--url '"+srv.URL)
 			})
 		}

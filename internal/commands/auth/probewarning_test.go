@@ -21,6 +21,8 @@ import (
 var probeWarningRows = map[string]string{
 	clierr.CodeNotLoggedIn:                    "",
 	clierr.CodeNoDefaultProfile:               "",
+	clierr.CodeHelperCannotStore:              "",
+	clierr.CodeHelperHasNoCredential:          "",
 	clierr.CodeConfirmationRequired:           "",
 	clierr.CodeDryRunNotApplicable:            "",
 	clierr.CodeAmbiguousSelection:             "",
@@ -31,6 +33,7 @@ var probeWarningRows = map[string]string{
 	clierr.CodeLoginIncomplete:                "",
 	clierr.CodeCredentialTransitionIncomplete: "",
 	clierr.CodeCredentialStoreUnavailable:     "",
+	clierr.CodeConfigVersion:                  "",
 	clierr.CodeNotFound:                       "a 404 of the ext token or identity read means the server does not serve ext.cattle.io, and the warning says what the server needs; a 404 of the token read on a supported server is the rotated token advisory",
 	clierr.CodeRBAC:                           "",
 	clierr.CodeValidation:                     "",

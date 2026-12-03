@@ -152,9 +152,9 @@ func TestMachineConfigSetKeysServedWithoutNetwork(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: false},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: false},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 
@@ -179,9 +179,9 @@ func TestMachineConfigSetSiteOwnershipStopsLiveLayer(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	setStoredConfigForTest(t, cfg, t.TempDir())
 
@@ -206,9 +206,9 @@ func TestCreateMachineConfigSetFullCallback(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: "http://127.0.0.1:1"}},
-			Completion:    config.CompletionConfig{Network: false},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: "http://127.0.0.1:1"}},
+			Completion:     config.CompletionConfig{Network: false},
 		}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())

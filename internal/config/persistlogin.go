@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -59,10 +60,12 @@ type PersistLoginInput struct {
 	TokenUserID            string
 	// TokenAuthConfig is the auth config the token create response named;
 	// empty when it named none, which a login of a pasted token never does.
-	// It replaces the one the entry recorded.
+	// An entry that records none gains it; an empty one keeps the entry's.
 	TokenAuthConfig   string
 	Bearer, ExpiresAt string
-	// OwnsEntry allows creating an absent entry; auth login never does.
+	// OwnsEntry allows creating an absent entry: the plugin login, and auth
+	// login of a name no profile has, which creates the profile only here,
+	// after its sign-in.
 	OwnsEntry bool
 	// MakeDefault makes the entry the default in the change's last write,
 	// after the credential committed: a login that stores nothing or fails
@@ -70,9 +73,13 @@ type PersistLoginInput struct {
 	MakeDefault bool
 	// Decision, when non-nil, is revalidated under the lock first.
 	Decision *StoreDecision
-	// ReadOnlyStoreIsFailure makes ErrTokenStoreUnsupported a failure with
-	// the entry rolled back; false keeps auth login's warn-and-succeed.
-	ReadOnlyStoreIsFailure bool
+	// RecordOnly is auth login --from-helper: the profile records the user
+	// of the credential the directory's credential helper holds for it, and
+	// nothing is stored. Bearer is unused.
+	RecordOnly bool
+	// Reading is the reading of the command that logs in: ReadForPlugin for
+	// the plugin login, the strict reading for auth login.
+	Reading Reading
 	// Policy is the credential-store policy this login resolved before it
 	// authenticated. Every policy read under the lock uses Policy rather
 	// than the loaded declaration, so a login that carries its own store
@@ -123,14 +130,6 @@ type PersistLoginOutcome struct {
 	// when a trust write failed after a committed credential.
 	CredentialState   clierr.CredentialState
 	CompensationError string
-	// ReplacedUserID is the user id the entry's stored login recorded
-	// before this login, read under the config lock: empty for an entry
-	// this login created, for one logged out (no stored login is left), and
-	// when the login recorded none.
-	ReplacedUserID string
-	// ReplacedAuthConfig is the auth config the entry's stored login
-	// recorded before this login, read as ReplacedUserID is.
-	ReplacedAuthConfig string
 	// SupersededTokens is the written entry's record list, for the
 	// caller's retirement pass.
 	SupersededTokens []SupersededToken
@@ -247,7 +246,7 @@ func PersistLoginCredential(ctx context.Context, dir string, in PersistLoginInpu
 // persistUnderLocks is PersistLoginCredential's body, with the config lock
 // and the transition lock held.
 func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, out *PersistLoginOutcome, now func() time.Time) error {
-	cfg, err := Load(FilePath(dir))
+	cfg, err := in.Reading.Load(dir, "")
 	if err != nil {
 		return err
 	}
@@ -277,15 +276,12 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 		return err
 	}
 	out.Name = name
-	if exists && existing.LoggedOutAt == "" {
-		out.ReplacedUserID, out.ReplacedAuthConfig = existing.TokenUserID, existing.TokenAuthConfig
-	}
 	var snap *Server
 	if exists {
 		s := existing.Clone()
 		snap = &s
 	}
-	rb := loginRollback{dir: dir, name: name, snap: snap, declared: declared}
+	rb := loginRollback{dir: dir, name: name, snap: snap, declared: declared, trust: otherProfilesTrust(cfg, name, in.CanonicalURL)}
 
 	// The prelude retries the change this directory already has, and
 	// decides whether this login may proceed at all. Its answer to
@@ -323,6 +319,9 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 	if b.Notice != "" {
 		out.Warnings = append(out.Warnings, b.Notice)
 	}
+	if in.RecordOnly {
+		return recordHelperLogin(dir, cfg, in, out, name, snap, declared, b)
+	}
 
 	// A login that creates its entry removes any credential left under
 	// that name first, from the keychain, the file store and every helper
@@ -350,7 +349,11 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 	if berr := StartCredentialChange(&entry); berr != nil {
 		return berr
 	}
-	cfg.Servers[name] = entry
+	cfg.SetEntry(name, entry)
+	if snap == nil {
+		out.Warnings = append(out.Warnings, createdTrust(cfg, name, in)...)
+		entry = cfg.Entry(name)
+	}
 	if werr := writeStep("entry", cfg); werr != nil {
 		out.ConfigState = clierr.ConfigWriteFailed
 		return werr
@@ -451,67 +454,16 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 	out.CredentialState = commit.State
 	if cerr != nil {
 		switch {
-		case errors.Is(cerr, ErrTokenStoreUnsupported) && !in.ReadOnlyStoreIsFailure:
-			// auth login's warn-and-succeed: nothing was stored, the
-			// entry goes back to its snapshot, and trust the user
-			// accepted during this login is still persisted. A login
-			// that named a store still declares it, and the change
-			// it recorded - this entry's old copy, which the helper
-			// will never hold - is put into effect by that same
-			// write, so the restored entry stops naming a token that
-			// is scheduled for deletion and that the helper creates
-			// on demand anyway.
-			declares := in.Declaration != "" && in.Declaration != declared
-			restored := restoredEntry(snap, in.PendingTrust, declares && plan != nil)
-			if restored == nil {
-				delete(cfg.Servers, name)
-			} else {
-				cfg.Servers[name] = keepsTheChangesID(cfg, name, *restored)
-			}
-			if declares {
-				cfg.CredentialStore = in.Declaration
-				if plan != nil {
-					cfg.CredentialTransitionID = plan.ID()
-				}
-			} else {
-				out.Warnings = appendNotice(out.Warnings, rb.dropManifest())
-			}
-			// The change this write puts into effect has delete steps only,
-			// which hold no pause: this write is its last.
-			ResumeCacheWrites(dir, cfg, name)
-			// Named by what it carries, like every other write after the
-			// commit: a test that fails the declaration write has to be
-			// able to fail this one. Trust is not what names it - this
-			// write restores an entry rather than settling a commit, and
-			// it has carried an accepted certificate since before it
-			// carried anything else - so a write with nothing new in it
-			// is still the rollback it always was.
-			step := activationStep(false, declares, declares && plan != nil)
-			if step == "" {
-				step = "rollback"
-			}
-			if werr := writeStep(step, cfg); werr != nil {
-				return rollbackFailed(out, name, snap, werr, cerr)
-			}
-			if in.PendingTrust != nil || declares {
-				out.ConfigState = clierr.ConfigWritten
-			} else {
-				out.ConfigState = clierr.ConfigNotWritten
-			}
-			out.CurrentServer = cfg.CurrentServer
-			if out.CurrentServer != "" {
-				_, out.CurrentServerValid = cfg.Servers[out.CurrentServer]
-			}
-			return cerr
 		case commit.State == CommitPossiblyCommitted && snap == nil:
 			// The store may hold the credential and the caller will
 			// revoke it: keep the entry as the `auth logout` handle,
 			// without naming a token that is about to be revoked. Its id is
 			// the change's, never an earlier one, and this last write
 			// resumes it.
-			cur := cfg.Servers[name]
-			cfg.Servers[name] = Server{URL: in.CanonicalURL, CA: in.CA, CAFingerprint: in.CAFingerprint, Provenance: in.Provenance,
-				CacheBindingID: cur.CacheBindingID, CacheWritesPaused: cur.CacheWritesPaused}
+			cur := cfg.Entry(name)
+			cfg.SetEntry(name, Server{URL: in.CanonicalURL, Provenance: in.Provenance,
+				CacheBindingID: cur.CacheBindingID, CacheWritesPaused: cur.CacheWritesPaused})
+			out.Warnings = append(out.Warnings, keptTrust(cfg, name, in, rb.trust)...)
 			out.Warnings = appendNotice(out.Warnings, rb.dropManifest())
 			ResumeCacheWrites(dir, cfg, name)
 			if werr := writeStep("rollback", cfg); werr != nil {
@@ -542,8 +494,8 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 	switch step := activationStep(in.PendingTrust != nil, declares, plan != nil); step {
 	case "":
 	case "trust":
-		entry.CA, entry.CAFingerprint, entry.CAFromEnvironment = in.PendingTrust.CA, in.PendingTrust.Fingerprint, false
-		cfg.Servers[name] = entry
+		cfg.SetEntry(name, entry)
+		trustChanged := cfg.SetEntryTrust(name, ServerTrust(*in.PendingTrust))
 		if werr := writeStep(step, cfg); werr != nil {
 			if commit.Compensate != nil {
 				if cerr := commit.Compensate(); cerr != nil {
@@ -552,10 +504,18 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 					out.CredentialState = clierr.CredentialCompensated
 				}
 			}
-			return rb.undo(out, cfg,
-				withLoginHint(clierr.New(clierr.CodeGeneric, fmt.Sprintf("storing the accepted certificate for %s: %s", name, werr.Error())), name))
+			failed := clierr.New(clierr.CodeGeneric, fmt.Sprintf("storing the accepted certificate for %s: %s", name, werr.Error()))
+			// A profile this login created is removed by the undo, and a
+			// login of its name alone would be refused: only a profile that
+			// existed before gets that hint. The caller names the login that
+			// creates a new one.
+			if snap != nil {
+				failed = withLoginHint(failed, name)
+			}
+			return rb.undo(out, cfg, failed)
 		}
-		entry = cfg.Servers[name]
+		entry = cfg.Entry(name)
+		out.Warnings = append(out.Warnings, trustNotices(name, trustChanged)...)
 	default:
 		if werr := writeStep(step, cfg); werr != nil {
 			// Not a rollback: the credential is committed in the store
@@ -643,26 +603,127 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 	// resumer may clear - this one's unless a pin step it left would move
 	// readers - and forgets the name of a change whose last step
 	// completed. A failure leaves the pause for the next miss or change.
-	previousDefault := cfg.CurrentServer
+	previousDefault := cfg.DefaultProfile
 	if in.MakeDefault {
-		cfg.CurrentServer = name
+		cfg.DefaultProfile = name
 	}
 	notice := resumeLast(dir, cfg, name)
 	if in.MakeDefault {
 		out.DefaultSet = notice == ""
 		if !out.DefaultSet {
-			cfg.CurrentServer = previousDefault
+			cfg.DefaultProfile = previousDefault
 		}
 	}
 	out.Warnings = appendNotice(out.Warnings, notice)
-	entry = cfg.Servers[name]
+	entry = cfg.Entry(name)
 	out.SupersededTokens = entry.SupersededTokens
 	out.CacheBindingID = entry.CacheBindingID
 	out.CacheWritesPaused = entry.Paused() || notice != ""
 	out.written, out.committedTo = cfg, b.CommitsTo
-	out.CurrentServer = cfg.CurrentServer
+	out.CurrentServer = cfg.DefaultProfile
 	if out.CurrentServer != "" {
-		_, out.CurrentServerValid = cfg.Servers[out.CurrentServer]
+		_, out.CurrentServerValid = cfg.Profiles[out.CurrentServer]
+	}
+	return nil
+}
+
+// recordHelperLogin is the write of auth login --from-helper: the profile
+// records the user of the credential the helper holds, and nothing is
+// stored. One write carries the profile, its CA, the declaration and the
+// default: no credential is stored, so nothing has to come after one. The
+// orphan removal of a created profile does not run, since the credential the
+// helper holds under the name is the one this login records. An existing
+// profile keeps everything but a user it gains once, its logout time and its
+// cache binding id, which advances so cache records made before miss. One
+// that names no token the CLI created records the helper's credential as a
+// token the CLI did not create, which no command revokes.
+func recordHelperLogin(dir string, cfg *Config, in PersistLoginInput, out *PersistLoginOutcome, name string, snap *Server, declared string, b loginBackends) error {
+	if err := helperLoginStoreError(b); err != nil {
+		return err
+	}
+	if snap == nil {
+		// persistUnderLocks has refused a name a new profile cannot have;
+		// the check is repeated beside the write that creates the profile.
+		if ce := CheckNewEntryName(name); ce != nil {
+			return ce
+		}
+	}
+	var e Server
+	if snap == nil {
+		e = Server{URL: in.CanonicalURL, Provenance: in.Provenance}
+		if in.CA == "" && in.PendingTrust == nil {
+			e.CAFromEnvironment = in.CAFromEnvironment
+		}
+	} else {
+		e = snap.Clone()
+		if e.TokenRef == nil {
+			e.Provenance = in.Provenance
+		}
+		if e.CA == "" {
+			e.CAFromEnvironment = in.CAFromEnvironment
+		}
+	}
+	if e.User.ID == "" {
+		e.User = e.User.WithID(in.TokenUserID)
+	}
+	e.LoggedOutAt = ""
+	if err := AdvanceCacheBinding(&e); err != nil {
+		return err
+	}
+	cfg.SetEntry(name, e)
+	if snap == nil {
+		out.Warnings = append(out.Warnings, createdTrust(cfg, name, in)...)
+	}
+	if in.PendingTrust != nil {
+		out.Warnings = append(out.Warnings, trustNotices(name, cfg.SetEntryTrust(name, ServerTrust(*in.PendingTrust)))...)
+	}
+	if in.Declaration != "" && in.Declaration != declared {
+		cfg.CredentialStore = in.Declaration
+	}
+	if in.MakeDefault {
+		cfg.DefaultProfile = name
+	}
+	ResumeCacheWrites(dir, cfg, name)
+	if werr := writeStep("helper-login", cfg); werr != nil {
+		out.ConfigState = clierr.ConfigWriteFailed
+		return werr
+	}
+	out.ConfigState = clierr.ConfigWritten
+	out.DefaultSet = in.MakeDefault
+	entry := cfg.Entry(name)
+	out.CacheBindingID = entry.CacheBindingID
+	out.CacheWritesPaused = entry.Paused()
+	out.written, out.committedTo = cfg, b.CommitsTo
+	out.CurrentServer = cfg.DefaultProfile
+	if out.CurrentServer != "" {
+		_, out.CurrentServerValid = cfg.Profiles[out.CurrentServer]
+	}
+	return nil
+}
+
+// HelperLoginStore refuses, before any request, an auth login --from-helper
+// whose directory would not read the profile's credential from the
+// credential helper policy names once the login records it: the login
+// stores nothing and moves no credential. The same check runs under the
+// lock and decides.
+func HelperLoginStore(dir string, cfg *Config, entry, policy, declaration string) error {
+	b, err := loginBackendsOf(dir, cfg, entry, policy, declaration)
+	if err != nil {
+		return err
+	}
+	return helperLoginStoreError(b)
+}
+
+// helperLoginStoreError is the refusal of HelperLoginStore for b, or nil.
+func helperLoginStoreError(b loginBackends) error {
+	if _, ok := execHelperName(b.CommitsTo); !ok {
+		return clierr.New(clierr.CodeValidation, fmt.Sprintf(
+			"--from-helper reads the credential of a credential helper, and this directory keeps credentials in %s", storeValueText(b.CommitsTo)))
+	}
+	if b.ChangesStore() {
+		return clierr.New(clierr.CodeValidation, fmt.Sprintf(
+			"--from-helper stores nothing and moves no credential, and this directory reads credentials from %s, not from %s; log out the other profiles first, or use a different --config",
+			storeValueText(b.ReadsNow), storeValueText(b.CommitsTo)))
 	}
 	return nil
 }
@@ -671,6 +732,9 @@ func persistUnderLocks(ctx context.Context, dir string, in PersistLoginInput, ou
 // returns the abort reason, or "" to proceed. Pure reads only: nothing
 // here opens a store or writes a pin.
 func revalidate(cfg *Config, in PersistLoginInput) string {
+	if cfg.IgnoresFile() {
+		return "another release of the CLI wrote the config file during the login; run the command again"
+	}
 	if in.Policy != "" && cfg.CredentialStore != in.ObservedDeclaration {
 		return fmt.Sprintf("the credential store this directory declares changed during the login (%s); run the command again",
 			declarationText(cfg.CredentialStore))
@@ -765,18 +829,18 @@ func resolveNewEntryName(cfg *Config, in PersistLoginInput) (name string, existi
 func resolveEntryName(cfg *Config, in PersistLoginInput) (name string, existing Server, exists bool, err error) {
 	name = in.Name
 	for i := 2; ; i++ {
-		existing, exists = cfg.Servers[name]
+		existing, exists = cfg.LookupEntry(name)
 		if !exists || SameServerURL(existing.URL, in.CanonicalURL) {
 			break
 		}
 		if !in.CollisionSuffix {
 			return "", Server{}, false, clierr.New(clierr.CodeConflict,
-				fmt.Sprintf("server entry %q is registered at %s, not %s", name, DisplayServerURL(existing.URL), in.CanonicalURL))
+				fmt.Sprintf("profile %q is at %s, not %s", name, DisplayServerURL(existing.URL), in.CanonicalURL))
 		}
 		name = fmt.Sprintf("%s-%d", in.Name, i)
 	}
 	if !exists && !in.OwnsEntry {
-		return "", Server{}, false, clierr.New(clierr.CodeNotFound, fmt.Sprintf("server entry %q not found", in.Name))
+		return "", Server{}, false, clierr.New(clierr.CodeNotFound, "no profile named "+clierr.ShellQuote(in.Name))
 	}
 	return name, existing, exists, nil
 }
@@ -786,13 +850,22 @@ func resolveEntryName(cfg *Config, in PersistLoginInput) (name string, existing 
 // a record when the CLI created it.
 func newEntry(in PersistLoginInput, snap *Server, now time.Time) Server {
 	var e Server
+	ca := in.CA
 	if snap == nil {
-		e = Server{URL: in.CanonicalURL, CA: in.CA, CAFingerprint: in.CAFingerprint}
+		// The create's CA is written by createdTrust once the entry is in the
+		// config: a profile's is the CA of every profile at its server. One
+		// that keeps no CA records a login that connected with
+		// RANCHER_CLI_CACERT.
+		e = Server{URL: in.CanonicalURL}
+		if in.CA == "" && in.PendingTrust == nil {
+			e.CAFromEnvironment = in.CAFromEnvironment
+		}
 	} else {
 		e = snap.Clone()
+		ca = e.CA
 		if snap.CLIOwned() {
 			e.SupersededTokens = append(e.SupersededTokens, SupersededToken{
-				Ref: *snap.TokenRef, UserID: snap.TokenUserID, ExpiresAt: snap.CredentialExpiresAt,
+				Ref: *snap.TokenRef, UserID: snap.User.ID, ExpiresAt: snap.CredentialExpiresAt,
 				SupersededAt: now.UTC().Format(time.RFC3339), Server: CanonicalServerIdentity(snap.URL),
 			})
 		}
@@ -800,29 +873,75 @@ func newEntry(in PersistLoginInput, snap *Server, now time.Time) Server {
 			e.CAFromEnvironment = in.CAFromEnvironment
 		}
 	}
-	e.Provenance, e.TokenRef, e.TokenUserID, e.TokenAuthConfig, e.CredentialExpiresAt = in.Provenance, in.TokenRef, in.TokenUserID, in.TokenAuthConfig, in.ExpiresAt
-	e.SignedInWithSkipVerify = in.SignedInWithSkipVerify && e.CA == ""
+	e.Provenance, e.TokenRef, e.User, e.CredentialExpiresAt = in.Provenance, in.TokenRef, e.User.WithID(in.TokenUserID), in.ExpiresAt
+	if in.TokenAuthConfig != "" {
+		e.AuthConfig = in.TokenAuthConfig
+	}
+	e.SignedInWithSkipVerify = in.SignedInWithSkipVerify && ca == ""
 	e.LoggedOutAt = ""
 	return e
 }
 
-// restoredEntry is the snapshot with a pending trust applied; nil when the
-// operation created the entry. dropToken clears the fields naming a
-// credential the directory is about to stop having: the old copy is
-// scheduled for deletion, and a helper that creates credentials on demand
-// never held one to name.
-func restoredEntry(snap *Server, trust *PendingTrust, dropToken bool) *Server {
-	if snap == nil {
+// createdTrust writes the CA of an entry this login created, already in
+// cfg, through SetEntryTrust, and returns the notices for the other profiles
+// whose trust it changed. A create with no CA writes none. A CA given to the
+// create (PendingTrust) is written only once the credential is stored: until
+// then the profile holds the CA of the other profiles at its server, so the
+// profiles there keep one CA among them, and a failed login changes none of
+// theirs.
+func createdTrust(cfg *Config, name string, in PersistLoginInput) []string {
+	trust := ServerTrust{CA: in.CA, Fingerprint: in.CAFingerprint}
+	if in.CA == "" && in.PendingTrust != nil {
+		for _, n := range cfg.ProfilesAtServer(in.CanonicalURL) {
+			if n != name {
+				trust = ServerTrust{CA: cfg.Profiles[n].CA, Fingerprint: cfg.Profiles[n].CAFingerprint}
+				break
+			}
+		}
+	}
+	if trust.CA == "" {
 		return nil
 	}
-	r := snap.Clone()
-	if trust != nil {
-		r.CA, r.CAFingerprint, r.CAFromEnvironment = trust.CA, trust.Fingerprint, false
+	return trustNotices(name, cfg.SetEntryTrust(name, trust))
+}
+
+// keptTrust gives name, the profile a failed login keeps as the handle of a
+// credential the store may hold, a CA without changing any other profile: a
+// login that did not succeed leaves the other profiles at its server as it
+// found them, and found is their trust before the login's create wrote its
+// CA to them. With other profiles there, name takes the CA they hold, which
+// keeps one CA at the server; with none, the CA the login used: the one it
+// was given (PendingTrust), else the server's. Running the same login again
+// then finds the CA it gives already saved.
+func keptTrust(cfg *Config, name string, in PersistLoginInput, found map[string]profileTrust) []string {
+	for n, was := range found {
+		if p, ok := cfg.Profiles[n]; ok {
+			p.CA, p.CAFingerprint, p.CAFromEnvironment = was.ca, was.fingerprint, was.fromEnvironment
+			cfg.Profiles[n] = p
+		}
 	}
-	if dropToken {
-		r.TokenRef, r.TokenUserID, r.TokenAuthConfig, r.CredentialExpiresAt = nil, "", "", ""
+	others := slices.DeleteFunc(cfg.ProfilesAtServer(in.CanonicalURL), func(n string) bool { return n == name })
+	if len(others) == 0 {
+		if in.CA == "" && in.PendingTrust != nil {
+			return trustNotices(name, cfg.SetEntryTrust(name, ServerTrust(*in.PendingTrust)))
+		}
+		return createdTrust(cfg, name, in)
 	}
-	return &r
+	kept, from := cfg.Profiles[name], cfg.Profiles[others[0]]
+	kept.CA, kept.CAFingerprint = from.CA, from.CAFingerprint
+	cfg.Profiles[name] = kept
+	return nil
+}
+
+// trustNotices is the notice a login gives when the CA it saved for the
+// server of name changed the trust of other profiles at that server: changed
+// is what SetEntryTrust returned. None when only name changed.
+func trustNotices(name string, changed []string) []string {
+	others := slices.DeleteFunc(slices.Clone(changed), func(n string) bool { return n == name })
+	if len(others) == 0 {
+		return nil
+	}
+	return []string{TrustChangedNotice(others)}
 }
 
 // loginRollback is everything a failed login puts back: the entry as it
@@ -841,10 +960,36 @@ type loginRollback struct {
 	transition string
 	// manifest records that this login wrote one, so an undo removes it.
 	manifest bool
+	// trust is the trust of every other profile at the login's server as the
+	// login found it: the trust step writes the CA of all of them.
+	trust map[string]profileTrust
 }
 
-// undo restores the entry and the config fields, removes the manifest and
-// returns primary; a failed rollback write is reported instead. The
+// profileTrust is the trust fields of one profile.
+type profileTrust struct {
+	ca, fingerprint string
+	fromEnvironment bool
+}
+
+// otherProfilesTrust is the trust of the profiles at url's server other than
+// name. A plugin login's trust step changes that login alone: none for it.
+func otherProfilesTrust(cfg *Config, name, url string) map[string]profileTrust {
+	if IsExecLoginEntryName(name) {
+		return nil
+	}
+	trust := map[string]profileTrust{}
+	for _, n := range cfg.ProfilesAtServer(url) {
+		if n != name {
+			p := cfg.Profiles[n]
+			trust[n] = profileTrust{ca: p.CA, fingerprint: p.CAFingerprint, fromEnvironment: p.CAFromEnvironment}
+		}
+	}
+	return trust
+}
+
+// undo restores the entry, the trust of the other profiles at its server and
+// the config fields, removes the manifest and returns primary; a failed
+// rollback write is reported instead. The
 // entry keeps the id the change's first write gave it, and the rollback
 // write is the change's last: records made after it under that id come
 // from the credential it leaves, which is the one readers resolve.
@@ -852,9 +997,15 @@ func (r loginRollback) undo(out *PersistLoginOutcome, cfg *Config, primary error
 	out.Warnings = appendNotice(out.Warnings, r.dropManifest())
 	cfg.CredentialStore, cfg.CredentialTransitionID = r.declared, r.transition
 	if r.snap == nil {
-		delete(cfg.Servers, r.name)
+		cfg.DeleteEntry(r.name)
 	} else {
-		cfg.Servers[r.name] = keepsTheChangesID(cfg, r.name, *r.snap)
+		cfg.SetEntry(r.name, keepsTheChangesID(cfg, r.name, *r.snap))
+	}
+	for n, was := range r.trust {
+		if p, ok := cfg.Profiles[n]; ok {
+			p.CA, p.CAFingerprint, p.CAFromEnvironment = was.ca, was.fingerprint, was.fromEnvironment
+			cfg.Profiles[n] = p
+		}
 	}
 	ResumeCacheWrites(r.dir, cfg, r.name)
 	if werr := writeStep("rollback", cfg); werr != nil {
@@ -871,7 +1022,7 @@ func (r loginRollback) undo(out *PersistLoginOutcome, cfg *Config, primary error
 // writers made valid again, beside whatever credential the rollback
 // could not remove.
 func keepsTheChangesID(cfg *Config, name string, s Server) Server {
-	cur := cfg.Servers[name]
+	cur := cfg.Entry(name)
 	r := s.Clone()
 	r.CacheBindingID, r.CacheWritesPaused = cur.CacheBindingID, cur.CacheWritesPaused
 	return r
@@ -925,9 +1076,19 @@ func rollbackFailed(out *PersistLoginOutcome, name string, snap *Server, werr, p
 		Prior: priorEntry(snap),
 		// The entry name is operator-chosen and only prefix-checked; a name
 		// that cannot be printed leaves the command empty.
-		Command: clierr.NewCommand(DeleteServerWords).Arg(name).Field(),
+		Command: recoveryCommand(name).Field(),
 	}
 	return fmt.Errorf("%w (restoring the config entry also failed: %v)", primary, werr)
+}
+
+// recoveryCommand is the command that removes entry name after a failed
+// rollback: auth delete-profile for a profile, and config edit for a kubectl
+// login, which no command removes.
+func recoveryCommand(name string) clierr.Command {
+	if IsExecLoginEntryName(name) {
+		return clierr.NewCommand(EditWords)
+	}
+	return clierr.NewCommand(DeleteProfileWords).Arg(name)
 }
 
 // priorEntry projects the snapshot onto the recovery component; the
@@ -942,7 +1103,7 @@ func priorEntry(snap *Server) *clierr.PriorEntry {
 		fp = caFingerprintOf(snap.CA)
 	}
 	return &clierr.PriorEntry{URL: DisplayServerURL(snap.URL), CA: snap.CA, CAFingerprint: fp, CAFromEnvironment: snap.CAFromEnvironment, Provenance: snap.Provenance,
-		TokenRef: snap.TokenRef, TokenUserID: snap.TokenUserID, CredentialExpiresAt: snap.CredentialExpiresAt,
+		TokenRef: snap.TokenRef, TokenUserID: snap.User.ID, CredentialExpiresAt: snap.CredentialExpiresAt,
 		SupersededTokens: snap.SupersededTokens}
 }
 
@@ -969,24 +1130,24 @@ func caFingerprintOf(selector string) string {
 	}
 }
 
-// UpdateServerEntry reloads the config under the lock, lets fn change one
-// entry, and writes only when fn reports a change. The retirement pass
-// uses it for its one record write; auth logout stamps loggedOutAt with
-// the same shape.
-func UpdateServerEntry(ctx context.Context, dir, name string, fn func(s *Server) (changed bool)) error {
+// UpdateServerEntry reloads the config under the lock, the way r reads it,
+// lets fn change one entry, and writes only when fn reports a change. The
+// retirement pass uses it for its one record write; auth logout stamps
+// loggedOutAt with the same shape.
+func UpdateServerEntry(ctx context.Context, r Reading, dir, name string, fn func(s *Server) (changed bool)) error {
 	return WithLock(ctx, dir, func() error {
-		cfg, err := Load(FilePath(dir))
+		cfg, err := r.Load(dir, "")
 		if err != nil {
 			return err
 		}
-		s, ok := cfg.Servers[name]
+		s, ok := cfg.LookupEntry(name)
 		if !ok {
-			return clierr.New(clierr.CodeNotFound, fmt.Sprintf("server entry %q not found", name))
+			return clierr.New(clierr.CodeNotFound, "no profile named "+clierr.ShellQuote(name))
 		}
 		if !fn(&s) {
 			return nil
 		}
-		cfg.Servers[name] = s
+		cfg.SetEntry(name, s)
 		return writeStep("record", cfg)
 	})
 }

@@ -2,6 +2,7 @@ package kubeconfig
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -18,6 +19,7 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/testfs"
@@ -72,11 +74,20 @@ func runKubeconfig(t *testing.T, dir string, f stubFactory, in map[string]string
 }
 
 // writeServers writes a config.yaml that holds servers, with current as the
-// current server, and returns its directory. Config.Write stores any value.
+// current server, and returns its directory. Config.Write stores any value. A
+// server that records no user records loggedInOwner.
 func writeServers(t *testing.T, servers map[string]config.Server, current string) string {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: current, Servers: servers}
+	servers = maps.Clone(servers)
+	for name, s := range servers {
+		if s.User.ID == "" {
+			// A kubeconfig is written only for a profile whose user is known.
+			s.User = config.UserByID(loggedInOwner)
+			servers[name] = s
+		}
+	}
+	cfg := cmdtest.WithEntries(&config.Config{DefaultProfile: current}, servers)
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return dir
@@ -271,7 +282,7 @@ func TestWriteKubeconfigServerURL(t *testing.T) {
 			dir := writeServers(t, map[string]config.Server{"prod": {URL: url}}, "prod")
 			res, _, err := runKubeconfig(t, dir, stubFactory{}, map[string]string{"cluster": "c-1"})
 			if r == 0x7f {
-				refused(t, res, err, "the server URL in server entry 'prod' cannot be used: ")
+				refused(t, res, err, "the server URL in profile 'prod' cannot be used: ")
 				return
 			}
 			require.NoError(t, err)
@@ -301,20 +312,21 @@ func TestWriteKubeconfigServerURL(t *testing.T) {
 	}
 }
 
-// TestWriteKubeconfigOwnerHoldingAnUnusableCharacter asserts a stored owner
+// TestWriteKubeconfigOwnerHoldingAnUnusableCharacter asserts a profile user
 // that holds U+FFFF (a user id has only lower-case letters, digits, hyphens
-// and dots) gives no --user-id and no --auth-provider, the notice that names
-// the missing user, and a file that is still written.
+// and dots) gets no kubeconfig: the run is refused with VALIDATION, names
+// the user and offers no command, and nothing is written.
 func TestWriteKubeconfigOwnerHoldingAnUnusableCharacter(t *testing.T) {
 	clearSessionEnv(t)
-	dir := writeServers(t, map[string]config.Server{"prod": {URL: recordsURL, TokenUserID: "u-te\uffffst", TokenAuthConfig: "ap"}}, "prod")
+	dir := writeServers(t, map[string]config.Server{"prod": {URL: recordsURL, User: config.UserByID("u-te\uffffst"), AuthConfig: "ap"}}, "prod")
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: recordsURL}, "tok"))
-	res, notices, err := runKubeconfig(t, dir, stubFactory{}, map[string]string{"cluster": "c-1"})
-	require.NoError(t, err)
-	e := verifyWritten(t, res, wantKubeconfig{proxy: "prod-c-1", current: "prod-c-1", servers: map[string]string{"prod-c-1": proxyServer}, serverArg: recordsURL})
-	assert.NotContains(t, e.Args, "--user-id")
-	assert.NotContains(t, e.Args, "--auth-provider")
-	assert.Contains(t, notices, "this kubeconfig names no Rancher user")
+	res, _, err := runKubeconfig(t, dir, stubFactory{}, map[string]string{"cluster": "c-1"})
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "got %v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	require.ErrorContains(t, ce, "which --user-id does not accept")
+	assert.NotContains(t, ce.Message, "auth login")
+	assert.Nil(t, res.RawBytes, "nothing is written")
 }
 
 // TestWriteKubeconfigConfigDirectoryName asserts a config directory whose
@@ -325,7 +337,7 @@ func TestWriteKubeconfigConfigDirectoryName(t *testing.T) {
 	testfs.SkipOnWindows(t, "a directory name with these characters is not tested on NTFS")
 	clearSessionEnv(t)
 	dir := filepath.Join(t.TempDir(), "d\u007f\u0085\u009b")
-	cfg := prodCurrent(nil)
+	cfg := prodCurrent(map[string]config.Server{"prod": {URL: recordsURL, User: config.UserByID(loggedInOwner)}})
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res, _, err := runKubeconfig(t, dir, stubFactory{}, map[string]string{"cluster": "c-1"})
@@ -428,7 +440,7 @@ func TestWriteKubeconfigMatchesClientcmdWriteThroughTheCommand(t *testing.T) {
 		}},
 		{name: "user id and auth config", setup: func(t *testing.T) (string, stubFactory, string) {
 			t.Helper()
-			dir := writeServers(t, map[string]config.Server{"prod": {URL: recordsURL, TokenUserID: "u-test", TokenAuthConfig: "ap"}}, "prod")
+			dir := writeServers(t, map[string]config.Server{"prod": {URL: recordsURL, User: config.UserByID("u-test"), AuthConfig: "ap"}}, "prod")
 			require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: recordsURL}, "tok"))
 			return dir, stubFactory{}, "c-1"
 		}},

@@ -23,13 +23,13 @@ func (setTokenReuseCmd) Describe() runtime.Descriptor {
 		Usage: "Let the kubectl exec plugin reuse one login credential per server (on|off)",
 		Desc: "Stores the token-reuse setting in config.yaml (default off). " +
 			"With it on, the first auth get-token cache miss for a server runs one interactive login, " +
-			"stores the resulting unscoped login credential under a server entry named exec-login-<host> " +
+			"stores the resulting unscoped login credential under a kubectl login named exec-login-<host> " +
 			"(exec-login-<host>-<user id> for a call with --user-id, exec-login-<host>-<user id>-<auth config> with --auth-provider too) " +
 			"with provenance execLogin, and creates " +
 			"cluster-scoped tokens from it silently for every cluster of that server; with --user-id and no " +
 			"--cluster the token is one for Rancher itself. Off restores the per-cluster interactive login without deleting " +
-			"the stored credential; the output then lists every dormant plugin-created login and the " +
-			"commands that remove it (`rancher auth logout <entry>`, then `rancher config delete-server <entry>`) " +
+			"the stored credential; the output then lists every dormant kubectl login and the " +
+			"commands that remove it (`rancher auth logout <name>`, then the removal of `pluginLogins.<name>` with `rancher config edit`) " +
 			"together with any superseded tokens it still names. auth login credentials are never affected.",
 		CommandType: runtime.Local,
 		Args:        []runtime.ArgSpec{{Name: "state", Type: "string", Required: true, Enum: []string{"on", "off"}, Desc: "on or off"}},
@@ -75,8 +75,8 @@ func (c setTokenReuseCmd) Execute(ctx context.Context, in runtime.Input, _ runti
 // not delete anything, so the operator is told where each still lives and
 // how to remove it. Sorted by name.
 func dormantPluginLogins(cfg *config.Config) ([]map[string]any, []clierr.Filtered) {
-	names := make([]string, 0, len(cfg.Servers))
-	for n, s := range cfg.Servers {
+	names := make([]string, 0, cfg.EntryCount())
+	for n, s := range cfg.Entries() {
 		if s.Provenance == clierr.ProvenanceExecLogin {
 			names = append(names, n)
 		}
@@ -85,14 +85,14 @@ func dormantPluginLogins(cfg *config.Config) ([]map[string]any, []clierr.Filtere
 	var out []map[string]any
 	var lines []clierr.Filtered
 	for _, n := range names {
-		s := cfg.Servers[n]
+		s := cfg.Entry(n)
 		entry := entryReport(n, s)
 		out = append(out, entry)
-		lines = append(lines, clierr.Plain(fmt.Sprintf("plugin-created login %s (%s) is dormant, not deleted", n, config.DisplayServerURL(s.URL))))
+		lines = append(lines, clierr.Plain(fmt.Sprintf("kubectl login %s (%s) is dormant, not deleted", n, config.DisplayServerURL(s.URL))))
 		if s.CLIOwned() && s.LoggedOutAt == "" {
 			lines = append(lines, clierr.Plain(clierr.Text("  remove its credential", clierr.Lead(" with: "), clierr.NewCommand("auth logout").Arg(n))))
 		}
-		lines = append(lines, clierr.Plain(clierr.Text("  remove the entry and its records", clierr.Lead(" with: "), deleteServerCommand(n))))
+		lines = append(lines, clierr.Plain(clierr.Text("  remove the kubectl login by hand under pluginLogins", clierr.Lead(" with: "), clierr.NewCommand(config.EditWords))))
 		lines = append(lines, recordLines(n, s, "  ")...)
 	}
 	return out, lines

@@ -319,7 +319,7 @@ func TestKeychainLogoutOutsideTheDirectorysStoreStaysAWarning(t *testing.T) {
 	_, notices, err := DeleteLoginToken(t.Context(), dir, ServerRef{Name: "prod", URL: "https://prod.ex"}, backendFile)
 	require.NoError(t, err)
 	require.Len(t, notices, 1)
-	assert.Contains(t, notices[0], "keychain unreachable, the credential identity record was kept")
+	assert.Contains(t, notices[0], "keychain unreachable, the identity record was kept")
 	rec, rerr := readIdentityRecord(dir, "prod")
 	require.NoError(t, rerr)
 	assert.NotNil(t, rec, "the record stays for the next attempt")
@@ -351,7 +351,7 @@ func TestAutoFirstLoginProbe(t *testing.T) {
 	locked, other := securityExit(t, 128), securityExit(t, 36)
 	const remedy = "; unlock the keychain with security unlock-keychain, or approve the macOS prompt, then run this command again"
 	const alt = ", or keep its credential in a plaintext file on purpose with: rancher auth login 'prod' --credential-store file"
-	registered := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	registered := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	for _, tc := range []struct {
 		name  string
 		goos  string
@@ -368,7 +368,7 @@ func TestAutoFirstLoginProbe(t *testing.T) {
 			probe: func() error { return locked },
 			want:  "the keychain could not store the credential for 'prod': the keychain is locked or its prompt was cancelled (security exited with status 128)" + remedy},
 		{name: "a locked keychain, the exec plugin's own entry", goos: "darwin",
-			cfg:   &Config{Servers: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex"}}},
+			cfg:   &Config{PluginLogins: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex"}}},
 			entry: "exec-login-r.ex", probe: func() error { return locked },
 			want: "the keychain could not store the credential for 'exec-login-r.ex': the keychain is locked or its prompt was cancelled (security exited with status 128)" + remedy},
 		{name: "a probe that times out on macOS", goos: "darwin", cfg: registered, entry: "prod",
@@ -454,7 +454,7 @@ func TestUnpinnedDirectoryWithCredentialsOnALockedKeychain(t *testing.T) {
 			keyring.MockInit()
 			t.Cleanup(keyring.MockInit)
 			dir := t.TempDir()
-			cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}, "other": {URL: "https://o.ex"}}}
+			cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}, "other": {URL: "https://o.ex"}}}
 			tc.seed(t, dir)
 			origProbe := keyringProbe
 			keyringProbe = func() error { return locked }
@@ -519,7 +519,7 @@ func TestHelperDirectoryRefusalOffersTheFileStoreOnlyAlone(t *testing.T) {
 		{name: "beside another entry", servers: map[string]Server{"prod": {URL: "https://r.ex"}, "other": {URL: "https://o.ex"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &Config{CredentialStore: "exec:vault", Servers: tc.servers}
+			cfg := &Config{CredentialStore: "exec:vault", Profiles: tc.servers}
 			_, err := loginBackendsOf(t.TempDir(), cfg, "prod", "auto", "auto")
 			msg := clierr.ExpandRemedies(assertStoreUnavailable(t, err), "")
 			assert.Contains(t, msg, "never moves this directory's credentials out of exec:vault")

@@ -21,7 +21,7 @@ func pausedFixture(t *testing.T, pin, pause string) string {
 	t.Setenv(EnvConfigNoLock, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "auto", Servers: map[string]Server{
+	cfg := &Config{CredentialStore: "auto", Profiles: map[string]Server{
 		"prod":    {URL: "https://r.ex", CacheBindingID: "p1", CacheWritesPaused: pause},
 		"staging": {URL: "https://s.ex", CacheBindingID: "s1", CacheWritesPaused: pause},
 	}}
@@ -39,7 +39,7 @@ func pausesOnDisk(t *testing.T, dir string) map[string]string {
 	cfg, err := Load(FilePath(dir))
 	require.NoError(t, err)
 	out := map[string]string{}
-	for n, s := range cfg.Servers {
+	for n, s := range cfg.Entries() {
 		out[n] = s.CacheWritesPaused
 	}
 	return out
@@ -152,7 +152,7 @@ func TestAPauseResumesOnlyWhenNothingLeftCanMoveReaders(t *testing.T) {
 					PausedEntries(dir, cfg), "each entry names what holds it")
 			}
 			assert.Equal(t, tc.resume, ResumeCacheWrites(dir, cfg))
-			for name, s := range cfg.Servers {
+			for name, s := range cfg.Entries() {
 				assert.Equal(t, !tc.resume, s.Paused(), "%s", name)
 			}
 		})
@@ -171,19 +171,19 @@ func TestAPauseMadeWithoutTheLockIsClearedOnlyByItsOwnChange(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []PausedEntry{{Entry: "prod", Reason: PauseReasonNoLock}, {Entry: "staging", Reason: PauseReasonNoLock}}, PausedEntries(dir, cfg))
 		assert.False(t, ResumeCacheWrites(dir, cfg))
-		assert.True(t, cfg.Servers["prod"].Paused())
+		assert.True(t, cfg.Entry("prod").Paused())
 	})
 	t.Run("its own change clears it, and only it, under the variable", func(t *testing.T) {
 		dir := pausedFixture(t, backendFile, PauseLocked)
 		t.Setenv(EnvConfigNoLock, "1")
 		cfg, err := Load(FilePath(dir))
 		require.NoError(t, err)
-		e := cfg.Servers["prod"]
+		e := cfg.Entry("prod")
 		e.CacheWritesPaused = PauseNoLock
-		cfg.Servers["prod"] = e
+		cfg.SetEntry("prod", e)
 		assert.True(t, ResumeCacheWrites(dir, cfg, "prod"))
-		assert.False(t, cfg.Servers["prod"].Paused(), "the setter clears its own")
-		assert.True(t, cfg.Servers["staging"].Paused(), "and without the lock, nothing else")
+		assert.False(t, cfg.Entry("prod").Paused(), "the setter clears its own")
+		assert.True(t, cfg.Entry("staging").Paused(), "and without the lock, nothing else")
 	})
 	t.Run("its own change keeps it while a pin step would move readers", func(t *testing.T) {
 		dir := pausedFixture(t, backendFile, PauseNoLock)
@@ -191,7 +191,7 @@ func TestAPauseMadeWithoutTheLockIsClearedOnlyByItsOwnChange(t *testing.T) {
 		cfg, err := Load(FilePath(dir))
 		require.NoError(t, err)
 		assert.False(t, ResumeCacheWrites(dir, cfg, "prod"))
-		assert.True(t, cfg.Servers["prod"].Paused())
+		assert.True(t, cfg.Entry("prod").Paused())
 	})
 	t.Run("a value this release does not know is cleared as a locked one", func(t *testing.T) {
 		dir := pausedFixture(t, backendFile, "someday")
@@ -199,7 +199,7 @@ func TestAPauseMadeWithoutTheLockIsClearedOnlyByItsOwnChange(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, PauseReasonNone, PausedEntries(dir, cfg)[0].Reason)
 		assert.True(t, ResumeCacheWrites(dir, cfg))
-		assert.False(t, cfg.Servers["prod"].Paused())
+		assert.False(t, cfg.Entry("prod").Paused())
 	})
 }
 

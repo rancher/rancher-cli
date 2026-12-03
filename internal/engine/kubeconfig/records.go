@@ -71,10 +71,10 @@ func installHint(command, entry, clusterID, dir, serverURL string, carriesCA boo
 	default:
 		steps := token.RegenerateSteps(start, entry, clusterID)
 		if !steps.OK() {
-			shown += clierr.WithLeftOutNote("regenerate this kubeconfig from entry " + clierr.ShellQuote(clierr.IDText(entry)))
+			shown += clierr.WithLeftOutNote("regenerate this kubeconfig from profile " + clierr.ShellQuote(clierr.IDText(entry)))
 			break
 		}
-		shown += clierr.Text("regenerate this kubeconfig from entry "+clierr.ShellQuote(entry), clierr.Lead(": "), steps)
+		shown += clierr.Text("regenerate this kubeconfig from profile "+clierr.ShellQuote(entry), clierr.Lead(": "), steps)
 	}
 	return output.Printable(shown)
 }
@@ -112,6 +112,15 @@ func (e effectiveRead) GetToken(ref config.ServerRef) (string, error) {
 	return e.next.GetToken(ref)
 }
 
+// GetTokenFor implements config.ConfigBoundReader: a read of another entry
+// is judged against cfg, the config the lookup resolved it from.
+func (e effectiveRead) GetTokenFor(ref config.ServerRef, cfg *config.Config) (string, error) {
+	if ref.Name == e.entry {
+		return e.token, nil
+	}
+	return config.GetTokenFor(e.next, cfg, ref)
+}
+
 // lookupCall is what the lookup notice is decided from: the exec entry's
 // call as the plugin will make it, and what the session used.
 type lookupCall struct {
@@ -125,6 +134,9 @@ type lookupCall struct {
 	eff      config.Effective
 	envToken bool
 	store    config.CredStore
+	// userID is the --user-id the call carries: the profile's user, or ""
+	// for a session with no profile.
+	userID string
 }
 
 // lookupStore is the store the plugin will open: the declared one when
@@ -148,64 +160,53 @@ func (l lookupCall) lookup() token.StoredLogin {
 	if err != nil {
 		return token.StoredLogin{Outcome: token.LookupReadFailed, Err: err}
 	}
-	return token.LookupStoredLogin(l.cfg, reader, l.server, l.name, l.clusterID, "")
+	lk := token.LookupStoredLogin(l.cfg, reader, l.server, l.name, l.clusterID, l.userID)
+	if lk.Outcome == token.LookupReadFailed {
+		// A credential helper's read refused while the binding stamp file
+		// and config.yaml disagree and stay so is the refusal whose remedy
+		// is a login, as the exec plugin gives it.
+		lk.Err = config.OnePassReadError(l.dir, lk.Err)
+	}
+	return lk
 }
 
-// recordedAuthConfig is the --auth-provider the exec entry carries beside
-// --user-id: the auth config the answering login recorded, when it is an
-// auth config name. An entry that recorded none, or one that is not a name,
-// gets none, and no notice: a call without --auth-provider checks no auth
-// config.
-func (l lookupCall) recordedAuthConfig(lk token.StoredLogin) string {
+// recordedAuthConfig is the --auth-provider the exec entry of a run with no
+// profile carries beside --user-id owner: the auth config the stored login
+// the exec plugin will use recorded, when that login records owner and the auth config is a
+// name. Any other answer gets none, and no notice: a call without
+// --auth-provider checks no auth config, and an auth config another user's
+// login recorded says nothing of owner's tokens.
+func (l lookupCall) recordedAuthConfig(lk token.StoredLogin, owner string) string {
 	if lk.Outcome != token.LookupAnswered {
 		return ""
 	}
-	recorded := l.cfg.Servers[lk.Entry].TokenAuthConfig
-	if token.ValidAuthConfigName(recorded) {
-		return recorded
+	entry := l.cfg.Entry(lk.Entry)
+	if entry.User.ID != owner || !token.ValidAuthConfigName(entry.AuthConfig) {
+		return ""
 	}
-	return ""
+	return entry.AuthConfig
 }
 
-// recordedOwner is the --user-id the exec entry carries - the owner the
-// login that answers records, when it is a user id - or why it carries
-// none: the answering login records no owner. Any other outcome of the
-// lookup gives neither; its notice says what it is.
-func (l lookupCall) recordedOwner(lk token.StoredLogin) (owner string, notice clierr.Filtered) {
-	if lk.Outcome != token.LookupAnswered {
-		return "", clierr.Filtered{}
+// unknownUserRefusal refuses a kubeconfig for profile when the user it
+// records is not a Rancher user id --user-id accepts; nil when it is. A
+// profile that records no user gains one from a login whose owner is known,
+// which the refusal names; a recorded user never changes, and one --user-id
+// does not accept gets no command.
+func unknownUserRefusal(profile, userID, clusterID string) error {
+	if token.ValidUserID(userID) {
+		return nil
 	}
-	recorded := l.cfg.Servers[lk.Entry].TokenUserID
-	if token.ValidUserID(recorded) {
-		return recorded, clierr.Filtered{}
+	const why = "; a kubeconfig names the profile's user with --user-id, and the exec plugin then uses no other user's login"
+	if userID != "" {
+		return clierr.New(clierr.CodeValidation, "profile "+clierr.ShellQuote(profile)+" records the user "+clierr.ShellQuote(clierr.IDText(userID))+
+			", which --user-id does not accept"+why+"; no kubeconfig can be written for this user")
 	}
-	whose := "the stored login of " + clierr.ShellQuote(lk.Entry)
-	if lk.PluginEntry {
-		whose = "the stored login of the exec plugin's own login entry " + clierr.ShellQuote(lk.Entry)
+	head := "profile " + clierr.ShellQuote(profile) + " records no Rancher user" + why + "; pipe an API token"
+	if clusterID == "" {
+		return clierr.New(clierr.CodeValidation, clierr.Text(head, clierr.Lead(" to: "),
+			clierr.NewCommand(config.LoginWords).Arg(profile).Flag("--token-stdin")))
 	}
-	if recorded != "" {
-		return "", runtime.FilterRemedies("this kubeconfig names no Rancher user: " + whose + " records the owner " +
-			clierr.ShellQuote(clierr.IDText(recorded)) + ", which --user-id does not accept; the exec plugin does not check the user")
-	}
-	head := "this kubeconfig names no Rancher user: " + whose + " records no owner; the exec plugin does not check the user; "
-	// auth login refuses a name in the exec plugin's own login entry
-	// namespace whatever the entry's provenance, so such a name is never
-	// the login target.
-	switch {
-	case !lk.PluginEntry && !config.IsExecLoginEntryName(lk.Entry):
-		return "", runtime.FilterRemedies(clierr.Text(head+"pipe an API token", clierr.Lead(" to: "), pipeThenWrite(lk.Entry, l.clusterID)))
-	case lk.Identified != "" && lk.Identified != lk.Entry && !config.IsExecLoginEntryName(lk.Identified):
-		// The identified entry fell back to the plugin login entry: its
-		// own login, which records its owner, then answers.
-		return "", runtime.FilterRemedies(clierr.Text(head+"pipe an API token", clierr.Lead(" to: "), pipeThenWrite(lk.Identified, l.clusterID)))
-	}
-	// The exec plugin's own login entry: auth login refuses its name, and the
-	// next sign-in makes it again with its owner.
-	removal := clierr.NewSequence().
-		Then("", config.LogoutHintFor(lk.Entry)).
-		Then("then ", clierr.NewCommand(config.DeleteServerWords).Arg(lk.Entry)).
-		Then(kubeconfigAgainLead, kubeconfigAgain(l.clusterID))
-	return "", runtime.FilterRemedies(clierr.Text(head+"remove "+clierr.ShellQuote(lk.Entry), clierr.Lead(" with: "), removal))
+	return clierr.New(clierr.CodeValidation, clierr.Text(head, clierr.Lead(" to: "), pipeThenWrite(profile, clusterID)))
 }
 
 // pipeThenWrite is the login of entry that takes a piped API token, then the
@@ -230,7 +231,7 @@ func lookupNotice(l lookupCall, lk token.StoredLogin) clierr.Filtered {
 		}
 		through := "the stored login of " + clierr.ShellQuote(lk.Entry)
 		if lk.PluginEntry {
-			through = "the exec plugin's own login entry " + clierr.ShellQuote(lk.Entry)
+			through = "the kubectl login " + clierr.ShellQuote(lk.Entry)
 		}
 		not := config.EnvToken
 		if !l.envToken {
@@ -280,7 +281,7 @@ func reservedName(name, clusterID, serverURL, ca string, from config.CASource) e
 		Then("", login.Login()).
 		Then(kubeconfigAgainLead, kubeconfigAgain(clusterID).ProfilePlaceholder("<name>"))
 	return clierr.New(clierr.CodeValidation, clierr.Text("the kubeconfig's --name "+clierr.ShellQuote(name)+" would start with "+clierr.ShellQuote(prefix)+
-		", which auth get-token refuses; "+login.WithFacts("to log in under a server entry of another name, pipe an API token"), clierr.Lead(" to: "), steps))
+		", which auth get-token refuses; "+login.WithFacts("to log in under a profile of another name, pipe an API token"), clierr.Lead(" to: "), steps))
 }
 
 // kubeconfigAgainLead introduces the step that writes the kubeconfig for a

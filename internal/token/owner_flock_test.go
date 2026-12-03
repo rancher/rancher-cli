@@ -67,7 +67,7 @@ func waitingOnTheFlock(t *testing.T) <-chan struct{} {
 
 // TestUserIDPluginCreatedLoginRechecksTheOwnerUnderTheFlock asserts the
 // race the check under the plugin-login flock closes. A call with
-// --user-id that missed while another call's plugin-created login was
+// --user-id that missed while another call's kubectl login was
 // signing in waits for that flock. When the other call, which names no
 // user and no entry, has refreshed the call's plugin login entry after a rejection by
 // logging in as another user meanwhile, the call signs in interactively
@@ -134,11 +134,11 @@ func TestUserIDPluginCreatedLoginRechecksTheOwnerUnderTheFlock(t *testing.T) {
 				bobLogin, bobEntry := x.stored(x.pluginEntry())
 				owner, _ := x.f.BearerOwner(bobLogin)
 				assert.Equal(t, "user-bob", owner, "the other call's entry is its own")
-				assert.Equal(t, "user-bob", bobEntry.TokenUserID)
+				assert.Equal(t, "user-bob", bobEntry.User.ID)
 				carolLogin, carolEntry := x.stored(x.pluginEntryOf("user-carol"))
 				owner, _ = x.f.BearerOwner(carolLogin)
 				assert.Equal(t, "user-carol", owner, "the call made an entry of its own")
-				assert.Equal(t, "user-carol", carolEntry.TokenUserID)
+				assert.Equal(t, "user-carol", carolEntry.User.ID)
 				assert.Contains(t, notices.String(), "plaintext file", "the call's own login disclosed it")
 				assert.Contains(t, otherNotices.String(), "plaintext file", "the other call's login disclosed it")
 				return
@@ -146,7 +146,7 @@ func TestUserIDPluginCreatedLoginRechecksTheOwnerUnderTheFlock(t *testing.T) {
 			login, s := x.stored(x.pluginEntryOf("user-carol"))
 			owner, _ := x.f.BearerOwner(login)
 			assert.Equal(t, "user-bob", owner, "the other call's login is not written over")
-			assert.Equal(t, "user-bob", s.TokenUserID)
+			assert.Equal(t, "user-bob", s.User.ID)
 			assert.NotContains(t, notices.String(), "plaintext file", "no disclosure for a login that does not happen")
 			assert.Contains(t, otherNotices.String(), "plaintext file", "the other call's login disclosed it")
 		})
@@ -199,7 +199,7 @@ func TestUserIDBesideAFailedLoginOfItsEntry(t *testing.T) {
 		_, err := kubectl(t, dir, m.URL, ui.Discard(), nil, "user-id", "user-alice")
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, "the earlier owner's call is refused: %v", err)
-		assert.Contains(t, ce.Message, "holds the login of Rancher user 'user-bob'")
+		assert.Contains(t, ce.Message, "has the login of Rancher user 'user-bob'")
 		before := written(t, dir, "user-alice")
 		tok, err := kubectl(t, dir, m.URL, ui.Discard(), nil, "user-id", "user-bob")
 		if committed {

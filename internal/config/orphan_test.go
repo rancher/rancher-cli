@@ -12,8 +12,8 @@ import (
 )
 
 // orphanFixture is an `auto` directory with no pin whose only entry,
-// staging, keeps its credential in the keychain; prod is not in
-// config.yaml.
+// staging, keeps its credential in the keychain; the plugin login
+// exec-login-prod is not in config.yaml.
 func orphanFixture(t *testing.T) string {
 	t.Helper()
 	t.Setenv(EnvCredentialStore, "")
@@ -23,7 +23,7 @@ func orphanFixture(t *testing.T) string {
 	keyringUsable = func() error { return nil }
 	resetKeyringUsableCache()
 	t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
-	cfg := &Config{CredentialStore: "auto", Servers: map[string]Server{"staging": {URL: "https://staging.ex"}}}
+	cfg := &Config{CredentialStore: "auto", Profiles: map[string]Server{"staging": {URL: "https://staging.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 	seedKeychainCredential(t, dir, "staging", "staging-tok")
@@ -32,7 +32,7 @@ func orphanFixture(t *testing.T) string {
 
 func pluginCreateInput() PersistLoginInput {
 	return PersistLoginInput{
-		Name: "prod", CanonicalURL: "https://r.ex", Bearer: "id:new",
+		Name: "exec-login-prod", CanonicalURL: "https://r.ex", Bearer: "id:new",
 		Provenance: clierr.ProvenanceExecLogin, OwnsEntry: true,
 		Policy: "auto", ObservedDeclaration: "auto",
 		Declaration: DeclarationFor("auto", "", "auto"),
@@ -47,21 +47,21 @@ func pluginCreateInput() PersistLoginInput {
 // each. A login that updates an entry it already has removes nothing.
 func TestALoginCreatingAnEntryRemovesACredentialLeftUnderItsName(t *testing.T) {
 	dir := orphanFixture(t)
-	require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "prod"}, "prod-orphan-file"))
-	seedKeychainCredential(t, dir, "prod", "prod-orphan-keychain")
+	require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "exec-login-prod"}, "exec-login-prod-orphan-file"))
+	seedKeychainCredential(t, dir, "exec-login-prod", "exec-login-prod-orphan-keychain")
 
 	out, err := PersistLoginCredential(t.Context(), dir, pluginCreateInput())
 	require.NoError(t, err)
 	warnings := joinWarnings(out.Warnings)
-	assert.Contains(t, warnings, "removed a credential stored under prod that no entry named, from the keychain")
-	assert.Contains(t, warnings, "removed a credential stored under prod that no entry named, from the plaintext file "+CredentialsFilePath(dir))
+	assert.Contains(t, warnings, "removed a credential stored under exec-login-prod that no profile or kubectl login named, from the keychain")
+	assert.Contains(t, warnings, "removed a credential stored under exec-login-prod that no profile or kubectl login named, from the plaintext file "+CredentialsFilePath(dir))
 	assert.Empty(t, storedFileToken(t, dir), "the file copy is gone")
-	assert.Equal(t, "id:new", keychainTokenFor(t, dir, "prod"), "and the entry holds the new login's credential")
+	assert.Equal(t, "id:new", keychainTokenFor(t, dir, "exec-login-prod"), "and the entry holds the new login's credential")
 	assert.Equal(t, "staging-tok", keychainTokenFor(t, dir, "staging"), "another entry is untouched")
 
 	again, err := PersistLoginCredential(t.Context(), dir, pluginCreateInput())
 	require.NoError(t, err)
-	assert.NotContains(t, joinWarnings(again.Warnings), "no entry named", "an entry that exists has no orphan to remove")
+	assert.NotContains(t, joinWarnings(again.Warnings), "no profile or kubectl login named", "an entry that exists has no orphan to remove")
 }
 
 // TestALoginCreatingAnEntryRefusesAnOrphanInAnUnreachableKeychain asserts
@@ -70,13 +70,13 @@ func TestALoginCreatingAnEntryRemovesACredentialLeftUnderItsName(t *testing.T) {
 // with nothing written - no entry, no pin, no change record.
 func TestALoginCreatingAnEntryRefusesAnOrphanInAnUnreachableKeychain(t *testing.T) {
 	dir := orphanFixture(t)
-	seedKeychainCredential(t, dir, "prod", "prod-orphan-keychain")
+	seedKeychainCredential(t, dir, "exec-login-prod", "exec-login-prod-orphan-keychain")
 	cfg, err := Load(FilePath(dir))
 	require.NoError(t, err)
 	t.Cleanup(SetKeyringBackendForTest(unreachableKeyring{}))
 
 	for name, run := range map[string]func() error{
-		"the check before the sign-in": func() error { return CheckOrphanCredentials(dir, cfg, "prod") },
+		"the check before the sign-in": func() error { return CheckOrphanCredentials(dir, cfg, "exec-login-prod") },
 		"the login under the lock": func() error {
 			_, err := PersistLoginCredential(t.Context(), dir, pluginCreateInput())
 			return err
@@ -84,32 +84,33 @@ func TestALoginCreatingAnEntryRefusesAnOrphanInAnUnreachableKeychain(t *testing.
 	} {
 		err := run()
 		assertStoreUnavailable(t, err)
-		require.ErrorContains(t, err, "a credential stored under 'prod' that no entry names is in the keychain and has to be removed before this command writes the entry: the keychain could not", name)
+		require.ErrorContains(t, err, "a credential stored under 'exec-login-prod' that no profile or kubectl login names is in the keychain and has to be removed before this command creates one with that name: the keychain could not", name)
 		require.ErrorContains(t, err, keychainRemedy()+", then run this command again, or use a different --config", name)
 		require.ErrorIs(t, err, errUnreachableKeyring, name)
 	}
 	after, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.NotContains(t, after.Servers, "prod", "no entry was written")
+	assert.NotContains(t, after.EntryNames(), "exec-login-prod", "no entry was written")
 	assert.NoFileExists(t, PinPath(dir))
 	assert.NoFileExists(t, TransitionPath(dir))
-	require.NoError(t, CheckOrphanCredentials(dir, &Config{Servers: map[string]Server{"prod": {}}}, "prod"),
+	require.NoError(t, CheckOrphanCredentials(dir, &Config{PluginLogins: map[string]Server{"exec-login-prod": {}}}, "exec-login-prod"),
 		"an entry that exists is not an orphan")
 }
 
 // helperOrphanFixture is a directory declared exec:fake, with a
-// store-capable helper, where the helper holds a credential under prod -
-// recorded in the helper records - and config.yaml has no prod.
+// store-capable helper, where the helper has a credential under
+// exec-login-prod - recorded in the helper records - and config.yaml has no
+// entry of that name.
 func helperOrphanFixture(t *testing.T) (dir, statePath string) {
 	t.Helper()
 	statePath = useFakeHelper(t, "ok")
 	t.Setenv(EnvCredentialStore, "")
 	keyring.MockInit()
 	dir = t.TempDir()
-	cfg := &Config{CredentialStore: "exec:fake", Servers: map[string]Server{"staging": {URL: "https://staging.ex"}}}
+	cfg := &Config{CredentialStore: "exec:fake", Profiles: map[string]Server{"staging": {URL: "https://staging.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
-	require.NoError(t, newExecStore("fake", dir).SetToken(ServerRef{Name: "prod", URL: "https://r.ex"}, "prod-orphan-helper"))
+	require.NoError(t, newExecStore("fake", dir, nil).SetToken(ServerRef{Name: "exec-login-prod", URL: "https://r.ex"}, "exec-login-prod-orphan-helper"))
 	return dir, statePath
 }
 
@@ -120,17 +121,17 @@ func helperOrphanFixture(t *testing.T) (dir, statePath string) {
 // helper is asked directly, never through its records, so that credential
 // would be served to a reader of the entry from the moment the entry is
 // written. The login erases it through the helper and removes the record,
-// before the entry write, and says so; no reader of prod is ever served
+// before the entry write, and says so; no reader of the login is ever served
 // the orphan.
 func TestALoginCreatingAnEntryRemovesAnOrphanFromARecordedHelper(t *testing.T) {
 	dir, _ := helperOrphanFixture(t)
 	var served []string
 	t.Cleanup(SetAfterWriteHookForTest(func(string) {
 		c, err := Load(FilePath(dir))
-		if err != nil || c.Servers["prod"].URL == "" {
+		if err != nil || c.Entry("exec-login-prod").URL == "" {
 			return
 		}
-		if tok, gerr := newExecStore("fake", dir).GetToken(ServerRef{Name: "prod", URL: c.Servers["prod"].URL}); gerr == nil && tok == "prod-orphan-helper" {
+		if tok, gerr := newExecStore("fake", dir, nil).GetToken(ServerRef{Name: "exec-login-prod", URL: c.Entry("exec-login-prod").URL}); gerr == nil && tok == "exec-login-prod-orphan-helper" {
 			served = append(served, tok)
 		}
 	}))
@@ -140,11 +141,11 @@ func TestALoginCreatingAnEntryRemovesAnOrphanFromARecordedHelper(t *testing.T) {
 
 	out, err := PersistLoginCredential(t.Context(), dir, in)
 	require.NoError(t, err)
-	assert.Empty(t, served, "no reader of prod is served the orphan")
-	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that no entry named, from the credential helper fake")
-	tok, gerr := newExecStore("fake", dir).GetToken(ServerRef{Name: "prod", URL: "https://r.ex"})
+	assert.Empty(t, served, "no reader of exec-login-prod is served the orphan")
+	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under exec-login-prod that no profile or kubectl login named, from the credential helper fake")
+	tok, gerr := newExecStore("fake", dir, nil).GetToken(ServerRef{Name: "exec-login-prod", URL: "https://r.ex"})
 	require.NoError(t, gerr)
-	assert.Equal(t, "id:new", tok, "the helper holds the new login's credential")
+	assert.Equal(t, "id:new", tok, "the helper has the new login's credential")
 }
 
 // TestALoginCreatingAnEntryRefusesAnOrphanTheHelperCannotErase asserts
@@ -159,13 +160,13 @@ func TestALoginCreatingAnEntryRefusesAnOrphanTheHelperCannotErase(t *testing.T) 
 
 	_, err := PersistLoginCredential(t.Context(), dir, in)
 	require.ErrorContains(t, err, "credential helper")
-	require.ErrorContains(t, err, "no entry names")
+	require.ErrorContains(t, err, "no profile or kubectl login names")
 	after, lerr := Load(FilePath(dir))
 	require.NoError(t, lerr)
-	assert.NotContains(t, after.Servers, "prod", "no entry was written")
+	assert.NotContains(t, after.EntryNames(), "exec-login-prod", "no entry was written")
 	var recorded bool
 	require.NoError(t, withHelperRecordsLock(t.Context(), dir, func(st *helperRecords) error {
-		recorded = len(st.forServer("prod")) > 0
+		recorded = len(st.forServer("exec-login-prod")) > 0
 		return nil
 	}))
 	assert.True(t, recorded, "the orphan is still recorded for a later attempt")
@@ -214,8 +215,8 @@ func TestTheOrphanNoticeSaysWhatWasRemoved(t *testing.T) {
 			notices, err := RemoveOrphanCredentials(t.Context(), dir, cfg, "prod")
 			require.NoError(t, err)
 			joined := joinWarnings(notices)
-			assert.Contains(t, joined, "removed the keychain identity record of a credential stored under prod that no entry named; nothing was deleted from the keychain")
-			assert.NotContains(t, joined, "that no entry named, from the keychain", "no claim that the keychain copy went")
+			assert.Contains(t, joined, "removed the keychain identity record of a credential stored under prod that no profile or kubectl login named; nothing was deleted from the keychain")
+			assert.NotContains(t, joined, "that no profile or kubectl login named, from the keychain", "no claim that the keychain copy went")
 			rec, rerr := readIdentityRecord(dir, "prod")
 			require.NoError(t, rerr)
 			assert.Nil(t, rec, "the record is gone")
@@ -228,7 +229,7 @@ func TestTheOrphanNoticeSaysWhatWasRemoved(t *testing.T) {
 // it would read as a failure of its own rather than as the interruption.
 func TestWithNoticesLetsACancellationThrough(t *testing.T) {
 	t.Parallel()
-	notices := []string{"removed a credential stored under prod that no entry named, from file"}
+	notices := []string{"removed a credential stored under prod that no profile or kubectl login named, from file"}
 
 	failed := WithNotices(errors.New("disk full"), notices)
 	ce, ok := errors.AsType[*clierr.Error](failed)

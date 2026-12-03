@@ -43,6 +43,6 @@ func TestKubeconfigNoticeOfAMissingLoginNamesTheVariablesCA(t *testing.T) {
 	assert.Contains(t, inline, "RANCHER_CLI_CACERT carries the CA inline and --cacert needs a file; ")
 	assert.Contains(t, inline, " "+config.CAFileArg("--cacert")+" --token-stdin")
 	remedytest.AssertClauseOnce(t, inline, config.CAFileMeaning, config.CAFileArg("--cacert"), true)
-	assert.NotContains(t, inline, "this exec entry carries the CA inline")
+	assert.NotContains(t, inline, "this exec block carries the CA inline")
 	assert.NotContains(t, noticeFor(t, ""), "--cacert")
 }

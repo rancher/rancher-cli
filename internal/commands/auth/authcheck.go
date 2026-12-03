@@ -65,8 +65,8 @@ func NewCheckFor(dir string, store config.CredStore, sel config.Selection) runti
 func (authCheckCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:  "auth status",
-		Usage: "Verify connectivity and credentials against the current server",
-		Desc: "Checks the current server's connectivity and stored credential and reports the server and Rancher versions, the identity, the token and the credential store. " +
+		Usage: "Verify connectivity and credentials against the server the run uses",
+		Desc: "Checks connectivity and the credential for the server the run uses (its profile's server, or RANCHER_CLI_URL) and reports the server and Rancher versions, the identity, the token and the credential store. " +
 			"Also reports credentialStoreChange when the directory has a credential store change record, the same report config status gives. " +
 			"A failure before the report keeps its own hint and names an unfinished change in its message; while the change record cannot be read, `rancher config status` is the hint and the failure's own remedy stays in its message.",
 		CommandType:  runtime.Local,
@@ -139,7 +139,7 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 	var credential any
 	var credentialLine clierr.Filtered
 	if os.Getenv(config.EnvToken) == "" {
-		if s, ok := cfg.Servers[eff.ServerName]; ok && s.Provenance != "" {
+		if s, ok := cfg.LookupEntry(eff.ServerName); ok && s.Provenance != "" {
 			credential, credentialLine = credentialReport(s)
 		}
 	}
@@ -570,13 +570,13 @@ func degradeWarning(field string, err error) string {
 func credentialReport(s config.Server) (map[string]any, clierr.Filtered) {
 	m := map[string]any{"provenance": string(s.Provenance)}
 	var facts []clierr.Filtered
-	if s.TokenUserID != "" {
-		m["userId"] = s.TokenUserID
-		facts = append(facts, clierr.Plain("user "+clierr.IDText(s.TokenUserID)))
+	if s.User.ID != "" {
+		m["userId"] = s.User.ID
+		facts = append(facts, clierr.Plain("user "+clierr.IDText(s.User.ID)))
 	}
-	if s.TokenAuthConfig != "" {
-		m["authConfig"] = s.TokenAuthConfig
-		facts = append(facts, clierr.Plain("auth config ").Append(output.FilterValue(s.TokenAuthConfig)))
+	if s.AuthConfig != "" {
+		m["authConfig"] = s.AuthConfig
+		facts = append(facts, clierr.Plain("auth config ").Append(output.FilterValue(s.AuthConfig)))
 	}
 	if s.TokenRef != nil {
 		m["tokenRef"] = map[string]any{"kind": string(s.TokenRef.Kind), "name": s.TokenRef.Name}

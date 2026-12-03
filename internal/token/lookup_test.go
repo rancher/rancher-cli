@@ -42,8 +42,8 @@ func TestLookupStoredLoginOutcomes(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
 	plugin := config.Server{URL: url, Provenance: clierr.ProvenanceExecLogin}
-	pluginOfU1 := config.Server{URL: url, Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"}
-	prodOfU1 := config.Server{URL: url, TokenUserID: "u-1"}
+	pluginOfU1 := config.Server{URL: url, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("u-1")}
+	prodOfU1 := config.Server{URL: url, User: config.UserByID("u-1")}
 	for _, tc := range []struct {
 		name         string
 		cfg          config.Config
@@ -58,46 +58,46 @@ func TestLookupStoredLoginOutcomes(t *testing.T) {
 		wantReadOnly []string
 	}{
 		{name: "the identified entry's own login", callName: "prod-c-1",
-			cfg:    config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}}},
+			cfg:    config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: url}}},
 			tokens: map[string]string{"prod": "t"}, want: LookupAnswered, identified: "prod", entry: "prod", wantReadOnly: []string{"prod"}},
 		{name: "an entry named exactly like the --name wins", callName: "prod-c-1",
-			cfg:    config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}, "prod-c-1": {URL: url}}},
+			cfg:    config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: url}, "prod-c-1": {URL: url}}},
 			tokens: map[string]string{"prod": "t", "prod-c-1": "u"}, want: LookupAnswered, identified: "prod-c-1", entry: "prod-c-1", wantReadOnly: []string{"prod-c-1"}},
 		{name: "the plugin's own login entry, token reuse on", callName: "prod-c-1",
-			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": prodOfU1, "exec-login-r": pluginOfU1}},
+			cfg:    config.Config{TokenReuse: true, Profiles: map[string]config.Server{"prod": prodOfU1}, PluginLogins: map[string]config.Server{"exec-login-r": pluginOfU1}},
 			tokens: map[string]string{"exec-login-r": "p"}, want: LookupAnswered, identified: "prod", entry: "exec-login-r", pluginEntry: true},
 		{name: "no plugin fallback for an entry that records another user", callName: "prod-c-1",
-			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url, TokenUserID: "u-2"}, "exec-login-r": pluginOfU1}},
+			cfg:    config.Config{TokenReuse: true, Profiles: map[string]config.Server{"prod": {URL: url, User: config.UserByID("u-2")}}, PluginLogins: map[string]config.Server{"exec-login-r": pluginOfU1}},
 			tokens: map[string]string{"exec-login-r": "p"}, want: LookupNone, identified: "prod"},
 		{name: "no plugin fallback for an entry that records no user", callName: "prod-c-1",
-			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-r": pluginOfU1}},
+			cfg:    config.Config{TokenReuse: true, Profiles: map[string]config.Server{"prod": {URL: url}}, PluginLogins: map[string]config.Server{"exec-login-r": pluginOfU1}},
 			tokens: map[string]string{"exec-login-r": "p"}, want: LookupNone, identified: "prod"},
 		{name: "no plugin fallback with token reuse off", callName: "prod-c-1",
-			cfg:    config.Config{Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-r": plugin}},
+			cfg:    config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}, PluginLogins: map[string]config.Server{"exec-login-r": plugin}},
 			tokens: map[string]string{"exec-login-r": "p"}, want: LookupNone, identified: "prod", wantReadOnly: []string{"prod"}},
 		{name: "a --name that identifies none reads no user entry, the current server included", callName: "",
-			cfg:    config.Config{CurrentServer: "staging", Servers: map[string]config.Server{"prod": {URL: url}, "staging": {URL: url}}},
+			cfg:    config.Config{DefaultProfile: "staging", Profiles: map[string]config.Server{"prod": {URL: url}, "staging": {URL: url}}},
 			tokens: map[string]string{"prod": "a", "staging": "b"}, want: LookupNone},
 		{name: "a --name that identifies none is answered by the one plugin login", callName: "",
-			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-r": plugin}},
+			cfg:    config.Config{TokenReuse: true, Profiles: map[string]config.Server{"prod": {URL: url}}, PluginLogins: map[string]config.Server{"exec-login-r": plugin}},
 			tokens: map[string]string{"prod": "a", "exec-login-r": "p"}, want: LookupAnswered, entry: "exec-login-r", pluginEntry: true},
 		{name: "nothing stored", callName: "prod-c-1",
-			cfg:  config.Config{Servers: map[string]config.Server{"prod": {URL: url}}},
+			cfg:  config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}},
 			want: LookupNone, identified: "prod"},
 		{name: "an entry at another URL", callName: "prod-c-1",
-			cfg:  config.Config{Servers: map[string]config.Server{"prod": {URL: "https://other.example.com"}}},
+			cfg:  config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}},
 			want: LookupRefused, refusalCode: clierr.CodeConflict},
 		{name: "two user entries with logins and no --name", callName: "",
-			cfg:    config.Config{Servers: map[string]config.Server{"prod": {URL: url}, "staging": {URL: url}}},
+			cfg:    config.Config{Profiles: map[string]config.Server{"prod": {URL: url}, "staging": {URL: url}}},
 			tokens: map[string]string{"prod": "a", "staging": "b"}, want: LookupNone},
 		{name: "several plugin login entries", callName: "prod-c-1",
-			cfg:  config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": prodOfU1, "exec-login-a": pluginOfU1, "exec-login-b": pluginOfU1}},
+			cfg:  config.Config{TokenReuse: true, Profiles: map[string]config.Server{"prod": prodOfU1}, PluginLogins: map[string]config.Server{"exec-login-a": pluginOfU1, "exec-login-b": pluginOfU1}},
 			want: LookupRefused, identified: "prod", refusalCode: clierr.CodeAmbiguousSelection},
 		{name: "several plugin login entries and no --name", callName: "",
-			cfg:    config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: url}, "exec-login-a": plugin, "exec-login-b": plugin}},
+			cfg:    config.Config{TokenReuse: true, Profiles: map[string]config.Server{"prod": {URL: url}}, PluginLogins: map[string]config.Server{"exec-login-a": plugin, "exec-login-b": plugin}},
 			tokens: map[string]string{"exec-login-a": "a", "exec-login-b": "b"}, want: LookupNone},
 		{name: "a store that cannot be read", callName: "prod-c-1",
-			cfg:  config.Config{Servers: map[string]config.Server{"prod": {URL: url}}},
+			cfg:  config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}},
 			fail: map[string]error{"prod": errors.New("keychain locked")}, want: LookupReadFailed, identified: "prod"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,10 +142,10 @@ func TestNoTerminalLoginNamesTheEntryTheKubeconfigIdentifies(t *testing.T) {
 	}{
 		{name: "a bare install, entry and cluster", callName: "prod-c-1", want: "'prod'", named: true},
 		{name: "an empty directory, entry and cluster", callName: "prod-c-1", cfg: &config.Config{}, want: "'prod'", named: true},
-		{name: "the identified entry", callName: "prod-c-1", cfg: &config.Config{Servers: map[string]config.Server{"prod-c-1": {URL: url}}}, want: "'prod-c-1'", named: true},
+		{name: "the identified entry", callName: "prod-c-1", cfg: &config.Config{Profiles: map[string]config.Server{"prod-c-1": {URL: url}}}, want: "'prod-c-1'", named: true},
 		{name: "a --name of another form", callName: "mine", want: "'mine'", named: true},
-		{name: "the entry part registered elsewhere names the --name", callName: "prod-c-1", cfg: &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}, want: "'prod-c-1'", named: true},
-		{name: "the --name registered elsewhere", callName: "prod", cfg: &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}, want: "<name>"},
+		{name: "the entry part registered elsewhere names the --name", callName: "prod-c-1", cfg: &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}, want: "'prod-c-1'", named: true},
+		{name: "the --name registered elsewhere", callName: "prod", cfg: &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}, want: "<name>"},
 		{name: "the legacy shim's slot", callName: config.LegacyCachePrefix + "alice", shim: true, want: "<name>"},
 		{name: "no --name", want: "<name>"},
 	} {
@@ -177,10 +177,12 @@ func TestGetTokenStoreConflictNamesTheRegenerateSteps(t *testing.T) {
 	t.Setenv(execInfoEnv, "")
 	dir := t.TempDir()
 	// The shim reads only the plugin's own login entry, while token reuse is on.
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", TokenReuse: true, Servers: map[string]config.Server{
-		"prod":           {URL: "https://r.example.com"},
-		"exec-login-r.e": {URL: "https://r.example.com", Provenance: clierr.ProvenanceExecLogin},
-	}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", TokenReuse: true, Profiles: map[string]config.Server{
+		"prod": {URL: "https://r.example.com"},
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-r.e": {URL: "https://r.example.com", Provenance: clierr.ProvenanceExecLogin},
+		}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	t.Setenv(config.EnvCredentialStore, "keychain")
@@ -193,7 +195,7 @@ func TestGetTokenStoreConflictNamesTheRegenerateSteps(t *testing.T) {
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	require.ErrorIs(t, err, config.ErrCredentialStoreConflict)
-	require.ErrorContains(t, err, "if a kubeconfig's exec entry sets it, regenerate the kubeconfig with "+config.EnvCredentialStore+" unset: "+
+	require.ErrorContains(t, err, "if the exec block of a kubeconfig sets it, regenerate the kubeconfig with "+config.EnvCredentialStore+" unset: "+
 		RegenerateSteps(clierr.NewCommand, "prod", "c-1").String())
 	assert.Equal(t, "unset "+config.EnvCredentialStore, ce.Hint)
 
@@ -215,10 +217,12 @@ func TestGetTokenStoreConflictStepsNameTheEntryPartOfTheName(t *testing.T) {
 	dir := t.TempDir()
 	// The call reads the plugin's own login entry, which exists, while token
 	// reuse is on.
-	cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Servers: map[string]config.Server{
-		"other":          {URL: "https://r.example.com"},
-		"exec-login-r.e": {URL: "https://r.example.com", Provenance: clierr.ProvenanceExecLogin},
-	}}
+	cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Profiles: map[string]config.Server{
+		"other": {URL: "https://r.example.com"},
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-r.e": {URL: "https://r.example.com", Provenance: clierr.ProvenanceExecLogin},
+		}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	t.Setenv(config.EnvCredentialStore, "keychain")

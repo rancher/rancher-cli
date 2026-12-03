@@ -77,8 +77,8 @@ func TestCompletionNeverTouchesKeyring(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer:   "srv",
-		Servers:         map[string]config.Server{"srv": {URL: srvBad.URL}},
+		DefaultProfile:  "srv",
+		Profiles:        map[string]config.Server{"srv": {URL: srvBad.URL}},
 		CredentialStore: "keychain",
 		Completion:      config.CompletionConfig{Network: true},
 	}
@@ -118,8 +118,8 @@ func TestCompletionNoStderr(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer:   "srv",
-		Servers:         map[string]config.Server{"srv": {URL: "https://example.invalid"}},
+		DefaultProfile:  "srv",
+		Profiles:        map[string]config.Server{"srv": {URL: "https://example.invalid"}},
 		CredentialStore: "file",
 		Completion:      config.CompletionConfig{Network: true}, // must reach the live path
 	}
@@ -189,9 +189,9 @@ func TestCompletionAtMostTwoRequestsPerTab(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -256,9 +256,9 @@ func TestCompletionOfARefusedCallerWithADisplayNameClusterMakesThreeRequests(t *
 
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -353,9 +353,9 @@ func TestFullCallbackFlagValueSites(t *testing.T) {
 		srv := newSrv(t)
 		dir := t.TempDir()
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: srv.URL}},
-			Completion:    config.CompletionConfig{Network: true},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: srv.URL}},
+			Completion:     config.CompletionConfig{Network: true},
 		}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
@@ -460,9 +460,9 @@ func TestCompletionWritesNothingToDisk(t *testing.T) {
 	dir := t.TempDir()
 
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "https://example.invalid"}},
-		Completion:    config.CompletionConfig{Network: true}, // exercise the live path
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://example.invalid"}},
+		Completion:     config.CompletionConfig{Network: true}, // exercise the live path
 	}
 	// Seed token-cache.yaml with one valid and one expired entry before writing config.
 	fileStore := config.NewFileStore(dir)
@@ -600,9 +600,9 @@ func TestGroupLiveFlagValueCandidates(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		cfg := &config.Config{
-			CurrentServer: "srv",
-			Servers:       map[string]config.Server{"srv": {URL: srvURL}},
-			Completion:    config.CompletionConfig{Network: networkOn},
+			DefaultProfile: "srv",
+			Profiles:       map[string]config.Server{"srv": {URL: srvURL}},
+			Completion:     config.CompletionConfig{Network: networkOn},
 		}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())

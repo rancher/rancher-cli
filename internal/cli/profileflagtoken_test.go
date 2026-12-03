@@ -54,10 +54,10 @@ func profileCacheFixtureWithDefault(t *testing.T, defaultProfile string, cached 
 	const server = "https://rancher.example.com"
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: defaultProfile,
-		Servers: map[string]config.Server{
-			"alice": {URL: server, TokenUserID: "user-alice"},
-			"bob":   {URL: server, TokenUserID: "user-bob"},
+		DefaultProfile: defaultProfile,
+		Profiles: map[string]config.Server{
+			"alice": {URL: server, User: config.UserByID("user-alice"), CacheBindingID: "b-alice"},
+			"bob":   {URL: server, User: config.UserByID("user-bob"), CacheBindingID: "b-bob"},
 		},
 	}
 	store := config.NewFileStore(dir)
@@ -128,12 +128,12 @@ func TestCompletionWithTheDefaultAtAnotherServerUsesNoCachedToken(t *testing.T) 
 	)
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "alice",
-		Servers:       map[string]config.Server{"alice": {URL: serverA}},
+		DefaultProfile: "alice",
+		Profiles:       map[string]config.Server{"alice": {URL: serverA, CacheBindingID: "b-alice"}},
 	}
 	// alice was at the other server before it moved: a record made from its
 	// credential there names alice and the other server.
-	before := &config.Config{Servers: map[string]config.Server{"alice": {URL: serverB}}}
+	before := &config.Config{Profiles: map[string]config.Server{"alice": {URL: serverB, CacheBindingID: "b-alice"}}}
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetCachedCred(config.CacheKey("alice", serverA, "c-abc"),
 		"alice-tok", time.Now().Add(time.Hour), "alice", serverA, "c-abc",

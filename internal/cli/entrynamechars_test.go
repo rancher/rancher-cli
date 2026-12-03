@@ -29,10 +29,9 @@ func assertNameRefused(t *testing.T, dir string, srv *factsServer, got recordedR
 }
 
 // TestNewServerNameWithAnInvisibleOrControlCharacterIsRefusedBeforeAnyRequest
-// asserts config add-server and auth login refuse a new name a terminal
-// prints as another name, before any request, so no token is created on the
-// server, with nothing written; and that a name derived from a URL host is
-// refused the same way.
+// asserts auth login refuses a new name a terminal prints as another name,
+// before any request: no token is created on the server and nothing is
+// written; and that a name derived from a URL host is refused the same way.
 func TestNewServerNameWithAnInvisibleOrControlCharacterIsRefusedBeforeAnyRequest(t *testing.T) {
 	rows := []struct {
 		label     string
@@ -40,15 +39,15 @@ func TestNewServerNameWithAnInvisibleOrControlCharacterIsRefusedBeforeAnyRequest
 		argv      func(srv *factsServer) []string
 		stdin     string
 	}{
-		{"add-server, an invisible separator ahead of a dash", "U+2063", func(srv *factsServer) []string {
-			return []string{"config", "add-server", "--url", srv.URL, "--cacert", srv.ca, "--", "\u2063-q"}
-		}, ""},
-		{"add-server, a zero width space", "U+200B", func(srv *factsServer) []string {
-			return []string{"config", "add-server", "--url", srv.URL, "--cacert", srv.ca, "--", "\u200bqa1"}
-		}, ""},
-		{"add-server, a newline", "U+000A", func(srv *factsServer) []string {
-			return []string{"config", "add-server", "--url", srv.URL, "--cacert", srv.ca, "--", "qa1\nx"}
-		}, ""},
+		{"login with a CA, an invisible separator ahead of a dash", "U+2063", func(srv *factsServer) []string {
+			return []string{"auth", "login", "--url", srv.URL, "--cacert", srv.ca, "--token-stdin", "--no-verify", "--", "\u2063-q"}
+		}, pastedToken + "\n"},
+		{"login with a CA, a zero width space", "U+200B", func(srv *factsServer) []string {
+			return []string{"auth", "login", "--url", srv.URL, "--cacert", srv.ca, "--token-stdin", "--no-verify", "--", "\u200bqa1"}
+		}, pastedToken + "\n"},
+		{"login with a CA, a newline", "U+000A", func(srv *factsServer) []string {
+			return []string{"auth", "login", "--url", srv.URL, "--cacert", srv.ca, "--token-stdin", "--no-verify", "--", "qa1\nx"}
+		}, pastedToken + "\n"},
 		{"login with --url, a direction override", "U+202E", func(srv *factsServer) []string {
 			return []string{"auth", "login", "--url", srv.URL, "--token-stdin", "--", "\u202ex"}
 		}, pastedToken + "\n"},
@@ -65,17 +64,17 @@ func TestNewServerNameWithAnInvisibleOrControlCharacterIsRefusedBeforeAnyRequest
 	}
 }
 
-// TestNewServerNameThatPrintsAsItselfIsRegistered asserts a leading dash and
-// a name with a space still register.
+// TestNewServerNameThatPrintsAsItselfIsRegistered asserts auth login creates a
+// profile named with a leading dash or with a space.
 func TestNewServerNameThatPrintsAsItselfIsRegistered(t *testing.T) {
 	for _, name := range []string{"-q", "a b"} {
 		t.Run(name, func(t *testing.T) {
 			dir, srv := loginEnv(t)
-			got := runRecorded(t, newRoot(t), "config", "add-server", "--url", srv.URL, "--cacert", srv.ca, "--", name)
+			got := runRecordedStdin(t, newRoot(t), pastedToken+"\n", "auth", "login", "--url", srv.URL, "--cacert", srv.ca, "--token-stdin", "--no-verify", "--", name)
 			require.Zero(t, got.res.code, got.stderr)
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			assert.Contains(t, cfg.Servers, name)
+			assert.Contains(t, cfg.EntryNames(), name)
 		})
 	}
 }
@@ -86,7 +85,8 @@ func seedStoredEntry(t *testing.T, dir string, srv *factsServer, name string) {
 	t.Helper()
 	s := config.Server{URL: srv.canonical(t), CA: srv.ca}
 	require.NoError(t, config.AdvanceCacheBinding(&s))
-	cfg := &config.Config{CurrentServer: name, Servers: map[string]config.Server{name: s}}
+	cfg := &config.Config{DefaultProfile: name}
+	setEntry(cfg, name, s)
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 }
@@ -107,8 +107,9 @@ func loginPathsOfStoredEntry(t *testing.T, name string) []string {
 // TestAServerNameAlreadyStoredWithAnInvisibleCharacterKeepsWorking asserts an
 // entry already stored under a name with an invisible character is still
 // logged in by name, with the requests an ordinary name makes, and by --url
-// at its own server, that add-server answers it is unchanged, and that
-// set-default-profile, logout and delete-server of it succeed.
+// at its own server, that set-server-ca with its own CA answers it is
+// unchanged, and that set-default-profile, logout and delete-profile of it
+// succeed.
 func TestAServerNameAlreadyStoredWithAnInvisibleCharacterKeepsWorking(t *testing.T) {
 	stored := "qa\u200b1"
 
@@ -125,15 +126,15 @@ func TestAServerNameAlreadyStoredWithAnInvisibleCharacterKeepsWorking(t *testing
 		assert.NotEmpty(t, srv.paths())
 	})
 
-	t.Run("add-server of it is unchanged", func(t *testing.T) {
+	t.Run("set-server-ca of it with its own CA is unchanged", func(t *testing.T) {
 		dir, srv := loginEnv(t)
 		seedStoredEntry(t, dir, srv, stored)
-		got := runRecorded(t, newRoot(t), "config", "add-server", "--url", srv.URL, "--cacert", srv.ca, "--", stored)
+		got := runRecorded(t, newRoot(t), "auth", "set-server-ca", "--cacert", srv.ca, "--", stored)
 		require.Zero(t, got.res.code, got.stderr)
 		assert.Contains(t, got.stdout, "unchanged")
 	})
 
-	t.Run("set-default-profile, logout and delete-server succeed", func(t *testing.T) {
+	t.Run("set-default-profile, logout and delete-profile succeed", func(t *testing.T) {
 		dir, srv := loginEnv(t)
 		seedStoredEntry(t, dir, srv, stored)
 		got := runRecordedStdin(t, newRoot(t), pastedToken+"\n", "auth", "login", "--token-stdin", "--", stored)
@@ -141,26 +142,26 @@ func TestAServerNameAlreadyStoredWithAnInvisibleCharacterKeepsWorking(t *testing
 		for _, argv := range [][]string{
 			{"auth", "set-default-profile", "--", stored},
 			{"auth", "logout", "--", stored},
-			{"config", "delete-server", "--", stored},
+			{"auth", "delete-profile", "--", stored},
 		} {
 			got = runRecorded(t, newRoot(t), argv...)
 			require.Zero(t, got.res.code, "%v: %s", argv, got.stderr)
 		}
 		cfg, err := config.Load(config.FilePath(dir))
 		require.NoError(t, err)
-		assert.NotContains(t, cfg.Servers, stored)
+		assert.NotContains(t, cfg.EntryNames(), stored)
 	})
 
 	t.Run("a new name with the character at the same server sends no request", func(t *testing.T) {
 		dir, srv := loginEnv(t)
 		seedStoredEntry(t, dir, srv, stored)
-		got := runRecorded(t, newRoot(t), "config", "add-server", "--url", srv.URL, "--cacert", srv.ca, "--", "qa\u200b2")
+		got := runRecordedStdin(t, newRoot(t), pastedToken+"\n", "auth", "login", "--url", srv.URL, "--cacert", srv.ca, "--token-stdin", "--no-verify", "--", "qa\u200b2")
 		require.NotNil(t, got.res.err, got.stderr)
 		assert.Equal(t, clierr.CodeValidation, got.res.err.Code)
 		assert.Empty(t, srv.paths())
 		cfg, err := config.Load(config.FilePath(dir))
 		require.NoError(t, err)
-		assert.Len(t, cfg.Servers, 1)
+		assert.Len(t, cfg.EntryNames(), 1)
 	})
 }
 
@@ -183,7 +184,7 @@ func TestAuthLoginCompletionOffersNothingForANewNameWithAnInvisibleCharacter(t *
 	})
 	t.Run("a stored name with a zero width space completes", func(t *testing.T) {
 		srv := newAuthListServer(t, false)
-		cfg := &config.Config{Servers: map[string]config.Server{"qa\u200b1": {URL: srv.srv.URL}}}
+		cfg := &config.Config{Profiles: map[string]config.Server{"qa\u200b1": {URL: srv.srv.URL}}}
 		got, _ := completeAuthProvider(t, cfg, nil, "auth", "login", "qa\u200b1")
 		assert.Equal(t, authConfigNames, got)
 	})

@@ -21,16 +21,18 @@ func TestARecordBoundToAnEntryThatCannotBeUsedIsServedToNobodyAndKept(t *testing
 	const server = "https://r.ex"
 	identity := CanonicalServerIdentity(server)
 	base := func(reuse bool) *Config {
-		c := &Config{TokenReuse: reuse, Servers: map[string]Server{
-			"y":            {URL: server, CacheBindingID: "b1", TokenUserID: "u-a"},
-			"x":            {URL: server + "/p", CacheBindingID: "b2", TokenUserID: "u-a"},
-			"exec-login-o": {URL: server, CacheBindingID: "b3", TokenUserID: "u-a", Provenance: clierr.ProvenanceExecLogin},
-			"exec-login-x": {URL: server + "/p", CacheBindingID: "b4", TokenUserID: "u-a", Provenance: clierr.ProvenanceExecLogin},
-		}}
+		c := &Config{TokenReuse: reuse, Profiles: map[string]Server{
+			"y": {URL: server, CacheBindingID: "b1", User: UserByID("u-a")},
+			"x": {URL: server + "/p", CacheBindingID: "b2", User: UserByID("u-a")},
+		},
+			PluginLogins: map[string]Server{
+				"exec-login-o": {URL: server, CacheBindingID: "b3", User: UserByID("u-a"), Provenance: clierr.ProvenanceExecLogin},
+				"exec-login-x": {URL: server + "/p", CacheBindingID: "b4", User: UserByID("u-a"), Provenance: clierr.ProvenanceExecLogin},
+			}}
 		if reuse {
 			// The plugin login entry of a usable URL is not there: with two the
 			// identified entry's lookup refuses the call and no record is written.
-			delete(c.Servers, "exec-login-o")
+			c.DeleteEntry("exec-login-o")
 		}
 		return c
 	}
@@ -73,12 +75,12 @@ func TestARecordBoundToAnEntryThatCannotBeUsedIsServedToNobodyAndKept(t *testing
 					tc.bind(CanonicalDir(dir), loaded).WithCreatedToken(ref, "u-a")))
 
 				flipped := base(tc.reuse)
-				x := flipped.Servers["x"]
+				x := flipped.Entry("x")
 				x.URL = server + "/p@x"
-				flipped.Servers["x"] = x
-				xp := flipped.Servers["exec-login-x"]
+				flipped.SetEntry("x", x)
+				xp := flipped.Entry("exec-login-x")
 				xp.URL = server + "/p@x"
-				flipped.Servers["exec-login-x"] = xp
+				flipped.SetEntry("exec-login-x", xp)
 				flipped.SetPath(FilePath(dir))
 				require.NoError(t, flipped.Write())
 
@@ -105,7 +107,7 @@ func TestARecordBoundToAnEntryThatCannotBeUsedIsServedToNobodyAndKept(t *testing
 		key := CacheKeyFor("y", identity, "c-1", "", "")
 		store := NewFileStore(dir)
 		require.NoError(t, store.SetCachedCred(key, "tok", time.Now().Add(time.Hour), "y", server, "c-1", CacheBindingFor(CanonicalDir(dir), loaded, "y")))
-		delete(cfg.Servers, "y")
+		cfg.DeleteEntry("y")
 		require.NoError(t, cfg.Write())
 		_, _, err = store.GetCachedCred(key, testAnchor(t, dir))
 		require.ErrorIs(t, err, ErrNoToken)
@@ -133,9 +135,9 @@ func TestAWriteMovesALiveRecordOfAnUnusableEntryToAKeyNoLookupReads(t *testing.T
 	cfgOf := func(xURL string) *Config {
 		// A record of a call that names no entry lists the plugin logins at the
 		// server, with token reuse on.
-		return &Config{TokenReuse: true, Servers: map[string]Server{
-			"x": {URL: xURL, CacheBindingID: "b2", Provenance: clierr.ProvenanceExecLogin},
-			"y": {URL: server, CacheBindingID: "b1", Provenance: clierr.ProvenanceExecLogin},
+		return &Config{TokenReuse: true, PluginLogins: map[string]Server{
+			"exec-login-x": {URL: xURL, CacheBindingID: "b2", Provenance: clierr.ProvenanceExecLogin},
+			"exec-login-y": {URL: server, CacheBindingID: "b1", Provenance: clierr.ProvenanceExecLogin},
 		}}
 	}
 	seed := func(t *testing.T, expiry time.Time) (dir string, store CredStore) {
@@ -214,10 +216,10 @@ func TestTheKeptKeyOfARecordHoldsItsServerAndNeverReplacesAnotherToken(t *testin
 	setup := func(t *testing.T) (string, CredStore) {
 		t.Helper()
 		dir := t.TempDir()
-		cfg := &Config{TokenReuse: true, Servers: map[string]Server{}}
+		cfg := &Config{TokenReuse: true, Profiles: map[string]Server{}}
 		for i, s := range servers {
-			cfg.Servers[[]string{"x", "u"}[i]] = Server{URL: s + "/p", CacheBindingID: "bx" + string(rune('1'+i)), Provenance: clierr.ProvenanceExecLogin}
-			cfg.Servers[[]string{"y", "v"}[i]] = Server{URL: s, CacheBindingID: "by" + string(rune('1'+i)), Provenance: clierr.ProvenanceExecLogin}
+			cfg.SetEntry([]string{"exec-login-x", "exec-login-u"}[i], Server{URL: s + "/p", CacheBindingID: "bx" + string(rune('1'+i)), Provenance: clierr.ProvenanceExecLogin})
+			cfg.SetEntry([]string{"exec-login-y", "exec-login-v"}[i], Server{URL: s, CacheBindingID: "by" + string(rune('1'+i)), Provenance: clierr.ProvenanceExecLogin})
 		}
 		cfg.SetPath(FilePath(dir))
 		require.NoError(t, cfg.Write())
@@ -237,9 +239,9 @@ func TestTheKeptKeyOfARecordHoldsItsServerAndNeverReplacesAnotherToken(t *testin
 		cfg, err := Load(FilePath(dir))
 		require.NoError(t, err)
 		for _, n := range names {
-			e := cfg.Servers[n]
+			e := cfg.Entry(n)
 			e.URL += "@x"
-			cfg.Servers[n] = e
+			cfg.SetEntry(n, e)
 		}
 		require.NoError(t, cfg.Write())
 	}
@@ -255,7 +257,7 @@ func TestTheKeptKeyOfARecordHoldsItsServerAndNeverReplacesAnotherToken(t *testin
 		dir, store := setup(t)
 		seed(t, dir, store, servers[0], "c-1", "tok-r")
 		seed(t, dir, store, servers[1], "c-1", "tok-s")
-		breakEntries(t, dir, "x", "u")
+		breakEntries(t, dir, "exec-login-x", "exec-login-u")
 		replace(t, dir, store, servers[0], "c-1", "new-r")
 		replace(t, dir, store, servers[1], "c-1", "new-s")
 		recs, err := readCacheRecords(store)
@@ -268,16 +270,16 @@ func TestTheKeptKeyOfARecordHoldsItsServerAndNeverReplacesAnotherToken(t *testin
 	t.Run("the same token moved twice keeps one key", func(t *testing.T) {
 		dir, store := setup(t)
 		seed(t, dir, store, servers[0], "c-1", "tok-1")
-		breakEntries(t, dir, "x")
+		breakEntries(t, dir, "exec-login-x")
 		replace(t, dir, store, servers[0], "c-1", "new-1")
 		cfg, err := Load(FilePath(dir))
 		require.NoError(t, err)
-		x := cfg.Servers["x"]
+		x := cfg.Entry("exec-login-x")
 		x.URL = strings.TrimSuffix(x.URL, "@x")
-		cfg.Servers["x"] = x
+		cfg.SetEntry("exec-login-x", x)
 		require.NoError(t, cfg.Write())
 		seed(t, dir, store, servers[0], "c-1", "tok-1")
-		breakEntries(t, dir, "x")
+		breakEntries(t, dir, "exec-login-x")
 		replace(t, dir, store, servers[0], "c-1", "new-2")
 		recs, err := readCacheRecords(store)
 		require.NoError(t, err)
@@ -293,7 +295,7 @@ func TestTheKeptKeyOfARecordHoldsItsServerAndNeverReplacesAnotherToken(t *testin
 		dir, store := setup(t)
 		seed(t, dir, store, servers[0], "c-1", "tok-1")
 		seed(t, dir, store, servers[0], "c-2", "tok-2")
-		breakEntries(t, dir, "x")
+		breakEntries(t, dir, "exec-login-x")
 		replace(t, dir, store, servers[0], "c-1", "new-1")
 		replace(t, dir, store, servers[0], "c-2", "new-2")
 		recs, err := readCacheRecords(store)

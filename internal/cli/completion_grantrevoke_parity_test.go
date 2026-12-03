@@ -37,9 +37,9 @@ func completionFixture(t *testing.T, srvURL string, networkOn bool) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: srvURL}},
-		Completion:    config.CompletionConfig{Network: networkOn},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: srvURL}},
+		Completion:     config.CompletionConfig{Network: networkOn},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

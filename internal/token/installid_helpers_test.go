@@ -129,7 +129,7 @@ func seedStoredLogin(t *testing.T, x *pluginFixture, name string) string {
 	t.Helper()
 	parent, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0, localPrompter())
 	require.NoError(t, err)
-	seedEntry(t, x.dir, x.store, name, config.Server{URL: x.url, TokenRef: parent.Ref, TokenUserID: parent.UserID}, parent.Token, false)
+	seedEntry(t, x.dir, x.store, name, config.Server{URL: x.url, TokenRef: parent.Ref, User: config.UserByID(parent.UserID)}, parent.Token, false)
 	return parent.Token
 }
 

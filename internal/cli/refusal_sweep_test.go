@@ -47,8 +47,7 @@ const localDeletionReason = "local deletion is the command; a refused revoke is 
 // refusalExemptions are the commands that do not end with the refusal's
 // code.
 var refusalExemptions = map[string]refusalExemption{
-	"config add-server":              {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 0, "the TLS check reads /rancherversion for its certificate only; any answer proves the trust", nil},
-	"config update-server":           {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 0, "the TLS check reads /rancherversion for its certificate only; any answer proves the trust", nil},
+	"auth set-server-ca":             {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 0, "the TLS check reads /rancherversion for its certificate only; any answer proves the trust", nil},
 	"kubeconfig":                     {[]int{http.StatusForbidden}, []string{"local"}, 0, "a 403 on a direct-endpoint read is an omission notice and the proxy-only file is printed; a 401 fails with AUTH", nil},
 	"patch clusterregistrationtoken": {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 2, "refused before any request: the kind is read-only", nil},
 	"patch management-token":         {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 2, "refused before any request: Rancher sets the token fields itself and the CLI does not change them", nil},
@@ -65,7 +64,7 @@ var refusalExemptions = map[string]refusalExemption{
 	"patch clusterrolebinding":       {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 2, "refused before any request: this CLI does not change Kubernetes RBAC objects yet", nil},
 	"auth logout": {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 0, localDeletionReason,
 		map[int]int{http.StatusUnauthorized: 3, http.StatusForbidden: 2}},
-	"config delete-server": {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 0, localDeletionReason,
+	"auth delete-profile": {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 0, localDeletionReason,
 		map[int]int{http.StatusUnauthorized: 3, http.StatusForbidden: 2}},
 	"auth delete-token": {[]int{http.StatusUnauthorized, http.StatusForbidden}, nil, 0, localDeletionReason,
 		map[int]int{http.StatusUnauthorized: 1, http.StatusForbidden: 1}},
@@ -74,19 +73,26 @@ var refusalExemptions = map[string]refusalExemption{
 // refusalStoredLogin lists the commands that delete a login the CLI
 // created: each needs one stored in its config directory, with a token
 // the CLI created for the server, before it runs.
-var refusalStoredLogin = []string{"auth logout", "auth delete-token", "config delete-server"}
+var refusalStoredLogin = []string{"auth logout", "auth delete-token", "auth delete-profile"}
 
 // refusalStoredServer lists the commands that name a server with a flag
-// that has no --cacert beside it: each trusts the server through the CA of
-// the configured server entry whose URL matches, so its run clears
+// that has no --cacert beside it, and the commands that take a profile that
+// must exist: the first kind trusts the server through the CA of the
+// configured server entry whose URL matches, and its run clears
 // RANCHER_CLI_CACERT, which would be the CA used instead.
-var refusalStoredServer = []string{"token"}
+var refusalStoredServer = []string{"token", "auth set-server-ca"}
+
+// refusalProfileRun lists the commands that run with the stored login's
+// profile and none of the server variables: kubeconfig, whose run with no
+// profile reads the token's user before any other request, and a refusal of
+// that read leaves its direct-endpoint read unreached.
+var refusalProfileRun = []string{"kubeconfig"}
 
 // writeStoredServer stores, in the config directory dir, the server a1 at
 // url trusting the CA in caPEM, with no credential.
 func writeStoredServer(t *testing.T, dir, url, caPEM string) {
 	t.Helper()
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "a1", Servers: map[string]config.Server{
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "a1", Profiles: map[string]config.Server{
 		"a1": {URL: url, CA: caPEM},
 	}}
 	cfg.SetPath(config.FilePath(dir))
@@ -98,8 +104,8 @@ func writeStoredServer(t *testing.T, dir, url, caPEM string) {
 // token the CLI created.
 func writeStoredLogin(t *testing.T, dir, url, caPEM string) {
 	t.Helper()
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "a1", Servers: map[string]config.Server{
-		"a1": {URL: url, CA: caPEM, Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-login"}, TokenUserID: "u-1", CacheBindingID: "b1"},
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "a1", Profiles: map[string]config.Server{
+		"a1": {URL: url, CA: caPEM, Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-login"}, User: config.UserByID("u-1"), CacheBindingID: "b1"},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -113,9 +119,7 @@ func writeStoredLogin(t *testing.T, dir, url, caPEM string) {
 // refusalSetup is the command line a command needs run first in its
 // config directory; "{url}" is the server's URL and "{ca}" the path of its
 // CA file.
-var refusalSetup = map[string][]string{
-	"config update-server": {"config", "add-server", "a1", "--url", "{url}", "--cacert", "{ca}"},
-}
+var refusalSetup = map[string][]string{}
 
 // refusalPositionals gives, for a command whose first request needs a valid
 // positional, the positional values to use in place of the placeholder
@@ -309,6 +313,12 @@ func TestEveryNetworkCommandReportsARefusal(t *testing.T) {
 					dir := t.TempDir()
 					t.Setenv(config.EnvConfigDir, dir)
 					if slices.Contains(refusalStoredLogin, c.Name) {
+						writeStoredLogin(t, dir, hs.URL, caPEM)
+					}
+					if slices.Contains(refusalProfileRun, c.Name) {
+						t.Setenv(config.EnvURL, "")
+						t.Setenv(config.EnvToken, "")
+						t.Setenv(config.EnvCACert, "")
 						writeStoredLogin(t, dir, hs.URL, caPEM)
 					}
 					if slices.Contains(refusalStoredServer, c.Name) {

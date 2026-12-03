@@ -40,7 +40,7 @@ func TestUnpinnedStoreCountsConfiguredEntriesOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			keyring.MockInit()
 			dir := t.TempDir()
-			cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}, "staging": {URL: "https://s.ex"}}}
+			cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}, "staging": {URL: "https://s.ex"}}}
 			for _, e := range tc.file {
 				require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: e}, e+"-tok"))
 			}
@@ -79,8 +79,8 @@ func TestTheBothStoresErrorNamesTheWayOut(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "VALIDATION", string(ce.Code))
 	require.ErrorContains(t, err, "the keychain (prod) and in the plaintext file "+filepath.Join("/d", "credentials.yaml")+" (staging)")
-	require.ErrorContains(t, err, "to keep the keychain, which holds no plaintext, run: "+clierr.RancherOwnProfile+" auth logout 'staging'")
-	require.ErrorContains(t, err, "a keychain entry's logout needs the keychain reachable")
+	require.ErrorContains(t, err, "to keep the keychain, which has no plaintext, run: "+clierr.RancherOwnProfile+" auth logout 'staging'")
+	require.ErrorContains(t, err, "the logout of a profile or kubectl login in the keychain needs the keychain reachable")
 	require.ErrorContains(t, err, "or use a different --config")
 	assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 	assert.NotContains(t, err.Error(), pinFileName)
@@ -136,7 +136,7 @@ func TestAnUnpinnedReadCountsItsOperations(t *testing.T) {
 			keyring.MockInit()
 			t.Setenv(EnvCredentialStore, "")
 			dir := t.TempDir()
-			cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex"}, "staging": {URL: "https://s.ex"}}}
+			cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex"}, "staging": {URL: "https://s.ex"}}}
 			cfg.SetPath(FilePath(dir))
 			require.NoError(t, cfg.Write())
 			if tc.keychain {
@@ -206,9 +206,9 @@ func TestDeleteLoginTokenOnAnUnpinnedDirectory(t *testing.T) {
 			keyring.MockInit()
 			t.Setenv(EnvCredentialStore, "")
 			dir := t.TempDir()
-			cfg := &Config{Servers: map[string]Server{"staging": {URL: "https://s.ex"}}}
+			cfg := &Config{Profiles: map[string]Server{"staging": {URL: "https://s.ex"}}}
 			if !tc.orphan {
-				cfg.Servers["prod"] = Server{URL: "https://r.ex"}
+				cfg.SetEntry("prod", Server{URL: "https://r.ex"})
 			}
 			cfg.SetPath(FilePath(dir))
 			require.NoError(t, cfg.Write())
@@ -229,7 +229,7 @@ func TestDeleteLoginTokenOnAnUnpinnedDirectory(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Contains(t, joinWarnings(notices), "the credential identity record was kept")
+			assert.Contains(t, joinWarnings(notices), "the identity record was kept")
 		})
 	}
 }

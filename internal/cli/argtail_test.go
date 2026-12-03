@@ -284,7 +284,7 @@ func TestCompletionRequestIsDecidedByTheMarkerAlone(t *testing.T) {
 		{"the marker after the first word", []string{"get", "--rancher-completion-proto=2", "--rancher-completion-cur=", "--generate-shell-completion"}, false},
 		{"the flag last without the marker", []string{"get", "--generate-shell-completion"}, false},
 		{"the flag mid-line", []string{"get", "--generate-shell-completion", "x"}, false},
-		{"ordinary line", []string{"config", "add-server", "--", "x"}, false},
+		{"ordinary line", []string{"auth", "login", "--", "x"}, false},
 		{"no words", nil, false},
 	}
 	for _, tt := range tests {
@@ -311,8 +311,8 @@ func TestCompletionWordsStopAtTheDoubleDash(t *testing.T) {
 	}{
 		{
 			"a request",
-			[]string{"--rancher-completion-proto=2", "config", "add-server", "--apply", "--", "myserver", "--rancher-completion-cur=", "--generate-shell-completion"},
-			[]string{"config", "add-server", "--apply"},
+			[]string{"--rancher-completion-proto=2", "auth", "login", "--apply", "--", "myserver", "--rancher-completion-cur=", "--generate-shell-completion"},
+			[]string{"auth", "login", "--apply"},
 		},
 		{
 			"the double dash is the word being completed",
@@ -321,8 +321,8 @@ func TestCompletionWordsStopAtTheDoubleDash(t *testing.T) {
 		},
 		{
 			"the double dash is the last word",
-			[]string{"--rancher-completion-proto=2", "config", "add-server", "--", "--rancher-completion-cur=", "--generate-shell-completion"},
-			[]string{"config", "add-server"},
+			[]string{"--rancher-completion-proto=2", "auth", "login", "--", "--rancher-completion-cur=", "--generate-shell-completion"},
+			[]string{"auth", "login"},
 		},
 		{
 			"a second double dash",
@@ -331,8 +331,8 @@ func TestCompletionWordsStopAtTheDoubleDash(t *testing.T) {
 		},
 		{
 			"without the flag",
-			[]string{"--rancher-completion-proto=2", "config", "add-server", "--", "myserver", "--rancher-completion-cur="},
-			[]string{"config", "add-server"},
+			[]string{"--rancher-completion-proto=2", "auth", "login", "--", "myserver", "--rancher-completion-cur="},
+			[]string{"auth", "login"},
 		},
 		{
 			"the flag mid-line",

@@ -47,12 +47,12 @@ func TestDeleteFailureTextPutsTheRerunLast(t *testing.T) {
 // the same join a plugin login entry gets.
 func TestOwnerRefusalForAUserEntryJoinsTheRegenerateChoiceAfterTheLogin(t *testing.T) {
 	t.Parallel()
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: "https://r.example.com"}}}
 	u := userCheck{userID: "u-abc12", clusterID: "c-1", serverID: "https://r.example.com"}
 	for _, entry := range []string{"prod", "exec-login-r.ex"} {
 		ce := u.entryOwnerRefused(cfg, entry, "u-other", entry != "prod", true)
 		got := clierr.ExpandRemedies(ce.Message, "")
-		assert.Regexp(t, `; or regenerate the kubeconfig from an entry that holds the login of 'u-abc12' with: rancher --profile <entry> kubeconfig --cluster 'c-1'`, got, entry)
+		assert.Regexp(t, `; or regenerate the kubeconfig from a profile that has the login of 'u-abc12' with: rancher --profile <entry> kubeconfig --cluster 'c-1'`, got, entry)
 		assert.NotContains(t, got, ", or regenerate", entry)
 	}
 	user := u.entryOwnerRefused(cfg, "prod", "u-other", false, true)
@@ -81,7 +81,7 @@ func TestNoTerminalLoginNamesTheCAFlagInsideTheCommand(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
 	const pem = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 	path := NoTerminalLogin(cfg, "team", "c-1", url, "/etc/rancher/ca.pem", config.CASource{}, false)
 	assert.Equal(t, "rancher auth login 'team' --url 'https://r.example.com' --cacert '/etc/rancher/ca.pem' --token-stdin", clierr.ExpandRemedies(path.command.String(), ""))
 	assert.Empty(t, path.Facts())
@@ -130,7 +130,7 @@ func TestTheRegenerateStepIsTheKubeconfigWithTheProfile(t *testing.T) {
 func TestRevocationWarningNamesTheOwnerTheSequenceLogsInAs(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{"prod": true}, req: LocalDelete{Rerun: clierr.NewCommand("auth logout").Arg("prod")}}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: "prod", reason: reasonFailed}

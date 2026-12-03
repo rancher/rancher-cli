@@ -17,8 +17,8 @@ import (
 // An orphan is a credential stored under a name config.yaml has no entry
 // for - left by a hand edit, or a rollback that did not finish. No reader
 // is served it, so where an unpinned directory keeps its credentials
-// ignores it. A command that creates an entry of that name - a login, or
-// `config add-server` - would make it count the moment the entry is
+// ignores it. A login that creates an entry of that name would make it
+// count the moment the entry is
 // written: a reader of the new entry would be served it, a bearer perhaps
 // another server issued, and an unpinned directory would read as keeping
 // credentials in both stores for every entry. So the command removes it
@@ -38,7 +38,7 @@ import (
 // before it stay done, and the caller then writes nothing more. The caller
 // holds the config lock and writes the entry after this returns.
 func RemoveOrphanCredentials(ctx context.Context, dir string, cfg *Config, name string) ([]string, error) {
-	if _, ok := cfg.Servers[name]; ok {
+	if _, ok := cfg.LookupEntry(name); ok {
 		return nil, nil
 	}
 	var notices []string
@@ -76,7 +76,7 @@ func RemoveOrphanCredentials(ctx context.Context, dir string, cfg *Config, name 
 			notices = append(notices, orphanRemovedNotice(name, "the keychain"))
 		} else {
 			notices = append(notices, fmt.Sprintf(
-				"removed the keychain identity record of a credential stored under %s that no entry named; nothing was deleted from the keychain", name))
+				"removed the keychain identity record of a credential stored under %s that no profile or kubectl login named; nothing was deleted from the keychain", name))
 		}
 	}
 	fs := newFileStore(dir, &noticeBuffer{})
@@ -86,7 +86,7 @@ func RemoveOrphanCredentials(ctx context.Context, dir string, cfg *Config, name 
 	}
 	if _, ok := tokens[name]; ok {
 		if derr := fs.DeleteToken(ServerRef{Name: name}); derr != nil {
-			return notices, fmt.Errorf("removing the credential stored under %s that no entry named, from %s: %w", name, CredentialsFilePath(dir), derr)
+			return notices, fmt.Errorf("removing the credential stored under %s that no profile or kubectl login named, from %s: %w", name, CredentialsFilePath(dir), derr)
 		}
 		notices = append(notices, orphanRemovedNotice(name, "the plaintext file "+CredentialsFilePath(dir)))
 	}
@@ -101,7 +101,7 @@ func RemoveOrphanCredentials(ctx context.Context, dir string, cfg *Config, name 
 // lock file, and the orphan's keychain slot, and writes nothing. A helper
 // that is on PATH but fails to erase is found only by the removal itself.
 func CheckOrphanCredentials(dir string, cfg *Config, name string) error {
-	if _, ok := cfg.Servers[name]; ok {
+	if _, ok := cfg.LookupEntry(name); ok {
 		return nil
 	}
 	st, err := readHelperRecords(dir)
@@ -119,6 +119,19 @@ func CheckOrphanCredentials(dir string, cfg *Config, name string) error {
 	}
 	if _, gerr := keyringGet(rec.Account()); gerr != nil && !errors.Is(gerr, keyring.ErrNotFound) {
 		return orphanKeychainError(name, keychainError("get", name, gerr, orAnotherConfig))
+	}
+	return nil
+}
+
+// CheckIdentityRecordVersion is the CONFIG_VERSION refusal of the identity
+// record of name when another version of the CLI wrote it, and nil for no
+// record, a record of this version, or a record this build cannot read for
+// another reason, which the read that needs the record refuses. A command
+// that must refuse such a record before it signs in, revokes or deletes
+// anything calls it first.
+func CheckIdentityRecordVersion(dir, name string) error {
+	if _, err := readIdentityRecord(dir, name); IsIdentityRecordVersionError(err) {
+		return err
 	}
 	return nil
 }
@@ -141,11 +154,11 @@ func checkRecordedHelperOnPath(dir, name, helper string) error {
 func orphanKeychainError(name string, err error) error {
 	if ce := asStoreUnavailable(err); ce != nil {
 		return ce.WithMessage(fmt.Sprintf(
-			"a credential stored under %s that no entry names is in the keychain and has to be removed before this command writes the entry: %s",
+			"a credential stored under %s that no profile or kubectl login names is in the keychain and has to be removed before this command creates one with that name: %s",
 			clierr.ShellQuote(name), ce.Message))
 	}
 	return clierr.New(clierr.CodeValidation, fmt.Sprintf(
-		"a credential stored under %s that no entry names is in the keychain, which cannot be reached to remove it before this command writes the entry: %v; make the keychain reachable, or use a different --config, then run this command again",
+		"a credential stored under %s that no profile or kubectl login names is in the keychain, which cannot be reached to remove it before this command creates one with that name: %v; make the keychain reachable, or use a different --config, then run this command again",
 		clierr.ShellQuote(name), err)).
 		WithCause(err)
 }
@@ -164,7 +177,7 @@ func orphanHelperError(dir, name, helper string, err error) error {
 		cause = ce.Message
 	}
 	msg := fmt.Sprintf(
-		"the credential helper %s holds a credential stored under %s that no entry names and could not erase it (%s); make %s available on PATH (or working) and run this command again, or use a different --config; if %s is gone for good, remove the %s record for %s from %s",
+		"the credential helper %s has a credential stored under %s that no profile or kubectl login names and could not erase it (%s); make %s available on PATH (or working) and run this command again, or use a different --config; if %s is gone for good, remove the %s record for %s from %s",
 		helper, clierr.ShellQuote(name), cause, helper, helper, clierr.ShellQuote(name), helper,
 		filepath.Join(CanonicalDir(dir), helperRecordsFileName))
 	if ce != nil {
@@ -187,5 +200,5 @@ func WithNotices(err error, notices []string) error {
 }
 
 func orphanRemovedNotice(name, store string) string {
-	return fmt.Sprintf("removed a credential stored under %s that no entry named, from %s", name, store)
+	return fmt.Sprintf("removed a credential stored under %s that no profile or kubectl login named, from %s", name, store)
 }

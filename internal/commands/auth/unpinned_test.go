@@ -103,7 +103,7 @@ func TestLogoutClearsCredentialsInBothStores(t *testing.T) {
 		t.Helper()
 		cfg, store, err := config.LoadAndStore(dir, false)
 		require.NoError(t, err)
-		return store.GetToken(config.ServerRef{Name: "staging", URL: cfg.Servers["staging"].URL})
+		return store.GetToken(config.ServerRef{Name: "staging", URL: cfg.Entry("staging").URL})
 	}
 
 	t.Run("an unreachable keychain fails the keychain entry's logout", func(t *testing.T) {

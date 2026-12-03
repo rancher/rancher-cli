@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/client/provider"
-	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -238,7 +236,7 @@ func TestResolveReadOnlyEnvSourceNonEmptyIncludingFalse(t *testing.T) {
 
 func TestResolveReadOnlyConfigSource(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("readOnly: true\n"), 0o600))
+	writeConfig(t, dir, "readOnly: true\n")
 	active, sources := runResolveReadOnly(t, []string{"x", "--config", dir})
 	assert.True(t, active)
 	assert.Equal(t, []string{"config setting readOnly"}, sources)
@@ -246,7 +244,7 @@ func TestResolveReadOnlyConfigSource(t *testing.T) {
 
 func TestResolveReadOnlyAllThreeCombineOrdered(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("readOnly: true\n"), 0o600))
+	writeConfig(t, dir, "readOnly: true\n")
 	t.Setenv("RANCHER_CLI_READONLY", "1")
 	_, sources := runResolveReadOnly(t, []string{"x", "--config", dir, "--read-only"})
 	assert.Equal(t, []string{"config setting readOnly", "RANCHER_CLI_READONLY", "--read-only"}, sources)

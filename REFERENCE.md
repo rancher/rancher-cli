@@ -5,6 +5,7 @@ Part of the [Rancher CLI docs](README.md) · [command reference](COMMANDS.md)
 This reference expands [README.md](README.md) with the full operational detail.
 
 - [Platforms & credential stores](#platforms--credential-stores)
+- [Profiles](#profiles)
 - [Environment variables](#environment-variables)
 - [Install internals](#install-internals)
 - [Shell completion](#shell-completion)
@@ -73,8 +74,10 @@ login with `CREDENTIAL_STORE_UNAVAILABLE`; the login stores no
 credential and pins nothing: unlock the keychain with `security
 unlock-keychain` or approve the prompt and run the command again, or run
 `rancher auth login <name> --credential-store file` to choose the file
-store on purpose (the kubectl plugin's own login names only the first,
-since neither it nor `auth login` on its entry takes that flag). On other
+store on purpose (for a kubectl login - a login the kubectl exec plugin
+keeps for itself, under `pluginLogins` - the remedy names only the first,
+since neither the exec plugin nor `auth login` with that login's name takes
+that flag). On other
 systems, and for any other failure such as no keychain session on a
 headless machine or in CI, the first login pins the file store. A
 directory that already holds credentials is not decided by the probe:
@@ -87,43 +90,47 @@ Changing a directory's store is `rancher auth login <name>
 store outright, so it is not weighed against the declaration - changing
 that is the point - but it must agree with
 `RANCHER_CLI_CREDENTIAL_STORE` when that is set, or it is the same
-VALIDATION error. The new store is recorded only after this entry's new
-credential has been stored in it, so no process resolves the entry to a
+VALIDATION error. The new store is recorded only after this profile's new
+credential has been stored in it, so no process resolves the profile to a
 store that does not hold its credential yet. A change takes only this
-entry's credential, in every direction: while another entry still holds
-one in the store being left - a credential, a login that never finished,
-a keychain slot another directory now owns - the change is refused before
-the sign-in, naming those entries and the `rancher auth logout` to run
-first, so no entry's store changes unless it was logged in there itself.
-A credential another entry has left in the store being moved to counts
-too - a keychain copy kept by a logout that could not reach the
-keychain, say - since every reader moves there with the change and would
-be served it: log that entry out, with the keychain reachable for a
-keychain copy. A change into a credential helper is refused while the
-directory has any other entry, since the helper may answer for any of
-them with a credential it created: keep the directory where it is and
-use a different `--config` for the helper, or remove those entries with
-`rancher config delete-server`.
+profile's credential, in every direction: while another profile or kubectl
+login still has one in the store being left - a credential, a login that
+never finished, a keychain slot another directory now owns - the change is
+refused before the sign-in, naming those profiles and kubectl logins and the
+`rancher auth logout` to run first, so the store of a profile or kubectl
+login changes only when it was logged in there itself.
+A credential another profile or kubectl login has left in the store being
+moved to counts too - a keychain copy kept by a logout that could not reach
+the keychain, say - since every reader moves there with the change and would
+be served it: log that profile or kubectl login out, with the keychain
+reachable for a keychain copy. A change into a credential helper is refused
+while the directory has any other profile or kubectl login, since the helper
+may answer for any of them with a credential it created: keep the directory
+where it is and use a different `--config` for the helper, or remove those
+profiles with `rancher auth delete-profile` and those kubectl logins with
+`rancher auth logout`, then `rancher config edit`.
 A store that cannot be read at that moment refuses too - a keychain that
 cannot be read fails as `CREDENTIAL_STORE_UNAVAILABLE` - and its remedy
 is to make it reachable or use a different `--config`, since a logout
 would have to reach the same store. A credential helper can answer for any
-entry, so leaving a helper is refused while the directory has any other
-entry: keep the directory on the helper and use a different `--config`
-for the new store, or remove those entries with `rancher config
-delete-server`. A variable naming a store other than the one the
+profile or kubectl login, so leaving a helper is refused while the directory
+has any other profile or kubectl login: keep the directory on the helper and
+use a different `--config` for the new store, or remove those profiles with
+`rancher auth delete-profile` and those kubectl logins with `rancher auth
+logout`, then `rancher config edit`. A variable naming a store other than the one the
 credentials are in is a change asked for by name, like the flag.
 `--credential-store auto` never moves a keychain or helper directory into
 plaintext either: when the keychain cannot be used at that moment, the
 login is refused, and naming `file` is the way to choose plaintext on
 purpose. An `auto` login that could use the keychain on a directory whose
-other entries are in the file store, or have a credential left in the
-keychain, stays on the file store and says so: log those entries out,
-then log in again, and the next login moves the directory to the
+other profiles and kubectl logins are in the file store, or have a
+credential left in the keychain, stays on the file store and says so: log
+those profiles and kubectl logins out, then log in again, and the next
+login moves the directory to the
 keychain. An unfinished change is `CREDENTIAL_TRANSITION_INCOMPLETE`:
 its message names the step that could not finish and why; resolve that,
-then run the command again. Every `auth login`, `auth logout`, `config
-delete-server` and `config update-server --url` retries what the change
+then run the command again. Every `auth login`, `auth logout` and `auth
+delete-profile` retries what the change
 left before its own work, and only a second store change is refused while
 some of it remains. With work left from an earlier change, a login that
 changes the store is not refused before its sign-in on that work or on
@@ -167,22 +174,25 @@ machine wants `RANCHER_CLI_CREDENTIAL_STORE=file` from the start, before
 the first login records it.
 
 The exec-credential cache follows the same rule. Every record names the
-directory that created it and the server entries its lookup read, each with
+directory that created it and the profiles and kubectl logins its lookup
+read, each with
 its cache binding id, so a copied config directory never serves the
-credentials its source cached, and a login, a logout, a URL change or a
-`config delete-server` makes every record of the previous credential a
+credentials its source cached, and a login, a logout or an
+`auth delete-profile` makes every record of the previous credential a
 miss at once (which records each change ends is under "kubectl
-integration" below). While such a change runs, the entry's cache writes are
-paused and each kubectl call for it makes a fresh token rather than
+integration" below). While such a change runs, the cache writes of that
+profile or kubectl login are paused and each kubectl call for it makes a
+fresh token rather than
 caching one. A pause that nothing still holds - a change that died or
 failed before its last write - is cleared by the next cache miss that can
 take the config lock. One held by a store change's pin step waits for the
-next `auth login`, `auth logout`, `config delete-server` or `config
-update-server --url`, each of which finishes the change; one made with
-`RANCHER_CLI_CONFIG_NO_LOCK` waits for the entry's next login or logout;
-and an unreadable change record holds every pause until it is restored or
-moved aside. `rancher config status` lists every
-paused entry, with the reason, as `cacheWritesPaused`. A
+next `auth login`, `auth logout` or `auth delete-profile`, each of
+which finishes the change; one made with
+`RANCHER_CLI_CONFIG_NO_LOCK` waits for the next login or logout of that
+profile or kubectl login; and an unreadable change record keeps every pause in place
+until it is restored or moved aside. `rancher config status` lists every
+profile or kubectl login whose cache writes are paused, with the reason, as
+`cacheWritesPaused`. A
 `config.yaml` the CLI cannot read makes every cached credential a miss as
 well - the record's owner is named in that file - so a broken config
 shows its own error rather than a stale token. A directory with no
@@ -190,16 +200,44 @@ shows its own error rather than a stale token. A directory with no
 installed exec plugin runs in, and it caches and serves normally.
 
 A keychain credential belongs to the config directory that stored it. Each
-directory keeps a per-entry identity in `credstore-id/`, and the keychain
+directory keeps an identity for each profile and kubectl login in
+`credstore-id/`, and the keychain
 account carries it, so two directories never share a stored credential for
-a server name they both use. A copied directory inherits its original's
+a profile or kubectl login name they both use. A copied directory inherits its original's
 identity and reads the same credential until one side stores a new one:
 the other side's next read then fails with `CREDENTIAL_REPLACED`, and its
-next `rancher auth login` for that entry separates it - one entry, not the
-whole directory. A login that did not finish leaves `LOGIN_INCOMPLETE`,
+next `rancher auth login` for that profile separates it - one profile, not
+the whole directory. A login that did not finish leaves `LOGIN_INCOMPLETE`,
 which means run the command again. Deleting a file under `credstore-id/`
-is indistinguishable from never having logged in: the entry reads as not
-logged in and needs a fresh login.
+is indistinguishable from never having logged in: the profile or kubectl
+login reads as not logged in and needs a fresh login. The keychain account of a profile is
+`profile:<id>:<name>` and that of a kubectl login `plugin-login:<id>:<name>`;
+an earlier version's account, `<id>:<name>`, is never read.
+
+`credentials.yaml`, the file store, is version 2: a profile's token sits
+under `profiles` and a kubectl login's under `pluginLogins`. A file with no
+version (an earlier release writes a flat list of names and tokens) or of
+another version is refused with `CONFIG_VERSION` by every command that
+reads it, and never written; the exec plugin reads no login from it. The
+record of an unfinished credential store change,
+`credential-transition.yaml`, is version 2 too, and each of its steps names
+whether it is for a profile or a kubectl login. With token reuse on, a
+`credentials.yaml` or a change record of another version makes the exec
+plugin act as it does in a directory with no `config.yaml`: it keeps no
+kubectl login and writes no cache record.
+
+A credential helper's response is used only when `config.yaml` did not change
+while the helper ran. After each `get` the CLI reads `cachebinding-stamp`
+and compares it with the `bindingStamp` of the `config.yaml` it loaded. When
+they differ, the token is dropped before anything is sent with it,
+`config.yaml` is loaded again and the credential is read once more with a
+second `get`; a change during that second `get` is a retryable `CONFLICT`.
+Sometimes nothing changed during the second `get` and the two files still
+disagree. Causes are a config write that failed between writing the two
+files, a `cachebinding-stamp` file that was damaged or removed, or a
+`config.yaml` with no `bindingStamp`. The token is then refused with a
+`CONFLICT` that is not retryable. Its message names `rancher auth login
+<profile>`, which rewrites both files.
 
 Credential-store resolution: `credentialStore:
 keychain|file|auto|exec:<name>` in config is the directory's own choice,
@@ -214,23 +252,29 @@ or not answered within the probe's 5 seconds) refuses the login with
 `CREDENTIAL_STORE_UNAVAILABLE`, which stores no credential and pins
 nothing - and a later login
 re-probes only to upgrade file to keychain - and only while no other
-entry's credential is in the file store. No other command probes or pins.
-With no pin, a command reads where the entries' stored credentials are:
-the keychain when an entry has an identity record in `credstore-id/`, the
+profile's or kubectl login's credential is in the file store. No other
+command probes or pins.
+With no pin, a command reads where the stored credentials of the profiles
+and kubectl logins are: the keychain when a profile or kubectl login has an
+identity record (a file in `credstore-id/` that names the keychain account
+of a profile or kubectl login), the
 file store when only `credentials.yaml` holds them, and nothing when
 neither does. Credentials in both with no pin are a VALIDATION error for
 every credential command, a login included, because nothing says which
-copy is current: log out the entries in the store you do not want to
-keep - to keep the keychain, which holds no plaintext, log out the ones
-the error lists in the file - or use a different `--config`; a keychain
-entry's logout needs the keychain reachable. Only credentials of entries
-in `config.yaml` count. A command that creates an entry - the kubectl
-plugin's login, `auth login --url` for a new name, `config add-server` -
+copy is current: log out the profiles and kubectl logins in the store you
+do not want to keep - to keep the keychain, which has no plaintext, log
+out the ones the error lists in the file - or use a different `--config`;
+the logout of a profile or kubectl login in the keychain needs the keychain
+reachable. Only credentials of the profiles and kubectl logins in
+`config.yaml` count. A command that creates a profile or kubectl login -
+the exec plugin's sign-in when it creates a kubectl login (only with token
+reuse on) and `auth login --url` for a new name -
 first removes any credential still stored under that name in the
 keychain, the file store, or any credential helper this directory's
-records (`credhelper-provenance.yaml`) name for that entry name, with a
-warning naming each removal: from the moment the entry exists it would
-count as the entry's credential, perhaps a bearer another server issued.
+records (`credhelper-provenance.yaml`) name for that name, with a
+warning naming each removal: from the moment the profile or kubectl login
+exists it would count as its credential, perhaps a bearer another server
+issued.
 One in a keychain that cannot be reached, or in a recorded helper that is
 not on `PATH`, refuses the command (a login before its sign-in), and one a
 recorded helper cannot erase refuses it, with nothing more written; make
@@ -241,7 +285,8 @@ and the process cannot use is a hard error (never a silent downgrade to
 plaintext) whose way out is making the keychain reachable or a different
 `--config`. A login writes the pin as the last step of the change it
 records, after its credential is stored, so a login that fails or is
-cancelled leaves the pin and every other entry's credential exactly as
+cancelled leaves the pin and the credential of every other profile and
+kubectl login exactly as
 they were. The exceptions are written before the credential is stored,
 and state what readers already use: a directory with no pin that a login
 leaves gets the store readers find now, and a pin left behind under an
@@ -252,6 +297,94 @@ Custom backends plug in as credential helpers: `credentialStore: exec:<name>`
 runs the `rancher-credential-<name>` binary from `PATH` (the shipped
 `rancher-credential-vault` covers HashiCorp Vault and OpenBao). Protocol and
 examples: [CREDENTIAL_HELPERS.md](CREDENTIAL_HELPERS.md).
+
+## Profiles
+
+A profile is a name for one user on one Rancher server, with that user's
+stored credential. The profiles of a directory are in `config.yaml` under
+`profiles`, in a file with `version: 2`; several profiles may name the same
+server URL with different users. Kubectl logins are stored apart, under
+`pluginLogins`, and are not profiles.
+
+- A profile is created, and logged in to again, by `rancher auth login
+  <name> --url <url>`; there is no command that creates a profile without a
+  login. No profile is
+  written before its sign-in succeeds: a failed first login leaves no
+  profile. A failure after the sign-in puts the same login command in
+  `details.recovery`, with the `--url` and the `--cacert` it was given; a rejected sign-in,
+  such as a wrong password, is the plain `AUTH` error, with no recovery. A
+  failure while the credential is being saved may leave the profile, logged
+  out. A profile's URL does not change: delete the profile with `rancher auth
+  delete-profile <name>`, then run `rancher auth login <name> --url <url>`.
+- A profile's Rancher user and auth config never change. A login as another
+  user, or through another auth config, is refused with `AUTH` after its
+  sign-in. Nothing is stored and the token it created is revoked. The
+  message gives a login under another name, which keeps both profiles. When
+  nothing is left behind, `details.recovery` is empty, because the same
+  login would be refused again. When the token could not be revoked,
+  `details.recovery` has only the command that deletes that token, to be
+  run by its owner or an administrator. A profile that
+  records no user (a token stored with `--no-verify`) records the user of the
+  next login that knows it, and one that records no auth config records the
+  auth config the same way. A login whose user is not known is refused when
+  the profile it would log in to again already records a user. A credential
+  of another kind (a derived token or a pasted API token) replaces the
+  stored one only when the name is
+  the command's argument; a name from `--profile`, `RANCHER_CLI_PROFILE`, the
+  default profile or the host of `--url` is refused with `VALIDATION`. A
+  refusal of a login whose name is not its argument says where the name came
+  from. Without the name as its
+  argument, an interactive login first prints the profile it logs in to and
+  that profile's user.
+- `rancher auth login <name> --url <url> --from-helper` is for a credential
+  helper that cannot store (it responds to `store` with `unsupported`): it
+  reads the credential the helper has for the profile at that URL, asks the
+  server whose it is, records that user and stores nothing. It needs the name
+  as its argument and a credential helper as the directory's store (declared,
+  or chosen by `RANCHER_CLI_CREDENTIAL_STORE`, which the login then records
+  in `config.yaml`), and takes no sign-in flag (`--token-stdin`,
+  `--auth-provider`, `--auth-flow`, `--ttl`, `--no-verify`) and no
+  `--credential-store`; each refusal comes before any request or write. A
+  helper that has no credential for the profile gives
+  `HELPER_HAS_NO_CREDENTIAL` (exit 2); nothing is stored or recorded. A plain
+  `auth login` on such a helper signs in, then fails with
+  `HELPER_CANNOT_STORE` (exit 2). The helper says `unsupported` only in
+  response to `store`, which comes after the sign-in; that login costs one
+  sign-in, and its token is revoked.
+  Nothing is stored, a `--credential-store` it was given is not recorded, and
+  the message gives the `--from-helper` login, with the `--cacert` it was
+  given. When `--credential-store` named that helper and the directory
+  declares no store, the message says to set `RANCHER_CLI_CREDENTIAL_STORE`
+  to the helper for one login, which records it in `config.yaml`, before the
+  `--from-helper` login. When the directory declares another store, no
+  command changes that declaration to the helper. The message tells you to
+  use a `--config` directory that is new or declares no store, to set
+  `RANCHER_CLI_CREDENTIAL_STORE` there for its first login, and to log in
+  there with `--from-helper`.
+- `rancher auth set-server-ca <name> --cacert <file>` (or
+  `--clear-cacert`) sets the CA of every profile at that profile's server
+  URL in one write; stored credentials and cache records are kept. See
+  [Which CA a command trusts](#which-ca-a-command-trusts).
+- `rancher auth delete-profile <name>` revokes the profile's CLI-created
+  tokens, deletes its stored credential and cache records, removes the
+  profile and clears the default profile when it named it. It refuses the
+  name of a kubectl login: log that out with `rancher auth logout <name>`,
+  then remove `pluginLogins.<name>` with `rancher config edit`. The logout
+  deletes the kubectl login's stored credential and cache records;
+  `config edit` refuses to remove it until the logout has run.
+- The default profile (`defaultProfile`) is the profile a run uses when it
+  names none. Only `rancher auth login --default` and `rancher auth
+  set-default-profile` set it. The JSON result of `rancher auth login` has
+  `defaultProfile`, the default profile after the login (empty when none is
+  set), and `madeDefault`, true when this login set it. With profiles and no
+  default, a command that acts with a profile fails with
+  `NO_DEFAULT_PROFILE`. One run can use another profile with `--profile` or
+  `RANCHER_CLI_PROFILE`, see
+  [The profile of a run](#the-profile-of-a-run---profile).
+- `rancher config status` shows the default profile and every profile under
+  `profiles`, and under `pluginLogins` each kubectl login that has tokens
+  the CLI created. Each profile or kubectl login that has such tokens lists
+  them.
 
 ## Environment variables
 
@@ -264,8 +397,8 @@ take it; `-` means no flag. A variable and its flag relate in different ways:
 - `--profile` > `RANCHER_CLI_PROFILE` > the default (`auth set-default-profile`).
   See [The profile of a run](#the-profile-of-a-run---profile).
 - `--server`, `--cacert` and `--auth-flow` take precedence over their
-  variables on the commands that read both. `config add-server` and
-  `config update-server` take `--cacert` and never read `RANCHER_CLI_CACERT`;
+  variables on the commands that read both. `auth set-server-ca` takes
+  `--cacert` and never reads `RANCHER_CLI_CACERT`;
   see [Which CA a command trusts](#which-ca-a-command-trusts).
 - `--credential-store` (on `auth login`) must agree with
   `RANCHER_CLI_CREDENTIAL_STORE`; a difference is refused. The variable never
@@ -287,11 +420,11 @@ take it; `-` means no flag. A variable and its flag relate in different ways:
 | Var | Flag | Effect |
 |---|---|---|
 | `RANCHER_CLI_URL` | - | Rancher server URL; for normal commands it replaces the server of the profile the run uses (a profile named by `--profile` or `RANCHER_CLI_PROFILE` at another URL is refused); for `auth get-token`, used when `--server` is not given |
-| `RANCHER_CLI_PROFILE` | `--profile` | the profile (a server entry of the config directory) a run uses when `--profile` is not given; empty counts as unset; never read by `auth get-token` and `rancher token`; see [The profile of a run](#the-profile-of-a-run---profile) |
+| `RANCHER_CLI_PROFILE` | `--profile` | the profile a run uses when `--profile` is not given; empty counts as unset; never read by `auth get-token` and `rancher token`; see [The profile of a run](#the-profile-of-a-run---profile) |
 | `RANCHER_CLI_TOKEN` | - | token, used directly and never persisted |
 | `RANCHER_CLI_CACERT` | `--cacert` | CA bundle (PEM), a path or the PEM text; which commands apply it is in [Which CA a command trusts](#which-ca-a-command-trusts) |
-| `RANCHER_CLI_CREDENTIAL_STORE` | `--credential-store` | `keychain` \| `file` \| `auto` \| `exec:<name>`; chooses the store for a directory that has not declared one, and must not disagree with one that has (a different value is a VALIDATION error, not an override); a keychain directory reads the keychain only, so set `file` where no keychain is reachable. `rancher kubeconfig` sets it in the exec entry: empty for a directory that declares its store, else the value set when it ran |
-| `RANCHER_CLI_CONFIG_DIR` | `-c/--config` | config directory; `rancher kubeconfig` sets it, absolute, in every exec entry it writes |
+| `RANCHER_CLI_CREDENTIAL_STORE` | `--credential-store` | `keychain` \| `file` \| `auto` \| `exec:<name>`; chooses the store for a directory that has not declared one, and must not disagree with one that has (a different value is a VALIDATION error, not an override); a keychain directory reads the keychain only, so set `file` where no keychain is reachable. `rancher kubeconfig` sets it in the `exec` block: empty for a directory that declares its store, else the value set when it ran |
+| `RANCHER_CLI_CONFIG_DIR` | `-c/--config` | config directory; `rancher kubeconfig` sets it, absolute, in every `exec` block it writes |
 | `XDG_CONFIG_HOME` | - | base of the default config directory, `$XDG_CONFIG_HOME/rancher`, used when neither `--config` nor `RANCHER_CLI_CONFIG_DIR` is set |
 | `RANCHER_CLI_OAUTH_AUTH_FLOW` | `--auth-flow` | OAuth flow: `devicecode` \| `authcode` |
 | `RANCHER_CLI_OAUTH_CALLBACK_PORT` | - | local callback port for the `authcode` flow |
@@ -314,23 +447,23 @@ or implied - see [Project scope](#project-scope---project).
 
 ### The profile of a run (`--profile`)
 
-For now, a profile is a server entry of the config directory
-(`rancher config list-servers`). `--profile <name>` or `RANCHER_CLI_PROFILE`
-makes one run use that entry in place of the default. The default profile is
-the entry `config status` and `config list-servers` show as the current server.
-The profile a run uses is never written: no other terminal, script or agent on
+A profile is a name in the `profiles` of the config directory's `config.yaml`
+(see [Profiles](#profiles)).
+`--profile <name>` or `RANCHER_CLI_PROFILE` makes one run use that profile in
+place of the default profile, the one `config status` shows as
+`defaultProfile`. The profile a run uses is never written: no other terminal, script or agent on
 the directory sees it, and it takes no lock.
 
 - Order: `--profile`, then `RANCHER_CLI_PROFILE`, then the default. A name that
-  no server entry has is a NOT_FOUND error listing the entries (at most 10),
-  never a fallback to the default. The exec plugin's own login entries (`exec-login-*`)
-  are not profiles.
+  no profile has is a NOT_FOUND error listing the profiles (at most 10),
+  never a fallback to the default. Kubectl logins (`pluginLogins`, named
+  `exec-login-*`) are not profiles.
 - `--profile` is accepted before or after the command name on every command
   except `auth get-token` and `rancher token`, where it is a usage error and the
   variable is never read: a stale `RANCHER_CLI_PROFILE` cannot break kubectl.
   `--profile ""` is refused.
 - Commands that connect to a server or read a credential (and `kubeconfig`,
-  `auth login`, `auth logout`, `auth status`) fail for a name that no server entry has.
+  `auth login`, `auth logout`, `auth status`) fail for a name that no profile has.
   Commands that only read the config directory (`config`, `telemetry`,
   `auth list-tokens`, `auth delete-token`) run and add one warning. Commands that
   read no directory (`schema`, `completion`, `skill`) ignore it.
@@ -341,15 +474,18 @@ the directory sees it, and it takes no lock.
   precedence over the variable with no warning; a `--profile` that differs from the
   argument, or `--profile` with `--all`, is a VALIDATION error. With no
   argument they act on the profile. `auth login --url <url>` with `--profile
-  <name>` creates the entry `<name>` when none has it.
-- A login that takes its entry from `--profile` or the variable, with no name
-  typed, is refused (AUTH) when the entry records a user and the new login is
-  another user or its user is not known; nothing is stored. Log in under
-  another name to keep both.
+  <name>` creates the profile `<name>` when none has it.
+- A login onto the profile as another user, or one whose user is not known
+  when the profile records one, is refused (AUTH) and stores nothing, as for a
+  name given as the argument (see [Profiles](#profiles)); the refusal says the name was given
+  with `--profile` or the variable. For another user, log in under another
+  name to keep both. For a login whose user is not known (a pasted token with
+  `--no-verify`), log in without `--no-verify` so the check against the
+  server records the user.
 - Remedies in messages carry ` --profile '<name>'` right after `rancher` when
   the run named a profile, except a remedy of `auth login`, `auth logout`, `auth
-  set-default-profile`, `config add-server`, `config update-server` or `config
-  delete-server` that names a server entry, and the remedies `auth logout
+  set-default-profile`, `auth set-server-ca` or `auth delete-profile` that names
+  a profile, and the remedies `auth logout
   --all` and `auth set-default-profile --clear`: those carry none, since the
   command refuses `--profile` beside its own name. A profile name that is also a
   flag of the CLI (`-o`, `--read-only`) cannot follow `--profile`, which does
@@ -358,30 +494,40 @@ the directory sees it, and it takes no lock.
   listed above that come before them stay.
 - `rancher kubeconfig` writes the kubeconfig for the run's profile: `rancher
   --profile bob kubeconfig --cluster <id>`.
-- Shell completion: `--profile <TAB>` offers the entry names; a line that names
-  no entry, or sets `RANCHER_CLI_TOKEN`, or sets `RANCHER_CLI_URL` for another
+- Shell completion: `--profile <TAB>` offers the profile names; a line that names
+  no profile, or sets `RANCHER_CLI_TOKEN`, or sets `RANCHER_CLI_URL` for another
   server, offers nothing that needs the server.
 
 ### Which CA a command trusts
 
-A flag beats `RANCHER_CLI_CACERT`, which beats the CA saved on a server entry;
-with none of them the system roots verify the server.
+A flag beats `RANCHER_CLI_CACERT`, which beats the CA saved on the profiles
+at a server; with none of them the system roots verify the server. Every
+profile at one server URL has the same CA, and `auth set-server-ca` changes it
+for all of them in one write. Profiles at one URL that have two different CAs
+(only by a hand edit of `config.yaml`) are refused, with a remedy that names
+`auth set-server-ca`.
 
 | Command | Connects with | Saves |
 |---|---|---|
-| `auth get-token`, `rancher token` | `--cacert` (`--cacerts`), then `RANCHER_CLI_CACERT`, then the CA of the server entry the call identifies or whose URL matches, then system roots. `rancher token --skip-verify` sends a stored login only over a connection that verifies the server with the first of them that applies. The exception is a plugin login entry with `signedInWithSkipVerify` and no saved CA (below): for that entry the command sends the login without verifying the server. A new sign-in does not verify the server, except the sign-in that follows when the server rejects (HTTP 401) a stored login sent over a connection that verifies the server. | nothing |
-| ordinary commands | `RANCHER_CLI_CACERT`, then the current server entry's CA (dropped when `RANCHER_CLI_URL` names another server), then system roots | nothing |
-| `auth login` (with or without `--url`) | `--cacert` (with `--url` only), then `RANCHER_CLI_CACERT`, then the entry's saved CA, then system roots | `--cacert` (with `--url`, unless the entry's saved CA already holds the same certificates), or a certificate accepted at the trust prompt; never the variable (an entry left without a CA after a login that used it carries `caFromEnvironment: true`) |
-| `auth logout`, `auth delete-token`, `config delete-server` (revokes) | the entry's saved CA; `RANCHER_CLI_CACERT` only for an entry `auth login` saved without a CA because that variable supplied it; otherwise system roots | nothing |
-| `config add-server`, `config update-server` | `--cacert`, else (`update-server`) the saved CA it keeps; the variable is not read | `--cacert` (`add-server` on an existing entry: unless the saved CA already holds the same certificates) |
-| the exec plugin's own sign-in (token reuse on) | the same order as `auth get-token`, the system roots when no CA applies; under `rancher token --skip-verify` it does not verify the server, except after the server rejects (HTTP 401) a stored login sent over a connection that verifies the server (see the first row of this table) | the CA it connected with, the variable's included, in its `exec-login-*` entry; under `--skip-verify` none, and the entry records `signedInWithSkipVerify: true`, except after that rejection, when it saves the CA as usual and clears `signedInWithSkipVerify` |
+| `auth get-token`, `rancher token` | `--cacert` (`--cacerts`), then `RANCHER_CLI_CACERT`, then the CA of the profile or kubectl login the call identifies; with none identified, the CA of the profiles at the call's server URL, else of a kubectl login there; then system roots. `rancher token --skip-verify` sends a stored login only over a connection that verifies the server with the first of them that applies. The exception is a kubectl login with `signedInWithSkipVerify` and no saved CA (below): for that login the command sends it without verifying the server. A new sign-in does not verify the server, except the sign-in that follows when the server rejects (HTTP 401) a stored login sent over a connection that verifies the server. | nothing |
+| ordinary commands | `RANCHER_CLI_CACERT`, then the CA of the profiles at the server the run uses (the profile's, or the one `RANCHER_CLI_URL` names), then system roots; a `RANCHER_CLI_TOKEN` run with no profile selected finds a known server's CA by its URL | nothing |
+| `auth login` (with or without `--url`) | `--cacert` (with `--url` only), then `RANCHER_CLI_CACERT`, then the CA of the profiles at the URL (a later login at a known URL with no `--cacert` uses it), then system roots | `--cacert` (with `--url`, unless the saved CA of the profiles at that URL already holds the same certificates), or a certificate accepted at the trust prompt for a URL no profile has; never the variable (a profile left without a CA after a login that used it carries `caFromEnvironment: true`) |
+| `auth logout`, `auth delete-token`, `auth delete-profile` (revokes) | the saved CA of the profile or kubectl login; `RANCHER_CLI_CACERT` only for a profile `auth login` saved without a CA because that variable supplied it; otherwise system roots | nothing |
+| `auth set-server-ca` | `--cacert`, or the system roots under `--clear-cacert`; the variable is not read, and the CA saved before need not be readable | `--cacert` or no CA (`--clear-cacert`), on every profile at the server, only after the server verifies with it; a kubectl login keeps its own CA |
+| the exec plugin's own sign-in (token reuse on) | the same order as `auth get-token`, the system roots when no CA applies; under `rancher token --skip-verify` it does not verify the server, except after the server rejects (HTTP 401) a stored login sent over a connection that verifies the server (see the first row of this table) | the CA it connected with, the variable's included, in its kubectl login (`exec-login-*`); under `--skip-verify` none, and the kubectl login records `signedInWithSkipVerify: true`, except after that rejection, when it saves the CA as usual and clears `signedInWithSkipVerify` |
 
-`config add-server` and `auth login --url` on an entry that already has a CA
-accept a `--cacert` whose certificates are the same as the saved CA's (a copy
-on another path, or with other line endings): the entry keeps its saved CA and
-a warning says so. Any other CA is refused with CONFLICT and a message that
-lists the SHA-256 fingerprints of the certificates that differ.
-`config update-server --cacert` changes the saved CA.
+`auth login --url` of an existing profile whose server's profiles have a CA
+accepts a `--cacert` whose certificates are the same as the saved CA's (a copy
+on another path, or with other line endings): the profiles keep their saved CA
+and a warning says so. Any other CA is refused with CONFLICT and a message that
+lists the SHA-256 fingerprints of the certificates that differ. A login that
+creates a profile with `--cacert` at a server other profiles use sets that CA
+on every profile there once its login is stored, and a warning names them; a
+login that fails changes no profile's CA. A login of a new name at a server a
+profile uses, with no `--cacert`, whose saved CA does not verify the server is
+refused with the `auth set-server-ca` remedy; the trust prompt is offered only
+for a URL no profile has. `auth set-server-ca <name> --cacert <file>` changes
+the saved CA of every profile at that profile's server.
 
 `RANCHER_CLI_CACERT` is not applied to a command that names a server other
 than the one `RANCHER_CLI_URL` names: a variable exported with
@@ -390,55 +536,55 @@ every command that connects to a server, so a call that names another
 server with its own private CA fails TLS verification; pass `--cacert` there.
 
 `auth login` never saves the variable's CA, so a later command run without
-the variable connects with the entry's saved CA, or with none. It warns when
-the entry it leaves has no saved CA, or one that differs from the variable,
-and the warning gives the `config update-server <name> --cacert <file>`
-that saves the CA. A login that connected with the variable never offers the
+the variable connects with the saved CA of the profiles at that server, or with
+none. It warns when the profile it leaves has no saved CA, or one that differs
+from the variable, and the warning gives the `auth set-server-ca <name>
+--cacert <file>` that saves the CA. A login that connected with the variable never offers the
 trust prompt, and its unknown-authority error names the variable.
 
-`caFromEnvironment` is a field of a server entry in `config.yaml`. It is
-`true` on an entry with no `ca` whose last `auth login` connected with
+`caFromEnvironment` is a field of a profile in `config.yaml`. It is
+`true` on a profile with no `ca` whose last `auth login` connected with
 `RANCHER_CLI_CACERT`; the field records that fact, never the variable's
-value. It is never set on an entry that has a `ca`. A login that connects
-without the variable clears it, and so does every change that sets or clears
-the entry's CA or URL (`config update-server --cacert`, `--clear-cacert`,
-`--url`, an accepted trust prompt).
+value. It is never set on a profile that has a `ca`. A login that connects
+without the variable clears it, and so does every write of a server's CA, on
+every profile at that URL (`auth set-server-ca --cacert`, `--clear-cacert`, an
+accepted trust prompt).
 
 The exec plugin's own sign-in saves the CA it connected with because later
 `kubectl` calls may run without the variable. Revokes use the variable only
-for an entry with `caFromEnvironment: true`: a variable set for one server must
-not stop revokes on others, and an entry with no saved CA and no
-`caFromEnvironment` names a server the system roots verify, unless it has
-`signedInWithSkipVerify`.
+for a profile with `caFromEnvironment: true`: a variable set for one server must
+not stop revokes on others, and a stored login with no saved CA and no
+`caFromEnvironment` is for a server the system roots verify, unless it is a
+kubectl login with `signedInWithSkipVerify`.
 
-`signedInWithSkipVerify` is a field of a server entry in `config.yaml`. It is
-`true` on a plugin login entry (`exec-login-*`) whose current login came from a
+`signedInWithSkipVerify` is a field of a kubectl login in `config.yaml` (under
+`pluginLogins`); a profile never has it. It is `true` on a kubectl login
+(`exec-login-*`) whose current login came from a
 sign-in by `rancher token --skip-verify` that did not verify the server; that
-sign-in saves no CA. Only the login of such an entry, with no saved CA, is sent
+sign-in saves no CA. Only the login of such a kubectl login, with no saved CA, is sent
 without verifying the server, and only by a call that passes `--skip-verify`.
-Each time a login is written to the entry, the field is set or cleared. A CA
-change (`config update-server --cacert`, `--clear-cacert`) does not change it.
-After `--clear-cacert` the entry's login is again sent without verifying the
-server under `--skip-verify`. Revokes do not use the field: `auth logout`,
-`config delete-server` and the retirement of superseded tokens verify such an
-entry's server with the system roots and fail on a self-signed server; `config
-delete-server` still removes the entry and lists the token it could not revoke.
+Each time a login is written to the kubectl login, the field is set or cleared.
+`auth set-server-ca` does not change a kubectl login's CA or this field.
+Revokes do not use the field: `auth logout` and the retirement of superseded
+tokens verify such a kubectl login's server with the system roots and fail on a
+self-signed server.
 Any other stored login is sent only over a connection that verifies the server.
 That connection uses the CA from `--cacert` (`--cacerts`), then from
-`RANCHER_CLI_CACERT`, then from the server entry. When no CA applies, it uses
+`RANCHER_CLI_CACERT`, then the saved CA of the profile or kubectl login that
+has the login. When no CA applies, it uses
 the system roots. When the server's certificate does not verify, the call fails
 with `TLS_TRUST`. Under `--skip-verify` the `TLS_TRUST` message starts by
-naming the server entry of the stored login. When the server's certificate is
+naming the profile or kubectl login of the stored login. When the server's certificate is
 signed by an unknown authority, the message also gives these remedies. The
-message gives `rancher config update-server <entry> --cacert <file>`, which
-saves the CA on the server entry whose CA the call reads. When `--cacerts` gave
+message gives `rancher auth set-server-ca <name> --cacert <file>`, which
+saves the CA of every profile at the server the call reads. When `--cacerts` gave
 the CA, the message says to remove `--cacerts` from the command, and to unset
 `RANCHER_CLI_CACERT` as well when that variable is set. When
 `RANCHER_CLI_CACERT` gave the CA, the message says that the variable overrides
-a CA saved on a server entry while the variable is set. For a plugin login
-entry without `signedInWithSkipVerify` the message also gives `rancher config
-delete-server <entry>`, then says to run kubectl again to sign in with
-`--skip-verify`.
+a CA saved on a profile while the variable is set. For a kubectl login
+without `signedInWithSkipVerify` the message also gives `rancher auth logout
+<name>`, then says to remove `pluginLogins.<name>` with `rancher config
+edit` and to run kubectl again to sign in with `--skip-verify`.
 
 ## Install internals
 
@@ -684,8 +830,8 @@ version it needs in its header comment.
 
 Completion works offline by default: every command, group and flag name
 completes; `get`/`patch`/`delete` also complete each kind's plural, singular and
-short names (`po<TAB>` → `po`/`pod`/`pods`); `auth set-default-profile` and
-`config delete-server` complete from the local config file. It never uses the
+short names (`po<TAB>` → `po`/`pod`/`pods`); `auth set-default-profile`, `auth set-server-ca` and
+`auth delete-profile` complete from the local config file. It never uses the
 network, never prompts and never writes anything; a missing or unreadable config
 gives no candidates and no error.
 That holds on a line with a `--` too, where every word is an argument:
@@ -753,10 +899,11 @@ fields. `delete cloud-credential` completes `--timeout` as every `delete` does.
 names of the auth configs this CLI can sign in with, from the list of auth
 configs the server publishes, which needs no credential: the request carries
 none. The server and CA are the ones the command would connect with for what you
-have typed so far: for `auth login`, `--url`, else the server entry you name,
-else the current entry; for `auth get-token`, `--server`, else
-`RANCHER_CLI_URL`, else the current entry (`--name` chooses only the CA, and an
-entry at another URL gives no suggestions); for `token`, the `--server` it
+have typed so far: for `auth login`, `--url`, else the profile you name,
+else the default profile; for `auth get-token`, `--server`, else
+`RANCHER_CLI_URL` (`--name` chooses only the CA, and a `--name` that
+identifies a profile or kubectl login at another URL gives no suggestions);
+for `token`, the `--server` it
 requires and `--cacerts`. Nothing is offered with `--skip-verify`, when the
 command would refuse the line, or when the server cannot be reached or trusted.
 
@@ -929,7 +1076,8 @@ you typed after it; a wrong name never shows up as a flag error. An empty name
 
 A profile name argument that is empty or only white space (`rancher auth logout ""`,
 an unset variable in quotes) is refused with `VALIDATION` by `auth login`,
-`auth logout` and `auth set-default-profile`.
+`auth logout`, `auth set-default-profile`, `auth set-server-ca` and
+`auth delete-profile`.
 
 ## Kinds & verbs
 
@@ -1624,9 +1772,9 @@ PATH, or a path, made absolute from the working directory (a leading `~` or `~/`
 is the home directory; `~user` is refused). `installHint`, which kubectl prints
 when it cannot run the command, gives the install URL for the default command.
 For another command it gives the steps that write the kubeconfig again from the
-entry it was written from (`rancher --config <dir> --profile <entry> kubeconfig
+profile it was written from (`rancher --config <dir> --profile <entry> kubeconfig
 --cluster <id>`). A file written in a
-session that used only environment variables, which has no entry, tells you
+session that used only environment variables, which has no profile, tells you
 which variables to set (`RANCHER_CLI_URL`, `RANCHER_CLI_CACERT` when the file
 carries a CA, and `RANCHER_CLI_TOKEN`) before `rancher --config <dir> kubeconfig
 --cluster <id>`. When the directory's path has characters a terminal
@@ -1634,7 +1782,7 @@ cannot show, the commands that would name it are left out, in `installHint` or i
 remedy: the text says why. A second stderr notice comes from the exec
 plugin's own lookup in the credential store it will open: which stored login
 kubectl will use when it is not this session's (under `RANCHER_CLI_TOKEN`, the
-plugin's own login, or an entry named `<current>-<id>`), how to get one when
+kubectl login, or a profile or kubectl login named `<current>-<id>`), how to get one when
 none answers, that the plugin will refuse the file and why, or that the
 credential store could not be read. The notices are a snapshot: a later login or
 logout changes the answer.
@@ -3690,8 +3838,8 @@ namespace lines of the `delete project` result are written the same way. In
 the text of `inspect cluster`, `inspect deployment`, `inspect project`,
 `inspect user`, `config status`, `config set-token-reuse`, `create token`,
 `project remove-namespace`, the OIDC client commands and `auth status`, in the
-revoke lines of `auth logout`, `auth delete-token`, `config delete-server` and
-`config update-server`, and in the messages `auth login` and the kubectl plugin
+revoke lines of `auth logout`, `auth delete-token` and `auth delete-profile`,
+and in the messages `auth login` and the kubectl plugin
 print, free text such as a display name, description, condition message or
 error text, and timestamps, token names, user ids and auth config names,
 whether read from the server or from config.yaml, lose their newlines too. A
@@ -3731,7 +3879,7 @@ once. For `config status`, `-o json` carries the same values with those
 characters removed. A notice on stderr that had a character removed or replaced
 is followed by the line `characters a terminal cannot show were left out or
 replaced`. `-o json` and `-o yaml` print no such line, and neither do `auth
-logout`, `auth delete-token`, `config delete-server` and `config update-server`.
+logout`, `auth delete-token`, `auth delete-profile` and `auth set-server-ca`.
 Verbatim by design, and untrusted content when echoed: `json`, `yaml` and
 `template=` (the bytes are
 the data), `logs` (container output whose newlines are its structure), and the
@@ -3770,7 +3918,7 @@ Each command in `rancher schema -o json` also carries `serverAccess`, the
 most it may do on the Rancher server: `none` (never contacts it), `read`
 (reads server state only) or `write` (may create or delete server objects;
 the command's `desc` names which). A mutating command is always `write`;
-`auth logout`, `auth delete-token` and `config delete-server` are `write`
+`auth logout`, `auth delete-token` and `auth delete-profile` are `write`
 because they delete the tokens the CLI created. A command card's contract
 line shows it as `server=read` or `server=write`.
 
@@ -3801,21 +3949,24 @@ envelope's `retryable` field; the `hint`, when present, is the remedy.
 <!-- conformance:error-codes -->
 | Code | Exit | Meaning |
 |---|---|---|
-| `NOT_LOGGED_IN` | 2 | the config directory has no server entry other than the exec plugin's own login entries, or the selected server entry has no stored credential and RANCHER_CLI_TOKEN is not set |
-| `NO_DEFAULT_PROFILE` | 2 | the config directory has server entries (profiles) but no default, or its default names no entry, and the run named none with --profile or RANCHER_CLI_PROFILE |
+| `NOT_LOGGED_IN` | 2 | the config directory has no profile, or the selected profile has no stored credential and RANCHER_CLI_TOKEN is not set |
+| `NO_DEFAULT_PROFILE` | 2 | the config directory has profiles but no default profile, or its default names no profile, and the run named none with --profile or RANCHER_CLI_PROFILE |
+| `HELPER_CANNOT_STORE` | 2 | a login signed in and the directory's credential helper responded that it cannot store a credential: nothing was stored and the token the login created was revoked; a login with --from-helper records the user of the credential the helper has instead |
+| `HELPER_HAS_NO_CREDENTIAL` | 2 | a login with --from-helper found no credential in the directory's credential helper for the profile at its server: the helper must have one, or create one; nothing was stored or recorded |
 | `CONFIRMATION_REQUIRED` | 2 | the mutation was not applied because a required gate flag (--apply, --yes, --allow-deprecated) was missing; the message names the flags |
 | `DRY_RUN_NOT_APPLICABLE` | 2 | --dry-run was given to a command that does not mutate |
-| `AMBIGUOUS_SELECTION` | 2 | more than one value matched and none was selected; the error lists the candidates the command holds |
-| `CONFLICT` | 5 | a write collided with existing state: a resource changed on the server since it was read, a name already exists, a server entry is registered with a different URL or CA, the config directory changed while the command ran, or the server answered 409 |
+| `AMBIGUOUS_SELECTION` | 2 | more than one value matched and none was selected; the error lists the candidates the command has |
+| `CONFLICT` | 5 | a write collided with existing state: a resource changed on the server since it was read, a name already exists, a profile has a different CA saved for its server than the one --cacert names, the config directory changed while the command ran, or the server returned 409 |
 | `LOCK_TIMEOUT` | 8 | a config-directory lock was not released within the wait, usually because another rancher process is writing |
 | `AUTH` | 3 | authentication failed: the server rejected the credential (HTTP 401), Rancher refused the sign-in, the exchange with the identity provider failed or timed out, an environment URL was set without RANCHER_CLI_TOKEN, or the credential belongs to another Rancher user than the call names |
-| `CREDENTIAL_REPLACED` | 3 | the stored credential for the server entry was replaced by another config directory that shares this one's identity, or by a login in progress |
-| `LOGIN_INCOMPLETE` | 3 | a login for the server entry is in progress, or ended before it recorded its credential identity |
+| `CREDENTIAL_REPLACED` | 3 | the stored credential of a profile or kubectl login was replaced by another config directory that shares this one's identity, or by a login in progress |
+| `LOGIN_INCOMPLETE` | 3 | a login for a profile or kubectl login is in progress, or ended before it recorded its credential identity |
 | `CREDENTIAL_TRANSITION_INCOMPLETE` | 3 | a change of this directory's credential store has work left: the old copy of the credential it changed, or the store pin, is not settled yet; a second store change is refused until it is, and other commands proceed |
 | `CREDENTIAL_STORE_UNAVAILABLE` | 14 | the credential store this directory uses cannot be read or written right now: a locked keychain, a keychain prompt that was cancelled, a keychain that cannot be reached, or a credential helper that is missing, timed out or failed; the message names the store, the entry, the cause as far as it is known, and the remedy |
-| `NOT_FOUND` | 4 | no such resource, server entry, or name: the server answered 404 for an object or for an API through a downstream cluster, the config directory has no such entry, or the name matched nothing in already-fetched data; when the command holds the list of names it could have meant, the error lists them as candidates |
+| `CONFIG_VERSION` | 15 | a file of the config directory was written by another release of the CLI; details name the file (file), the version number it has (foundVersion, null when it has none) and the version number this release writes (expectedVersion), both integers; a file with no version number or a lower one was written by an earlier release, and the message gives the steps that remove the directory and log in again with this release; a higher one was written by a newer release, and the remedy is to run that newer release |
+| `NOT_FOUND` | 4 | no such resource, profile, or name: the server returned 404 for an object or for an API through a downstream cluster, the config directory has no such profile, or the name matched nothing in already-fetched data; when the command has the list of names it could have meant, the error lists them as candidates |
 | `RBAC` | 6 | the server denied the request for lack of permission (HTTP 403, except a 403 from Kubernetes admission that the VALIDATION description lists, and a temporary 403 from Kubernetes admission (the server could not check the request yet), which is a retryable GENERIC; and for `create password-change-request` the 401 Rancher sends when you change another user's password without permission) |
-| `VALIDATION` | 2 | the request was refused before or by the server: a missing or invalid flag or argument, a mutation under read-only mode, a disabled feature, an object the server refused (HTTP 400 or 422, or a 403 from Kubernetes admission: a ResourceQuota, a LimitRanger, PodSecurity, a namespace that is being deleted or may not be deleted, a ValidatingAdmissionPolicy, or a refusal by one of the ServiceAccount, Priority, RuntimeClass, PersistentVolumeClaimResize or CertificateSubjectRestriction admission plugins; for `app install`, `app upgrade` and `app uninstall`, also the 500 Rancher answers when Kubernetes admission refuses the pod it runs Helm in), or, for `create password-change-request`, a missing or wrong current password that Rancher reports with a 500 |
+| `VALIDATION` | 2 | the request was refused before or by the server: a missing or invalid flag or argument, a mutation under read-only mode, a disabled feature, a config.yaml whose `version` is not an integer, an object the server refused (HTTP 400 or 422, or a 403 from Kubernetes admission: a ResourceQuota, a LimitRanger, PodSecurity, a namespace that is being deleted or may not be deleted, a ValidatingAdmissionPolicy, or a refusal by one of the ServiceAccount, Priority, RuntimeClass, PersistentVolumeClaimResize or CertificateSubjectRestriction admission plugins; for `app install`, `app upgrade` and `app uninstall`, also the 500 that Rancher returns when Kubernetes admission refuses the pod it runs Helm in), or, for `create password-change-request`, a missing or wrong current password that Rancher reports with a 500 |
 | `PRIME_REQUIRED` | 9 | the command requires Rancher Prime and the connected server does not have it |
 | `TLS_TRUST` | 10 | the server's TLS certificate is not trusted and was not accepted |
 | `CAPABILITY_UNSUPPORTED` | 11 | the workflow the command needs is not supported by the connected server or by this CLI |
@@ -3955,8 +4106,8 @@ directory is the default and nothing else says otherwise prints no
 `--config`. A config directory whose path cannot be printed so that every
 supported shell reads it as written leaves the commands that name it out. Result text, the summary line, the dry-run preview and the json and
 yaml output, result data included, name the directory like the other channels,
-and so do `notRevoked[].error` and `notRevoked[].recovery` of `config
-delete-server`, `config update-server`, `auth logout` and `auth delete-token`;
+and so do `notRevoked[].error` and `notRevoked[].recovery` of `auth
+delete-profile`, `auth logout` and `auth delete-token`;
 the text of `rancher logs`, table, wide, name and template output print remedy
 commands without it. Errors rendered before the directory is
 resolved (an unknown command or flag, a flag value that is another flag)
@@ -4001,7 +4152,7 @@ config field are the only forms that apply to every run. An agent that types
 `kubeconfig`; set `RANCHER_CLI_READONLY` for the process instead.
 
 Under config or environment read-only mode the CLI still revokes its own
-tokens: `auth logout`, `auth delete-token` and `config delete-server` delete
+tokens: `auth logout`, `auth delete-token` and `auth delete-profile` delete
 the tokens the CLI created and recorded (see
 [Revoking the CLI's tokens](#revoking-the-clis-tokens)).
 
@@ -4035,8 +4186,8 @@ token in `RANCHER_CLI_TOKEN`) ends in `CAPABILITY_UNSUPPORTED` (exit `11`),
 names Rancher 2.15 and the remedy: log in with an API token
 (`rancher auth login <name> --token-stdin`) or set `RANCHER_CLI_TOKEN` to one.
 The error has no hint. Its message ends with the login command only when the
-stored login's server entry accepts `rancher auth login` (a plugin login entry
-does not); otherwise the message names `RANCHER_CLI_TOKEN`. A server whose version
+stored login is a profile's, which `rancher auth login` accepts (a kubectl
+login's is not); otherwise the message names `RANCHER_CLI_TOKEN`. A server whose version
 cannot be read, or that reports no version number, keeps the server's own
 error.
 
@@ -4082,14 +4233,14 @@ reports the outcome in the error's `details`:
 - `sessionToken` / `derivedToken` / `clusterToken`: each token's `outcome`
   (`known`, `unknown` when the server may hold a token the CLI never saw,
   `unidentified`, `notCreated`), its resource name, and its `cleanup`
-  result. `clusterToken` is the plugin-created login's cluster token, revoked
+  result. `clusterToken` is the cluster token of the kubectl login, revoked
   with the login credential as bearer.
 - `credentialRecovery`: what the local credential store may still hold and
   the command that clears it (`rancher auth logout <name>`, which removes
   the credential from every backend).
-- `configRecovery`: an entry this login wrote could not be restored;
-  `command` removes it and `prior` is its complete earlier state (absent
-  when the login created the entry). For the exec plugin in a config
+- `configRecovery`: a profile or kubectl login this login wrote could not be
+  restored; `command` removes it and `prior` is its complete earlier state
+  (absent when the login created it). For the exec plugin in a config
   directory whose path cannot be printed so that every supported shell reads
   it as written, both recovery `command` fields are empty and the message says
   why: no command can name that directory. Both `command` fields are also
@@ -4151,7 +4302,7 @@ user who signed in can find them in the UI under Account & API Keys.
 ## Revoking the CLI's tokens
 
 `rancher auth logout`, `rancher auth logout --all`, `rancher auth
-delete-token` and `rancher config delete-server` delete the CLI's local
+delete-token` and `rancher auth delete-profile` delete the CLI's local
 copies - the login token in every backend and the exec-credential cache
 records - then delete on the server ("revoke") the tokens among them the CLI
 created and recorded:
@@ -4183,23 +4334,23 @@ until they expire or the kubeconfig is deleted with `rancher delete kubeconfig
 lists the kubeconfigs.
 
 Every revoke runs after the local delete, outside the config lock, one at a
-time, under one 10 s budget. A request goes only to a server a current config
-entry names, with that entry's CA (or `RANCHER_CLI_CACERT` for an entry
-`auth login` saved without a CA under that variable): a bearer is never sent
-anywhere else.
+time, under one 10 s budget. A request goes only to a server a current
+profile or kubectl login names, with its CA (or `RANCHER_CLI_CACERT` for a
+profile `auth login` saved without a CA under that variable): a bearer is
+never sent anywhere else.
 Read-only mode set by config or the environment does not stop these revokes
 (a typed `--read-only` is refused on these commands). The command exits 0
-when every local delete succeeds, whatever the server answered; a Ctrl-C or
-termination signal that stops the local delete, or leaves a token
-unreached, ends it with `INTERRUPTED` (exit 130), both lists in the error's
-details (`config delete-server` then leaves the entry for a rerun to
-remove, and when its login token was deleted the tokens recorded on it are
-`manual`). A signal during the wait for the first config lock stops the
-command before anything changes. A signal after the local delete that
-leaves no token unsent does not stop the command: it ends normally, and
-`config delete-server` still removes the entry - though if that last step
-then fails (a `CONFLICT`, say), the error is reported as `INTERRUPTED`, its
-message and details kept. A process killed after
+when every local delete succeeds, whatever response the server gives.
+Ctrl-C or a termination signal ends the command with `INTERRUPTED` (exit
+130) when it stops the local delete or leaves a token unreached. Both lists
+are in the error's details. `auth delete-profile` then keeps the profile;
+run the command again to remove it. When its login token was deleted, the
+tokens recorded on it are `manual`. A signal during the wait for the first
+config lock stops the command before anything changes. A signal after the
+local delete, when no token is left unreached, does not stop the command:
+it ends normally, and `auth delete-profile` still removes the profile. If
+that last step fails (a `CONFLICT`, say), the error is reported as
+`INTERRUPTED`, with its message and details kept. A process killed after
 the local delete loses the report of the tokens it had neither revoked nor
 recorded; none of them were revoked.
 
@@ -4209,19 +4360,11 @@ the deletes of the other targets' login tokens stop there. When the store
 the CLI reads no longer holds the token after the failure (the keychain
 item was deleted, then removing its identity record or deleting another
 backend's copy failed), the login still counts as deleted: it is revoked
-and reported by its outcome, the entry stays logged out, and `deletedFrom`
+and reported by its outcome, the profile or kubectl login stays logged out, and `deletedFrom`
 names the backends it was deleted from. `auth logout` does not list the
 target in `loggedOut`. A copy the failed step left (a plaintext token in an
 unreadable `credentials.yaml`, say) stays; the error names the step, and a
 rerun deletes the copy once that step can succeed.
-
-`rancher config update-server --url` deletes the entry's credentials and its
-own cache records but sends nothing to the old address. The tokens the CLI
-created there stay recorded with `server` set to the old server. On the moved
-entry they are `otherServer`, `manual`: no login of the new address retires
-them, so run their `recovery`. On another entry that still names the old
-server they are `notAttempted`, and that entry's next login retires them. Its
-data adds only `notRevoked`.
 
 The data of each command gains two lists, `[]` when empty, never null:
 
@@ -4230,7 +4373,7 @@ The data of each command gains two lists, `[]` when empty, never null:
   `source` is `cache`, `superseded` or `login`.
 - `notRevoked`: `{ref?, source, server, entry?, reason, code?, error?,
   certificate?, retry, recovery?, loginAs?}` for each token that may still be
-  live. `entry` is the entry the token is recorded on, `error` the answer or
+  live. `entry` is the profile or kubectl login the token is recorded on, `error` the response or
   transport error behind `failed`, `recovery` a command sequence; for a v3
   token it is the administrator's delete alone. When a value in the sequence
   or the delete cannot be printed so that every supported shell reads it as
@@ -4249,8 +4392,8 @@ The data of each command gains two lists, `[]` when empty, never null:
   holds the certificate's facts: `kind`, `fingerprint`, `subject`, `issuer`,
   `notBefore`, `notAfter`. When the config directory's path cannot be printed
   so that every supported shell reads it as written, no command names it: each
-  `recovery` item of `config
-  delete-server` and `config update-server` holds the sentence that says so,
+  `recovery` item of `auth
+  delete-profile` has the sentence that says so,
   and each `recovery` item of the details of a failed `auth logout` or `auth
   delete-token` is an empty string, so the list keeps its length.
 
@@ -4274,11 +4417,10 @@ them as an escape; no character is removed.
 | `noBearer` | no readable bearer matches the token's `ref` |
 | `v3` | a cluster-scoped v3 token, or a v3 record without its bearer: the CLI cannot delete it; an administrator can run `rancher delete management-token <name> --apply --yes --allow-deprecated`, or it expires |
 | `unproven` | no `tokenRef`: nothing proves the CLI created it; find it with `rancher get tokens` |
-| `noEntry` | no entry names its server, or `config update-server` found no entry for it; nothing is sent |
-| `otherServer` | a token of a server the entry no longer names |
-| `notAttempted` | `update-server`: recorded on another entry that still names its server |
+| `noEntry` | no profile or kubectl login is at the token's server; nothing is sent |
+| `otherServer` | a token of a server the profile or kubectl login no longer names |
 | `notDeleted` | its local copy was not deleted and it stays in use; run the command again |
-| `otherOwner`, `unknownOwner` | the token's owner is not the entry's user, or is not known |
+| `otherOwner`, `unknownOwner` | the token's owner is not the user of the profile or kubectl login, or is not known |
 | `noCliBearer` | a superseded record under a pasted login |
 | `userSupplied` | the pasted login token itself; not the CLI's to revoke |
 
@@ -4286,29 +4428,30 @@ them as an escape; no character is removed.
 
 | `retry` | Meaning |
 |---|---|
-| `nextLogin` | the next login the CLI creates for `entry` revokes it: `rancher auth login <entry>` without a pasted token, or the kubectl sign-in through a plugin login entry. Given only when the token's owner equals the entry's `tokenUserId` (both known) and its server is the entry's current one; never for a v3 token |
+| `nextLogin` | the next login the CLI creates for the profile or kubectl login that `entry` names revokes it: for a profile, `rancher auth login <name>` without a pasted token; for a kubectl login, the exec plugin's sign-in. Given only when the token's owner equals the `tokenUserId` of that profile or kubectl login (both known) and the token's server is the current server of that profile or kubectl login; never for a v3 token |
 | `manual` | run `recovery`, or the reason's remedy; for a v3 token, an administrator's delete |
 | `none` | a pasted token |
 
-A command warns once per `manual` token, and once per entry for its
-`nextLogin` tokens.
+A command warns once per `manual` token, and once per profile or kubectl
+login for its `nextLogin` tokens.
 
-`rancher auth logout <entry>` deletes only the cache records its login made:
-records naming that entry, and records that list only removed entries. A record
-another entry still reads stays, and so does a record bound to no entry: the
-cluster tokens kubectl got by signing in on its own, which belong to no server
-entry.
+`rancher auth logout <name>` deletes only the cache records its login made:
+records naming that profile or kubectl login, and records that list only
+removed ones. A record another profile or kubectl login still reads stays,
+and so does a record bound to none of them: the cluster tokens kubectl got by
+signing in on its own, which belong to no profile or kubectl login.
 `auth logout --all` and `auth delete-token` delete such a record and revoke its
-token with its own bearer, through an entry that records its owner when it
-is a record of a user's `--user-id` calls, else through the entry the server's
-trust picks (the one with a CA fingerprint, then one with a CA, then the first
-by name); with no entry at the server nothing is sent and the token is
-reported as `noEntry`. The
-result of `auth logout <entry>` lists the keys of the unexpired records it left
+token with its own bearer, through a profile or kubectl login that records
+its owner when it is a record of a user's `--user-id` calls, else through
+one at the token's server: the one with a CA fingerprint, else one with a CA,
+else one with no saved CA whose last `auth login` connected with `RANCHER_CLI_CACERT`, else the first by name; with no profile or kubectl
+login at the server nothing is sent and the token is reported as
+`noEntry`. The
+result of `auth logout <name>` lists the keys of the unexpired records it left
 in `leftCache`, in the form `auth delete-token` accepts, and says what deletes
 them: the whole `rancher auth delete-token '<key>'` for one, the count with
 `rancher auth list-tokens` and `rancher auth delete-token <name>` for several.
-`leftCache` is empty under `--all`. It clears the entry's `tokenRef` and stamps
+`leftCache` is empty under `--all`. It clears the `tokenRef` of the profile or kubectl login and stamps
 `loggedOutAt` on every target. When a logout fails, the error's details carry
 both lists.
 
@@ -4319,11 +4462,10 @@ rewrote meanwhile; they stay, with a warning. `--all` prints `deleted N
 cached credentials`. Under `--all` a cache file that cannot be read is
 removed, and its tokens can be neither revoked nor recorded.
 
-`rancher config delete-server` removes the entry after the revokes only while
-it still carries the `loggedOutAt` stamp. A login or a URL change in between
-makes it refuse with `CONFLICT` and keep the entry. `revoked` and
-`notRevoked` report each token; one left on the removed entry is `manual`,
-with its `recovery`.
+`rancher auth delete-profile` removes the profile after the revokes only while
+it still has `loggedOutAt` set. A login in between makes it refuse
+with `CONFLICT` and keep the profile. `revoked` and `notRevoked` report each
+token; one left on the removed profile is `manual`, with its `recovery`.
 
 `rancher auth list-tokens` has a `TOKEN` column: the kind and name from the
 record's `tokenRef`, or `-`. In JSON a record adds `tokenRef` (`{kind, name}`),
@@ -4333,9 +4475,9 @@ hands out as is on a Rancher without `ext.cattle.io` tokens.
 
 A superseded record carries `server`, the canonical URL of the server the
 token lives on. `rancher config status` shows it, gives a record whose server
-the entry no longer names the state `otherServer`, and prints its recovery
-against that server. The retirement pass, at the next `rancher auth
-login` or plugin login, skips records of another server, leaves v3 records
+the profile or kubectl login no longer names the state `otherServer`, and
+prints its recovery against that server. The retirement pass, at the next
+`rancher auth login` or the exec plugin's sign-in, skips records of another server, leaves v3 records
 unattempted (the CLI cannot delete them without their bearer), drops records
 whose `expiresAt` passed more than an hour ago, and attempts nothing under a
 pasted login.
@@ -4358,9 +4500,9 @@ The value is matched in this order:
    next step. The remedy is the login that takes an API token piped to it
    (`auth login <name> --url <url> --token-stdin`), for a token created in the
    Rancher UI. The hint is that login when it runs as written. Otherwise the
-   hint is empty: the call has no entry name, an inline CA, or (for `auth
-   login`) an entry that changed since it was registered; the message then
-   holds the command, or says to check the entry.
+   hint is empty: the call has no profile or kubectl login name, an inline
+   CA, or (for `auth login`) a profile that changed since it was saved; the
+   message then has the command, or says to check the profile.
 2. Otherwise every auth config whose provider type (`openLdapProvider`) or
    provider name (`openldap`) is the value. One match is used. With several, a
    terminal gets a menu of only those; with no terminal the call fails with
@@ -4390,7 +4532,7 @@ chosen one to it; when several SAML auth configs are enabled, the CLI says
 which one to select, in the words the page shows.
 
 Without `--user-id` the flag chooses the auth config of a new sign-in only. A
-cached exec credential, a stored login and the plugin-created login (token
+cached exec credential, a stored login and a kubectl login (token
 reuse on) are served whatever `--auth-provider` says.
 
 With `--user-id` the flag also decides which tokens the call may use (see [The
@@ -4409,17 +4551,12 @@ A stored login records the auth config of the token its login created
 `authConfig` in `auth status`). A pasted token, a v3 API key included, records
 none; the first token the plugin creates from such a login for a call that
 names an auth config records the auth config Rancher reports, whichever it is.
-A login whose token was made through another auth config is refused (see
-below).
-
-`auth login` warns when a login replaces the user of the server entry's stored
-login: `server entry prod is now logged in as user u-abc12; it was logged in as
-user u-xyz34`. It warns the same way when a login keeps the user and changes
-the auth config: `server entry prod is now logged in through auth config
-openldap; it was logged in through auth config corp-ldap`; one that changes both
-gets both lines. It says nothing for a first login, for the same user or auth
-config, after `auth logout`, or when either value is unknown (a pasted token
-records no auth config, and one stored with `--no-verify` no user).
+A login whose token was made through another auth config than the one its
+profile records is refused (see [Profiles](#profiles)), and so is a login as
+another user: `this login is for Rancher user u-abc12, but profile 'prod'
+records Rancher user u-xyz34 and a login cannot change a profile's user;
+nothing was stored`. A logout keeps the user and auth config the profile
+records.
 
 ## kubectl integration
 
@@ -4429,16 +4566,16 @@ short-lived Kubernetes credentials; you don't run it directly. Older
 kubeconfigs generated by the legacy Rancher CLI (which call `rancher token`
 instead) also work after a binary swap - the compatibility shim delegates to
 the same machinery. Flags: `--server` (required: the plugin never takes the
-server from a config entry; `RANCHER_CLI_URL` stands in when the flag is
+server from a profile or kubectl login; `RANCHER_CLI_URL` stands in when the flag is
 omitted, and with neither the call fails with `VALIDATION`),
 `--cluster` (required unless `--user-id` is given), `--name` (cache slot, keyed per name+server+cluster; omitted = no
 caching, unless `--user-id` is given), `--user-id` (the Rancher user every token must belong to; see below), `--cacert`,
 `--auth-provider` (an auth config name, see [Auth configs](#auth-configs---auth-provider); with `--user-id` the exact name, and only tokens made through it are used), `--auth-flow`. The CA is the first of `--cacert`,
-`RANCHER_CLI_CACERT` and the saved CA of the server entry the call
-identifies; with no entry identified, the saved CA of the first server entry
-for the URL by sorted name, also when that entry saved none and another entry
-for the URL did. A server taken from `RANCHER_CLI_URL` takes its CA like a
-typed `--server`. The plugin ignores the default profile and the current server
+`RANCHER_CLI_CACERT` and the saved CA of the profile or kubectl login the
+call identifies; with none identified, the CA of the profiles at the URL (they
+share one), else the saved CA of the first kubectl login for the URL by sorted
+name. A server taken from `RANCHER_CLI_URL` takes its CA like a
+typed `--server`. The plugin ignores the default profile
 in every part of this section. It supports SAML,
 OAuth (device-code / auth-code), and basic auth flows; long-poll flows can
 be canceled with Ctrl-C. List cached credentials with `rancher auth list-tokens`.
@@ -4456,10 +4593,10 @@ token is a cluster-scoped v3 token the CLI cannot delete; an administrator can
 run `rancher delete management-token <name> --apply --yes --allow-deprecated`
 to delete it before it expires. When the sign-in's own token cannot be deleted (a provider set
 to forced single logout), the call still succeeds and a warning says who can
-delete it; the plugin-created login (token reuse on) warns the same way for
-the token its sign-in could not delete. On a cache miss the plugin tries to
+delete it; the exec plugin's sign-in, when it creates a kubectl login, warns
+the same way for the token it could not delete. On a cache miss the plugin tries to
 create a token from a stored `auth login` credential only when the exec block
-names it: with `--name` for the server entry that holds it, or with `--user-id`
+names it: with `--name` for the profile that has it, or with `--user-id`
 for the user whose login it is (see below). A call that names neither never
 reads a stored `auth login` credential. When the credential lives in the OS
 keychain, reading it can trigger a keychain-unlock prompt - CI and other
@@ -4476,7 +4613,7 @@ a first call with no discovery cache, and once more under a kubectl wrapper
 that asks the server's version before it runs kubectl (Rancher Desktop's
 kuberlr does). kubectl then exits 1 and names the plugin's exit code.
 
-The plugin opens the directory the exec entry records (`RANCHER_CLI_CONFIG_DIR`
+The plugin opens the directory the `exec` block records (`RANCHER_CLI_CONFIG_DIR`
 in its `env`), and every command that reads a config directory it prints as a
 remedy - in an error, a warning or a notice, its own and the shared ones it
 relays - names that directory with `--config`, the default included, so it
@@ -4485,59 +4622,64 @@ stays as it is). `rancher kubeconfig` does the same. The legacy `rancher token`
 shim's remedies carry no `--config`: its kubeconfigs record no directory.
 
 A stored `auth login` credential answers the plugin only when the exec block
-names it. `--name` picks the server entry whose credential is used: the entry
-with exactly that name, else the entry `<entry>` when `--name` is
-`<entry>-<cluster>` with the call's own `--cluster` (the form `rancher
-kubeconfig` writes). Only that entry's credential is used - another entry for
-the same URL never stands in. With token reuse on, when the entry has no
-credential, the plugin login entry (`exec-login-*`) for the server that
-records the user the entry records is the one fallback; an entry that records
-no user has none, unless the call has `--user-id`, and then only that user's
-plugin login entry. Several that answer are refused (`AMBIGUOUS_SELECTION`). A
-`--name` whose entry has no credential, and no plugin login answers, signs in:
-a sign-in as a user other than the one the entry records is refused (`AUTH`)
-with its tokens revoked, and one under an entry that records no user and with
-no `--user-id` keeps only the cluster token, never a plugin login. A `--name` that
-names a server entry whose URL is another server is an error (`CONFLICT`).
+names it. `--name` picks the profile or kubectl login whose credential is
+used: the one with exactly that name, else the one named `<entry>` when
+`--name` is `<entry>-<cluster>` with the call's own `--cluster` (the form
+`rancher kubeconfig` writes). Only its credential is used - another profile
+or kubectl login for the same URL never stands in. With token reuse on, when
+it has no credential, the kubectl login (`exec-login-*`) for the server that
+records the user it records is the one fallback; a profile or kubectl login
+that records no user has none, unless the call has `--user-id`, and then
+only that user's kubectl login. Several that answer are refused
+(`AMBIGUOUS_SELECTION`). A `--name` whose profile or kubectl login has no
+credential, and no kubectl login answers, signs in: a sign-in as a user
+other than the one it records is refused (`AUTH`) with its tokens revoked,
+and one under a profile or kubectl login that records no user and with no
+`--user-id` keeps only the cluster token, never a kubectl login. A `--name`
+that names a profile or kubectl login whose URL is another server is an
+error (`CONFLICT`).
 
-A call that names no entry and no user - no `--name`, or a `--name` that picks
-no entry, and no `--user-id` - never reads a stored `auth login` credential,
-whatever the default profile is and however many server entries hold one: a
-profile change never moves kubectl. With token reuse on and exactly one
-plugin login entry for the server, that entry answers, whatever its user. With
-token reuse on and none, the call signs in and saves a plugin login entry. With
+A call that names no profile or kubectl login and no user - no `--name`, or
+a `--name` that picks none, and no `--user-id` - never reads a stored `auth
+login` credential, whatever the default profile is and however many profiles
+have one: a profile change never moves kubectl. With token reuse on and
+exactly one kubectl login for the server, that kubectl login answers,
+whatever its user. With token reuse on and none, the call signs in and saves
+a kubectl login. With
 several, or with token reuse off, it signs in and keeps only the cluster token.
 A hand-written exec block with neither `--name` nor `--user-id`, at a server
-with several plugin login entries and a terminal, therefore signs in at every
+with several kubectl logins and a terminal, therefore signs in at every
 kubectl call
-(a call with no `--name` is never cached; for a `--name` that picks no entry
-the token is cached until a login or logout changes the plugin login entries
-the call read). The legacy `rancher token` shim picks no entry by name and is
+(a call with no `--name` is never cached; for a `--name` that picks no
+profile or kubectl login the token is cached until a login or logout changes
+the kubectl logins the call read). The legacy `rancher token` shim picks no
+profile or kubectl login by name and is
 answered the same way; its token is cached in the slot of its `--user`. To use a stored login, add `--name <entry>-<cluster>`
 or `--user-id` to the exec block, or regenerate the kubeconfig with `rancher
 --profile <entry> kubeconfig --cluster <id>`. A kubeconfig that Rancher wrote
 in its legacy form (`rancher token`, with no `--name` and no `--user-id`)
-signs in by itself, once per cluster at each expiry, or uses the one plugin
-login entry; an unattended job that relied on a login piped to `auth login
+signs in by itself, once per cluster at each expiry, or uses the one
+kubectl login; an unattended job that relied on a login piped to `auth login
 --token-stdin` needs `rancher kubeconfig`.
 
 A cached kubectl credential is served only while that choice would still be
-made the same way. None is served once `--name` picks another entry, or an
-entry at another server, nor while the call would be refused. One made from
-the picked entry's own login is a miss after that entry's next login,
-logout, removal or URL change. One made any other way - through the
-plugin login entry, by an interactive sign-in, or for a `--name` that
-picks no entry - is also a miss after a login, logout, removal or URL
-change of any plugin login entry the choice reads, or a new one it would
+made the same way. None is served once `--name` picks another profile or
+kubectl login, or one at another server, nor while the call would be
+refused. One made from the login of the profile or kubectl login that
+`--name` picked is a miss after its next login, logout, removal or URL
+change. One made any
+other way - through the kubectl login, by an interactive sign-in, or for a
+`--name` that picks none - is also a miss after a login, logout, removal or
+URL change of any kubectl login the choice reads, or a new one it would
 read. A change of the default profile moves no record: `rancher auth
 set-default-profile` leaves every cached credential served. Each one
 whose choice depends on token reuse is a miss after `rancher config
 set-token-reuse` changes it. A miss makes one fresh token for the cluster,
-which is then cached. A sign-in for a `--name` that picks a plugin login
-entry with no login is stored in that entry, so its record is that
-entry's own: a miss after the entry's next login, logout, removal or URL
+which is then cached. A sign-in for a `--name` that picks a kubectl login
+with no login is stored in that kubectl login, so its record is that kubectl
+login's own: a miss after its next login, logout, removal or URL
 change, or a change of token reuse. A cached credential written by an earlier
-version, one that depends on the current server or on a user entry's login,
+version, one that depends on the default profile or on a profile's login,
 is a miss: it is deleted without a revoke and fetched again once.
 
 ### The user a kubeconfig names (`--user-id`)
@@ -4546,58 +4688,82 @@ Rancher writes the legacy form (`rancher token --server <url> --user <cluster>`,
 no `--name` and no `--user-id`) into the kubeconfigs it generates by default;
 from v2.16, with `kubeconfig-exec-get-token` on, it writes `rancher auth
 get-token` with `--user-id <id>`, `--server`, `--cluster` for a cluster and no
-`--name`. `rancher kubeconfig` writes `--user-id` after `--name` when the login
-the plugin will use records its owner (the Rancher user id a token create, or `auth login`'s check
-of a pasted token, reported). With it, the plugin hands kubectl only tokens
-Rancher reports as that user's. Rancher's exec blocks of that form also carry
-`--auth-provider <auth config>` beside it, and `rancher kubeconfig` writes that
-after `--user-id` when the login records an auth config (and no notice when it
-records none); with it, the plugin hands kubectl only tokens Rancher reports as
-made through that auth config. The rules below apply to a call with an auth
+`--name`. `rancher kubeconfig` writes `--user-id` after `--name` with the user
+the profile records (the Rancher user id that creating the token reported,
+or that `auth login`'s check of a pasted token reported). It refuses
+(`VALIDATION`) a profile that
+records no user, naming the login that records one, and a profile whose user
+`--user-id` does not accept. A kubeconfig written for a run with no profile
+(only `RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN`, or a `RANCHER_CLI_URL` other
+than the server of the profile the run would use) names the user the server reports for the token,
+read the way `auth status` reads its identity, before anything is written. A
+failed read refuses the run with the read's code and writes nothing, and a user
+`--user-id` does not accept is refused (`VALIDATION`). The read is a create of
+`selfusers.ext.cattle.io`, which Rancher's built-in global roles `user` and
+`user-base` allow: a token whose user has no such permission (a custom global
+role without it, for example) is refused with `RBAC` (exit `6`), and the
+message names the two ways to a kubeconfig: a token of a user who can read
+itself, or, with `RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` unset (a run with
+`--profile` is refused while `RANCHER_CLI_TOKEN` is set), `rancher auth login
+<name> --url <url>`, then `rancher --profile <name> kubeconfig` from that
+profile. With `--user-id`, the
+plugin hands kubectl only tokens Rancher reports as that user's. Rancher's exec
+blocks of that form also carry `--auth-provider <auth config>` beside it, and
+`rancher kubeconfig` writes that after `--user-id` when the profile records an
+auth config, or, for a run with no profile, when the stored login the exec
+plugin will use records that user and an auth config (and no notice when it
+records none); with it, the
+plugin hands kubectl only tokens Rancher reports as made through that auth
+config. The rules below apply to a call with an auth
 config as noted:
 
-- which stored login answers: with a `--name` that identifies a server entry,
-  that entry; with none, or a name that identifies no entry, the entries for
-  the server that record that user, user entries before the plugin login
-  entries (read only with token reuse on), then by name; the current server is
-  no part of the order (to choose another entry, add `--name
-  <entry>-<cluster>` to the exec block). The first with a login answers and the rest are not read; a failed
-  read of an entry before it is the error. An entry that records no owner or
-  another user is never chosen. With an auth config, the entries that record it
-  come first, then the ones that record none, and an entry that records another
-  is never chosen. When the entry the `--name` identifies has no login, the
-  fallback is the plugin login entry that records that user (with an auth
+- which stored login the exec plugin uses: with a `--name` that identifies a
+  profile or kubectl login, that one; with none, or a name that identifies
+  none, the profiles and kubectl logins for the server that record that
+  user, profiles before kubectl logins (read only with token reuse on), then
+  by name; the default profile is no part of the order (to choose another
+  profile or kubectl login, add `--name <entry>-<cluster>` to the exec
+  block). The first with a login is used and the rest are not read; a failed
+  read of one before it is the error. A profile or kubectl login that records
+  no owner or another user is never chosen. With an auth config, the ones
+  that record it come first, then the ones that record none, and one that
+  records another is never chosen. When the profile or kubectl login the
+  `--name` identifies has no login, the
+  fallback is the kubectl login that records that user (with an auth
   config: the ones that record it, else the ones that record none), and
-  several of them are refused (`AMBIGUOUS_SELECTION`). With no login on the
-  entry and no plugin login of its user, the call signs in, and the sign-in
-  must be as the user the entry records or the call's `--user-id`: another
+  several of them are refused (`AMBIGUOUS_SELECTION`). With no login on it
+  and no kubectl login of its user, the call signs in, and the sign-in
+  must be as the user it records or the call's `--user-id`: another
   user is refused (`AUTH`), the tokens created revoked and nothing cached;
-- the entry the `--name` identifies, when its login records another owner, is
-  refused before any request (`AUTH`), naming a login of that entry with
-  `--token-stdin`, or, for the plugin login entry, its removal, after
+- the profile or kubectl login the `--name` identifies, when its login
+  records another owner, is refused before any request (`AUTH`), naming a
+  login of that profile with `--token-stdin`, or, for a kubectl login, its
+  removal, after
   which the next call signs in as the call's user in a terminal, or uses a
   login piped to `auth login <name> --url <url> --token-stdin`. With a cluster
-  the error also names regenerating the kubeconfig from an entry that holds
+  the error also names regenerating the kubeconfig from a profile that has
   the user's login;
-- the entry the `--name` identifies, when it holds a login that records another
-  auth config, is refused before any request (`AUTH`), naming a sign-in through
-  the call's auth config with `auth login <entry> --auth-provider <auth
-  config>` and a token piped to `auth login <entry> --token-stdin` that was
-  made through it; for the plugin login entry, which holds a login or
-  last held one through another auth config, the removal as above. The owner is
-  checked first, and an entry that records none or the call's goes on to the
-  create;
+- the profile or kubectl login the `--name` identifies, when it has a
+  login that records another auth config, is refused before any request
+  (`AUTH`), naming a sign-in through
+  the call's auth config with `auth login <name> --auth-provider <auth
+  config>` and a token piped to `auth login <name> --token-stdin` that was
+  made through it; for a kubectl login, which has a login or last had one
+  through another auth config, the removal as above. The owner is checked
+  first, and a profile or kubectl login that records none or the call's goes
+  on to the create;
 - a token created from a stored login whose create response names another
   owner, or none, is revoked and nothing is cached (`AUTH`, or `GENERIC`
   for no owner); one whose response names another auth config, or none, is
   revoked the same way (`AUTH`). A response that names another auth config is
-  recorded on an entry that recorded none, so a later call that names no entry
-  goes on to the next one and a `--name` that identifies the entry is refused
-  as above. The write that records an auth config is skipped, with the token
-  still served, when the config lock is busy or `RANCHER_CLI_CONFIG_NO_LOCK`
-  is set, when the entry's cache binding id changed or its cache writes were
-  paused when the call loaded, and when the entry records an auth config
-  already or records no owner; a later call tries again, and a failed write
+  recorded on a profile or kubectl login that recorded none, so a later call
+  that names none goes on to the next one and a `--name` that identifies it
+  is refused as above. The write that records an auth config is skipped,
+  with the token still served, when the config lock is busy or
+  `RANCHER_CLI_CONFIG_NO_LOCK` is set, when the cache binding id of that
+  profile or kubectl login changed or its cache writes were paused when the
+  call loaded, and when it records an auth config already or records no
+  owner; a later call tries again, and a failed write
   is no error;
 - on a Rancher without `ext.cattle.io` tokens the call is refused
   (`CAPABILITY_UNSUPPORTED`): no response names whose login it would hand
@@ -4612,28 +4778,28 @@ config as noted:
   names it; a failed request revokes the token with the request's error. With
   an auth config the sign-in accepts only an enabled auth config of exactly
   that name;
-- the plugin-created login (token reuse on) makes the plugin login entry
-  named for the server, the user and the auth config, `exec-login-<host>-<user
+- the exec plugin's sign-in, when it creates a kubectl login, names that
+  kubectl login for the server, the user and the auth config, `exec-login-<host>-<user
   id>-<auth config>` (with the port appended to the host when the URL names
   one; a call without an auth config has `-<user id>` alone), records both, and
   stores nothing unless one of its creates names the user and the auth config
-  and neither names another. An entry under that name that records another
-  user or auth config is not written over: the call signs in instead. A name
-  longer than the credential store accepts, 467 characters, is refused
-  (`VALIDATION`) with a sign-in through the auth config as a login of an entry
-  of a shorter name, or a piped token, as the remedy.
+  and neither names another. A kubectl login under that name that records
+  another user or auth config is not written over: the call signs in
+  instead. A name longer than the credential store accepts, 454 characters,
+  is refused (`VALIDATION`) with a sign-in through the auth config as a
+  login of a profile with a shorter name, or a piped token, as the remedy.
 
 Without `--cluster`, `--user-id` asks for a token for Rancher itself, with no
 cluster: the sign-in creates it as it creates a cluster token, from a create
 with no cluster, and it is checked as any other and cached in a slot of its own.
-A sign-in in a terminal is kept as for a call with a cluster: the plugin
+A sign-in in a terminal is kept as for a call with a cluster: as a kubectl
 login with token reuse on, else the token until it expires. `--cluster` is
 required without `--user-id`.
 
 Without a terminal, the plugin's error says first what to do in kubectl or the
 kubeconfig: run kubectl once in a terminal and sign in, as that user when the
 call names one.
-The sign-in is kept as the plugin login with token reuse on, and lasts
+The sign-in is kept as a kubectl login with token reuse on, and lasts
 until the cached token expires when token reuse is off. For an exec block with
 neither `--name` nor `--user-id` the first remedy is to add one of them to the
 exec block, since a sign-in in a terminal would not be kept. The ways that need
@@ -4641,17 +4807,17 @@ no terminal follow:
 
 - a token of that user, made through the call's auth config when it names one,
   piped to `auth login`;
-- for an exec block whose `--name` stands for a plugin login entry, which `auth
-  login` refuses, the login of a new entry, that entry made current and the
-  kubeconfig written again;
-- the kubeconfig written again from a profile that holds a login.
+- for an exec block whose `--name` stands for a kubectl login, which `auth
+  login` refuses, the login of a new profile, that profile made current and
+  the kubeconfig written again;
+- the kubeconfig written again from a profile that has a login.
 
 Every error of `auth get-token` and `token` follows one rule. A refusal
 that a change in kubectl or the kubeconfig answers says that first and may name
 a `rancher` command after it. A refusal that no such change answers - an auth
 config the CLI cannot sign in with, a credential store that cannot hold the
-login, an unfinished store change, a credential replaced by another process, an
-entry named by `--name` at another server (its message says to correct `--name`
+login, an unfinished store change, a credential replaced by another process, a
+profile or kubectl login named by `--name` at another server (its message says to correct `--name`
 or `--server`) - says what it is. A refusal reachable only after `auth login`
 stored a login may name `rancher` commands first. The plugin never names `rancher create
 kubeconfig`: it cannot tell which profile of the directory holds a working
@@ -4662,38 +4828,42 @@ Rancher's, and the environment that ran kubectl chose the directory; with a
 `--name` every remedy does.
 
 With token reuse on, a call without `--user-id` that reaches the server's
-plugin login entries and finds more than one signs in and keeps only the
+kubectl logins and finds more than one signs in and keeps only the
 cluster token, before any is read and whichever holds a login: one per user
 can exist. With no terminal it fails with the refusal to sign in. The legacy
 `rancher token` does the same.
 
 A cached token is kept under the user id and the name, so a call with
 `--user-id` and one without it never share a slot, and a call with `--user-id`
-and no `--name` is cached. Its record is valid while the entries for the
-server that record the user are as they were - none appears, goes, is
-logged in again, or begins or stops recording that user - and while token
-reuse is as it was. Another user's entries changing leaves it valid, and so
+and no `--name` is cached. Its record is valid while the profiles and
+kubectl logins for the server that record the user are as they were - none
+appears, goes, is logged in again, or begins or stops recording that user -
+and while token reuse is as it was. Another user's profiles and kubectl
+logins changing leaves it valid, and so
 does a change of the default profile. `--user-id` must be a Rancher user id (a
 lowercase object name such as `u-abc12`); typed empty, it is refused, as is a typed
-empty `--cluster`. `--name` values and server entry names starting with
-`user-id:` are reserved, as `legacy:` ones are; `rancher kubeconfig` refuses to
-write a `--name` that would start with either. A new server entry name cannot
+empty `--cluster`. `--name` values and the names of profiles and kubectl
+logins starting with `user-id:` are reserved, as `legacy:` ones are; `rancher
+kubeconfig` refuses to write a `--name` that would start with either. A new
+profile or kubectl login name cannot
 hold a control character, an invisible or direction-control character (Unicode
 category Cf) or a line or paragraph separator, because some text removes them
-when it prints the name, and a command that names the entry would then name
-another; a name that is not valid UTF-8 is refused too. An entry already stored
+when it prints the name, and a command that names the profile or kubectl
+login would then name another; a name that is not valid UTF-8 is refused
+too. A profile or kubectl login already stored
 with such a name keeps working. A login that records no owner (a
 pasted token stored with `--no-verify`, or one made before owners were
-recorded) gets no `--user-id`, and answers a call with `--user-id` only through
-the `--name` that identifies it; `rancher kubeconfig` says how to log in so it
-records one.
+recorded) answers a call with `--user-id` only through the `--name` that
+identifies it; `rancher kubeconfig` refuses its profile and says how to log in
+so it records one.
 
 A cached token of a call with an auth config is kept under the user id, the auth
 config and the name, so it never serves a call with another auth config or none.
-Its record lists each of the user's entries with the auth config it recorded,
-the ones that recorded none included, and is valid while they are as they were:
-an entry that has since recorded an auth config ends it. A plugin-created
-login that signs in through another auth config than the call's is refused
+Its record lists each of the user's profiles and kubectl logins with the
+auth config it recorded, the ones that recorded none included, and is valid
+while they are as they were: a profile or kubectl login that has since
+recorded an auth config ends it. When the exec plugin's sign-in creates a kubectl login through
+another auth config than the call's, the sign-in is refused
 (`AUTH`) with nothing stored, as is one whose tokens name none.
 
 ## Token reuse for kubectl (opt-in)
@@ -4704,7 +4874,8 @@ interactive login, and the token that login creates is scoped to that
 cluster. `rancher config set-token-reuse on` (config key `tokenReuse`,
 default off) changes the miss path: the first miss for a server runs one
 interactive login, stores the resulting unscoped login credential under a
-server entry named `exec-login-<host>` (with the port appended when the URL
+kubectl login (`pluginLogins` in `config.yaml`) named `exec-login-<host>`
+(with the port appended when the URL
 names one, for a call with `--user-id` the user id after it, and with
 `--auth-provider` the auth config after that; the kubectl plugin refuses to
 create it for a host that holds a character of the kind above) whose
@@ -4723,35 +4894,40 @@ not an enforcement boundary: it decides what this CLI does on a cache miss,
 and nothing about what the stored token can do on the server.
 
 `rancher config set-token-reuse off` restores the per-cluster login and
-deletes nothing. Its output lists every plugin-created login left dormant
-and the two commands that remove each: `rancher auth logout <entry>`, then
-`rancher config delete-server <entry>`.
+deletes nothing. Its output lists every dormant kubectl login and the
+commands that remove each: `rancher auth logout <name>`, then removing
+`pluginLogins.<name>` with `rancher config edit`.
 
-`rancher config status` lists, under `servers`, every entry whose CLI-created
-tokens are still live on a server: its provenance, the token's owner and
-expiry, and, for the entry's current token and for each superseded record
-it still names, a four-command recovery sequence that logs in as a
-throwaway entry, selects it, revokes the token by name, and logs out again.
+`rancher config status` lists every profile under `profiles`, and under
+`pluginLogins` every kubectl login whose CLI-created tokens are still live on
+a server: its provenance, the token's owner and expiry, and, for each
+profile or kubectl login that has CLI-created tokens, for its current token
+and for each superseded record it still names, a three-command recovery
+sequence that logs in to a new profile, revokes the token by name with
+`--profile` naming that profile, and logs out again.
+`rancher config status -o json` always has `profiles` and `pluginLogins`,
+each an empty object when there are none.
 A line before the commands says who logs in: the token's owner when the CLI
 knows it, else the token's owner or an administrator.
-A superseded record whose server the entry no longer names has the state
+A superseded record whose server the profile or kubectl login no longer names has the state
 `otherServer`, and its sequence runs against that server.
 A sequence with a value that cannot be printed so that every supported shell
 reads it as written is left out whole; the text says so and gives `rancher get
 tokens` to run against the record's server.
 Every text rendering of the sequence ends with what it assumes:
-`RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` are unset, and either would
-override the current server the sequence selects. For a v3 token the
+`RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` are unset; with `RANCHER_CLI_TOKEN`
+set, or `RANCHER_CLI_URL` naming another server, the step with `--profile` is
+refused. For a v3 token the
 recovery is the administrator's delete alone, `rancher delete
 management-token <name> --apply --yes --allow-deprecated`, and the text is
 one line: `an administrator logged in to <server> can delete it; run:
-<command>`, naming the record's server, else the entry's. `rancher config
-delete-server` reports a token it could not revoke under `notRevoked`, with
-the same recovery, in the invocation that removes the entry, so the last
+<command>`, naming the record's server, else the server of the profile or kubectl login. `rancher auth
+delete-profile` reports a token it could not revoke under `notRevoked`, with
+the same recovery, in the invocation that removes the profile, so the last
 reference to a live token is not lost with it.
 
-Two `rancher` processes cannot log in to one server at once: the plugin
-login holds a per-server lock across the whole interactive wait. A
+Two `rancher` processes cannot log in to one server at once: the exec
+plugin's sign-in holds a per-server lock across the whole interactive wait. A
 concurrent kubectl blocked behind it waits up to 60 seconds and then fails
 with `LOCK_TIMEOUT` (exit 8), which is retryable: the message names the
 server being logged in to; retry once that login completes.
@@ -4972,7 +5148,7 @@ Set the variable for one shell, not in a shell profile, and check
 ## TLS & proxy
 
 Server connections verify TLS against a CA from `--cacert`, `RANCHER_CLI_CACERT` or
-the server entry, which one depending on the command (see
+the CA saved on the profiles at the server, which one depending on the command (see
 [Which CA a command trusts](#which-ca-a-command-trusts)), or the system trust store
 by default - verification is never disabled implicitly. HTTP(S) proxies are honored from the environment.
 
@@ -4989,7 +5165,7 @@ cover.
 A certificate failure from the Rancher server is a `TLS_TRUST` error (exit
 10, not retryable) on every command that stops on the failed request. Two
 groups keep their own handling: the revoke commands (`auth logout`, `auth
-delete-token`, `config delete-server`) report it in their `notRevoked` list
+delete-token`, `auth delete-profile`) report it in their `notRevoked` list
 with `code` `TLS_TRUST`, the message in `error` and the certificate's facts in
 `certificate`, and keep exit 0 when the local deletes succeed; and steps that
 collect across many requests (`support-bundle`, the per-cluster notes of
@@ -5007,20 +5183,20 @@ changed, and its message names the
 certificate's subject, issuer and fingerprint. The message names the remedy
 for the command that failed: a command that takes `--cacert` names it, `auth
 get-token` and `rancher token` name their own flags, a command that reads a
-server entry names `rancher config update-server`, and a server taken from
+profile names `rancher auth set-server-ca`, and a server taken from
 `RANCHER_CLI_URL` names `RANCHER_CLI_CACERT`. When `RANCHER_CLI_CACERT`
 supplied the CA, the message says so. A certificate failure of an `https://`
 proxy is not a `TLS_TRUST` error: it keeps the transport error's text.
 
 There is no skip-verify flag anywhere in the native surface, ever: a
 self-signed or private-CA server is used by pinning its CA (`--cacert`,
-`RANCHER_CLI_CACERT` or the stored server entry's CA), never by turning verification off. The one
+`RANCHER_CLI_CACERT` or the CA saved on a profile), never by turning verification off. The one
 exception is the flag `--skip-verify` of the legacy `rancher token` shim. The
 legacy CLI defined it, and `exec` blocks written by hand or by scripts may pass
 it. It exists for compatibility, not as an endorsement. Kubeconfigs that
 Rancher or this CLI writes never pass it. It skips verifying the server for a
 new sign-in only. A stored login is sent only over a connection that verifies
-the server, except for a plugin login entry that has no saved CA and whose
+the server, except for a kubectl login that has no saved CA and whose
 login came from a sign-in that did not verify the server. See
 [Which CA a command trusts](#which-ca-a-command-trusts) for
 `signedInWithSkipVerify` and for the sign-in after the server rejects (HTTP
@@ -5134,7 +5310,7 @@ the CLI reads for this.
 ### Limits
 
 - The value is self-reported by the caller's environment. It never selects a
-  credential, a server entry or a code path, and a server must not authorize
+  credential, a profile or a code path, and a server must not authorize
   on it.
 - There is no way to turn it off in the CLI, and `DO_NOT_TRACK` does not
   change it. An administrator who must not record the header redacts it with

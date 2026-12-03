@@ -21,7 +21,7 @@ import (
 // name url as its current server until the test ends.
 func storeConfigWithServer(t *testing.T, serverURL string) {
 	t.Helper()
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: serverURL}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: serverURL}}}
 	setStoredConfig(cfg, t.TempDir())
 	t.Cleanup(func() { setStoredConfig(nil, "") })
 }

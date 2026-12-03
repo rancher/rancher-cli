@@ -33,7 +33,7 @@ const (
 // --server was typed: what the hint lists, and the server as typed in its
 // display form.
 func getTokenServerClause(shown string) string {
-	return "; the command in the hint lists the clusters of the current server, and --server (" + shown + ") does not change that"
+	return "; the command in the hint lists the clusters of the server that command connects to, and --server (" + shown + ") does not change that"
 }
 
 // clusterOptionalRow classifies one command that declares an optional

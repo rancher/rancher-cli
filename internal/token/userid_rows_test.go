@@ -75,7 +75,7 @@ func TestUserIDChoiceBeyondTheFirstEntry(t *testing.T) {
 		_, err := x.call("", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "the stored login of server entry 'a-user' belongs to Rancher user 'user-bob', not to 'user-alice', which this exec block names with --user-id; "+
+		assert.Equal(t, "the stored login of profile 'a-user' belongs to Rancher user 'user-bob', not to 'user-alice', which this exec block names with --user-id; "+
 			"the token created from it was revoked; pipe an API token of 'user-alice' to: rancher auth login 'a-user' --token-stdin", msg)
 		assert.Equal(t, "rancher auth login 'a-user' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 		assert.Equal(t, 1, x.revoked(), "the created token is revoked")

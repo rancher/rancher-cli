@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/output/style"
 	rt "github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
@@ -84,7 +85,7 @@ func TestTheDirectoryScanReportsAFileWithAMarkerRune(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "nested", "deeper"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "config.yaml"), []byte("servers: {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "config.yaml"), []byte(cmdtest.ConfigYAML("profiles: {}\n")), 0o600))
 	var planted []string
 	for r := '\u2060'; r <= '\u2064'; r++ {
 		name := filepath.Join("nested", "deeper", "u"+strconv.FormatInt(int64(r), 16)+".yaml")

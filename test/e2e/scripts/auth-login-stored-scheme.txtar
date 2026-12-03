@@ -16,8 +16,9 @@ exec rancher auth login x --token-stdin --no-verify
 stdout 'token stored for x \(ftp://127.0.0.1:1\) - not verified'
 
 -- config.yaml --
-currentServer: x
-servers:
+version: 2
+defaultProfile: x
+profiles:
   x:
     url: ftp://127.0.0.1:1
 -- token.txt --

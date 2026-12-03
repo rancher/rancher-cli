@@ -45,12 +45,12 @@ func configMap(t *testing.T, dir string) map[string]any {
 	return m
 }
 
-const fullConfig = `currentServer: prod
+const fullConfig = `defaultProfile: prod
 tokenReuse: true
 readOnly: true
 completion:
   network: true
-servers:
+profiles:
   prod:
     url: https://rancher.example.com
 `
@@ -76,11 +76,11 @@ func TestOnAndOffWriteTheKeyAndKeepTheRest(t *testing.T) {
 			assert.Equal(t, "TelemetrySetting", res.Kind)
 			m := configMap(t, dir)
 			assert.Equal(t, tc.want, m["telemetry"])
-			assert.Equal(t, "prod", m["currentServer"])
+			assert.Equal(t, "prod", m["defaultProfile"])
 			assert.Equal(t, true, m["tokenReuse"])
 			assert.Equal(t, true, m["readOnly"])
 			assert.Contains(t, m, "completion")
-			assert.Contains(t, m, "servers")
+			assert.Contains(t, m, "profiles")
 			assert.Equal(t, tc.want, dataMap(t, res)["configKey"])
 		})
 		t.Run(tc.name+" creates the directory", func(t *testing.T) {
@@ -89,6 +89,7 @@ func TestOnAndOffWriteTheKeyAndKeepTheRest(t *testing.T) {
 			require.NoError(t, err)
 			assert.DirExists(t, dir)
 			assert.Equal(t, tc.want, configMap(t, dir)["telemetry"])
+			assert.EqualValues(t, config.ConfigVersion, configMap(t, dir)["version"], "a fresh config.yaml is of the version this build reads")
 		})
 	}
 }
@@ -100,7 +101,7 @@ func TestAnUnrelatedWriteKeepsAnAbsentKeyAbsent(t *testing.T) {
 	writeConfig(t, dir, fullConfig)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.CurrentServer = "prod"
+	cfg.DefaultProfile = "prod"
 	require.NoError(t, cfg.Write())
 	assert.NotContains(t, configMap(t, dir), "telemetry")
 
@@ -479,7 +480,7 @@ func TestTelemetryOnSerializedUnderConfigLock(t *testing.T) {
 	)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["sentinel"]
+	_, ok := cfg.LookupEntry("sentinel")
 	assert.True(t, ok)
 	require.NotNil(t, cfg.Telemetry)
 	assert.Equal(t, "true", *cfg.Telemetry)
@@ -497,7 +498,7 @@ func TestTelemetryOffSerializedUnderConfigLock(t *testing.T) {
 	)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["sentinel"]
+	_, ok := cfg.LookupEntry("sentinel")
 	assert.True(t, ok)
 	require.NotNil(t, cfg.Telemetry)
 	assert.Equal(t, "false", *cfg.Telemetry)
@@ -549,7 +550,7 @@ func TestWarningsPerCommand(t *testing.T) {
 				controlsEnv(t)
 				t.Setenv(telemetry.EnvTelemetry, value)
 				dir := newDir(t)
-				writeConfig(t, dir, "currentServer: \"\"\n")
+				writeConfig(t, dir, "defaultProfile: \"\"\n")
 				res, err := execute(t, build(name, dir))
 				require.NoError(t, err)
 				want := "RANCHER_CLI_TELEMETRY is set to " + quoted(value) + " and is ignored; only true or false are valid"
@@ -591,7 +592,7 @@ func TestOnAndOffOmitReplacedValueWhenNothingWasReplaced(t *testing.T) {
 	controlsEnv(t)
 	for _, cfg := range []string{"", "telemetry: \"true\"\n", "telemetry: \"false\"\n"} {
 		dir := newDir(t)
-		writeConfig(t, dir, cfg+"currentServer: \"\"\n")
+		writeConfig(t, dir, cfg+"defaultProfile: \"\"\n")
 		res, err := execute(t, NewOn(dir))
 		require.NoError(t, err)
 		assert.NotContains(t, dataMap(t, res), "replacedValue", cfg)

@@ -23,7 +23,7 @@ import (
 
 const (
 	getTokenKubeconfigNote = " (a kubeconfig the CLI wrote also carries the CA in certificate-authority-data: " +
-		"save the CA on the server entry and write that kubeconfig again)"
+		"save the CA for the profiles at the server and write that kubeconfig again)"
 )
 
 // TestTLSRemedyForWordsEachGetTokenRow asserts the wording of a certificate
@@ -126,7 +126,7 @@ func TestGetTokenClassifiesACertificateFailure(t *testing.T) {
 			if tc.savedCA {
 				entry.CA = wrong
 			}
-			cfg := &config.Config{CurrentServer: "prod", CredentialStore: "file", Servers: map[string]config.Server{"prod": entry}}
+			cfg := &config.Config{DefaultProfile: "prod", CredentialStore: "file", Profiles: map[string]config.Server{"prod": entry}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 			require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: srv.URL}, "token-abc:secret"))
@@ -264,22 +264,22 @@ func TestRetireStampsTheTextOfAnUnwrappedClient(t *testing.T) {
 	stamp := func(t *testing.T, client *http.Client) string {
 		t.Helper()
 		dir := t.TempDir()
-		cfg := &config.Config{Servers: map[string]config.Server{"e": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+		cfg := &config.Config{PluginLogins: map[string]config.Server{"exec-login-e": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
 		old := config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-old"}, UserID: "user-a", SupersededAt: "2026-09-02T00:00:00Z"}
-		require.NoError(t, config.UpdateServerEntry(t.Context(), dir, "e", func(s *config.Server) bool {
+		require.NoError(t, config.UpdateServerEntry(t.Context(), config.ReadStrict, dir, "exec-login-e", func(s *config.Server) bool {
 			s.SupersededTokens = []config.SupersededToken{old}
 			return true
 		}))
 		fresh := LoginCredential{Token: "ext/token-new:secret", Provenance: ProvenanceDerived, UserID: "user-a", client: client, base: srv.URL}
 		reloaded, err := config.Load(config.FilePath(dir))
 		require.NoError(t, err)
-		rep := RetireSuperseded(t.Context(), dir, "e", srv.URL, fresh, reloaded.Servers["e"].SupersededTokens)
+		rep := RetireSuperseded(t.Context(), config.ReadStrict, dir, "exec-login-e", srv.URL, fresh, reloaded.Entry("exec-login-e").SupersededTokens)
 		require.Len(t, rep.Failed, 1)
 		after, err := config.Load(config.FilePath(dir))
 		require.NoError(t, err)
-		recs := after.Servers["e"].SupersededTokens
+		recs := after.Entry("exec-login-e").SupersededTokens
 		require.Len(t, recs, 1)
 		require.NotNil(t, recs[0].LastAttempt)
 		return recs[0].LastAttempt.Error
@@ -303,7 +303,7 @@ func TestPluginSignInClassifiesACertificateFailure(t *testing.T) {
 	srv := untrustedTokenServer(t)
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Servers: map[string]config.Server{}}
+	cfg := &config.Config{CredentialStore: "file", TokenReuse: true, Profiles: map[string]config.Server{}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 

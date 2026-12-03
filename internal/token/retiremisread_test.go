@@ -22,7 +22,7 @@ func TestRetireKeepsARecordStoredForAnEntryThatHeldAnAtSignAfterTheHost(t *testi
 	x.seedRecords(t, []config.SupersededToken{rec})
 	before := len(x.f.DeleteRequests())
 
-	rep := RetireSuperseded(t.Context(), x.dir, "e", x.url, fresh, x.records(t))
+	rep := RetireSuperseded(t.Context(), config.ReadStrict, x.dir, retireEntry, x.url, fresh, x.records(t))
 	assert.Empty(t, deletedNames(x.f, before), "no request is sent for the record")
 	assert.Empty(t, rep.Retired)
 	assert.Len(t, rep.Kept, 1)

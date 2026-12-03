@@ -61,8 +61,8 @@ func TestLegacyTokenSlotSeparation(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "stored-login-token"))
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -110,8 +110,8 @@ func TestLegacyTokenEmitsV1Beta1(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "stored-login-token"))
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -194,12 +194,12 @@ func TestLegacyTokenNoContextCluster(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "stored-login-token"))
 
 	cfg := &config.Config{
-		TokenReuse:    true,
-		CurrentServer: "prod",
-		Servers:       map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}},
+		TokenReuse:     true,
+		DefaultProfile: "exec-login-prod",
+		PluginLogins:   map[string]config.Server{"exec-login-prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -335,23 +335,23 @@ func TestLegacyTokenStoreErrorForAmbientServerDoesNotBlockCreate(t *testing.T) {
 
 	dir := t.TempDir()
 	base := config.NewFileStore(dir)
-	require.NoError(t, base.SetToken(config.ServerRef{Name: "server-a"}, "a-tok"))
-	require.NoError(t, base.SetToken(config.ServerRef{Name: "server-b"}, "b-login-tok"))
+	require.NoError(t, base.SetToken(config.ServerRef{Name: "exec-login-server-a"}, "a-tok"))
+	require.NoError(t, base.SetToken(config.ServerRef{Name: "exec-login-server-b"}, "b-login-tok"))
 
 	// Config: current server points at server A. Server A's GetToken will
 	// hard-fail via errGetTokenStore, but the shim targets server B.
 	cfg := &config.Config{
-		TokenReuse:    true,
-		CurrentServer: "server-a",
-		Servers: map[string]config.Server{
-			"server-a": {URL: "https://server-a.example", Provenance: clierr.ProvenanceExecLogin},
-			"server-b": {URL: srvB.URL, Provenance: clierr.ProvenanceExecLogin},
+		TokenReuse:     true,
+		DefaultProfile: "exec-login-server-a",
+		PluginLogins: map[string]config.Server{
+			"exec-login-server-a": {URL: "https://exec-login-server-a.example", Provenance: clierr.ProvenanceExecLogin},
+			"exec-login-server-b": {URL: srvB.URL, Provenance: clierr.ProvenanceExecLogin},
 		},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
-	store := &errGetTokenStore{CredStore: base, errName: "server-a"}
+	store := &errGetTokenStore{CredStore: base, errName: "exec-login-server-a"}
 
 	cmd := NewLegacyTokenCommand(dir, store, anchorFor(dir)).(runtime.ReadCommand)
 	// No --cluster, no --cacerts: resolveConn enters the config-fallback branch
@@ -424,8 +424,8 @@ func TestLegacyTokenPaddedUserHitsSameCacheSlot(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-token"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "stored-token"))
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -479,8 +479,8 @@ func TestLegacyTokenPaddedClusterHitsSameCacheSlot(t *testing.T) {
 
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod"}, "stored-token"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-prod"}, "stored-token"))
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -539,15 +539,15 @@ func TestShimPathIgnoresCurrentContext(t *testing.T) {
 	dir := t.TempDir()
 	base := config.NewFileStore(dir)
 	// right-server, at the call's URL, has a valid token.
-	require.NoError(t, base.SetToken(config.ServerRef{Name: "right-server"}, "right-stored-tok"))
+	require.NoError(t, base.SetToken(config.ServerRef{Name: "exec-login-right-server"}, "right-stored-tok"))
 	// wrong-server is the current server, at another URL; GetToken for it will hard-error.
 
 	cfg := &config.Config{
-		TokenReuse:    true,
-		CurrentServer: "wrong-server",
-		Servers: map[string]config.Server{
-			"right-server": {URL: srv.URL, CA: "", Provenance: clierr.ProvenanceExecLogin},
-			"wrong-server": {URL: "https://wrong.example", CA: "", Provenance: clierr.ProvenanceExecLogin},
+		TokenReuse:     true,
+		DefaultProfile: "exec-login-wrong-server",
+		PluginLogins: map[string]config.Server{
+			"exec-login-right-server": {URL: srv.URL, CA: "", Provenance: clierr.ProvenanceExecLogin},
+			"exec-login-wrong-server": {URL: "https://wrong.example", CA: "", Provenance: clierr.ProvenanceExecLogin},
 		},
 	}
 	cfg.SetPath(config.FilePath(dir))
@@ -555,7 +555,7 @@ func TestShimPathIgnoresCurrentContext(t *testing.T) {
 
 	// Store hard-errors on GetToken for wrong-server, simulating a locked keychain
 	// or broken credential helper for the stored current-context server.
-	store := &errGetTokenStore{CredStore: base, errName: "wrong-server"}
+	store := &errGetTokenStore{CredStore: base, errName: "exec-login-wrong-server"}
 
 	cmd := NewLegacyTokenCommand(dir, store, anchorFor(dir)).(runtime.ReadCommand)
 	// No --cluster, no --cacerts: resolveConn enters the config-fallback branch
@@ -598,8 +598,8 @@ func TestLegacyTokenStoreNoticeReachesStderr(t *testing.T) {
 
 	dir := t.TempDir()
 	base := config.NewFileStore(dir)
-	require.NoError(t, base.SetToken(config.ServerRef{Name: "prod"}, "stored-login-token"))
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{"prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+	require.NoError(t, base.SetToken(config.ServerRef{Name: "exec-login-prod"}, "stored-login-token"))
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{"exec-login-prod": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -634,7 +634,7 @@ func TestLegacyTokenStoreNoticeRidesFailure(t *testing.T) {
 	dir := t.TempDir()
 	// No stored login token: the shim falls through to the interactive
 	// provider flow, whose provider listing 404s - a hard failure.
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -702,7 +702,7 @@ func TestLegacyTokenProbeWarnPrecedesStoreNotices(t *testing.T) {
 	otherKey := config.CacheKey("legacy:bob", serverID, "c-1")
 	require.NoError(t, seedCache(t, dir, seed, otherKey, "cached-tok", time.Now().Add(time.Hour), "legacy:bob", serverID, "c-1"))
 	require.NoError(t, os.Chmod(filepath.Join(dir, "token-cache.yaml"), 0o644))
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: srv.URL}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: srv.URL, CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -735,7 +735,7 @@ func TestShimWithClusterUsesThePluginLoginUnderTheSetting(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, clierr.ProvenanceExecLogin, s.Provenance)
 	cfg, _ := config.Load(config.FilePath(x.dir))
-	assert.Empty(t, cfg.CurrentServer, "the plugin login never sets CurrentServer")
+	assert.Empty(t, cfg.DefaultProfile, "the plugin login never sets CurrentServer")
 }
 
 // TestShimNonACEUnscopedCreateUnchangedUnderTheSetting asserts parity: a

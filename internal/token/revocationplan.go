@@ -36,7 +36,6 @@ const (
 	reasonUnproven     = "unproven"
 	reasonNoEntry      = "noEntry"
 	reasonOtherServer  = "otherServer"
-	reasonNotAttempted = "notAttempted"
 	reasonNotDeleted   = "notDeleted"
 	reasonOtherOwner   = "otherOwner"
 	reasonUnknownOwner = "unknownOwner"
@@ -212,8 +211,7 @@ type revocationItem struct {
 	entry  string
 	record bool
 	wrote  bool
-	// priorURL is the URL the entry held when the delete loaded it, before a
-	// command that changes the URL (update-server) wrote the new one. It is set
+	// priorURL is the URL the entry held when the delete loaded it. It is set
 	// for a superseded or login item of an entry the command targets and empty
 	// for every other item, a cache item included. The shown server, the advice
 	// and the stored identity are judged by it, which makes it part of what
@@ -350,7 +348,7 @@ func (d *Deletion) noteLeftRecord(cfg *config.Config, before map[string]config.S
 	if !atTarget {
 		return
 	}
-	if r.Kind == config.CacheRecordOwner && slices.ContainsFunc(slices.Collect(maps.Keys(cfg.Servers)), func(n string) bool { return cfg.RecordsOwnerOf(n, r) }) {
+	if r.Kind == config.CacheRecordOwner && slices.ContainsFunc(cfg.EntryNames(), func(n string) bool { return cfg.RecordsOwnerOf(n, r) }) {
 		return
 	}
 	it := &revocationItem{source: sourceCache, server: config.CanonicalServerIdentity(r.Server), recorded: r.Server, cacheKey: r.Key}
@@ -369,10 +367,6 @@ func (d *Deletion) selects(cfg *config.Config, r config.CachedRecord) bool {
 		return true
 	case DeleteForDeleteToken:
 		return d.req.Select == nil || d.req.Select(r)
-	}
-	if d.req.Command == DeleteForUpdateServer && d.req.Updated != nil && len(d.req.Targets) == 1 &&
-		cfg.StaleAfterURLChange(r, d.req.Targets[0], *d.req.Updated) {
-		return true
 	}
 	return slices.ContainsFunc(d.req.Targets, func(t string) bool { return cfg.InDeleteScope(r, t) })
 }
@@ -396,40 +390,19 @@ func (d *Deletion) planCacheRecord(cfg *config.Config, r config.CachedRecord) *r
 		return it
 	}
 	parent := d.parentOf(cfg, r)
-	if parent == "" && d.req.Command == DeleteForUpdateServer {
-		// The moved entry is the only place a token is recorded under this
-		// command, and nothing is sent, so a record no entry holds has nowhere
-		// to go.
-		it.reason = reasonNoEntry
-		return it
-	}
-	if d.req.Command == DeleteForUpdateServer && slices.Contains(d.req.Targets, parent) && !usableEntry(cfg, parent) {
-		// The entry the change repairs cannot be used as loaded, so no login of
-		// it retires the token: a usable entry at the record's server, when
-		// there is one, is where the token is recorded.
-		if other := d.usableParentAt(cfg, r); other != "" {
-			parent = other
-		}
-	}
 	it.entry, it.record = parent, true
-	if usableEntry(cfg, parent) && config.SameServerURL(cfg.Servers[parent].URL, r.Server) {
+	if usableEntry(cfg, parent) && config.SameServerURL(cfg.Entry(parent).URL, r.Server) {
 		// The token is recorded on an entry that can be used and names the
 		// record's server, so the URL of the entry that cannot be used is not
 		// what the item or its advice says.
 		it.maskURL = ""
 	}
 	switch {
-	case r.TokenRef.Kind == TokenKindV3 && (d.req.Command == DeleteForUpdateServer || r.Cluster != "" || !v3NameRE.MatchString(r.TokenRef.Name)):
+	case r.TokenRef.Kind == TokenKindV3 && (r.Cluster != "" || !v3NameRE.MatchString(r.TokenRef.Name)):
 		// Only an unscoped token is deleted with its own bearer: Rancher
 		// refuses a cluster-scoped one on every request that names no
-		// cluster, and the record a moved entry keeps has no bearer.
+		// cluster.
 		it.reason = reasonV3
-	case d.req.Command == DeleteForUpdateServer && !slices.Contains(d.req.Targets, parent) && config.SameServerURL(cfg.Servers[parent].URL, r.Server):
-		// Another entry still names the old server: its next login
-		// retires the token.
-		it.reason = reasonNotAttempted
-	case d.req.Command == DeleteForUpdateServer:
-		it.reason = reasonOtherServer
 	default:
 		trust, ok := trustFor(cfg, parent, it.server)
 		if !ok {
@@ -444,8 +417,8 @@ func (d *Deletion) planCacheRecord(cfg *config.Config, r config.CachedRecord) *r
 // parentOf is the entry a cache record is written on, by the rule its
 // kind was written by. Empty for none.
 func (d *Deletion) parentOf(cfg *config.Config, r config.CachedRecord) string {
-	exists := func(n string) bool { _, ok := cfg.Servers[n]; return ok }
-	plugin := func(n string) bool { return exists(n) && cfg.Servers[n].Provenance == clierr.ProvenanceExecLogin }
+	exists := func(n string) bool { _, ok := cfg.LookupEntry(n); return ok }
+	plugin := func(n string) bool { return exists(n) && cfg.Entry(n).Provenance == clierr.ProvenanceExecLogin }
 	switch r.Kind {
 	case config.CacheRecordOwnCredential:
 		if exists(r.Identified) {
@@ -474,22 +447,21 @@ func (d *Deletion) parentOf(cfg *config.Config, r config.CachedRecord) string {
 
 // serverRecordParent places a record of a call that identified no entry:
 // among the existing listed entries that name the record's server, grouped
-// by command - a logout's targets first, delete-server's and
-// update-server's last - the first non-empty group wins, and in it the
-// entry recording the token's owner, both known, else the first by name.
-// Under update-server the moved entry is the fallback. A record with no
-// listed entry that exists has none: the plan revokes its token through the
-// trust of its server.
+// by command - a logout's targets first, delete-profile's last - the first
+// non-empty group wins, and in it the entry recording the token's owner,
+// both known, else the first by name. A record with no listed entry that
+// exists has none: the plan revokes its token through the trust of its
+// server.
 func (d *Deletion) serverRecordParent(cfg *config.Config, r config.CachedRecord) string {
 	var names []string
 	for _, n := range r.Entries {
-		if s, ok := cfg.Servers[n]; ok && config.SameServerURL(s.URL, r.Server) {
+		if s, ok := cfg.LookupEntry(n); ok && config.SameServerURL(s.URL, r.Server) {
 			names = append(names, n)
 		}
 	}
 	if n, ok := d.pickGrouped(names, func(g []string) string {
 		if r.TokenUserID != "" {
-			if i := slices.IndexFunc(g, func(n string) bool { return cfg.Servers[n].TokenUserID == r.TokenUserID }); i >= 0 {
+			if i := slices.IndexFunc(g, func(n string) bool { return cfg.Entry(n).User.ID == r.TokenUserID }); i >= 0 {
 				return g[i]
 			}
 		}
@@ -497,18 +469,17 @@ func (d *Deletion) serverRecordParent(cfg *config.Config, r config.CachedRecord)
 	}); ok {
 		return n
 	}
-	return d.updateServerFallback()
+	return ""
 }
 
 // ownerRecordParent places an owner record: the entry its list keeps, as
 // serverRecordParent picks it; else a usable entry at the record's server
 // that records the record's owner, taken in the same groups and, in the group,
-// first by name; else the moved entry under update-server. A record no step
-// places has no entry.
+// first by name. A record no step places has no entry.
 func (d *Deletion) ownerRecordParent(cfg *config.Config, r config.CachedRecord) string {
 	var listed []string
 	for _, n := range r.Entries {
-		if s, ok := cfg.Servers[n]; ok && config.SameServerURL(s.URL, r.Server) {
+		if s, ok := cfg.LookupEntry(n); ok && config.SameServerURL(s.URL, r.Server) {
 			listed = append(listed, n)
 		}
 	}
@@ -525,12 +496,11 @@ func (d *Deletion) ownerRecordParent(cfg *config.Config, r config.CachedRecord) 
 	if n, ok := d.pickGrouped(owners, first); ok {
 		return n
 	}
-	return d.updateServerFallback()
+	return ""
 }
 
 // pickGrouped sorts names into the groups the command revokes in, a logout's
-// targets first, delete-server's last and update-server's not at all, and
-// returns what pick chooses in the first group that has a name, which pick
+// targets first, delete-profile's last, and returns what pick chooses in the first group that has a name, which pick
 // receives sorted.
 func (d *Deletion) pickGrouped(names []string, pick func(group []string) string) (string, bool) {
 	var targets, others []string
@@ -545,10 +515,8 @@ func (d *Deletion) pickGrouped(names []string, pick func(group []string) string)
 	switch d.req.Command {
 	case DeleteForLogout:
 		groups = [][]string{targets, others}
-	case DeleteForDeleteServer:
+	case DeleteForDeleteProfile:
 		groups = [][]string{others, targets}
-	case DeleteForUpdateServer:
-		groups = [][]string{others}
 	default:
 		groups = [][]string{slices.Concat(targets, others)}
 	}
@@ -562,49 +530,13 @@ func (d *Deletion) pickGrouped(names []string, pick func(group []string) string)
 	return "", false
 }
 
-// updateServerFallback is the entry the record is placed on under
-// update-server when no other entry holds it: the entry the command moves.
-func (d *Deletion) updateServerFallback() string {
-	if d.req.Command == DeleteForUpdateServer && len(d.req.Targets) == 1 {
-		return d.req.Targets[0]
-	}
-	return ""
-}
-
-// usableParentAt is the usable entry, other than the targets, that a record
-// of the server is recorded on: among the entries that name the server, the
-// one recording the token's owner, else the first by name. Empty for none.
-func (d *Deletion) usableParentAt(cfg *config.Config, r config.CachedRecord) string {
-	var names []string
-	for _, n := range cfg.MatchingServerNames(r.Server) {
-		if usableEntry(cfg, n) && !slices.Contains(d.req.Targets, n) && (r.Kind != config.CacheRecordOwner || cfg.RecordsOwnerOf(n, r)) {
-			names = append(names, n)
-		}
-	}
-	if len(names) == 0 {
-		return ""
-	}
-	slices.Sort(names)
-	if r.Kind == config.CacheRecordOwner {
-		// Every entry here records the record's owner, by the test the
-		// record's list is built with, not by the owner's user id alone.
-		return names[0]
-	}
-	if r.TokenUserID != "" {
-		if i := slices.IndexFunc(names, func(n string) bool { return cfg.Servers[n].TokenUserID == r.TokenUserID }); i >= 0 {
-			return names[i]
-		}
-	}
-	return names[0]
-}
-
 // trustFor is the entry whose URL and CA a request for server uses: the
 // record's parent when it names that server, else among the entries that
 // do the one with a CA fingerprint, then one with a CA, then one that
 // connects with RANCHER_CLI_CACERT, then the first by name. None means no current entry names the server, and nothing is
 // sent.
 func trustFor(cfg *config.Config, parent, server string) (string, bool) {
-	if s, ok := cfg.Servers[parent]; ok && usableEntry(cfg, parent) && config.SameServerURL(s.URL, server) {
+	if s, ok := cfg.LookupEntry(parent); ok && usableEntry(cfg, parent) && config.SameServerURL(s.URL, server) {
 		return parent, true
 	}
 	names := cfg.MatchingServerNames(server)
@@ -625,7 +557,7 @@ func trustFor(cfg *config.Config, parent, server string) (string, bool) {
 		func(s config.Server) bool { return s.CA != "" },
 		func(s config.Server) bool { return s.CAFromEnvironment },
 	} {
-		if i := slices.IndexFunc(names, func(n string) bool { return pick(cfg.Servers[n]) }); i >= 0 {
+		if i := slices.IndexFunc(names, func(n string) bool { return pick(cfg.Entry(n)) }); i >= 0 {
 			return names[i], true
 		}
 	}
@@ -649,21 +581,19 @@ func (d *Deletion) planEntry(name string, s config.Server) {
 		switch {
 		case expiredPastMargin(rec.ExpiresAt, d.now):
 			it.hidden = true
-		case rec.Ref.Kind == TokenKindV3 && (d.req.Command == DeleteForUpdateServer || !matchesLogin || !v3NameRE.MatchString(rec.Ref.Name)):
+		case rec.Ref.Kind == TokenKindV3 && (!matchesLogin || !v3NameRE.MatchString(rec.Ref.Name)):
 			// No bearer is stored for a v3 record, except the stored
 			// login's own token.
 			it.reason = reasonV3
-		case d.req.Command == DeleteForUpdateServer:
-			it.reason = reasonOtherServer
 		case matchesLogin:
 			it.matchLogin = name
 		case it.server != server:
 			it.reason = reasonOtherServer
 		case !s.CLICreated():
 			it.reason = reasonNoCLIBearer
-		case config.RecordOwnerState(rec, s.TokenUserID) == config.OwnerDifferent:
+		case config.RecordOwnerState(rec, s.User.ID) == config.OwnerDifferent:
 			it.reason = reasonOtherOwner
-		case config.RecordOwnerState(rec, s.TokenUserID) == config.OwnerUnknown:
+		case config.RecordOwnerState(rec, s.User.ID) == config.OwnerUnknown:
 			it.reason = reasonUnknownOwner
 		case login == "" || s.TokenRef == nil || !usableBearer(s.TokenRef.Kind, s.TokenRef.Name, login):
 			it.reason = reasonNoBearer
@@ -676,7 +606,7 @@ func (d *Deletion) planEntry(name string, s config.Server) {
 
 // planLogin classifies a target's login token.
 func (d *Deletion) planLogin(name string, s config.Server, server, login string) {
-	it := &revocationItem{source: sourceLogin, server: server, owner: s.TokenUserID, expiresAt: s.CredentialExpiresAt, loginTarget: name, priorURL: s.URL}
+	it := &revocationItem{source: sourceLogin, server: server, owner: s.User.ID, expiresAt: s.CredentialExpiresAt, loginTarget: name, priorURL: s.URL}
 	switch {
 	case s.CLIOwned():
 		// An entry an earlier version's logout stamped keeps the name but
@@ -686,16 +616,14 @@ func (d *Deletion) planLogin(name string, s config.Server, server, login string)
 		switch {
 		case expiredPastMargin(it.expiresAt, d.now):
 			it.hidden, it.entry, it.record = true, "", false
-		case ref.Kind == TokenKindV3 && (d.req.Command == DeleteForUpdateServer || !v3NameRE.MatchString(ref.Name)):
+		case ref.Kind == TokenKindV3 && !v3NameRE.MatchString(ref.Name):
 			it.reason = reasonV3
-		case d.req.Command == DeleteForUpdateServer:
-			it.reason = reasonOtherServer
 		case login != "" && usableBearer(ref.Kind, ref.Name, login):
 			it.bearer, it.self, it.provenance, it.trust = login, true, ProvenanceDerived, name
 		default:
 			it.reason = reasonNoBearer
 		}
-	case s.LoggedOutAt != "" && d.req.Command != DeleteForUpdateServer:
+	case s.LoggedOutAt != "":
 		// Logged out already: no login is stored.
 		return
 	case s.CLICreated():
@@ -708,14 +636,13 @@ func (d *Deletion) planLogin(name string, s config.Server, server, login string)
 
 // firstWrite applies the first write to cfg: the binding advance and its
 // pause on every target, a superseded record for every token planned to be
-// recorded that its entry does not hold already, the old server on the
-// moved entry's records, and for a logout the cleared TokenRef and the
+// recorded that its entry does not hold already, and for a logout the cleared TokenRef and the
 // LoggedOutAt stamp on every target. It reports whether anything changed.
 func (d *Deletion) firstWrite(cfg *config.Config) (bool, error) {
 	changed := false
 	stamp := d.now.Format(time.RFC3339)
 	for _, n := range d.req.Targets {
-		e, ok := cfg.Servers[n]
+		e, ok := cfg.LookupEntry(n)
 		if !ok {
 			continue
 		}
@@ -725,38 +652,16 @@ func (d *Deletion) firstWrite(cfg *config.Config) (bool, error) {
 			}
 			changed = true
 		}
-		if d.req.Command == DeleteForUpdateServer {
-			// A record with no server is filled with the identity of the URL
-			// the entry held; one that names that identity is stored again
-			// the same way, so a URL that holds an @ after the host leaves
-			// no server a later command could log in to.
-			site := config.RecordSite{PriorEntryURL: e.URL}
-			old := config.RecordServerIdentity(site, "", config.CanonicalServerIdentity(e.URL))
-			for i, rec := range e.SupersededTokens {
-				want := old
-				if rec.Server != "" {
-					id := config.CanonicalServerIdentity(rec.Server)
-					if stored := config.RecordServerIdentity(site, rec.Server, id); stored != id {
-						want = stored
-					} else {
-						want = rec.Server
-					}
-				}
-				if want != rec.Server {
-					e.SupersededTokens[i].Server, changed = want, true
-				}
-			}
-		}
 		if d.req.Command.readsLogin() {
 			e.TokenRef, e.LoggedOutAt, changed = nil, stamp, true
 		}
-		cfg.Servers[n] = e
+		cfg.SetEntry(n, e)
 	}
 	for _, it := range d.items {
 		if !it.record || it.entry == "" {
 			continue
 		}
-		e, ok := cfg.Servers[it.entry]
+		e, ok := cfg.LookupEntry(it.entry)
 		if !ok {
 			continue
 		}
@@ -765,7 +670,7 @@ func (d *Deletion) firstWrite(cfg *config.Config) (bool, error) {
 		}
 		e.SupersededTokens = append(e.SupersededTokens, config.SupersededToken{Ref: *it.ref, UserID: it.owner, ExpiresAt: it.expiresAt,
 			SupersededAt: stamp, Server: config.RecordServerIdentity(d.site(it), it.recorded, it.server)})
-		cfg.Servers[it.entry] = e
+		cfg.SetEntry(it.entry, e)
 		it.wrote, changed = true, true
 	}
 	return changed, nil
@@ -791,9 +696,9 @@ func (d *Deletion) retryLogin(it *revocationItem) (string, bool) {
 		return "", false
 	}
 	for _, n := range d.req.Targets {
-		s, ok := d.cfg.Servers[n]
+		s, ok := d.cfg.LookupEntry(n)
 		login := d.loginRead[n]
-		if !ok || login == "" || !s.CLICreated() || s.TokenUserID != it.owner || config.CanonicalServerIdentity(s.URL) != it.server {
+		if !ok || login == "" || !s.CLICreated() || s.User.ID != it.owner || config.CanonicalServerIdentity(s.URL) != it.server {
 			continue
 		}
 		if ref := d.loginRef(n); ref != nil && usableBearer(ref.Kind, ref.Name, login) {
@@ -855,17 +760,22 @@ func (d *Deletion) tlsMessage(it *revocationItem) string {
 // the entry the failed request used; the CA clause names the entry the token
 // is recorded on, which a next login uses.
 func (d *Deletion) revokeTLSRemedy(it *revocationItem) tlstrust.Remedy {
-	trust := clierr.ShellQuote(it.trust)
-	r := tlstrust.Remedy{URL: "the server URL of entry " + trust, Fix: "a different CA"}
+	r := tlstrust.Remedy{URL: "the server URL of " + config.EntryLabel(it.trust), Fix: "a different CA"}
 	fromVariable := d.clients[it.trust].fromVariable
 	if d.retry(it) == retryNextLogin {
 		entry := clierr.ShellQuote(it.entry)
-		save := clierr.NewCommand("config update-server").Arg(it.entry).FlagText(config.CAFileFlag)
+		save, ok := config.SaveServerCA(it.entry)
+		save = save.FlagText(config.CAFileFlag)
 		meaning := config.CAFileMeaning
-		if fromVariable {
-			r.CA = clierr.Text("; the CA came from "+config.EnvCACert+" - unset it, or set it to the server's CA; "+meaning+"; to save a CA for entry "+entry, clierr.Lead(", run: "), save)
-		} else {
-			r.CA = clierr.Text("; "+meaning+"; save it for entry "+entry, clierr.Lead(" with: "), save)
+		switch {
+		case !ok && fromVariable:
+			r.CA = "; the CA came from " + config.EnvCACert + " - unset it, or set it to the server's CA"
+		case !ok:
+			r.CA = kubectlLoginCARemedy(it.entry)
+		case fromVariable:
+			r.CA = clierr.Text("; the CA came from "+config.EnvCACert+" - unset it, or set it to the server's CA; "+meaning+"; to save a CA for the profiles at the server of profile "+entry, clierr.Lead(", run: "), save)
+		default:
+			r.CA = clierr.Text("; "+meaning+"; save it for the profiles at the server of profile "+entry, clierr.Lead(" with: "), save)
 		}
 		return r
 	}
@@ -874,14 +784,23 @@ func (d *Deletion) revokeTLSRemedy(it *revocationItem) tlstrust.Remedy {
 		r.CA = "; the CA came from " + config.EnvCACert + " in this command's environment - " +
 			"a Rancher administrator who deletes the token sets it to the server's CA in their own environment"
 	case it.ref != nil && it.ref.Kind == TokenKindV3:
-		r.CA = clierr.Text("; a Rancher administrator who deletes the token needs that CA saved on their own entry for this server; "+config.CAFileMeaning,
-			clierr.Lead("; run: "), clierr.NewCommand("config update-server").Placeholder("<entry>").FlagText(config.CAFileFlag))
+		r.CA = clierr.Text("; a Rancher administrator who deletes the token needs that CA saved for their own profile at this server; "+config.CAFileMeaning,
+			clierr.Lead("; run: "), clierr.NewCommand(config.SetServerCAWords).Placeholder("<profile>").FlagText(config.CAFileFlag))
 	case fromVariable:
 		r.CA = "; the CA came from " + config.EnvCACert + " - set it to the server's CA before the recovery steps"
 	default:
 		r.CA = " and add " + config.CAFileArg("--cacert") + " to the auth login in the recovery steps; " + config.CAFileMeaning
 	}
 	return r
+}
+
+// kubectlLoginCARemedy is the CA clause for a token recorded on kubectl
+// login entry: no command saves a kubectl login's CA, which is the one it
+// signed in with. Its removal lets the next kubectl call sign in again with
+// the CA its kubeconfig names.
+func kubectlLoginCARemedy(entry string) string {
+	return clierr.Text("; kubectl login "+clierr.ShellQuote(entry)+" keeps the CA it signed in with; to sign in with another, remove it",
+		clierr.Lead(" with: "), config.PluginLoginRemoval(entry), "; the next kubectl call then signs in with the CA its kubeconfig names")
 }
 
 func (d *Deletion) listed(it *revocationItem) bool {
@@ -902,7 +821,7 @@ func (d *Deletion) reportedEntry(it *revocationItem) string {
 	if it.entry == "" || it.reason == reasonForbidden || d.removed[it.entry] {
 		return ""
 	}
-	if _, ok := d.view.Servers[it.entry]; !ok {
+	if _, ok := d.view.LookupEntry(it.entry); !ok {
 		return ""
 	}
 	return it.entry
@@ -928,8 +847,8 @@ func (d *Deletion) retry(it *revocationItem) string {
 	if it.entry == "" || d.removed[it.entry] {
 		return retryManual
 	}
-	e, ok := d.view.Servers[it.entry]
-	if !ok || it.owner == "" || e.TokenUserID != it.owner || config.CanonicalServerIdentity(e.URL) != it.server {
+	e, ok := d.view.LookupEntry(it.entry)
+	if !ok || it.owner == "" || e.User.ID != it.owner || config.CanonicalServerIdentity(e.URL) != it.server {
 		return retryManual
 	}
 	if config.CheckServerURL(e.URL) != nil {
@@ -974,9 +893,9 @@ func (d *Deletion) recovery(it *revocationItem) (commands []string, loginAs stri
 // entry's URL as stored and the URL it held when the delete was planned, and
 // whether the entry was removed.
 func (d *Deletion) site(it *revocationItem) config.RecordSite {
-	e, exists := d.view.Servers[it.entry]
+	e, exists := d.view.LookupEntry(it.entry)
 	if !exists && d.cfg != nil {
-		e = d.cfg.Servers[it.entry]
+		e = d.cfg.Entry(it.entry)
 	}
 	return config.RecordSite{Entry: d.reportedEntry(it), EntryURL: e.URL, PriorEntryURL: it.priorURL, MisreadURL: it.maskURL,
 		Removed: it.entry != "" && (d.removed[it.entry] || !exists)}
@@ -1041,8 +960,9 @@ func (d *Deletion) Warnings() []string {
 		line := fmt.Sprintf("%d token(s) recorded on %s are revoked by %s", next[e], e, d.nextLoginText(e, true, clierr.IDText))
 		if k := needsCA[e]; k > 0 {
 			// Only a CA fixes an unknown authority, and the next login meets
-			// the same certificate until the entry saves it.
-			save := clierr.NewCommand("config update-server").Arg(e).FlagText(config.CAFileFlag)
+			// the same certificate until the profiles at the server save it.
+			save, ok := config.SaveServerCA(e)
+			save = save.FlagText(config.CAFileFlag)
 			var failed string
 			switch {
 			case next[e] == 1:
@@ -1054,7 +974,11 @@ func (d *Deletion) Warnings() []string {
 			default:
 				failed = fmt.Sprintf("; the revokes of %d of them failed on the server's certificate", k)
 			}
-			line = clierr.NoteOnce(line + clierr.Text(failed+"; "+config.CAFileMeaning+"; first save the server's CA", clierr.Lead(" with: "), save))
+			if !ok {
+				line = clierr.NoteOnce(line + failed + kubectlLoginCARemedy(e))
+			} else {
+				line = clierr.NoteOnce(line + clierr.Text(failed+"; "+config.CAFileMeaning+"; first save the server's CA", clierr.Lead(" with: "), save))
+			}
 		}
 		out = append(out, line)
 	}
@@ -1126,13 +1050,13 @@ func successTextID(id string) string {
 // with the command that makes it when withCommand is set. writeID writes the
 // owner's id into the text.
 func (d *Deletion) nextLoginText(entry string, withCommand bool, writeID func(string) string) string {
-	e := d.view.Servers[entry]
+	e := d.view.Entry(entry)
 	as := ""
-	if e.TokenUserID != "" {
-		as = " as " + writeID(e.TokenUserID)
+	if e.User.ID != "" {
+		as = " as " + writeID(e.User.ID)
 	}
 	if e.Provenance == clierr.ProvenanceExecLogin || config.IsExecLoginEntryName(entry) {
-		return "the next kubectl sign-in through " + entry + as
+		return "the exec plugin's next sign-in through " + entry + as
 	}
 	text := "the next login of " + entry + as
 	if withCommand {

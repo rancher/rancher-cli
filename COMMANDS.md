@@ -8,7 +8,7 @@ kind - run `rancher schema`; `rancher schema <command>` shows one command
 in detail.
 
 [Authentication](#authentication) ·
-[Servers & configuration](#servers--configuration) ·
+[Configuration](#configuration) ·
 [Create](#create) ·
 [Projects & access](#projects--access) ·
 [OIDC client](#oidc-client) ·
@@ -28,32 +28,30 @@ in detail.
 
 | Command | Purpose |
 |---|---|
-| `auth login [<name>] [--url <url>] [--default]` | Log in with a token (interactive prompt or `--token-stdin`, secrets never on the command line); `--url` adds the entry first when `<name>` is new, and refuses when `<name>` is already registered at a different URL. Omitting `<name>` with `--url` derives it from the URL's hostname, with the same refuse-on-collision rule. Verifies a pasted/piped token against the server before storing it, with one `SelfSubjectReview` that also names the token's owner, which the login records (`--no-verify` skips this and records no owner; not available with the provider sign-in flow, which is already authenticated). Never sets the default profile: only `--default` does, and only after the credential is stored. `--credential-store` changes where the directory keeps its credentials, after the new credential is stored: a change takes only this entry's credential, and refuses before the sign-in while another entry still has one in the store being left. |
-| `auth set-default-profile [<name>] [--clear]` | Set the default profile (for now, the server entry a run uses when it names none with `--profile` or `RANCHER_CLI_PROFILE`) or remove it with `--clear`; it changes the default for every process on the config directory; when the directory has entries and no default, a command that names no profile fails `NO_DEFAULT_PROFILE` (exit 2) |
-| `auth logout [<name>]` | Clear the stored login token for the current server, `<name>`, or every server with `--all`; keeps server config; deletes the exec-credential cache entries its login made, then revokes on the server the tokens the CLI created and recorded (`revoked`, `notRevoked`); records the logout on the entry |
+| `auth login [<name>] [--url <url>] [--default]` | Log in with a token (interactive prompt or `--token-stdin`, secrets never on the command line); `--url` creates the profile when `<name>` is new, once the sign-in succeeds (a failed login writes no profile), and refuses when `<name>` is a profile at a different URL. Omitting `<name>` with `--url` derives it from the URL's hostname, with the same refuse-on-collision rule. Verifies a pasted/piped token against the server before storing it, with one `SelfSubjectReview` that also names the token's owner, which the login records (`--no-verify` skips this and records no owner; not available with the provider sign-in flow, which is already authenticated). Never sets the default profile: only `--default` does, and only after the credential is stored. A profile's user and auth config never change: a login as another user or through another auth config is refused after the sign-in and the token it created is revoked. `--credential-store` changes where the directory keeps its credentials, after the new credential is stored: a change takes only this profile's credential, and refuses before the sign-in while another profile or kubectl login (a login the kubectl exec plugin keeps for itself, under `pluginLogins`) still has one in the store being left. `--from-helper`, for a credential helper that cannot store, records the user of the credential the helper has for the profile, and stores nothing. |
+| `auth set-default-profile [<name>] [--clear]` | Set the default profile (the profile a run uses when it names none with `--profile` or `RANCHER_CLI_PROFILE`) or remove it with `--clear`; it changes the default for every process on the config directory; when the directory has profiles and no default, a command that names no profile fails `NO_DEFAULT_PROFILE` (exit 2) |
+| `auth logout [<name>]` | Clear the stored login token for the default profile, `<name>`, or every profile and kubectl login with `--all`; keeps the profile; deletes the exec-credential cache records its login made, then revokes on the server the tokens the CLI created and recorded (`revoked`, `notRevoked`); records the logout on the profile or kubectl login |
+| `auth set-server-ca <name> [--cacert <file>] [--clear-cacert]` | Set or clear the CA of the server of a profile: every profile at that server takes it, in one write; the server is checked with the new CA first (a certificate that fails is `TLS_TRUST` and nothing is written); stored logins and cached kubectl credentials are kept; a kubectl login keeps its own CA |
+| `auth delete-profile <name>` | Delete a profile: delete its stored credential and exec-credential cache records, revoke on the server the tokens the CLI created and recorded, remove the profile and clear the default profile when it named it; `revoked` and `notRevoked` report each token, with a `recovery` for one left on the removed profile; refuses a kubectl login (`auth logout` logs it out, then `config edit` removes `pluginLogins.<name>`) |
 | `auth status` | Connectivity + credential preflight (calls the cluster's Kubernetes API); an unfinished credential store change and what it has left |
 | `auth get-token` | exec-credential plugin (invoked by kubeconfigs, not by hand); with `--user-id` it hands kubectl only tokens Rancher reports as that user's |
-| `auth list-tokens` | List cached exec-credential entries (name, server, cluster, token, expiry); the TOKEN column names the token the entry holds |
+| `auth list-tokens` | List cached exec-credential records (name, server, cluster, token, expiry); the TOKEN column names the token of each record |
 | `auth delete-token [<name>]` | Clear cached exec-credential token(s), then revoke on the server the cluster tokens the CLI created and recorded; idempotent (no match = success) |
 
-## Servers & configuration
+## Configuration
 
 | Command | Purpose |
 |---|---|
-| `config list-servers` | List configured servers |
-| `config add-server <name> --url <url>` | Add a server entry (establishes trust); never sets the default profile and never an upsert (a different URL/CA under an existing name is a conflict); a credential still stored under a name no entry had is removed first, with a warning |
-| `config update-server <name>` | Change a server's URL or CA without the credential purge `delete-server` forces; a URL change clears the stored token and exec-credential cache and sends nothing to the old address (the tokens left there are listed under `notRevoked`: on the moved entry `otherServer`, `manual`, never retired by its logins; on another entry still naming the old server, retired by that entry's next login), a CA-only change keeps them |
-| `config delete-server <name>` | Remove a server and its stored credentials, after revoking on the server the tokens the CLI created and recorded; `revoked` and `notRevoked` report each token, with a `recovery` for one left on the removed entry |
 | `config path` | Print the resolved config file path (whether or not the file exists yet) |
-| `config status` | Print config diagnostics: file path, current server, effective credential store and its source, completion settings; token reuse and every entry whose CLI-created tokens are still live, with the commands that revoke them; every entry whose exec-credential cache writes are paused while a change of its credential finishes, with the reason; an unfinished credential store change and what it has left; first stop when tab completion shows no candidates |
-| `config edit` | Edit the config in `$VISUAL`/`$EDITOR` on a validated temp copy - never in place; a change to `credentialStore` is refused (a login with `--credential-store` changes it) |
+| `config status` | Print config diagnostics: file path, default profile, effective credential store and its source, completion settings; token reuse, every profile, and every kubectl login whose CLI-created tokens are still live, with the commands that revoke those tokens; every profile or kubectl login whose exec-credential cache writes are paused while a change of its credential finishes, with the reason; an unfinished credential store change and what it has left; first stop when tab completion shows no candidates |
+| `config edit` | Edit the config in `$VISUAL`/`$EDITOR` on a validated temp copy - never in place; refuses a `version` other than 2, adding, removing or changing a profile, adding or changing a kubectl login, and a change to `defaultProfile`, `credentialStore` (a login with `--credential-store` changes it), `tokenReuse`, whether usage recording is on (`telemetry`), `bindingStamp` or `credentialTransitionId`, naming the command that makes the change where there is one; allows removing a kubectl login under `pluginLogins` after its logout |
 | `config set-completion` | Persist live-completion preferences: enable/disable network completion and set the per-TAB HTTP budget (max 2s) |
-| `config set-token-reuse` | Let the kubectl exec plugin (`auth get-token`) reuse one login credential per server: on, the first cache miss runs one login and stores an unscoped credential under `exec-login-<host>`; off (default) restores the per-cluster login and lists the dormant plugin-created logins and how to remove them |
+| `config set-token-reuse` | Let the kubectl exec plugin (`auth get-token`) reuse one login credential per server: on, the first cache miss runs one login and stores an unscoped credential under `exec-login-<host>`; off (default) restores the per-cluster login and lists the dormant kubectl logins and how to remove them |
 
 The default profile is the config's only session state - cluster and project
 scope are explicit flags per invocation. `auth set-default-profile` is the
 migrating target for the legacy `server switch` command; `--profile` or
-`RANCHER_CLI_PROFILE` picks a server entry for one run and writes nothing.
+`RANCHER_CLI_PROFILE` picks a profile for one run and writes nothing.
 
 ## Create
 
@@ -177,7 +175,7 @@ Read nodes with `get node --cluster <cluster>` and the drain state with
 | Command | Purpose |
 |---|---|
 | `token` | Legacy exec-credential shim for Rancher-generated kubeconfigs (deprecated; new kubeconfigs use `auth get-token`) |
-| `kubeconfig` | Emit a LOCAL exec-credential kubeconfig for a cluster (no embedded secret), with the direct endpoint contexts when the cluster has the Authorized Cluster Endpoint; the exec entry records its config directory and, with `--user-id`, the owner its login records, and `--exec-command` names the binary kubectl runs - see `create kubeconfig` for the server-created, embedded alternative |
+| `kubeconfig` | Emit a LOCAL exec-credential kubeconfig for a cluster (no embedded secret), with the direct endpoint contexts when the cluster has the Authorized Cluster Endpoint; the `exec` block records its config directory and, with `--user-id`, the owner its login records, and `--exec-command` names the binary kubectl runs - see `create kubeconfig` for the server-created, embedded alternative |
 
 ## Telemetry
 
@@ -222,6 +220,6 @@ Per-kind verb rules and kind notes:
 Generated per kind from the 73-kind table: `get <kind>` (73), `patch <kind>`
 (73), `delete <kind>` (43 - 42 deletable kinds, including the Rancher role binding
 kinds, `token`, `kubeconfig`, `management-token`, `user`, and `oidcclient`, plus a `provisioning-cluster` override) -
-189 generated commands, 276 total together with the fixed commands above. The authoritative, always-current list is
+189 generated commands, 274 total together with the fixed commands above. The authoritative, always-current list is
 `rancher schema --all -o json`.
 <!-- /conformance:surface-counts -->

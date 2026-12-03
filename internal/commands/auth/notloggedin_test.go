@@ -72,7 +72,7 @@ func TestNotLoggedInHintForALonePluginLoginEntryRuns(t *testing.T) {
 
 	dir := t.TempDir()
 	plugin := config.ExecLoginEntryName(config.CanonicalServerIdentity(srv.URL))
-	cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{plugin: {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
+	cfg := &config.Config{CredentialStore: "file", PluginLogins: map[string]config.Server{plugin: {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -99,8 +99,8 @@ func TestNotLoggedInHintForALonePluginLoginEntryRuns(t *testing.T) {
 	require.NoError(t, err, stderr)
 	after, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, srv.URL, after.Servers[name].URL, "the hint's entry is registered at the server")
-	assert.Equal(t, testrancher.SeedOwner, after.Servers[name].TokenUserID, "and logged in")
+	assert.Equal(t, srv.URL, after.Entry(name).URL, "the hint's entry is registered at the server")
+	assert.Equal(t, testrancher.SeedOwner, after.Entry(name).User.ID, "and logged in")
 }
 
 // TestNotLoggedInWithOnlyAPluginLoginEntryThatSavesACAAsksForTheCA asserts
@@ -114,7 +114,7 @@ func TestNotLoggedInWithOnlyAPluginLoginEntryThatSavesACAAsksForTheCA(t *testing
 	t.Setenv(config.EnvToken, "")
 	const entry = "exec-login-r.example.com"
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", Servers: map[string]config.Server{
+	cfg := &config.Config{CredentialStore: "file", PluginLogins: map[string]config.Server{
 		entry: {URL: "https://r.example.com", CA: "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n", Provenance: clierr.ProvenanceExecLogin},
 	}}
 	cfg.SetPath(config.FilePath(dir))
@@ -133,7 +133,7 @@ func TestNotLoggedInWithOnlyAPluginLoginEntryThatSavesACAAsksForTheCA(t *testing
 	}
 	require.NoError(t, json.Unmarshal([]byte(stderr), &env), stderr)
 	require.Equal(t, clierr.CodeNotLoggedIn, env.Data.Error.Code)
-	assert.Contains(t, env.Data.Error.Message, "server entry '"+entry+"' carries the CA inline in config.yaml and --cacert needs a file; "+config.CAFileMeaning+"; log in under a server entry of your own with: ")
+	assert.Contains(t, env.Data.Error.Message, "kubectl login '"+entry+"' carries the CA inline in config.yaml and --cacert needs a file; "+config.CAFileMeaning+"; create a profile with: ")
 	assert.Contains(t, env.Data.Error.Message, " "+config.CAFileArg("--cacert"))
 	assert.Empty(t, env.Data.Error.Hint)
 }

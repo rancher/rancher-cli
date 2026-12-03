@@ -8,13 +8,22 @@ import (
 )
 
 // ExecLoginPrefix is the reserved entry-name prefix of a plugin login entry.
-// auth login and config add-server refuse names under it, the same way they
-// refuse LegacyCachePrefix, so provenance cannot be spoofed by a hand-picked
+// auth login refuses profile names under it, the same way it refuses
+// LegacyCachePrefix, so provenance cannot be spoofed by a hand-picked
 // name; the persisted provenance field, not the name, is authoritative.
 const ExecLoginPrefix = "exec-login-"
 
 // IsExecLoginEntryName reports whether name lies in the reserved namespace.
 func IsExecLoginEntryName(name string) bool { return strings.HasPrefix(name, ExecLoginPrefix) }
+
+// EntryLabel names a stored entry the way messages do: "profile 'name'", or
+// "kubectl login 'name'" for a name under ExecLoginPrefix.
+func EntryLabel(name string) string {
+	if IsExecLoginEntryName(name) {
+		return "kubectl login " + clierr.ShellQuote(name)
+	}
+	return "profile " + clierr.ShellQuote(name)
+}
 
 // ExecLoginEntryName derives the plugin login entry's name from the
 // canonical server URL: the prefix, the host, and -<port> when the URL
@@ -45,21 +54,24 @@ func ExecLoginEntryNameFor(canonicalURL, userID, authConfig string) string {
 
 // ValidateEntryName rejects a server name reserved for the legacy token
 // shim's cache slots, the exec plugin's cache slots of calls with
-// --user-id, or the exec plugin's own login entries (names are
-// born at registration now - add-server and login's delegated add both
-// call this before any probe or write). The exec plugin asks it too, so a
-// login it names as a remedy is one auth login accepts.
+// --user-id, or the exec plugin's own login entries, and a profile name
+// longer than the credential store can hold (auth login calls this before
+// any probe or write). The exec plugin asks it too: a login it names as a
+// remedy is one auth login accepts.
 func ValidateEntryName(name string) *clierr.Error {
 	switch {
 	case IsLegacyCacheSlot(name):
 		return clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("server names starting with %q are reserved for the legacy token shim's cache slots; use a different name", LegacyCachePrefix))
+			fmt.Sprintf("profile names starting with %q are reserved for the legacy token shim's cache slots; use a different name", LegacyCachePrefix))
 	case IsUserIDCacheSlot(name):
 		return clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("server names starting with %q are reserved for the exec plugin's cache slots of calls with --user-id; use a different name", UserIDCachePrefix))
+			fmt.Sprintf("profile names starting with %q are reserved for the exec plugin's cache slots of calls with --user-id; use a different name", UserIDCachePrefix))
 	case IsExecLoginEntryName(name):
 		return clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("server names starting with %q are reserved for the exec plugin's own login entries; use a different name", ExecLoginPrefix))
+			fmt.Sprintf("profile names starting with %q are reserved for kubectl logins; use a different name", ExecLoginPrefix))
+	case len(name) > MaxProfileNameLength:
+		return clierr.New(clierr.CodeValidation,
+			fmt.Sprintf("the profile name has %d characters, and the credential store accepts at most %d; use a shorter name", len(name), MaxProfileNameLength))
 	}
 	return nil
 }

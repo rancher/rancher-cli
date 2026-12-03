@@ -46,12 +46,12 @@ func (x *userChangeFixture) storedToken() string {
 	return tok
 }
 
-// recordedUser is the user the entry prod records on disk.
+// recordedUser is the user the profile prod records on disk.
 func (x *userChangeFixture) recordedUser() string {
 	x.t.Helper()
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(x.t, err)
-	return cfg.Servers["prod"].TokenUserID
+	return cfg.Entry("prod").User.ID
 }
 
 // TestALoginUnderAProfileRenewsTheSameUserAndRefusesAnother asserts that a login
@@ -75,7 +75,7 @@ func TestALoginUnderAProfileRenewsTheSameUserAndRefusesAnother(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code, ce.Message)
-	assert.Contains(t, ce.Message, "this login is for Rancher user user-bob, but profile 'prod' (given with --profile) is logged in as user user-alice and a login cannot change a profile's user; nothing was stored; <new-name> stands for a name of your choice")
+	assert.Contains(t, ce.Message, "this login is for Rancher user user-bob, but profile 'prod' (given with --profile) records Rancher user user-alice and a login cannot change a profile's user; nothing was stored; <new-name> stands for a name of your choice")
 	assert.Equal(t, renewed, x.storedToken(), "nothing was stored")
 	assert.Equal(t, "user-alice", x.recordedUser())
 	assert.Greater(t, len(f.DeleteRequests()), deletes, "the token the login created is revoked")
@@ -107,30 +107,33 @@ func TestALoginUnderAProfileRefusesAUserThatIsNotKnown(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.Contains(t, ce.Message, "the user of this login is not known, but profile 'prod' (given with --profile) is logged in as user user-alice and a login cannot change a profile's user; nothing was stored")
+	assert.Contains(t, ce.Message, "the user of this login is not known, but profile 'prod' (given with --profile) records Rancher user user-alice and a login whose user is not known cannot be stored on it; nothing was stored")
+	assert.Contains(t, ce.Message, "log in without --no-verify: ")
 	assert.Equal(t, was, x.storedToken())
 	assert.Equal(t, "user-alice", x.recordedUser())
 	assert.Len(t, f.DeleteRequests(), deletes, "a pasted token is never revoked")
 }
 
 // TestALoginUnderAProfileOntoAnEntryWithNoRecordedUserSucceeds asserts that the
-// refusal needs a recorded user: an entry that has none takes any login, and
-// a login with a name typed keeps the warning for a replaced user.
+// refusal needs a recorded user: a profile that has none takes the user of
+// any login, and then keeps it: a login as another user with the name typed
+// is refused too.
 func TestALoginUnderAProfileOntoAnEntryWithNoRecordedUserSucceeds(t *testing.T) {
 	t.Parallel()
 	x, _ := selectedLoginFixture(t)
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
-	s := cfg.Servers["prod"]
-	s.TokenUserID = ""
-	cfg.Servers["prod"] = s
+	s := cfg.Entry("prod")
+	s.User = config.UserByID("")
+	cmdtest.SetEntry(cfg, "prod", s)
 	require.NoError(t, cfg.Write())
 	_, err = x.signInSelected("bob")
 	require.NoError(t, err)
 	assert.Equal(t, "user-bob", x.recordedUser())
 
 	x.cmd.selection = config.Selection{}
-	assert.Equal(t, []string{"server entry prod is now logged in as user user-alice; it was logged in as user user-bob"}, userChange(x.signIn("alice")), "a typed name keeps the warning")
+	assert.Equal(t, clierr.CodeAuth, x.refusedSignIn("alice").Code, "a typed name is refused the same way")
+	assert.Equal(t, "user-bob", x.recordedUser())
 }
 
 // TestALoginUnderAProfileFromTheVariableOrWithURLRefusesAnotherUser asserts that
@@ -147,7 +150,7 @@ func TestALoginUnderAProfileFromTheVariableOrWithURLRefusesAnotherUser(t *testin
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code, ce.Message)
-	assert.Contains(t, ce.Message, "profile 'prod' (given with RANCHER_CLI_PROFILE) is logged in as user user-alice")
+	assert.Contains(t, ce.Message, "profile 'prod' (given with RANCHER_CLI_PROFILE) records Rancher user user-alice")
 	assert.Equal(t, was, x.storedToken(), "nothing was stored")
 
 	x.cmd.selection = config.Selection{Name: "prod", Source: config.SelectedByFlag}
@@ -156,7 +159,7 @@ func TestALoginUnderAProfileFromTheVariableOrWithURLRefusesAnotherUser(t *testin
 	ce, ok = errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code, ce.Message)
-	assert.Contains(t, ce.Message, "profile 'prod' (given with --profile) is logged in as user user-alice")
+	assert.Contains(t, ce.Message, "profile 'prod' (given with --profile) records Rancher user user-alice")
 	assert.Equal(t, was, x.storedToken(), "nothing was stored")
 	assert.Equal(t, "user-alice", x.recordedUser())
 }

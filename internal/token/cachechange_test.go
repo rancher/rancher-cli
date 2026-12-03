@@ -34,7 +34,7 @@ func changeDir(t *testing.T, url, decl, pin string) string {
 	keyring.MockInit()
 	config.ResetKeyringUsableCacheForTest(t)
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: decl, Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{CredentialStore: decl, Profiles: map[string]config.Server{"prod": {URL: url}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	if pin != "" {
@@ -139,7 +139,7 @@ func swapFile(t *testing.T, path string) (restore func()) {
 	}
 }
 
-// identityRecordPaths lists the credential identity records the directory
+// identityRecordPaths lists the identity records the directory
 // holds.
 func identityRecordPaths(t *testing.T, dir string) []string {
 	t.Helper()

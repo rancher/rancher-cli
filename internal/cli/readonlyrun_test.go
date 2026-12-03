@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"sync"
 	"testing"
 
@@ -64,7 +63,7 @@ func TestParallelRunsReportTheirOwnReadOnlyState(t *testing.T) {
 	for i := range pairs {
 		readOnly := &run{dir: t.TempDir(), args: []string{"--read-only", "schema", "-o", "json"}, wantSources: []string{"--read-only"}}
 		if i%2 == 1 {
-			require.NoError(t, os.WriteFile(config.FilePath(readOnly.dir), []byte("readOnly: true\n"), 0o600))
+			writeConfig(t, readOnly.dir, "readOnly: true\n")
 			readOnly.args = []string{"schema", "-o", "json"}
 			readOnly.wantSources = []string{"config setting readOnly"}
 		}

@@ -14,13 +14,15 @@ import (
 // plugin's own login entry at one URL, and an entry at another. prod and the
 // plugin login record the user u-1; staging records none.
 func recordConfig() *Config {
-	return &Config{CurrentServer: "prod", TokenReuse: true, Servers: map[string]Server{
-		"prod":              {URL: "https://r.ex", CacheBindingID: "b-prod", TokenUserID: "u-1"},
-		"staging":           {URL: "https://r.ex", CacheBindingID: "b-staging"},
-		"exec-login-r.ex":   {URL: "https://r.ex", CacheBindingID: "b-plugin", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "u-1"},
-		"elsewhere":         {URL: "https://other.ex", CacheBindingID: "b-else"},
-		"exec-login-other1": {URL: "https://other.ex", CacheBindingID: "b-plugin-else", Provenance: clierr.ProvenanceExecLogin},
-	}}
+	return &Config{DefaultProfile: "prod", TokenReuse: true, Profiles: map[string]Server{
+		"prod":      {URL: "https://r.ex", CacheBindingID: "b-prod", User: UserByID("u-1")},
+		"staging":   {URL: "https://r.ex", CacheBindingID: "b-staging"},
+		"elsewhere": {URL: "https://other.ex", CacheBindingID: "b-else"},
+	},
+		PluginLogins: map[string]Server{
+			"exec-login-r.ex":   {URL: "https://r.ex", CacheBindingID: "b-plugin", Provenance: clierr.ProvenanceExecLogin, User: UserByID("u-1")},
+			"exec-login-other1": {URL: "https://other.ex", CacheBindingID: "b-plugin-else", Provenance: clierr.ProvenanceExecLogin},
+		}}
 }
 
 // TestEachBindingIsBoundToWhatItsLookupReads asserts the record each
@@ -120,9 +122,9 @@ func TestAWriteIsRefusedWhileAnyBoundEntryIsPaused(t *testing.T) {
 	t.Parallel()
 	pause := func(name string) *Config {
 		cfg := recordConfig()
-		s := cfg.Servers[name]
+		s := cfg.Entry(name)
 		s.CacheWritesPaused = PauseLocked
-		cfg.Servers[name] = s
+		cfg.SetEntry(name, s)
 		return cfg
 	}
 	cases := []struct {
@@ -172,9 +174,9 @@ func TestAPluginCreatedLoginsBindingAddsTheEntryItWrote(t *testing.T) {
 		return cfg
 	}
 	loginWrote := func(cfg *Config, name, id string) {
-		s := cfg.Servers[name]
+		s := cfg.Entry(name)
 		s.URL, s.CacheBindingID, s.Provenance = "https://r.ex", id, clierr.ProvenanceExecLogin
-		cfg.Servers[name] = s
+		cfg.SetEntry(name, s)
 	}
 
 	t.Run("an existing entry, for an identified call", func(t *testing.T) {
@@ -183,9 +185,9 @@ func TestAPluginCreatedLoginsBindingAddsTheEntryItWrote(t *testing.T) {
 		out := PersistLoginOutcome{Name: "exec-login-r.ex", committedTo: backendFile, written: written(func(cfg *Config) {
 			loginWrote(cfg, "exec-login-r.ex", "b-plugin-2")
 			// Another process's login of prod after the lookup read it.
-			p := cfg.Servers["prod"]
+			p := cfg.Entry("prod")
 			p.CacheBindingID = "b-prod-2"
-			cfg.Servers["prod"] = p
+			cfg.SetEntry("prod", p)
 		})}
 		b := out.CacheBindingOver("/d", lookup)
 		got := b.record("tok", time.Time{}, "n", "https://r.ex", "c")
@@ -198,7 +200,7 @@ func TestAPluginCreatedLoginsBindingAddsTheEntryItWrote(t *testing.T) {
 	t.Run("a created entry, for a call that identifies none", func(t *testing.T) {
 		t.Parallel()
 		cfg := recordConfig()
-		delete(cfg.Servers, "exec-login-r.ex")
+		cfg.DeleteEntry("exec-login-r.ex")
 		lookup := CacheBindingForServer("/d", cfg, "https://r.ex", false)
 		out := PersistLoginOutcome{Name: "exec-login-r.ex", committedTo: backendFile, written: written(func(cfg *Config) {
 			loginWrote(cfg, "exec-login-r.ex", "b-new")
@@ -336,9 +338,9 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		return func(cfg *Config) {
 			s := Server{URL: url, CacheBindingID: "b-" + name}
 			if plugin {
-				s.Provenance, s.TokenUserID = clierr.ProvenanceExecLogin, "u-1"
+				s.Provenance, s.User = clierr.ProvenanceExecLogin, UserByID("u-1")
 			}
-			cfg.Servers[name] = s
+			cfg.SetEntry(name, s)
 		}
 	}
 
@@ -357,9 +359,9 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		t.Parallel()
 		own := rec(CacheBindingFor("/d", recordConfig(), "prod"), "prod-c")
 		assert.False(t, judge(with(func(cfg *Config) {
-			s := cfg.Servers["prod"]
+			s := cfg.Entry("prod")
 			s.URL = "https://other.ex"
-			cfg.Servers["prod"] = s
+			cfg.SetEntry("prod", s)
 		}), own), "the lookup refuses a call whose entry is registered at another URL")
 	})
 
@@ -381,15 +383,15 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 	t.Run("the current server is no input", func(t *testing.T) {
 		t.Parallel()
 		unnamed := rec(CacheBindingForServer("/d", recordConfig(), "https://r.ex", false), "kube-c")
-		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "staging" }), unnamed),
+		assert.True(t, judge(with(func(cfg *Config) { cfg.DefaultProfile = "staging" }), unnamed),
 			"the current server moved to another entry for the URL")
-		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "exec-login-r.ex" }), unnamed),
+		assert.True(t, judge(with(func(cfg *Config) { cfg.DefaultProfile = "exec-login-r.ex" }), unnamed),
 			"the current server moved to a plugin login entry")
 		identified := rec(CacheBindingForIdentified("/d", recordConfig(), "https://r.ex", "prod", "", ""), "prod")
-		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "staging" }), identified),
+		assert.True(t, judge(with(func(cfg *Config) { cfg.DefaultProfile = "staging" }), identified),
 			"a call that identifies an entry reads no current server either")
 		shim := rec(CacheBindingForServer("/d", recordConfig(), "https://r.ex", true), LegacyCachePrefix+"alice")
-		assert.True(t, judge(with(func(cfg *Config) { cfg.CurrentServer = "staging" }), shim),
+		assert.True(t, judge(with(func(cfg *Config) { cfg.DefaultProfile = "staging" }), shim),
 			"the legacy shim ignores the current server")
 	})
 
@@ -397,14 +399,14 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		t.Parallel()
 		unnamed := rec(CacheBindingForServer("/d", recordConfig(), "https://r.ex", false), "kube-c")
 		assert.False(t, judge(with(func(cfg *Config) {
-			s := cfg.Servers["exec-login-r.ex"]
+			s := cfg.Entry("exec-login-r.ex")
 			s.CacheBindingID = "b-plugin-2"
-			cfg.Servers["exec-login-r.ex"] = s
+			cfg.SetEntry("exec-login-r.ex", s)
 		}), unnamed), "a listed entry's id advanced")
 		assert.True(t, judge(with(func(cfg *Config) {
-			s := cfg.Servers["staging"]
+			s := cfg.Entry("staging")
 			s.CacheBindingID = "b-staging-2"
-			cfg.Servers["staging"] = s
+			cfg.SetEntry("staging", s)
 		}), unnamed), "a user entry is not listed; its id is no input")
 	})
 
@@ -415,12 +417,12 @@ func TestARecordFollowsTheLookupItWasWrittenFor(t *testing.T) {
 		two := with(addEntry("exec-login-second", "https://r.ex", true))
 		assert.False(t, judge(two, fallback), "a second plugin login entry appeared")
 		assert.False(t, judge(with(func(cfg *Config) {
-			s := cfg.Servers["exec-login-r.ex"]
+			s := cfg.Entry("exec-login-r.ex")
 			s.CacheBindingID = "b-plugin-2"
-			cfg.Servers["exec-login-r.ex"] = s
+			cfg.SetEntry("exec-login-r.ex", s)
 		}), fallback), "the plugin login entry's id advanced")
 		assert.False(t, judge(with(func(cfg *Config) {
-			delete(cfg.Servers, "exec-login-r.ex")
+			cfg.DeleteEntry("exec-login-r.ex")
 			addEntry("exec-login-second", "https://r.ex", true)(cfg)
 		}), fallback), "another plugin login entry took its place")
 
@@ -487,7 +489,7 @@ func TestOnlyRecordsWithAnEmptyCurrentFieldAndAPassingListAreServed(t *testing.T
 		return func(r *cachedCred) {
 			list := make([]cachedEntry, 0, len(entries))
 			for _, n := range entries {
-				list = append(list, cachedEntry{Name: n, BindingID: cfg.Servers[n].CacheBindingID})
+				list = append(list, cachedEntry{Name: n, BindingID: cfg.Entry(n).CacheBindingID})
 			}
 			r.Entries = &list
 		}

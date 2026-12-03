@@ -103,8 +103,8 @@ func TestLoginUnderTheVariableChecksTheTokenWithTheVariablesCA(t *testing.T) {
 			assert.True(t, hasNotice(res, tc.notice()), "warnings: %v", res.Warnings)
 			after, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			assert.Equal(t, before.Servers["prod"].CA, after.Servers["prod"].CA, "the saved CA is unchanged")
-			assert.Equal(t, testrancher.SeedOwner, after.Servers["prod"].TokenUserID)
+			assert.Equal(t, before.Entry("prod").CA, after.Entry("prod").CA, "the saved CA is unchanged")
+			assert.Equal(t, testrancher.SeedOwner, after.Entry("prod").User.ID)
 		})
 	}
 }
@@ -169,5 +169,5 @@ func TestPlainLoginOfAnHTTPEntryGivesNoVariableNotice(t *testing.T) {
 	assert.Empty(t, noticesOfTheVariable(res))
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.False(t, cfg.Servers["dev"].CAFromEnvironment)
+	assert.False(t, cfg.Entry("dev").CAFromEnvironment)
 }

@@ -68,7 +68,7 @@ func TestRevokeTextsLeaveOutTheDeleteOfATokenNameThatCannotBePrinted(t *testing.
 				assertDeleteLeftOut(t, signInLeftover(fate, "", "m"), kind)
 				assertDeleteLeftOut(t, revokedClause("the token", &ref, RevokeOutcome{Result: ResultFailed}), kind)
 
-				cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+				cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 				d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
 				it := &revocationItem{source: sourceCache, ref: &ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: "prod", reason: reasonFailed}
 				assertDeleteLeftOut(t, d.manualWarning(it), kind)
@@ -126,8 +126,8 @@ func TestRegenerateStepsAndTheNamedEntryRouteAreLeftOutForAnEntryThatCannotBePri
 			require.True(t, ok)
 			assert.False(t, route.OK())
 
-			elsewhere := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{tc.value: {URL: other}, "prod": {URL: other}}}
-			registeredHere := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{tc.value: {URL: other}, "prod": {URL: url}}}
+			elsewhere := withEntries(&config.Config{DefaultProfile: "prod"}, map[string]config.Server{tc.value: {URL: other}, "prod": {URL: other}})
+			registeredHere := withEntries(&config.Config{DefaultProfile: "prod"}, map[string]config.Server{tc.value: {URL: other}, "prod": {URL: url}})
 			for name, cfg := range map[string]*config.Config{"no entry at the server": elsewhere, "an entry at the server": registeredHere} {
 				ce := entryOnOtherServerError(cfg, tc.value, url, "c-1")
 				message := clierr.ExpandRemedies(ce.Message, "")
@@ -146,7 +146,7 @@ func TestRegenerateStepsAndTheNamedEntryRouteAreLeftOutForAnEntryThatCannotBePri
 func TestTheEntriesAnswerRefusalLeavesOutTheLoginOfAnEntryThatCannotBePrinted(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{PluginLogins: map[string]config.Server{
 		"exec-login-r.example.com":   {URL: url, Provenance: clierr.ProvenanceExecLogin},
 		"exec-login-r.example.com-2": {URL: url, Provenance: clierr.ProvenanceExecLogin},
 	}}
@@ -292,7 +292,7 @@ func TestTheRerunOfALocalDeleteIsLeftOutNotPrintedEmpty(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(text, clierr.LeftOutNote), text)
 
 	const url = "https://r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 	d := &Deletion{cfg: cfg, view: cfg, req: LocalDelete{Rerun: rerun}}
 	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
 	it := &revocationItem{source: sourceLogin, ref: ref, server: config.CanonicalServerIdentity(url), entry: "prod", reason: reasonNotDeleted}

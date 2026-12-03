@@ -1,6 +1,6 @@
 # RANCHER_CLI_CREDENTIAL_STORE=file is already Setup's default (headless CI has
 # no keyring; deliberately why there is no `logout` txtar either) - set
-# here explicitly too since delete-server deletes a real credential store.
+# here explicitly too since auth delete-profile deletes a real credential store.
 env RANCHER_CLI_CREDENTIAL_STORE=file
 
 # config path: prints the resolved path whether or not the file exists yet.
@@ -11,7 +11,7 @@ pathmatch stdout $RANCHER_CLI_CONFIG_DIR/config.yaml
 exec rancher config path -o json
 jsonquery stdout data.exists false
 
-# Seed a server + current-server pointer via a direct config-file write - no
+# Seed a profile + default-profile pointer via a direct config-file write - no
 # login flow needed just to populate config.yaml.
 mkdir $RANCHER_CLI_CONFIG_DIR
 cp seed-config.yaml $RANCHER_CLI_CONFIG_DIR/config.yaml
@@ -19,13 +19,18 @@ cp seed-config.yaml $RANCHER_CLI_CONFIG_DIR/config.yaml
 exec rancher config path -o json
 jsonquery stdout data.exists true
 
-exec rancher config list-servers -o json
-jsonquery stdout 'data.#' 1
-jsonquery stdout data.0.name acme
+exec rancher config status -o json
+jsonquery stdout data.defaultProfile acme
 
-# config delete-server: unknown name -> NOT_FOUND with candidates (the
+# auth delete-profile: unknown name -> NOT_FOUND with candidates (the
 # logout pattern).
-! exec rancher config delete-server nope -o json
+! exec rancher auth delete-profile nope -o json
+jsonquery stderr data.error.code NOT_FOUND
+jsonquery stderr 'data.error.candidates.#' 1
+jsonquery stderr data.error.candidates.0.id acme
+
+# auth set-server-ca: unknown profile -> NOT_FOUND with the same candidates.
+! exec rancher auth set-server-ca nope --clear-cacert -o json
 jsonquery stderr data.error.code NOT_FOUND
 jsonquery stderr 'data.error.candidates.#' 1
 jsonquery stderr data.error.candidates.0.id acme
@@ -37,32 +42,31 @@ jsonquery stderr data.error.code NOT_FOUND
 jsonquery stderr 'data.error.candidates.#' 1
 jsonquery stderr data.error.candidates.0.id acme
 
-# config delete-server end-to-end: removes the server, clears the
-# current-server pointer that named it, and reports the delete (file
-# backend; no stored token here, so deletedFrom is empty and there is no
-# token to revoke).
-exec rancher config delete-server acme -o json
-jsonquery stdout data.server acme
-jsonquery stdout data.currentServerCleared true
+# auth delete-profile end-to-end: removes the profile, clears the default
+# profile that named it, and reports the delete (file backend; no stored token
+# here, so deletedFrom is empty and there is no token to revoke).
+exec rancher auth delete-profile acme -o json
+jsonquery stdout data.profile acme
+jsonquery stdout data.defaultProfileCleared true
 jsonquery stdout 'data.revoked.#' 0
 jsonquery stdout 'data.notRevoked.#' 0
 
-exec rancher config list-servers -o json
-jsonquery stdout 'data.#' 0
+! exec rancher auth delete-profile acme -o json
+jsonquery stderr data.error.code NOT_FOUND
 
 exec rancher config status -o json
-jsonquery stdout data.currentServer ''
+jsonquery stdout data.defaultProfile ''
 
 # a URL with an @ after the host is refused, as one with userinfo is: a
 # password that holds a / reads as host:port and a path. Nothing is saved, and
 # the message holds no part of the URL after the host.
-! exec rancher config add-server qa0 --url https://admin:1234/x@h -o json
+stdin token.txt
+! exec rancher auth login qa0 --url https://admin:1234/x@h --token-stdin -o json
 jsonquery stderr data.error.code VALIDATION
 stderr 'it holds an @ after the host'
 ! stderr '%40'
 ! stderr 'x@h'
-exec rancher config list-servers -o json
-jsonquery stdout 'data.#' 0
+! grep qa0 $RANCHER_CLI_CONFIG_DIR/config.yaml
 
 # config edit: the only path this harness can honestly drive without
 # scripting an interactive editor is the no-TTY gate - `exec` here has no
@@ -72,39 +76,77 @@ stderr 'error \(VALIDATION\):'
 stderr 'TTY'
 pathmatch stderr $RANCHER_CLI_CONFIG_DIR/config.yaml
 
-# config add-server: establishes trust and records the entry; it never sets
-# the default profile (empty here, after the delete-server above).
-exec rancher config add-server qa1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT -o json
-jsonquery stdout data.name qa1
-jsonquery stdout data.unchanged false
-jsonquery stdout data.currentServer ''
+# auth login --url: establishes trust and records the profile; it never sets
+# the default profile (empty here, after the delete-profile above).
+stdin token.txt
+exec rancher auth login qa1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json
+jsonquery stdout data.server qa1
+jsonquery stdout data.added true
+jsonquery stdout data.madeDefault false
+jsonquery stdout data.defaultProfile ''
 
-# idempotent re-run: an identical url+ca is an entry no-op, never a second write.
-exec rancher config add-server qa1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT -o json
-jsonquery stdout data.unchanged true
+# idempotent re-run: an identical url+ca is a profile no-op, never a second
+# profile.
+stdin token.txt
+exec rancher auth login qa1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json
+jsonquery stdout data.added false
 
-# a different URL under the same name is CONFLICT, never a silent upsert -
-# the machine hint is the single, fully interpolated update-server command.
-! exec rancher config add-server qa1 --url https://different.example.com -o json
-jsonquery stderr data.error.code CONFLICT
-jsonquery stderr data.error.hint 'rancher --config '''$WORK${/}rancher-config''' config update-server ''qa1'' --url ''https://different.example.com'''
+# a different URL under the same name is refused, never a silent change of
+# the profile's server: a profile keeps the URL it was created at, and a login
+# at another URL needs another name.
+stdin token.txt
+! exec rancher auth login qa1 --url https://different.example.com --token-stdin -o json
+jsonquery stderr data.error.code VALIDATION
+stderr 'qa1'
 
-# config update-server --clear-cacert (system roots) and a URL change
-# against a different host are exercised at the unit level
-# (config_update_server_test.go, register_test.go) - this harness's single
-# real server presents a self-signed cert, so clearing its CA or dialing a
-# different host cannot succeed here; the e2e coverage below stays limited
-# to what a real probe against the actual test server can prove.
+# auth delete-profile removes a profile that is not the default and reports the
+# default as not cleared.
+exec rancher auth delete-profile qa1 -o json
+jsonquery stdout data.profile qa1
+jsonquery stdout data.defaultProfileCleared false
+! grep qa1 $RANCHER_CLI_CONFIG_DIR/config.yaml
 
-# a same-value update (URL already effective) is a no-op success after the
-# verification probe.
-exec rancher config update-server qa1 --url $TEST_RANCHER_URL -o json
-jsonquery stdout data.unchanged true
+# auth set-server-ca: sets the CA of every profile at the profile's URL in one
+# write and lists each profile whose CA changed. Two profiles with no CA
+# are seeded at the test server.
+exec sh -c 'printf "version: 2\nprofiles:\n  qa2:\n    url: %s\n  qa3:\n    url: %s\n" "$1" "$1" > "$RANCHER_CLI_CONFIG_DIR/config.yaml"' sh $TEST_RANCHER_URL
+exec rancher auth set-server-ca qa2 --cacert $TEST_RANCHER_CACERT -o json
+jsonquery stdout data.profile qa2
+jsonquery stdout 'data.changed.#' 2
+jsonquery stdout 'data.changed.#(=="qa2")' qa2
+jsonquery stdout 'data.changed.#(=="qa3")' qa3
+grep 'qa3:' $RANCHER_CLI_CONFIG_DIR/config.yaml
 
-exec rancher config delete-server qa1 -o json
+# the same CA again changes nothing.
+exec rancher auth set-server-ca qa3 --cacert $TEST_RANCHER_CACERT -o json
+jsonquery stdout data.profile qa3
+jsonquery stdout 'data.changed.#' 0
 
+# --cacert and --clear-cacert together, and neither, are refused.
+! exec rancher auth set-server-ca qa2 --cacert $TEST_RANCHER_CACERT --clear-cacert -o json
+jsonquery stderr data.error.code VALIDATION
+! exec rancher auth set-server-ca qa2 -o json
+jsonquery stderr data.error.code VALIDATION
+
+# --clear-cacert returns the profiles to the system roots; the test server's
+# certificate is self-signed, so the check with the system roots fails with
+# TLS_TRUST and nothing is written: the next --cacert run still changes
+# nothing.
+! exec rancher auth set-server-ca qa2 --clear-cacert -o json
+jsonquery stderr data.error.code TLS_TRUST
+exec rancher auth set-server-ca qa2 --cacert $TEST_RANCHER_CACERT -o json
+jsonquery stdout 'data.changed.#' 0
+
+exec rancher auth delete-profile qa2 -o json
+jsonquery stdout data.profile qa2
+exec rancher auth delete-profile qa3 -o json
+jsonquery stdout data.profile qa3
+
+-- token.txt --
+e2e:secret
 -- seed-config.yaml --
-currentServer: acme
-servers:
+version: 2
+defaultProfile: acme
+profiles:
   acme:
     url: https://acme.example.com

@@ -29,8 +29,8 @@ func writeTestConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "acme",
-		Servers:       map[string]config.Server{"acme": {URL: "https://rancher.test"}},
+		DefaultProfile: "acme",
+		Profiles:       map[string]config.Server{"acme": {URL: "https://rancher.test"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -102,8 +102,8 @@ func TestFactoryServerInfoFetchesOnce(t *testing.T) {
 
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "acme",
-		Servers:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(certPEM)}},
+		DefaultProfile: "acme",
+		Profiles:       map[string]config.Server{"acme": {URL: srv.URL, CA: string(certPEM)}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

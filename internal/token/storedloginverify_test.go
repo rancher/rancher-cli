@@ -110,7 +110,7 @@ func (rt *recordingTransport) RoundTrip(r *http.Request) (*http.Response, error)
 		// skipped; a store that cannot be read fails the test, naming the
 		// store.
 		if name, ok := storedLogins(rt.rec.dir, rt.rec.store, rt.rec.report)[bearer]; ok {
-			rt.rec.report("the stored login of server entry %q was sent over a client that skips TLS verification", name)
+			rt.rec.report("the stored login of profile %q was sent over a client that skips TLS verification", name)
 		}
 	}
 	return rt.next.RoundTrip(r)
@@ -144,7 +144,7 @@ func (r *clientRecorder) check() {
 	entries := storedLogins(r.dir, r.store, r.report)
 	for _, bearer := range r.insecureSends() {
 		if name, ok := entries[bearer]; ok {
-			r.report("the stored login of server entry %q was sent over a client that skips TLS verification", name)
+			r.report("the stored login of profile %q was sent over a client that skips TLS verification", name)
 		}
 	}
 }
@@ -162,7 +162,7 @@ func storedLogins(dir string, store config.CredStore, report func(format string,
 		report("the recorder cannot read config.yaml of %s to find the stored logins of store %T: %v", dir, store, err)
 		return entries
 	}
-	for name, s := range cfg.Servers {
+	for name, s := range cfg.Entries() {
 		if s.Provenance == clierr.ProvenanceExecLogin && s.SignedInWithSkipVerify && s.CA == "" {
 			continue
 		}
@@ -170,7 +170,7 @@ func storedLogins(dir string, store config.CredStore, report func(format string,
 		switch {
 		case errors.Is(gerr, config.ErrNoToken):
 		case gerr != nil:
-			report("the recorder cannot read the stored login of server entry %q from store %T: %v", name, store, gerr)
+			report("the recorder cannot read the stored login of profile %q from store %T: %v", name, store, gerr)
 		case tok != "":
 			entries[tok] = name
 		}
@@ -281,7 +281,7 @@ func skipVerifyDir(t *testing.T, entries map[string]config.Server, tokens map[st
 	t.Setenv(config.EnvCACert, "")
 	t.Setenv(execInfoEnv, "")
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: entries, TokenReuse: true, CredentialStore: "file"}
+	cfg := withEntries(&config.Config{TokenReuse: true, CredentialStore: "file"}, entries)
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
@@ -324,7 +324,7 @@ func tlsRefusal(t *testing.T, err error) (*clierr.Error, string) {
 
 // storedLoginLead is the start of the refusal of entry's stored login.
 func storedLoginLead(entry string) string {
-	return "the stored login of server entry " + clierr.ShellQuote(entry) +
+	return "the stored login of " + config.EntryLabel(entry) +
 		" is sent only over a connection that verifies the server, and --skip-verify does not change that; "
 }
 
@@ -332,13 +332,13 @@ func storedLoginLead(entry string) string {
 // with --skip-verify when marked.
 func execLoginEntryAt(url, ca string, marked bool) config.Server {
 	return config.Server{URL: url, CA: ca, Provenance: clierr.ProvenanceExecLogin, SignedInWithSkipVerify: marked,
-		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored"}, TokenUserID: "user-e2e"}
+		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored"}, User: config.UserByID("user-e2e")}
 }
 
 // userEntryAt is a user entry at url with the CA ca.
 func userEntryAt(url, ca string) config.Server {
 	return config.Server{URL: url, CA: ca, Provenance: clierr.ProvenanceDerived,
-		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored"}, TokenUserID: "user-e2e"}
+		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored"}, User: config.UserByID("user-e2e")}
 }
 
 // TestTheStoredLoginIsSentOnlyOverAVerifiedConnection asserts, against a
@@ -348,8 +348,8 @@ func userEntryAt(url, ca string) config.Server {
 // that has no saved CA and whose login came from a sign-in that did not
 // verify the server, reused by a call that passes --skip-verify. A refused
 // stored login fails the call with TLS_TRUST, names the entry and the
-// command that saves its CA, and for a plugin login entry the command that
-// deletes it.
+// command that saves its CA (none for a plugin login entry), and for a plugin
+// login entry the commands that remove it.
 func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 	const stored = "token-stored:never-created"
 	otherCA := selfSignedCAPEM(t)
@@ -373,7 +373,7 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "cluster": "c-test"})
 		_, msg := tlsRefusal(t, err)
 		assert.Zero(t, x.requests(), "no request reached the server")
-		assert.Contains(t, msg, "save the CA on the server entry")
+		assert.Contains(t, msg, "save the CA for the profiles at the server")
 	})
 	t.Run("a user entry, no cluster", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
@@ -381,7 +381,7 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		_, err := nativeToken(t, dir, store, "prod", map[string]string{"server": x.url, "user-id": "user-e2e", "auth-provider": "local"})
 		_, msg := tlsRefusal(t, err)
 		assert.Zero(t, x.requests(), "no request reached the server")
-		assert.Contains(t, msg, "save the CA on the server entry")
+		assert.Contains(t, msg, "save the CA for the profiles at the server")
 	})
 	t.Run("a user entry with no CA", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
@@ -405,8 +405,8 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		dir, store := skipVerifyDir(t, map[string]config.Server{name: execLoginEntryAt(x.url, "", false)}, map[string]string{name: stored})
 		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
 		msg := refused(t, x, err, name, true)
-		assert.Contains(t, msg, "rancher config update-server "+clierr.ShellQuote(name)+" --cacert <file>")
-		assert.Contains(t, msg, "; or delete server entry "+clierr.ShellQuote(name)+" with: rancher config delete-server "+clierr.ShellQuote(name)+"; then run kubectl again to sign in with --skip-verify;")
+		assert.NotContains(t, msg, string(config.SetServerCAWords), "no command saves the CA of a kubectl login")
+		assert.Contains(t, msg, "; or remove kubectl login "+clierr.ShellQuote(name)+" with: "+pluginLoginRemovalText(name)+"; then run kubectl again to sign in with --skip-verify;")
 	})
 	t.Run("a plugin login entry signed in with --skip-verify", func(t *testing.T) {
 		x := newImpostor(t, testrancher.Options{})
@@ -440,7 +440,7 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, false)
 		msg := refused(t, x, err, name, false)
 		assert.Contains(t, msg, "pass it with --cacerts", "a call without --skip-verify names its own remedy")
-		assert.NotContains(t, msg, "save the CA on server entry", "a call without --skip-verify names its own remedy only")
+		assert.NotContains(t, msg, "save the CA for the profiles at this server", "a call without --skip-verify names its own remedy only")
 		assert.False(t, x.received(stored))
 	})
 	t.Run("a user entry whose CA matches", func(t *testing.T) {
@@ -451,21 +451,37 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, x.received(login), "the stored login is sent over the connection the saved CA verified")
 	})
-	t.Run("a user entry whose CA matches, the CA read from a plugin login entry that sorts first", func(t *testing.T) {
-		// A call that names no entry reads the CA of the first entry by name
-		// with the URL, the plugin login entry, which has none; the plugin
-		// login is the only login it uses. The remedy saves the CA where the
-		// call reads it, not on the user entry that has one.
+	t.Run("a user entry whose CA matches, a plugin login entry that sorts first", func(t *testing.T) {
+		// A call that names no entry reads the CA of the first profile at the
+		// server, not of the plugin login entry that sorts before it: the CA
+		// matches, so the connection verifies the server and the plugin login
+		// is sent over it.
 		x := newImpostor(t, testrancher.Options{})
 		name := config.ExecLoginEntryName(x.url)
 		require.Less(t, name, "prod")
 		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, x.caPEM), name: execLoginEntryAt(x.url, "", false)},
 			map[string]string{name: stored})
 		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
-		_, msg := tlsRefusal(t, err)
-		assert.Zero(t, x.requests(), "no request reached the server")
-		assert.Contains(t, msg, "rancher config update-server "+clierr.ShellQuote(name)+" --cacert <file>")
-		assert.NotContains(t, msg, "update-server 'prod'")
+		require.NoError(t, err)
+		assert.True(t, x.received(stored), "the plugin login is sent over the connection the profile's CA verified")
+	})
+	t.Run("a user entry whose CA does not match, a plugin login entry that sorts first", func(t *testing.T) {
+		// The CA is read from the profile at the server, not from the plugin
+		// login entry that sorts before it. The profile's CA does not match:
+		// the plugin login is never sent, and the remedy replaces the CA of
+		// the profiles at the server through that profile, never through the
+		// kubectl login, which it offers only to remove.
+		x := newImpostor(t, testrancher.Options{})
+		name := config.ExecLoginEntryName(x.url)
+		require.Less(t, name, "prod")
+		dir, store := skipVerifyDir(t, map[string]config.Server{"prod": userEntryAt(x.url, otherCA), name: execLoginEntryAt(x.url, "", false)},
+			map[string]string{name: stored})
+		_, err := legacyToken(t, dir, store, map[string]string{"server": x.url, "cluster": "c-test"}, true)
+		msg := refused(t, x, err, name, true)
+		assert.False(t, x.received(stored))
+		assert.Contains(t, msg, "replace the CA saved for the profiles at this server with: "+plainSaveServerCACommand("prod")+"; "+config.CAFileMeaning)
+		assert.NotContains(t, msg, string(config.SetServerCAWords)+" "+clierr.ShellQuote(name))
+		assert.Contains(t, msg, "; or remove kubectl login "+clierr.ShellQuote(name)+" with: "+pluginLoginRemovalText(name)+"; then run kubectl again to sign in with --skip-verify;")
 	})
 	t.Run("the plugin's own sign-in with --skip-verify", func(t *testing.T) {
 		for _, cacerts := range []string{"", otherCA} {
@@ -482,7 +498,7 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 				cfg, err := config.Load(config.FilePath(dir))
 				require.NoError(t, err)
 				name := config.ExecLoginEntryName(x.url)
-				e, ok := cfg.Servers[name]
+				e, ok := cfg.LookupEntry(name)
 				require.True(t, ok, "the plugin wrote its login entry")
 				assert.True(t, e.SignedInWithSkipVerify, "the entry records the sign-in skipped verification")
 				assert.Empty(t, e.CA, "a CA the sign-in did not verify with is not saved")
@@ -518,7 +534,7 @@ func TestTheStoredLoginIsSentOnlyOverAVerifiedConnection(t *testing.T) {
 		assert.Equal(t, 1, x.f.LoginCount(), "the plugin signs in once to refresh the entry")
 		cfg, err := config.Load(config.FilePath(dir))
 		require.NoError(t, err)
-		e := cfg.Servers[name]
+		e := cfg.Entry(name)
 		login, err := store.GetToken(config.ServerRef{Name: name, URL: e.URL})
 		require.NoError(t, err)
 		assert.NotEqual(t, stored, login, "the entry holds the new login")
@@ -559,7 +575,12 @@ func TestNoStoredLoginGoesOverTheUnverifiedClient(t *testing.T) {
 		cred, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0, localPrompter())
 		require.NoError(t, err)
 		entry.URL = x.url
-		seedEntry(t, x.dir, x.store, "prod", entry, cred.Token, true)
+		name := "prod"
+		if entry.Provenance == clierr.ProvenanceExecLogin {
+			// A plugin login's name starts with exec-login-.
+			name = config.ExecLoginPrefix + name
+		}
+		seedEntry(t, x.dir, x.store, name, entry, cred.Token, true)
 		return x, cred.Token
 	}
 	noInsecureStoredLogin := func(t *testing.T, x *pluginFixture, login string) {
@@ -731,7 +752,7 @@ func TestTheRecorderChecksEveryClientAndEveryRequest(t *testing.T) {
 		send(t, c, "stored-login")
 		require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: "https://r.example.com"}, "replaced-login"))
 		rec.check()
-		assert.Equal(t, []string{`the stored login of server entry "prod" was sent over a client that skips TLS verification`}, reported,
+		assert.Equal(t, []string{`the stored login of profile "prod" was sent over a client that skips TLS verification`}, reported,
 			"the request is checked when it is sent")
 	})
 	// sendInsecure sends one request with bearer over a client of a recorder
@@ -749,7 +770,7 @@ func TestTheRecorderChecksEveryClientAndEveryRequest(t *testing.T) {
 	}
 	t.Run("a login held by a store that is not the file store", func(t *testing.T) {
 		_, got := sendInsecure(t, memoryLoginStore{logins: map[string]string{"prod": "memory-login"}}, "memory-login")
-		assert.Equal(t, []string{`the stored login of server entry "prod" was sent over a client that skips TLS verification`}, *got,
+		assert.Equal(t, []string{`the stored login of profile "prod" was sent over a client that skips TLS verification`}, *got,
 			"the request is checked against the recorder's own store")
 	})
 	t.Run("an entry with no stored login", func(t *testing.T) {
@@ -761,7 +782,7 @@ func TestTheRecorderChecksEveryClientAndEveryRequest(t *testing.T) {
 	t.Run("a store that cannot be read", func(t *testing.T) {
 		own, got := sendInsecure(t, memoryLoginStore{err: errors.New("store offline")}, "any-login")
 		require.Len(t, *got, 1, "a store the recorder cannot read fails the test")
-		assert.Contains(t, (*got)[0], "cannot read the stored login of server entry \"prod\" from store token.memoryLoginStore: store offline")
+		assert.Contains(t, (*got)[0], "cannot read the stored login of profile \"prod\" from store token.memoryLoginStore: store offline")
 		var atEnd []string
 		own.report = func(format string, args ...any) { atEnd = append(atEnd, fmt.Sprintf(format, args...)) }
 		own.check()

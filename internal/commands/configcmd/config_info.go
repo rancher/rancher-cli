@@ -3,6 +3,7 @@ package configcmd
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -19,7 +20,7 @@ type configInfoCmd struct{ dir string }
 // (env > config > default auto), with the auto-probe pin when one exists.
 // This is the one place that answers "which credential store am I actually
 // using": an env-supplied store never persists into config.yaml, so neither
-// the file nor `config list-servers` can reveal it.
+// the file nor the list of profiles can reveal it.
 // dir carries the same flag > env > XDG resolution every
 // config command receives from resolveDeps.
 func NewConfigInfo(dir string) runtime.Command { return &configInfoCmd{dir: dir} }
@@ -29,14 +30,14 @@ func (configInfoCmd) Describe() runtime.Descriptor {
 		Name:  "config status",
 		Usage: "Print config diagnostics: file path and effective credential store",
 		Desc: "Reports the resolved config file path (and whether it exists), " +
-			"the current server (empty when not logged in), " +
+			"the default profile (empty when none is set), " +
 			"and the effective credential-store policy with its source: the " +
 			"RANCHER_CLI_CREDENTIAL_STORE environment variable, the config " +
 			"file's credentialStore key, or the built-in default (auto). " +
 			"Under auto, also reports the backend pin a login recorded when present. " +
-			"With no pin it reports where the entries' stored credentials are: " +
-			"credentialStoreInUse, keychain when an entry has an identity record " +
-			"or file when only credentials.yaml holds them; credentialStoreError " +
+			"With no pin it reports where the stored credentials of the profiles and kubectl logins are: " +
+			"credentialStoreInUse, keychain when a profile or kubectl login has an identity record " +
+			"or file when only credentials.yaml has them; credentialStoreError " +
 			"when they are in both, which every credential command refuses; or, " +
 			"when nothing is stored, credentialStoreDefault, the OS-native " +
 			"keychain a login will try first on this platform (named from the " +
@@ -45,18 +46,18 @@ func (configInfoCmd) Describe() runtime.Descriptor {
 			"completion on/off; timeout: effective per-TAB budget after " +
 			"clamping/default; timeoutRaw: only when the stored value was " +
 			"clamped or unparseable). " +
-			"Also reports tokenReuse and, under servers, every entry whose current token is CLI-owned or that names superseded tokens: provenance, owner, expiry, logged-out state, and for each token the recovery sequence that revokes it. " +
-			"Also reports cacheWritesPaused: every entry whose exec-credential cache writes are paused while a change of its credential finishes, with the reason the pause stays - " +
-			"pinStep (a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout, config delete-server or config update-server --url finishes it), " +
+			"Also reports tokenReuse; under profiles, every profile, and under pluginLogins, every kubectl login whose current token the CLI created or that names superseded tokens: provenance, owner, expiry and logged-out state, and, for each profile or kubectl login that has tokens the CLI created, the recovery sequence that revokes each token. " +
+			"Also reports cacheWritesPaused: every profile or kubectl login whose exec-credential cache writes are paused while a change of its credential finishes, with the reason the pause stays - " +
+			"pinStep (a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout or auth delete-profile finishes it), " +
 			"changeRecordUnreadable (the store change record cannot be read, as credentialStoreChange reports; restore or move it aside), " +
-			"noLock (the change ran with RANCHER_CLI_CONFIG_NO_LOCK; a login or logout of the entry clears it), " +
+			"noLock (the change ran with RANCHER_CLI_CONFIG_NO_LOCK; a login or logout of that profile or kubectl login clears it), " +
 			"or none (the next exec-credential cache miss or credential change resumes it). " +
 			"Also reports credentialStoreChange when the directory has a credential store change record, read the way every " +
-			"`rancher auth login`, `rancher auth logout`, `rancher config delete-server` and `rancher config update-server --url` reads it before its own work: " +
+			"`rancher auth login`, `rancher auth logout` and `rancher auth delete-profile` reads it before its own work: " +
 			"state active (unfinished; those commands retry the work left), abandoned (a change that never started; the next of them removes it) " +
 			"or damaged (the record cannot be read or trusted, named by config.yaml or not; error names the file and what to do, and those commands refuse until it is restored or moved aside), " +
 			"the record's id, the id config.yaml names, the file, and under remaining each piece of work left: " +
-			"kind (delete or pin), entry, store, cannotFinish when no retry can finish it, and lastError. " +
+			"kind (delete or pin), entry (the profile or kubectl login a delete is for), store, cannotFinish when no retry can finish it, and lastError. " +
 			"A change whose last step finished is not reported. " +
 			"The first place to check when " +
 			"tab-completion shows no candidates.",
@@ -110,7 +111,7 @@ func (c configInfoCmd) Execute(_ context.Context, _ runtime.Input, _ runtime.Pro
 	fields := []field{
 		{clierr.Plain("path"), path},
 		{clierr.Plain("exists"), exists},
-		{clierr.Plain("currentServer"), cfg.CurrentServer},
+		{clierr.Plain("defaultProfile"), cfg.DefaultProfile},
 		{clierr.Plain("credentialStore"), policy},
 		{clierr.Plain("credentialStoreSource"), source},
 	}
@@ -152,19 +153,10 @@ func (c configInfoCmd) Execute(_ context.Context, _ runtime.Input, _ runtime.Pro
 	fields = append(fields, field{clierr.Plain("completion"), completionFields})
 	fields = append(fields, field{clierr.Plain("tokenReuse"), cfg.TokenReuse})
 
-	// Servers: every entry with CLI-owned tokens (current or records).
-	var serverSections []field
-	serverNames := make([]string, 0, len(cfg.Servers))
-	for n, s := range cfg.Servers {
-		if s.HoldsCLITokens() {
-			serverNames = append(serverNames, n)
-		}
-	}
-	slices.Sort(serverNames)
-	for _, n := range serverNames {
-		s := cfg.Servers[n]
-		serverSections = append(serverSections, field{clierr.Plain(n), entrySection(n, s)})
-	}
+	// Every profile, and every kubectl login with tokens the CLI created (current
+	// or records), each kind under its own key, as in config.yaml: the
+	// remedies that name a profile point here for the list of them.
+	profileNames, pluginLoginNames := slices.Sorted(maps.Keys(cfg.Profiles)), tokenHolders(cfg.PluginLogins)
 	var text clierr.Builder
 	renderFields(fields, "", &text)
 
@@ -194,24 +186,49 @@ func (c configInfoCmd) Execute(_ context.Context, _ runtime.Input, _ runtime.Pro
 	// The entries render from their own projections: entryReport owns the
 	// JSON shape (list-shaped records, shared with set-token-reuse),
 	// entrySection the text.
-	if len(serverSections) > 0 {
-		text.WriteString("servers:\n")
-		renderFields(serverSections, "  ", &text)
+	for _, kind := range []struct {
+		key   string
+		names []string
+	}{{"profiles", profileNames}, {"pluginLogins", pluginLoginNames}} {
+		if len(kind.names) == 0 {
+			continue
+		}
+		sections := make([]field, 0, len(kind.names))
+		for _, n := range kind.names {
+			sections = append(sections, field{clierr.Plain(n), entrySection(n, cfg.Entry(n))})
+		}
+		text.WriteString(kind.key + ":\n")
+		renderFields(sections, "  ", &text)
 	}
 
 	rendered := text.Filtered()
 	return runtime.Result{
 		Kind:       "ConfigInfo",
-		Data:       configData(cfg, fields, change, paused, serverNames),
+		Data:       configData(cfg, fields, change, paused, profileNames, pluginLoginNames),
 		Text:       rendered.Marked(),
 		StyledText: func(s style.Style) string { return styleConfigInfoText(rendered.WithoutMark(), s) },
 	}, nil
 }
 
+// tokenHolders is the names, sorted, of the entries in m that have
+// tokens the CLI created.
+func tokenHolders(m map[string]config.Server) []string {
+	var names []string
+	for n, s := range m {
+		if s.HoldsCLITokens() {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // configData is the json projection of config status: the fields, the
-// change record, the paused entries and the server entries. It writes no
-// text.
-func configData(cfg *config.Config, fields []field, change *config.ChangeRecordStatus, paused []config.PausedEntry, serverNames []string) map[string]any {
+// change record, the paused entries, the profiles and the plugin logins. It
+// writes no text. profiles and pluginLogins are always there, empty when
+// there is no profile or no kubectl login has tokens the CLI created, for a shape
+// a reader can rely on.
+func configData(cfg *config.Config, fields []field, change *config.ChangeRecordStatus, paused []config.PausedEntry, profileNames, pluginLoginNames []string) map[string]any {
 	data := projectFields(fields)
 	if change != nil {
 		data["credentialStoreChange"] = change
@@ -219,12 +236,12 @@ func configData(cfg *config.Config, fields []field, change *config.ChangeRecordS
 	if len(paused) > 0 {
 		data["cacheWritesPaused"] = paused
 	}
-	if len(serverNames) > 0 {
-		serverData := make(map[string]any, len(serverNames))
-		for _, n := range serverNames {
-			serverData[n] = entryReport(n, cfg.Servers[n])
+	for key, names := range map[string][]string{"profiles": profileNames, "pluginLogins": pluginLoginNames} {
+		entries := make(map[string]any, len(names))
+		for _, n := range names {
+			entries[n] = entryReport(n, cfg.Entry(n))
 		}
-		data["servers"] = serverData
+		data[key] = entries
 	}
 	return data
 }
@@ -286,11 +303,11 @@ func entrySection(name string, s config.Server) []field {
 	if s.Provenance != "" {
 		out = append(out, field{clierr.Plain("provenance"), string(s.Provenance)})
 	}
-	if s.TokenUserID != "" {
-		out = append(out, field{clierr.Plain("tokenUserId"), clierr.IDText(s.TokenUserID)})
+	if s.User.ID != "" {
+		out = append(out, field{clierr.Plain("tokenUserId"), clierr.IDText(s.User.ID)})
 	}
-	if s.TokenAuthConfig != "" {
-		out = append(out, field{clierr.Plain("tokenAuthConfig"), output.FilterValue(s.TokenAuthConfig)})
+	if s.AuthConfig != "" {
+		out = append(out, field{clierr.Plain("tokenAuthConfig"), output.FilterValue(s.AuthConfig)})
 	}
 	if s.CredentialExpiresAt != "" {
 		out = append(out, field{clierr.Plain("credentialExpiresAt"), output.FilterValue(s.CredentialExpiresAt)})
@@ -300,7 +317,7 @@ func entrySection(name string, s config.Server) []field {
 	}
 	switch {
 	case s.CLIOwned():
-		out = append(out, field{clierr.Plain("currentToken"), tokenSection(name, s.URL, *s.TokenRef, s.TokenUserID, s.CredentialExpiresAt)})
+		out = append(out, field{clierr.Plain("currentToken"), tokenSection(name, s.URL, *s.TokenRef, s.User.ID, s.CredentialExpiresAt)})
 	case s.CLICreated() && s.LoggedOutAt == "":
 		// The CLI created the token but never recorded its name: nothing
 		// can be revoked by name, and the surface says so rather than
@@ -348,7 +365,7 @@ func tokenSection(entry, serverURL string, ref clierr.TokenRef, userID, expiresA
 }
 
 // recoveryField is a recovery sequence with the assumption its commands
-// depend on as a trailing line, the same sentence delete-server and
+// depend on as a trailing line, the same sentence delete-profile and
 // set-token-reuse print, and a leading line that says who logs in (the
 // token's owner when known, else its owner or an administrator); for a v3
 // token it is the administrator's delete alone. Text only: the JSON side is
@@ -378,11 +395,11 @@ func recoveryField(entry, entryURL, serverURL, userID string, ref clierr.TokenRe
 func pauseReasonText(dir, entry, reason string) string {
 	switch reason {
 	case config.PauseReasonPinStep:
-		return "pinStep - a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout, config delete-server or config update-server --url finishes it"
+		return "pinStep - a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout or auth delete-profile finishes it"
 	case config.PauseReasonChangeRecordUnreadable:
 		return "changeRecordUnreadable - the credential store change record " + config.TransitionPath(dir) + " cannot be read; inspect it, then restore a valid copy or move it aside; credentialStoreChange says why it cannot be read"
 	case config.PauseReasonNoLock:
-		text := "noLock - the change ran with " + config.EnvConfigNoLock + "; a login or logout of the entry clears it"
+		text := "noLock - the change ran with " + config.EnvConfigNoLock + "; a login or logout of that profile or kubectl login clears it"
 		if login, ok := config.LoginHintFor(entry); ok {
 			return clierr.Text(text, clierr.Lead(": "), login)
 		}
@@ -394,14 +411,15 @@ func pauseReasonText(dir, entry, reason string) string {
 // configInfoSectionHeaders is the exact line config status always emits for
 // its nested sections: the completion block is unconditional (see
 // Execute's field list above), so "completion:" needs no presence check;
-// "servers:" appears only when there are CLI-owned tokens,
+// "profiles:" and "pluginLogins:" appear only when an entry of that kind
+// has tokens the CLI created,
 // "cacheWritesPaused:" only when an entry's cache writes are paused, and
 // "credentialStoreChange:" only when the directory has a change record to
 // report.
-var configInfoSectionHeaders = map[string]bool{"completion:": true, "servers:": true, "cacheWritesPaused:": true, "credentialStoreChange:": true}
+var configInfoSectionHeaders = map[string]bool{"completion:": true, "profiles:": true, "pluginLogins:": true, "cacheWritesPaused:": true, "credentialStoreChange:": true}
 
 // styleConfigInfoText applies config status's bold span to text, the plain
-// rendering built above: the "completion:", "servers:",
+// rendering built above: the "completion:", "profiles:", "pluginLogins:",
 // "cacheWritesPaused:" and "credentialStoreChange:" section labels, bold,
 // whole line. Every flat "key: value" line stays plain.
 func styleConfigInfoText(text string, s style.Style) string {

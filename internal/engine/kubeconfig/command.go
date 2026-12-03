@@ -9,11 +9,13 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/rancher/rancher-cli/internal/client/kube"
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/token"
 )
 
 // canonicalDir is config.CanonicalDir behind a package var, so a test can
@@ -28,6 +30,9 @@ type kubeconfigCmd struct {
 	roots   engine.RootClientFactory
 	// selection is the profile the run named; zero for the default.
 	selection config.Selection
+	// identity reads the Rancher user the server reports for the token of
+	// a run: the read auth status makes.
+	identity func(ctx context.Context, eff config.Effective) (string, error)
 }
 
 // NewKubeconfig builds the top-level `kubeconfig` command (local): it emits an
@@ -40,7 +45,7 @@ func NewCommand(dir string, store config.CredStore, clients engine.ClusterClient
 // NewCommandFor is NewCommand for a run that may name a profile: the
 // kubeconfig is written for that entry in place of the default.
 func NewCommandFor(dir string, store config.CredStore, clients engine.ClusterClientFactory, roots engine.RootClientFactory, sel config.Selection) runtime.Command {
-	return &kubeconfigCmd{dir: dir, store: store, clients: clients, roots: roots, selection: sel}
+	return &kubeconfigCmd{dir: dir, store: store, clients: clients, roots: roots, selection: sel, identity: provider.Identity}
 }
 
 func (kubeconfigCmd) Describe() runtime.Descriptor {
@@ -57,10 +62,12 @@ func (kubeconfigCmd) Describe() runtime.Descriptor {
 			"proxy-only file is printed and one notice on stderr says why. The user entry's env records this config directory, absolute, " +
 			"and RANCHER_CLI_CREDENTIAL_STORE (empty when the directory declares its store, else the value set now): the file works " +
 			"for this user on this machine only. Notices on stderr say so, and name the stored login kubectl's exec plugin will use when " +
-			"it is not this session's. The exec entry names that login's recorded owner with --user-id, and the plugin hands kubectl only " +
-			"that user's tokens; a notice says when the login records no owner. When the login also recorded the auth config its tokens " +
-			"are made through, the entry names it with --auth-provider beside --user-id, and the plugin hands kubectl only tokens made through it; " +
-			"a login that recorded none gets no --auth-provider, and no notice. installHint says how to install rancher, or how to " +
+			"it is not this session's. The exec block names a Rancher user with --user-id, and the plugin hands kubectl only that user's tokens: " +
+			"for a profile, the user the profile records (a profile that records none is refused); for a run with no profile (only " +
+			"RANCHER_CLI_URL and RANCHER_CLI_TOKEN, or a RANCHER_CLI_URL other than the server of the profile the run would use), the user the server " +
+			"reports for the token, read before anything is written (a failed read writes nothing). When the profile, or for a run with no profile " +
+			"the stored login the exec plugin will use, when it records that user, also recorded the auth config its tokens are made through, the exec block names it with --auth-provider " +
+			"beside --user-id, and the plugin hands kubectl only tokens made through it; one that recorded none gets no --auth-provider, and no notice. installHint says how to install rancher, or how to " +
 			"regenerate the file for another --exec-command.",
 		Flags: []runtime.ArgSpec{
 			cluster,
@@ -102,12 +109,22 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 		// the re-login shortcut instead of implying a blank machine.
 		return runtime.Result{}, cfg.ErrNotLoggedIn()
 	}
-
 	// Defense-in-depth: the pipeline's validateInput normally rejects a
 	// missing --cluster first, but Execute must be safe when called directly.
 	id := in.String("cluster")
 	if id == "" {
 		return runtime.Result{}, engine.ClusterRequiredError(engine.ClusterRequiredPlainMessage)
+	}
+	// A file written for a profile names the profile's Rancher user with
+	// --user-id, so the exec plugin's user check refuses the login of a
+	// later profile of the same name for another user. A profile whose
+	// user is not known gets no file.
+	var profile config.Server
+	if eff.ServerName != "" {
+		profile = cfg.Entry(eff.ServerName)
+		if err := unknownUserRefusal(eff.ServerName, profile.User.ID, id); err != nil {
+			return runtime.Result{}, err
+		}
 	}
 	execValue := in.String("exec-command")
 	command, commandIsPath, err := execCommand(execValue, execValue != "" || in.IsSet("exec-command"))
@@ -120,6 +137,14 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 	dir := canonicalDir(c.dir)
 	if dir == "" {
 		return runtime.Result{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("the config directory %s cannot be made absolute", clierr.ShellQuote(c.dir)))
+	}
+	// A file written for a run with no profile names the user the server
+	// reports for the token, read before anything is printed or written.
+	owner := profile.User.ID
+	if eff.ServerName == "" {
+		if owner, err = c.tokenUser(ctx, eff, id); err != nil {
+			return runtime.Result{}, err
+		}
 	}
 	id, err = c.clients.ResolveCluster(ctx, id)
 	if err != nil {
@@ -157,18 +182,25 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 		return runtime.Result{}, err
 	}
 
-	// The plugin's own lookup, run once: it decides the --user-id the
-	// exec entry carries and the notices below.
+	// The plugin's own lookup, run once: it decides the notices below and,
+	// for a run with no profile, the --auth-provider. The call carries the
+	// user the exec entry names.
 	lc := lookupCall{cfg: cfg, dir: dir, server: base, serverID: config.CanonicalServerIdentity(base),
-		name: entryName, clusterID: id, caSource: eff.CA, eff: eff, envToken: os.Getenv(config.EnvToken) != "", store: c.store}
+		name: entryName, clusterID: id, caSource: eff.CA, eff: eff, envToken: os.Getenv(config.EnvToken) != "", store: c.store,
+		userID: owner}
 	lk := lc.lookup()
-	owner, ownerNotice := lc.recordedOwner(lk)
+	authConfig := profile.AuthConfig
+	if eff.ServerName == "" {
+		authConfig = lc.recordedAuthConfig(lk, owner)
+	} else if !token.ValidAuthConfigName(authConfig) {
+		authConfig = ""
+	}
 
 	cluster := &clientcmdapi.Cluster{Server: base + "/k8s/clusters/" + id}
 	execArgs := []string{"auth", "get-token", "--server", base, "--cluster", id, "--name", entryName}
 	if owner != "" {
 		execArgs = append(execArgs, "--user-id", owner)
-		if authConfig := lc.recordedAuthConfig(lk); authConfig != "" {
+		if authConfig != "" {
 			execArgs = append(execArgs, "--auth-provider", authConfig)
 		}
 	}
@@ -244,9 +276,6 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 		if n := lookupNotice(lc, lk); !n.IsEmpty() {
 			p.Notice(n.Marked())
 		}
-		if !ownerNotice.IsEmpty() {
-			p.Notice(ownerNotice.Marked())
-		}
 		p.Notice(machineNotice(dir, store, command, commandIsPath).Marked())
 	}
 
@@ -255,4 +284,39 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 		return runtime.Result{}, err
 	}
 	return runtime.Result{RawBytes: b}, nil
+}
+
+// tokenUser is the Rancher user the server reports for the token of eff, read
+// as auth status reads it. A failed read keeps its code, retryability and
+// hint, and a user --user-id does not accept is refused: the exec entry of
+// every file names its user. A read the server forbids (RBAC: the token's
+// user may not create selfusers) names the two ways to a file: a token of a
+// user who can read itself, or a profile whose login records its user, from
+// which the file for cluster is written. The read runs only for a run with no
+// profile, whose token comes from RANCHER_CLI_TOKEN, and a run with --profile
+// is refused while that variable, or RANCHER_CLI_URL for another server, is
+// set: the profile's steps run with both unset.
+func (c *kubeconfigCmd) tokenUser(ctx context.Context, eff config.Effective, cluster string) (string, error) {
+	user, err := c.identity(ctx, eff)
+	if err != nil {
+		ce := clierr.From(err)
+		msg := "reading the Rancher user of the token: " + ce.Message + "; a kubeconfig names that user with --user-id, and no kubeconfig was written"
+		if ce.Code == clierr.CodeRBAC {
+			steps := clierr.NewSequence().
+				Then("", clierr.NewCommand(config.LoginWords).Placeholder("<name>").FlagValue("--url", config.CanonicalServerIdentity(eff.URL))).
+				Then("then ", kubeconfigAgain(cluster).ProfilePlaceholder("<name>"))
+			msg = clierr.Text(msg+"; use a token of a Rancher user who can read itself (the global roles user and user-base allow it), "+
+				"or, with "+config.EnvURL+" and "+config.EnvToken+" unset, log in to a profile and write the kubeconfig from it; <name> stands for a name of your choice",
+				clierr.Lead(": "), steps)
+		}
+		return "", clierr.Wrap(ce, msg)
+	}
+	switch {
+	case user == "":
+		return "", clierr.New(clierr.CodeValidation, "the server names no Rancher user for the token; a kubeconfig names that user with --user-id, and no kubeconfig was written")
+	case !token.ValidUserID(user):
+		return "", clierr.New(clierr.CodeValidation, "the server names the token's user "+clierr.ShellQuote(clierr.IDText(user))+
+			", which --user-id does not accept; no kubeconfig was written")
+	}
+	return user, nil
 }

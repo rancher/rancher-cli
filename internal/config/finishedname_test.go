@@ -191,11 +191,11 @@ func TestACommandsOwnDeleteNeverDeletesByAStepsAccount(t *testing.T) {
 	id, err := newTransitionID()
 	require.NoError(t, err)
 	require.NoError(t, writeTransition(dir, transitionManifest{Version: transitionVersion, ID: id, Steps: []transitionStep{{
-		Kind: transitionDelete, Entry: "prod", Source: backendKeychain,
+		Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendKeychain,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "prod-old"),
 		SourceAccountID: rec.ID,
 	}}}))
-	cfg := &Config{CredentialStore: "file", CredentialTransitionID: id, Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+	cfg := &Config{CredentialStore: "file", CredentialTransitionID: id, Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
 	// Another directory sharing this keychain has since put its

@@ -40,8 +40,8 @@ func seedRootConfig(t *testing.T, srv *httptest.Server) *clientFactory {
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "ca.pem")
 	require.NoError(t, os.WriteFile(certPath, pemFromServer(t, srv), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-		"currentServer: acme\nservers:\n  acme:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n"), 0o600))
+	writeConfig(t, dir,
+		"defaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n")
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "token-abc:secret"))
 	return newClientFactory(dir, store)
@@ -70,8 +70,8 @@ func TestRootClientRejectsUnknownCA(t *testing.T) {
 	defer srv.Close()
 	// Seed config WITHOUT the server's cert as CA (self-signed unknown CA).
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-		"currentServer: acme\nservers:\n  acme:\n    url: "+srv.URL+"\n"), 0o600))
+	writeConfig(t, dir,
+		"defaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n")
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "t:s"))
 	rc, err := newClientFactory(dir, store).Root()

@@ -40,7 +40,7 @@ func RequireLogin(eff config.Effective) error {
 		// server entries survive, and every command routed through this
 		// factory should answer with the re-login shortcut, not the
 		// blank-machine wording (falls back to it when truly blank).
-		return config.ErrNoServerFor(eff.KnownServers, eff.ServersWithCA, eff.DanglingDefault)
+		return config.ErrNoServerFor(eff.KnownProfiles, eff.KnownPluginLogins, eff.ServersWithCA, eff.DanglingDefault)
 	}
 	if eff.Token == "" {
 		// eff.URL is resolved (a current server or RANCHER_CLI_URL exists) but
@@ -61,7 +61,7 @@ func RequireLogin(eff config.Effective) error {
 			return eff.UnfinishedChange().Apply(ce)
 		}
 		return clierr.New(clierr.CodeAuth,
-			"no token for server; set "+config.EnvToken+", or unset "+config.EnvURL+" and use a configured server")
+			"no token for server; set "+config.EnvToken+", or unset "+config.EnvURL+" and use a profile")
 	}
 	return nil
 }

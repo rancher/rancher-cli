@@ -32,11 +32,11 @@ func seedLogout(t *testing.T, current string, servers ...string) (string, config
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
-		CurrentServer: current,
-		Servers:       map[string]config.Server{},
+		DefaultProfile: current,
+		Profiles:       map[string]config.Server{},
 	}
 	for _, s := range servers {
-		cfg.Servers[s] = config.Server{URL: "https://" + s + ".ex"}
+		cmdtest.SetEntry(cfg, s, config.Server{URL: "https://" + s + ".ex"})
 		require.NoError(t, store.SetToken(config.ServerRef{Name: s}, "id:sec"))
 	}
 	cfg.SetPath(config.FilePath(dir))
@@ -63,8 +63,8 @@ func TestLogoutNoArgLogsOutCurrent(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "acme", cfg.CurrentServer, "logout never clears the pointer, even for the current server")
-	_, ok := cfg.Servers["acme"]
+	assert.Equal(t, "acme", cfg.DefaultProfile, "logout never clears the pointer, even for the current server")
+	_, ok := cfg.LookupEntry("acme")
 	assert.True(t, ok, "server config entry kept") // token-only removal
 }
 
@@ -78,7 +78,7 @@ func TestLogoutByName(t *testing.T) {
 	require.NoError(t, err) // current untouched
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "acme", cfg.CurrentServer) // not unset (other != current)
+	assert.Equal(t, "acme", cfg.DefaultProfile) // not unset (other != current)
 }
 
 func TestLogoutUnknownNameIsNotFoundWithCandidates(t *testing.T) {
@@ -104,7 +104,7 @@ func TestLogoutAll(t *testing.T) {
 	require.ErrorIs(t, err, config.ErrNoToken)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "acme", cfg.CurrentServer, "logout --all no longer resets the pointer - a credential-less entry is a valid state")
+	assert.Equal(t, "acme", cfg.DefaultProfile, "logout --all no longer resets the pointer - a credential-less entry is a valid state")
 }
 
 // TestLogoutAllReachesAnEntryRemovedFromTheConfig asserts that `--all`
@@ -217,7 +217,7 @@ func TestLogoutAllCatchesOrphanedCacheEntries(t *testing.T) {
 	require.NoError(t, store.SetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), "tok-acme", time.Time{}, "kubeuser", "acme.ex", "c-1", config.CacheBindingForTest(dir, "", "")))
 	// Orphaned: no Server field at all (legacy bare entry).
 	require.NoError(t, store.SetCachedCred("legacy-bare", "tok-legacy", time.Time{}, "", "", "", config.CacheBindingForTest(dir, "", "")))
-	// Orphaned: cached against a host with no matching entry in cfg.Servers.
+	// Orphaned: cached against a host with no matching entry in the config.
 	require.NoError(t, store.SetCachedCred(config.CacheKey("kubeuser", "removed.ex", "c-1"), "tok-removed", time.Time{}, "kubeuser", "removed.ex", "c-1", config.CacheBindingForTest(dir, "", "")))
 
 	res, err := NewLogout(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Flag: map[string]bool{"all": true}}, ui.Discard())
@@ -255,7 +255,7 @@ func TestLogoutNoCurrentServer(t *testing.T) {
 }
 
 func TestLogoutCurrentServerMissing(t *testing.T) {
-	dir, _ := seedLogout(t, "ghost", "acme") // CurrentServer points at a name not in Servers
+	dir, _ := seedLogout(t, "ghost", "acme") // the default names no profile
 	_, err := NewLogout(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
@@ -267,8 +267,8 @@ func TestLogoutCurrentServerNotInServersMap(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "acme",
-		Servers:       map[string]config.Server{}, // server missing
+		DefaultProfile: "acme",
+		Profiles:       map[string]config.Server{}, // server missing
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -312,7 +312,7 @@ func TestLogoutAllDeletesOrphanedHelperCredential(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "exec:fake",
-		Servers:         map[string]config.Server{},
+		Profiles:        map[string]config.Server{},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -362,7 +362,7 @@ func TestLogoutAllSweepsOrphansWhenTheCacheWipeFails(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "exec:fake",
-		Servers:         map[string]config.Server{},
+		Profiles:        map[string]config.Server{},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -370,7 +370,7 @@ func TestLogoutAllSweepsOrphansWhenTheCacheWipeFails(t *testing.T) {
 	store, err := config.OpenStore("exec:fake", dir)
 	require.NoError(t, err)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "ghost", URL: "https://ghost.ex"}, "id:sec"))
-	require.NotEmpty(t, cmdtest.HelperCreds(t, statePath), "precondition: the helper holds the orphaned credential")
+	require.NotEmpty(t, cmdtest.HelperCreds(t, statePath), "precondition: the helper has the orphaned credential")
 
 	// A cache file the wipe cannot read, for a reason that has nothing to
 	// do with the helper credential.
@@ -412,7 +412,7 @@ func TestLogoutAllReportsBothCleanupFailures(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "file",
-		Servers:         map[string]config.Server{"acme": {URL: "https://acme.ex"}},
+		Profiles:        map[string]config.Server{"acme": {URL: "https://acme.ex"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -464,7 +464,7 @@ func TestLogoutAllReportsBothCleanupFailures(t *testing.T) {
 	require.ErrorIs(t, gerr, config.ErrNoToken)
 	after, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.False(t, after.Servers["acme"].Paused(), "the last config write, before the wipe and the sweep, resumed acme's cache writes")
+	assert.False(t, after.Entry("acme").Paused(), "the last config write, before the wipe and the sweep, resumed acme's cache writes")
 }
 
 // TestDeleteBothFailureKeepsBothCauses asserts what a run where both
@@ -521,7 +521,7 @@ func TestLogoutAllOrphanSweepFailureReportsWhatAlreadySucceeded(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "file",
-		Servers:         map[string]config.Server{"acme": {URL: "https://acme.ex"}},
+		Profiles:        map[string]config.Server{"acme": {URL: "https://acme.ex"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -573,7 +573,7 @@ func TestLogoutAllOrphanSweepFailureReportsWhatAlreadySucceeded(t *testing.T) {
 	require.ErrorIs(t, gerr, config.ErrNoToken, "acme's credential deletion is not undone by the later failure")
 	after, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.False(t, after.Servers["acme"].Paused(), "the last config write, before the sweep, resumed acme's cache writes")
+	assert.False(t, after.Entry("acme").Paused(), "the last config write, before the sweep, resumed acme's cache writes")
 }
 
 // TestDelegatedLoginConfigWriteFailureNeverStrandsHelperCredential asserts a
@@ -602,7 +602,7 @@ func TestDelegatedLoginConfigWriteFailureNeverStrandsHelperCredential(t *testing
 	// commit, before login's auth flow (and so its credential write) ever
 	// starts.
 	real := filepath.Join(dir, "config.real.yaml")
-	realCfg := &config.Config{CredentialStore: "exec:fake", Servers: map[string]config.Server{}}
+	realCfg := &config.Config{CredentialStore: "exec:fake", Profiles: map[string]config.Server{}}
 	realCfg.SetPath(real)
 	require.NoError(t, realCfg.Write())
 	require.NoError(t, os.Symlink(real, config.FilePath(dir)))
@@ -624,12 +624,12 @@ func TestDelegatedLoginConfigWriteFailureNeverStrandsHelperCredential(t *testing
 // survives --all exactly as it was.
 func TestLogoutAllNeverRepairsADanglingCurrentServer(t *testing.T) {
 	keyring.MockInit()
-	// CurrentServer points at a name not present in Servers (dangling pointer).
+	// The default names no profile (a dangling default).
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
-		CurrentServer: "ghost",
-		Servers:       map[string]config.Server{"acme": {URL: "https://acme.ex"}},
+		DefaultProfile: "ghost",
+		Profiles:       map[string]config.Server{"acme": {URL: "https://acme.ex"}},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -639,7 +639,7 @@ func TestLogoutAllNeverRepairsADanglingCurrentServer(t *testing.T) {
 	require.NoError(t, err)
 	cfgAfter, cerr := config.Load(config.FilePath(dir))
 	require.NoError(t, cerr)
-	assert.Equal(t, "ghost", cfgAfter.CurrentServer, "the dangling pointer is left exactly as it was")
+	assert.Equal(t, "ghost", cfgAfter.DefaultProfile, "the dangling pointer is left exactly as it was")
 }
 
 // TestDeleteFailureKeepsWhatWasDeleted asserts that a delete-step failure
@@ -744,7 +744,7 @@ func TestLogoutNeverClearsPointerAndOmitsCurrentServerClearedField(t *testing.T)
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "acme", cfg.CurrentServer, "current server untouched")
+	assert.Equal(t, "acme", cfg.DefaultProfile, "current server untouched")
 }
 
 // TestLogoutTextNoCurrentServerClearWhenOtherServer makes sure logging out a
@@ -760,7 +760,7 @@ func TestLogoutTextNoCurrentServerClearWhenOtherServer(t *testing.T) {
 
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, "acme", cfg.CurrentServer, "current server untouched")
+	assert.Equal(t, "acme", cfg.DefaultProfile, "current server untouched")
 }
 
 // TestStyleLogoutTextStripInvariant asserts auth logout's bold spans: each
@@ -792,7 +792,7 @@ func TestStyleLogoutTextStripInvariant(t *testing.T) {
 func TestLogoutStampsLoggedOutAtOnEveryTarget(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "file")
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{
 		"prod":  {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t"}},
 		"plain": {URL: "https://p.ex"},
 	}}
@@ -802,12 +802,12 @@ func TestLogoutStampsLoggedOutAtOnEveryTarget(t *testing.T) {
 	require.NoError(t, err)
 	cfg, _ = config.Load(config.FilePath(dir))
 	for _, name := range []string{"prod", "plain"} {
-		_, perr := time.Parse(time.RFC3339, cfg.Servers[name].LoggedOutAt)
+		_, perr := time.Parse(time.RFC3339, cfg.Entry(name).LoggedOutAt)
 		require.NoError(t, perr, name)
-		assert.Nil(t, cfg.Servers[name].TokenRef, name)
+		assert.Nil(t, cfg.Entry(name).TokenRef, name)
 	}
-	assert.Equal(t, clierr.ProvenanceDerived, cfg.Servers["prod"].Provenance)
-	assert.Equal(t, "prod", cfg.CurrentServer, "logout still never clears the pointer")
+	assert.Equal(t, clierr.ProvenanceDerived, cfg.Entry("prod").Provenance)
+	assert.Equal(t, "prod", cfg.DefaultProfile, "logout still never clears the pointer")
 }
 
 // TestLogoutTextEndsWithANewline asserts auth logout's text ends with a

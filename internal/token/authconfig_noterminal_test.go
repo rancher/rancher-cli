@@ -33,8 +33,8 @@ func TestTheNoTerminalRefusalNeverOffersCreateKubeconfig(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{
-				"prod": {URL: url, TokenUserID: "u-abc12", TokenAuthConfig: tc.recorded},
+			cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{
+				"prod": {URL: url, User: config.UserByID("u-abc12"), AuthConfig: tc.recorded},
 			}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
@@ -75,7 +75,7 @@ func TestAStoredLoginThatRancherRefusesToCreateFromReportsRancherAndRecordsNothi
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "%v", err)
 	assert.NotContains(t, ce.Message, "auth config", "Rancher's refusal is reported, not an auth config refusal")
-	assert.Empty(t, x.entryNamed("prod").TokenAuthConfig, "nothing is recorded")
+	assert.Empty(t, x.entryNamed("prod").AuthConfig, "nothing is recorded")
 
 	for _, reuse := range []bool{false, true} {
 		y := newAuthConfigFixture(t, reuse, testrancher.Options{})

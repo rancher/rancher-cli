@@ -60,12 +60,12 @@ func (legacyTokenCmd) Describe() runtime.Descriptor {
 			"--user is the cache-slot key and basic-auth username default; " +
 			"it does not pick a stored login, and the call never uses a " +
 			"login stored with `rancher auth login`: it uses the server's " +
-			"one plugin login entry while token reuse is on, whatever its " +
-			"user. Otherwise, and also when the server has several plugin login " +
-			"entries, it signs in. To use a stored login, write the kubeconfig with " +
+			"one kubectl login while token reuse is on, whatever its " +
+			"user. Otherwise, and also when the server has several kubectl " +
+			"logins, it signs in. To use a stored login, write the kubeconfig with " +
 			"`rancher kubeconfig`. " +
 			"--skip-verify applies to a new sign-in and to the reuse of a " +
-			"plugin login entry that has no saved CA and whose login came " +
+			"kubectl login that has no saved CA and whose login came " +
 			"from a sign-in that did not verify the server. Any other " +
 			"stored login is sent only over a connection that verifies the " +
 			"server. After the server rejects (HTTP 401) a stored login " +
@@ -79,7 +79,7 @@ func (legacyTokenCmd) Describe() runtime.Descriptor {
 			{Name: "auth-provider", Type: "string", Desc: "auth config `name` to sign in with (for example corp-ldap); a provider name or type such as openldap also works; with several matches the CLI asks, or lists them in the error"},
 			{Name: "auth-flow", Type: "string", Enum: AuthFlowValues(), Desc: "identity-provider `flow`", Env: []string{config.EnvOAuthAuthFlow, config.EnvLegacyOAuthAuthFlow}},
 			{Name: "cacerts", Type: "string", Desc: "PEM CA bundle `path` (legacy spelling of --cacert)", Env: []string{config.EnvCACert}},
-			{Name: "skip-verify", Type: "bool", Desc: "skip TLS verification for a new sign-in and for reuse of the plugin login entry it saves (insecure)"},
+			{Name: "skip-verify", Type: "bool", Desc: "skip TLS verification for a new sign-in and for reuse of the kubectl login it saves (insecure)"},
 		},
 		ServerAccess: runtime.ServerAccessWrite,
 		Auth:         true,
@@ -148,13 +148,18 @@ func (c legacyTokenCmd) execute(ctx context.Context, in runtime.Input, p runtime
 
 	// Cache miss: resolve the store lazily (config.yaml is needed for the
 	// credential-store policy; only runs on the slow path).
-	// config.LoadAndStore encapsulates the Load + NewLazyStore pairing used
-	// here and in resolveDeps (internal/cli/adapter.go), so a future change to
-	// that pairing (e.g. a migration check) stays in one place.
+	// config.LoadAndStoreWith is the load and store pairing used here and in
+	// resolveDeps (internal/cli/adapter.go), with the exec plugin's reading:
+	// a config file of another version is the empty config, with the stamp
+	// the anchor read before the root hook's load.
 	store := c.store
 	if store == nil {
 		var serr error
-		_, store, serr = config.LoadAndStore(dir, true)
+		stamp := ""
+		if anchor != nil {
+			stamp = anchor.Stamp
+		}
+		_, store, serr = config.LoadAndStoreWith(config.ReadForPlugin, dir, stamp, true)
 		if serr != nil {
 			serr = fromBelow(serr)
 			// warn (the fast-path probe's loose-permission finding) must

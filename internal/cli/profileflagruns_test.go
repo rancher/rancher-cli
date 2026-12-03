@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,7 +34,7 @@ func (f *profileFixture) loadEntries(t *testing.T) map[string]config.Server {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(f.dir))
 	require.NoError(t, err)
-	return cfg.Servers
+	return maps.Collect(cfg.Entries())
 }
 
 // TestAnAuthLoginWithAProfileNameThatMatchesNoServerEntryCreatesIt asserts that auth login
@@ -76,13 +77,10 @@ func TestTheProfileFlagAndVariableNeverChangeTheDefault(t *testing.T) {
 	writes := map[string]row{
 		"auth login":  {args: func(*profileFixture) []string { return []string{"auth", "login", "--token-stdin", "--no-verify"} }, profile: "carol", stdin: token},
 		"auth logout": {args: func(*profileFixture) []string { return []string{"auth", "logout"} }, profile: "bob"},
-		"config add-server": {args: func(f *profileFixture) []string {
-			return []string{"config", "add-server", "erin", "--url", f.url, "--cacert", f.caFile}
+		"auth set-server-ca": {args: func(f *profileFixture) []string {
+			return []string{"auth", "set-server-ca", "bob", "--cacert", f.caFile}
 		}, profile: "bob"},
-		"config update-server": {args: func(f *profileFixture) []string {
-			return []string{"config", "update-server", "bob", "--url", f.url, "--cacert", f.caFile}
-		}, profile: "bob"},
-		"config delete-server":     {args: func(*profileFixture) []string { return []string{"config", "delete-server", "carol"} }, profile: "bob"},
+		"auth delete-profile":      {args: func(*profileFixture) []string { return []string{"auth", "delete-profile", "carol"} }, profile: "carol"},
 		"auth set-default-profile": {args: func(*profileFixture) []string { return []string{"auth", "set-default-profile", "alice"} }, profile: "alice"},
 		"config set-completion":    {args: func(*profileFixture) []string { return []string{"config", "set-completion", "--timeout", "3s"} }, profile: "bob"},
 		"config set-token-reuse":   {args: func(*profileFixture) []string { return []string{"config", "set-token-reuse", "off"} }, profile: "bob"},
@@ -100,22 +98,21 @@ func TestTheProfileFlagAndVariableNeverChangeTheDefault(t *testing.T) {
 		{"auth logout", row{args: func(*profileFixture) []string { return []string{"auth", "logout", "--all"} }, profile: ""}},
 	}
 	writesNothing := map[string]string{
-		"auth delete-token":   "removes cached tokens, not config.yaml",
-		"auth get-token":      "the exec plugin, which never reads --profile or RANCHER_CLI_PROFILE",
-		"auth list-tokens":    "reads only",
-		"auth status":         "reads only",
-		"completion":          "prints a script",
-		"config edit":         "opens an editor; writes the file the editor saved",
-		"config list-servers": "reads only",
-		"config path":         "reads only",
-		"config status":       "reads only",
-		"skill install":       "writes the skill files",
-		"skill status":        "reads only",
-		"skill uninstall":     "removes the skill files",
-		"telemetry show":      "reads only",
-		"telemetry status":    "reads only",
-		"telemetry upload":    "sends stored events",
-		"token":               "the exec plugin shim, which never reads --profile or RANCHER_CLI_PROFILE",
+		"auth delete-token": "removes cached tokens, not config.yaml",
+		"auth get-token":    "the exec plugin, which never reads --profile or RANCHER_CLI_PROFILE",
+		"auth list-tokens":  "reads only",
+		"auth status":       "reads only",
+		"completion":        "prints a script",
+		"config edit":       "opens an editor; writes the file the editor saved",
+		"config path":       "reads only",
+		"config status":     "reads only",
+		"skill install":     "writes the skill files",
+		"skill status":      "reads only",
+		"skill uninstall":   "removes the skill files",
+		"telemetry show":    "reads only",
+		"telemetry status":  "reads only",
+		"telemetry upload":  "sends stored events",
+		"token":             "the exec plugin shim, which never reads --profile or RANCHER_CLI_PROFILE",
 	}
 	for _, c := range profileCommands(t) {
 		if c.class == profileSilent || c.class == profileChecked {
@@ -408,7 +405,7 @@ func TestEveryRemedyExpandedAtRunTimeIsAcceptedAndNamesTheProfile(t *testing.T) 
 // whose certificate the selected entry does not trust gives remedies that pass
 // the parser and the profile rules of the commands, with --profile bob and
 // with RANCHER_CLI_PROFILE=bob, against the default directory and against
-// --config <dir>: the update-server remedy names bob once.
+// --config <dir>: the set-server-ca remedy names bob once.
 func TestTheTLSRemedyOfAProfileIsAccepted(t *testing.T) {
 	restoreRawArgv(t)
 	for _, inDefault := range []bool{true, false} {
@@ -430,7 +427,7 @@ func TestTheTLSRemedyOfAProfileIsAccepted(t *testing.T) {
 				require.NotEmpty(t, commands, ce.Message)
 				for _, c := range commands {
 					words := assertRemedyAccepted(t, c)
-					assert.Contains(t, words, "update-server", f.dir)
+					assert.Contains(t, words, "set-server-ca", f.dir)
 					assert.Equal(t, !inDefault, slices.Contains(words, "--config"), "%q", c)
 				}
 			})
@@ -512,7 +509,7 @@ func TestAProfileNameWithALeadingDashIsWrittenInRemedies(t *testing.T) {
 	f := newProfileFixture(t)
 	cfg, err := config.Load(config.FilePath(f.dir))
 	require.NoError(t, err)
-	cfg.Servers["-x"] = config.Server{URL: f.url, TokenUserID: "user-x"}
+	setEntry(cfg, "-x", config.Server{URL: f.url, User: config.UserByID("user-x")})
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(f.dir).SetToken(config.ServerRef{Name: "-x", URL: f.url}, bobToken))
 	_, stderr, code := runCaptured(t, mustBuildRoot(t), []string{"--profile", "-x", "usage", "-o", "json"})
@@ -529,7 +526,7 @@ func TestAProfileNameWithALeadingDashIsWrittenInRemedies(t *testing.T) {
 // names that are also a flag of the CLI (-o, --read-only, --cluster) and for
 // -x, that no remedy a run prints writes --profile with the name, as the CLI
 // refuses a flag as the value of --profile; that the text says why; that the
-// remedies of auth login, auth set-default-profile and config update-server
+// remedies of auth login, auth set-default-profile and auth set-server-ca
 // that take a name stay, in a login refusal, in NO_DEFAULT_PROFILE with the
 // profile alone and with a second one, and in the warning of a login that does
 // not save a CA; and that every remedy command of those texts and of a usage
@@ -543,7 +540,7 @@ func TestAProfileNamedLikeAFlagGetsNoRemedyThatNeedsProfile(t *testing.T) {
 			f := newProfileFixture(t)
 			cfg, err := config.Load(config.FilePath(f.dir))
 			require.NoError(t, err)
-			cfg.Servers[name] = config.Server{URL: f.url}
+			setEntry(cfg, name, config.Server{URL: f.url})
 			require.NoError(t, config.NewFileStore(f.dir).SetToken(config.ServerRef{Name: name, URL: f.url}, bobToken))
 			require.NoError(t, cfg.Write())
 
@@ -571,13 +568,13 @@ func TestAProfileNamedLikeAFlagGetsNoRemedyThatNeedsProfile(t *testing.T) {
 			_, caStderr, caCode := runProfileWithStdin(t, []string{"--profile=" + name, "auth", "login", "--token-stdin", "--no-verify"}, "id:secret\n")
 			require.Zero(t, caCode, caStderr)
 			caWarning := clierr.RemedyOpenersToWord(caStderr)
-			assert.Contains(t, caWarning, "config update-server", "the CA warning keeps its remedy, which takes a name")
+			assert.Contains(t, caWarning, "auth set-server-ca", "the CA warning keeps its remedy, which takes a name")
 			assert.NotContains(t, caWarning, "--profile 'bob'")
 			assert.NotContains(t, caWarning, clierr.FlagProfileNote)
-			assert.NotContains(t, caWarning, "--profile '"+name+"' config update-server", "a remedy that takes a name gets no --profile")
+			assert.NotContains(t, caWarning, "--profile '"+name+"' auth set-server-ca", "a remedy that takes a name gets no --profile")
 			cfg, err = config.Load(config.FilePath(f.dir))
 			require.NoError(t, err)
-			cfg.Servers[name] = config.Server{URL: f.url, TokenUserID: "user-x"}
+			setEntry(cfg, name, config.Server{URL: f.url, User: config.UserByID("user-x")})
 			require.NoError(t, cfg.Write())
 
 			selected := runCLI("", "--profile="+name, "usage")
@@ -592,15 +589,15 @@ func TestAProfileNamedLikeAFlagGetsNoRemedyThatNeedsProfile(t *testing.T) {
 			login := runCLI("id:secret\n", "--profile="+name, "auth", "login", "--token-stdin", "--no-verify")
 			assert.Equal(t, clierr.CodeAuth, login.Code, login.Message)
 			checkRemedies(login)
-			assert.Contains(t, clierr.RemedyOpenersToWord(login.Message), "auth login <new-name> --url", "the remedy that takes a name stays")
+			assert.Contains(t, clierr.RemedyOpenersToWord(login.Message), "auth login --token-stdin -- '"+name+"'", "the remedy that takes a name stays")
 
 			for _, others := range [][]string{nil, {"bob"}} {
 				cfg, err := config.Load(config.FilePath(f.dir))
 				require.NoError(t, err)
-				cfg.CurrentServer = ""
-				cfg.Servers = map[string]config.Server{name: cfg.Servers[name]}
+				cfg.DefaultProfile = ""
+				cfg.Profiles, cfg.PluginLogins = map[string]config.Server{name: cfg.Entry(name)}, nil
 				for _, o := range others {
-					cfg.Servers[o] = config.Server{URL: f.url}
+					setEntry(cfg, o, config.Server{URL: f.url})
 				}
 				require.NoError(t, cfg.Write())
 				noDefault := runCLI("", "get", "cluster")

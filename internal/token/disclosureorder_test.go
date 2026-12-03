@@ -181,7 +181,7 @@ func TestAPluginOAuthDeviceSignInDisclosesBeforeItsCode(t *testing.T) {
 	t.Setenv(config.EnvCredentialStore, "")
 	so := splitOriginFacade(t)
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: true, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: true, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	cmd := tokenCmd{dir: dir, store: config.NewFileStore(dir), anchor: anchorFor(dir)}

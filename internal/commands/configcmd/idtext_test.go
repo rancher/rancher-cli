@@ -64,7 +64,7 @@ func TestAConfigStatusBlockWritesAnOwnerTheSameInEveryLine(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := config.Server{URL: server, Provenance: clierr.ProvenanceDerived, TokenUserID: tc.owner, TokenRef: &ext, CredentialExpiresAt: "2026-12-01T00:00:00Z",
+			s := config.Server{URL: server, Provenance: clierr.ProvenanceDerived, User: config.UserByID(tc.owner), TokenRef: &ext, CredentialExpiresAt: "2026-12-01T00:00:00Z",
 				SupersededTokens: []config.SupersededToken{{Ref: ext, UserID: tc.owner, SupersededAt: "2026-09-03T00:00:00Z"}}}
 
 			lines := markedLines(recordLines("x", s, ""))

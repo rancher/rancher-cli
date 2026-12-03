@@ -42,12 +42,14 @@ func TestSetTokenReuseOnOff(t *testing.T) {
 func TestSetTokenReuseOffListsDormantPluginLogins(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin,
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, TokenUserID: "user-a", CredentialExpiresAt: "2026-10-01T00:00:00Z",
-			SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"}}},
+	cfg := &config.Config{TokenReuse: true, Profiles: map[string]config.Server{
 		"prod": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-user"}},
-	}}
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin,
+				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, User: config.UserByID("user-a"), CredentialExpiresAt: "2026-10-01T00:00:00Z",
+				SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"}}},
+		}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res, err := NewSetTokenReuse(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"off"}}, ui.Discard())
@@ -63,7 +65,7 @@ func TestSetTokenReuseOffListsDormantPluginLogins(t *testing.T) {
 	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-old' --apply --yes", clierr.RemedyOpenersToWord(seq[1]), "the delete names the recovery entry for its one run")
 	text := res.Text
 	logout := strings.Index(text, "rancher auth logout 'exec-login-r.ex'")
-	del := strings.Index(text, "rancher config delete-server 'exec-login-r.ex'")
+	del := strings.Index(text, clierr.NewCommand(config.EditWords).String())
 	assert.True(t, logout > 0 && del > logout, "both removal commands, logout first: %s", text)
 	assert.Contains(t, text, "token-old")
 }
@@ -87,10 +89,10 @@ func TestSetTokenReuseCompletesOnOff(t *testing.T) {
 func TestTheTokenRecordsShowTheRecordedAuthConfig(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a", TokenAuthConfig: "corp-ldap",
+	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
+		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"), AuthConfig: "corp-ldap",
 			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}},
-		"exec-login-r.ex-2": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a",
+		"exec-login-r.ex-2": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"),
 			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live-2"}},
 	}}
 	cfg.SetPath(config.FilePath(dir))

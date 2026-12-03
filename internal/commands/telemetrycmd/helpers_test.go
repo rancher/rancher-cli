@@ -39,11 +39,13 @@ func newDir(t *testing.T) string {
 	return filepath.Join(t.TempDir(), "config")
 }
 
-// writeConfig writes config.yaml with text, creating the directory.
+// writeConfig writes config.yaml with text, the body of a file of the
+// version this build reads (cmdtest.ConfigYAML adds the version line),
+// creating the directory.
 func writeConfig(t *testing.T, dir, text string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(text), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cmdtest.ConfigYAML(text)), 0o600))
 }
 
 func readConfig(t *testing.T, dir string) string {

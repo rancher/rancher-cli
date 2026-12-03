@@ -1,5 +1,5 @@
 NAME:
-   rancher auth set-default-profile - Set the default profile (the server entry used when a run names none)
+   rancher auth set-default-profile - Set the default profile (the profile used when a run names none)
 
 USAGE:
    rancher auth set-default-profile [flags] [name]
@@ -14,4 +14,4 @@ GLOBAL FLAGS:
    --debug                     print telemetry upload details on stderr (development builds)
    --no-input                  never prompt; fail with an error when the input is ambiguous
    --output string, -o string  table|wide|json|yaml|name|template=<go-template>
-   --profile string            the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too
+   --profile string            the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too

@@ -10,6 +10,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/client/tlstrust"
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/remedytest"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/token"
@@ -43,8 +44,8 @@ func TestLogoutAllFailureDetailsPrintTheCertificateFailure(t *testing.T) {
 // says why.
 func TestANotRevokedCertificateFailurePrintsItsCommandsUnquoted(t *testing.T) {
 	t.Parallel()
-	message := "the server presented a certificate signed by an unknown authority; save it for entry 'prod' with: " +
-		clierr.Rancher + " config update-server 'prod' --cacert <file>"
+	message := "the server presented a certificate signed by an unknown authority; save it for the profiles at the server of profile 'prod' with: " +
+		clierr.NewCommand(config.SetServerCAWords).Arg("prod").FlagText(config.CAFileFlag).String()
 	notRevoked := []token.NotRevokedToken{{
 		Ref: &token.TokenRef{Kind: token.TokenKindExt, Name: "token-a"}, Source: "cache", Server: "https://r.example", Reason: "failed",
 		Code: clierr.CodeTLSTrust, Error: message,
@@ -79,7 +80,7 @@ func TestANotRevokedCertificateFailurePrintsItsCommandsUnquoted(t *testing.T) {
 			text := render(t, runtime.IO{RemedyDir: "/d\x01"}, d)
 			assert.NotContains(t, text, clierr.RemedyMarker, "no remedy marker is left")
 			assert.NotContains(t, text, `"`, "no quoted stub is left")
-			assert.NotContains(t, text, "config update-server", "no command is offered")
+			assert.NotContains(t, text, "auth set-server-ca", "no command is offered")
 			assert.NotContains(t, text, "auth logout --all", "no command is offered")
 			assert.Contains(t, text, runtime.UnprintableConfigDirNote)
 		})

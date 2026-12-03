@@ -45,8 +45,8 @@ func newBindingStamp() (string, error) { return randomHex(randomIDLen / 2) }
 
 // newCacheBindingID generates a server entry's cache binding id: 128
 // random bits in lower-case hex. A random value rather than a per-entry
-// counter, which would restart when `config delete-server` removes the
-// entry and a later login recreates it.
+// counter, which would restart when `auth delete-profile` removes the
+// profile and a later login recreates it.
 func newCacheBindingID() (string, error) { return randomHex(randomIDLen / 2) }
 
 // AdvanceCacheBinding gives an entry a fresh cache binding id, so every
@@ -228,7 +228,8 @@ type CacheBinding struct {
 	reuse              bool
 	built              bool
 	// refused marks a binding no record is written under on purpose: the
-	// call's lookup, over the binding's load, refuses the call.
+	// call's lookup, over the binding's load, refuses the call, or the call
+	// writes no record at all (NoCacheRecord).
 	refused bool
 	load    *Config
 	from    CredStore
@@ -260,8 +261,8 @@ type boundEntry struct {
 }
 
 func boundEntryOf(cfg *Config, name string) boundEntry {
-	s := cfg.Servers[name]
-	return boundEntry{name: name, id: s.CacheBindingID, paused: s.Paused(), authConfig: s.TokenAuthConfig}
+	s := cfg.Entry(name)
+	return boundEntry{name: name, id: s.CacheBindingID, paused: s.Paused(), authConfig: s.AuthConfig}
 }
 
 func boundEntriesOf(cfg *Config, names []string) []boundEntry {
@@ -283,7 +284,7 @@ func CacheBindingFor(dir string, cfg *Config, entry string) CacheBinding {
 	if cfg == nil {
 		return CacheBinding{}
 	}
-	s, ok := cfg.Servers[entry]
+	s, ok := cfg.LookupEntry(entry)
 	if !ok {
 		return CacheBinding{}
 	}
@@ -317,7 +318,7 @@ func CacheBindingForIdentified(dir string, cfg *Config, server, entry, userID, a
 	if cfg == nil {
 		return CacheBinding{}
 	}
-	s, ok := cfg.Servers[entry]
+	s, ok := cfg.LookupEntry(entry)
 	if !ok {
 		return CacheBinding{}
 	}
@@ -528,16 +529,16 @@ func (b CacheBinding) RecordAuthConfig(dir, name, authConfig string) (CacheBindi
 	}
 	wrote := false
 	tried, err := tryWithLock(dir, func() error {
-		cfg, err := Load(FilePath(dir))
+		cfg, err := readingOf(b.load).Load(dir, "")
 		if err != nil {
 			return err
 		}
-		s, ok := cfg.Servers[name]
-		if !ok || s.CacheBindingID != e.id || s.TokenUserID == "" || s.TokenAuthConfig != "" {
+		s, ok := cfg.LookupEntry(name)
+		if !ok || s.CacheBindingID != e.id || s.User.ID == "" || s.AuthConfig != "" {
 			return nil
 		}
-		s.TokenAuthConfig = authConfig
-		cfg.Servers[name] = s
+		s.AuthConfig = authConfig
+		cfg.SetEntry(name, s)
 		if err := writeStep("recordAuthConfig", cfg); err != nil {
 			return err
 		}
@@ -652,11 +653,11 @@ func (b CacheBinding) Paused() bool { return b.PausedEntry() != "" }
 // second plugin login entry for the server of a call that identifies a
 // user entry.
 func (b CacheBinding) withWritten(written *Config, name string, paused bool) CacheBinding {
-	s, ok := written.Servers[name]
+	s, ok := written.LookupEntry(name)
 	if !b.built || !ok || !b.listed {
 		return CacheBinding{}
 	}
-	wrote := boundEntry{name: name, id: s.CacheBindingID, paused: paused || s.Paused(), authConfig: s.TokenAuthConfig}
+	wrote := boundEntry{name: name, id: s.CacheBindingID, paused: paused || s.Paused(), authConfig: s.AuthConfig}
 	list := slices.Clone(b.list)
 	i, found := slices.BinarySearchFunc(list, name, func(e boundEntry, n string) int { return strings.Compare(e.name, n) })
 	if found {
@@ -704,6 +705,12 @@ var errCacheRecordRefused = errors.New("no cache record is written for a call it
 // stands. The next call's own refusal says why and what to do, so the
 // skipped write needs no notice of its own.
 func (b CacheBinding) Refused() bool { return b.refused }
+
+// NoCacheRecord is the binding of a call that writes no cache record whatever
+// it gets: the exec plugin's call that acts as on a bare install because a
+// credential file of the directory is of another version, whose record would
+// be bound to entries that build still uses.
+func NoCacheRecord() CacheBinding { return CacheBinding{refused: true} }
 
 // writable reports whether a record may be written under b: never when an
 // entry it is bound to was paused in the load.
@@ -877,13 +884,11 @@ func (a *CacheAnchor) validFor(key string, rec cachedCred) bool {
 // known kind, or missing or carrying a binding its kind does not have, is a
 // miss, never judged by another kind's rule.
 //
-// Ids compare by plain equality, the two empties included. An entry whose
-// login predates the binding id carries none, and a record made from it
-// carries none either; refusing that pair would make the cache useless for
-// such an entry until its next login, and it is not needed: every path
-// that removes or replaces the entry's credential, config delete-server
-// included, writes a fresh id first, and every entry a command creates
-// starts with one.
+// An empty id matches nothing, another empty id included. Every entry a
+// command creates starts with an id, and every path that removes or replaces
+// its credential writes a fresh one first: an entry without one comes from a
+// hand edit or another version of the CLI, and a record made from it, or by
+// another version under the same name, is a miss.
 func (c *Config) servesRecord(rec cachedCred) bool {
 	legacyShim := IsLegacyCacheSlot(rec.Name)
 	id := IdentifyEntry(c, rec.Server, rec.Name, rec.Cluster, legacyShim)
@@ -892,7 +897,7 @@ func (c *Config) servesRecord(rec cachedCred) bool {
 	}
 	// An entry whose URL cannot be used is refused by the lookup, so a record
 	// bound to it is a miss and the call reaches that refusal.
-	if id.Entry != "" && CheckServerURL(c.Servers[id.Entry].URL) != nil {
+	if id.Entry != "" && CheckServerURL(c.Entry(id.Entry).URL) != nil {
 		return false
 	}
 	if rec.TokenReuse != nil && *rec.TokenReuse != c.TokenReuse {
@@ -948,7 +953,7 @@ func (c *Config) servesRecord(rec cachedCred) bool {
 // exec plugin's lookups leave those entries out, so a record is bound to, and
 // compared with, the list of the others.
 func (c *Config) usableEntryNames(names []string) []string {
-	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return CheckServerURL(c.Servers[n].URL) != nil })
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return CheckServerURL(c.Entry(n).URL) != nil })
 }
 
 // namesUnusableEntry reports whether a live record names an entry whose URL
@@ -963,7 +968,7 @@ func (a *CacheAnchor) namesUnusableEntry(rec cachedCred) bool {
 // recordNamesUnusableEntry is namesUnusableEntry over the entries of c.
 func (c *Config) recordNamesUnusableEntry(rec cachedCred) bool {
 	unusable := func(n string) bool {
-		s, ok := c.Servers[n]
+		s, ok := c.LookupEntry(n)
 		return n != "" && ok && CheckServerURL(s.URL) != nil
 	}
 	if unusable(rec.Identified) || unusable(rec.Entry) {
@@ -986,8 +991,8 @@ func (c *Config) identifiedEntryOf(rec cachedCred) (Server, bool) {
 	if rec.Identified == "" || rec.Entry != rec.Identified || rec.CurrentServer != nil {
 		return Server{}, false
 	}
-	s, ok := c.Servers[rec.Entry]
-	if !ok || s.CacheBindingID != rec.BindingID {
+	s, ok := c.LookupEntry(rec.Entry)
+	if !ok || s.CacheBindingID == "" || s.CacheBindingID != rec.BindingID {
 		return Server{}, false
 	}
 	return s, true
@@ -1002,10 +1007,11 @@ func (c *Config) sameEntries(names []string, listed []cachedEntry, withAuthConfi
 		return false
 	}
 	for i, n := range names {
-		if listed[i].Name != n || c.Servers[n].CacheBindingID != listed[i].BindingID {
+		id := c.Entry(n).CacheBindingID
+		if listed[i].Name != n || id == "" || id != listed[i].BindingID {
 			return false
 		}
-		if withAuthConfig && c.Servers[n].TokenAuthConfig != listed[i].AuthConfig {
+		if withAuthConfig && c.Entry(n).AuthConfig != listed[i].AuthConfig {
 			return false
 		}
 	}
@@ -1014,9 +1020,11 @@ func (c *Config) sameEntries(names []string, listed []cachedEntry, withAuthConfi
 
 // staleRecord reports whether this record is one the reader can prove is
 // not its own to serve, which is the only case a reader deletes as
-// cleanup.
+// cleanup. A reader whose config ignores a file of another version proves
+// nothing about a record, which the other version may serve: only an
+// expired record is deleted then.
 func (a *CacheAnchor) staleRecord(key string, rec cachedCred) bool {
-	return a.judgeable() && !a.validFor(key, rec) && !a.namesUnusableEntry(rec)
+	return a.judgeable() && !a.Cfg.IgnoresFile() && !a.validFor(key, rec) && !a.namesUnusableEntry(rec)
 }
 
 // Confirm re-reads the binding stamp and reports whether it is still the
@@ -1109,7 +1117,9 @@ func (a *CacheAnchor) reload(r retry) (*CacheAnchor, error) {
 	if !r.seen {
 		next = NewCacheAnchor(a.Dir)
 	}
-	cfg, err := Load(FilePath(a.Dir))
+	// The reload reads the file the way the first load did: the exec plugin's
+	// reading builds its config again with the new stamp.
+	cfg, err := readingOf(a.Cfg).Load(a.Dir, next.Stamp)
 	if err != nil {
 		return nil, err
 	}
@@ -1152,6 +1162,12 @@ func CachedHit[T any](anchor *CacheAnchor, read func(*CacheAnchor) (T, bool, err
 
 	next, rerr := anchor.reload(again)
 	if rerr != nil {
+		// The refusal of a version that is not an integer, or of a body no
+		// build of this version writes, is the caller's to return, as at its
+		// first load; any other failure is a miss.
+		if IsConfigValidationRefusal(rerr) {
+			return zero, false, rerr
+		}
 		return zero, false, nil
 	}
 	value, hit, _, err = cachedAttempt(next, read)
@@ -1194,7 +1210,7 @@ func cachedAttempt[T any](a *CacheAnchor, read func(*CacheAnchor) (T, bool, erro
 // and more than one refuses the call.
 func (c *Config) PluginLoginEntries(server string) []string {
 	return slices.DeleteFunc(c.MatchingServerNames(server), func(n string) bool {
-		return c.Servers[n].Provenance != clierr.ProvenanceExecLogin
+		return c.Entry(n).Provenance != clierr.ProvenanceExecLogin
 	})
 }
 
@@ -1222,18 +1238,18 @@ func (c *Config) PluginLoginEntriesOf(server, userID, authConfig string) []strin
 // the entry's user is the user in use; a call with one keeps it. For a plugin
 // login entry the call's values alone filter, as it reads no other entry.
 func (c *Config) fallbackFilter(entry, userID, authConfig string) (user, auth string, ok bool) {
-	s := c.Servers[entry]
+	s := c.Entry(entry)
 	if s.Provenance == clierr.ProvenanceExecLogin {
 		return userID, authConfig, true
 	}
 	if userID == "" {
-		userID = s.TokenUserID
+		userID = s.User.ID
 	}
 	if userID == "" {
 		return "", authConfig, false
 	}
-	if authConfig == "" && userID == s.TokenUserID {
-		authConfig = s.TokenAuthConfig
+	if authConfig == "" && userID == s.User.ID {
+		authConfig = s.AuthConfig
 	}
 	return userID, authConfig, true
 }
@@ -1273,11 +1289,11 @@ func (c *Config) OwnedServerNames(server, userID, authConfig string) []string {
 // authConfig is set, either that auth config or none. The test reads the
 // entry's recorded values alone, whether or not it holds a credential.
 func (c *Config) owned(n, userID, authConfig string) bool {
-	s := c.Servers[n]
-	if s.TokenUserID != userID {
+	s := c.Entry(n)
+	if s.User.ID != userID {
 		return false
 	}
-	return authConfig == "" || s.TokenAuthConfig == "" || s.TokenAuthConfig == authConfig
+	return authConfig == "" || s.AuthConfig == "" || s.AuthConfig == authConfig
 }
 
 // answeringGroup picks, from items that passed the filter of a call with
@@ -1310,7 +1326,7 @@ func answeringGroup[T any](items []T, authConfig string, authOf func(T) string) 
 // (already filtered by PluginLoginEntriesOf) that answers for a call with
 // the auth config authConfig.
 func (c *Config) answeringPluginEntries(names []string, authConfig string) []string {
-	return answeringGroup(names, authConfig, func(n string) string { return c.Servers[n].TokenAuthConfig })
+	return answeringGroup(names, authConfig, func(n string) string { return c.Entry(n).AuthConfig })
 }
 
 // AnsweringPluginEntries is the plugin login entries that answer for a call
@@ -1327,7 +1343,7 @@ func (c *Config) AnsweringPluginEntries(server, userID, authConfig string) []str
 // recorded authConfig first (0), then the ones that recorded none (1).
 // Within a group the caller's own order stands.
 func (c *Config) OwnedGroupOrder(n, authConfig string) int {
-	if authConfig != "" && c.Servers[n].TokenAuthConfig == authConfig {
+	if authConfig != "" && c.Entry(n).AuthConfig == authConfig {
 		return 0
 	}
 	return 1
@@ -1339,7 +1355,7 @@ func (c *Config) OwnedGroupOrder(n, authConfig string) int {
 // record is bound to.
 func (c *Config) MatchingServerNames(server string) []string {
 	var names []string
-	for n, s := range c.Servers {
+	for n, s := range c.Entries() {
 		if SameServerURL(s.URL, server) {
 			names = append(names, n)
 		}
@@ -1348,8 +1364,8 @@ func (c *Config) MatchingServerNames(server string) []string {
 	return names
 }
 
-// entryInputRow is the fields of one server entry a cache record's validity
-// depends on.
+// entryInputRow is the fields of one profile or plugin login a cache
+// record's validity depends on.
 type entryInputRow struct {
 	url        string
 	bindingID  string
@@ -1358,32 +1374,36 @@ type entryInputRow struct {
 }
 
 // recordInputs is the config.yaml content an exec-credential cache record
-// is judged against: which entries exist, which URL each one answers for,
-// the cache binding id each one carries, the owner and the auth config each
-// one records, the current server and the token-reuse setting. The owners
-// and the auth configs decide which entries a call with --user-id reads; the last two decide which entry the
-// exec plugin's lookup reads for a call that names none, and whether it
-// reads the plugin's own login entries at all. A config write that leaves all of it
-// unchanged cannot make any record invalid, so it needs no fresh stamp;
-// one that changes any of it can, so it writes one.
+// is judged against: which profiles and plugin logins exist, which URL each
+// one answers for, the cache binding id each one carries, the owner and the
+// auth config each one records, and the token-reuse setting. The owners and
+// the auth configs decide which entries a call with --user-id reads; the
+// token-reuse setting decides whether the exec plugin reads its plugin
+// logins at all. A config write that leaves all of it unchanged cannot make
+// any record invalid, so it needs no fresh stamp; one that changes any of it
+// can, so it writes one. The default profile is not among them: the exec
+// plugin never reads it, and no record is bound to it.
 //
 // The predicate is evaluated rather than listed, so a config writer added
 // later cannot forget to stamp.
 type recordInputs struct {
-	entries       map[string]entryInputRow
-	currentServer string
-	tokenReuse    bool
+	profiles     map[string]entryInputRow
+	pluginLogins map[string]entryInputRow
+	tokenReuse   bool
 }
 
 func (c *Config) recordInputs() recordInputs {
-	out := recordInputs{entries: make(map[string]entryInputRow, len(c.Servers)), currentServer: c.CurrentServer, tokenReuse: c.TokenReuse}
-	for name, s := range c.Servers {
-		out.entries[name] = entryInputRow{url: s.URL, bindingID: s.CacheBindingID, owner: s.TokenUserID, authConfig: s.TokenAuthConfig}
+	rows := func(m map[string]Server) map[string]entryInputRow {
+		out := make(map[string]entryInputRow, len(m))
+		for name, s := range m {
+			out[name] = entryInputRow{url: s.URL, bindingID: s.CacheBindingID, owner: s.User.ID, authConfig: s.AuthConfig}
+		}
+		return out
 	}
-	return out
+	return recordInputs{profiles: rows(c.Profiles), pluginLogins: rows(c.PluginLogins), tokenReuse: c.TokenReuse}
 }
 
 // equal reports whether two loads give a cache record the same inputs.
 func (r recordInputs) equal(o recordInputs) bool {
-	return r.currentServer == o.currentServer && r.tokenReuse == o.tokenReuse && maps.Equal(r.entries, o.entries)
+	return r.tokenReuse == o.tokenReuse && maps.Equal(r.profiles, o.profiles) && maps.Equal(r.pluginLogins, o.pluginLogins)
 }

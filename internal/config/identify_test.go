@@ -12,7 +12,7 @@ import (
 // identified entry at another URL reported as such.
 func TestIdentifyEntry(t *testing.T) {
 	t.Parallel()
-	cfg := &Config{Servers: map[string]Server{
+	cfg := &Config{Profiles: map[string]Server{
 		"prod":       {URL: "https://r.ex"},
 		"prod-eu":    {URL: "https://r.ex"},
 		"prod-elsew": {URL: "https://elsewhere.ex"},

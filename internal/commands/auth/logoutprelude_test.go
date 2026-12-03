@@ -65,15 +65,20 @@ func TestLogoutValidatesBeforeThePrelude(t *testing.T) {
 
 // TestLogoutWithNoChangeRecordTakesNoTransitionLock asserts what the
 // prelude costs a logout on a directory with no change: one stat of the
-// record's path and no lock beyond the ones the logout already took.
+// record's path and no lock beyond the ones the logout already took. A
+// logout by name also stats the identity directory once more, for the
+// target's identity record it checks before any revoke or delete, and every
+// logout under the file store reads credentials.yaml once more, for the
+// version it checks at the same point. Each config load and each
+// credentials.yaml read parses the file once for its version.
 func TestLogoutWithNoChangeRecordTakesNoTransitionLock(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		all  bool
 		want map[string]int
 	}{
-		{"by name", false, map[string]int{"configload": 1, "credentialsread": 2, "dirstat": 1, "manifeststat": 2}},
-		{"--all", true, map[string]int{"configload": 1, "credentialsread": 2, "dirstat": 2, "manifeststat": 2}},
+		{"by name", false, map[string]int{"configload": 1, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 4}},
+		{"--all", true, map[string]int{"configload": 1, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 4}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := cmdtest.PreludeDir(t)

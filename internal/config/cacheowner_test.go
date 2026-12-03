@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -21,22 +22,24 @@ func stamped(c *Config, s string) *Config {
 // prod and staging, with prod current, her plugin login entry, bob's
 // entry and an entry that records no owner, and an entry at another URL.
 func ownerConfig() *Config {
-	return &Config{CurrentServer: "prod", TokenReuse: true, Servers: map[string]Server{
-		"prod":              {URL: "https://r.ex", CacheBindingID: "b-prod", TokenUserID: "u-alice"},
-		"staging":           {URL: "https://r.ex", CacheBindingID: "b-staging", TokenUserID: "u-alice"},
-		"exec-login-r.ex":   {URL: "https://r.ex", CacheBindingID: "b-plugin", TokenUserID: "u-alice", Provenance: clierr.ProvenanceExecLogin},
-		"bobs":              {URL: "https://r.ex", CacheBindingID: "b-bob", TokenUserID: "u-bob"},
-		"unowned":           {URL: "https://r.ex", CacheBindingID: "b-unowned"},
-		"elsewhere":         {URL: "https://other.ex", CacheBindingID: "b-else", TokenUserID: "u-alice"},
-		"exec-login-r.ex-b": {URL: "https://r.ex", CacheBindingID: "b-plugin-bob", TokenUserID: "u-bob", Provenance: clierr.ProvenanceExecLogin},
-	}}
+	return &Config{DefaultProfile: "prod", TokenReuse: true, Profiles: map[string]Server{
+		"prod":      {URL: "https://r.ex", CacheBindingID: "b-prod", User: UserByID("u-alice")},
+		"staging":   {URL: "https://r.ex", CacheBindingID: "b-staging", User: UserByID("u-alice")},
+		"bobs":      {URL: "https://r.ex", CacheBindingID: "b-bob", User: UserByID("u-bob")},
+		"unowned":   {URL: "https://r.ex", CacheBindingID: "b-unowned"},
+		"elsewhere": {URL: "https://other.ex", CacheBindingID: "b-else", User: UserByID("u-alice")},
+	},
+		PluginLogins: map[string]Server{
+			"exec-login-r.ex":   {URL: "https://r.ex", CacheBindingID: "b-plugin", User: UserByID("u-alice"), Provenance: clierr.ProvenanceExecLogin},
+			"exec-login-r.ex-b": {URL: "https://r.ex", CacheBindingID: "b-plugin-bob", User: UserByID("u-bob"), Provenance: clierr.ProvenanceExecLogin},
+		}}
 }
 
 // TestExecLoginEntryNameForNamesTheServerAndTheUser asserts a plugin login
 // entry's name is the server's with the user id after it, the name of the
 // server alone for a call without one, and that the longest name the
-// credential store takes is the 500-character account less the 32-character
-// id and the colon.
+// credential store takes is the 500-character account less the plugin login
+// prefix, the 32-character id and the colon.
 func TestExecLoginEntryNameForNamesTheServerAndTheUser(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "exec-login-r.example.com-u-abc12", ExecLoginEntryNameFor("https://r.example.com", "u-abc12", ""))
@@ -44,8 +47,10 @@ func TestExecLoginEntryNameForNamesTheServerAndTheUser(t *testing.T) {
 	assert.Equal(t, ExecLoginEntryName("https://r.example.com"), ExecLoginEntryNameFor("https://r.example.com", "", ""))
 	assert.Nil(t, ValidateEntryName("x"))
 	assert.NotNil(t, ValidateEntryName(ExecLoginEntryNameFor("https://r.example.com", "u-abc12", "")), "the reserved prefix keeps it out of auth login")
-	assert.Equal(t, 467, MaxEntryNameLength)
-	assert.Equal(t, 500, len(keychainAccount(string(make([]byte, identityIDLen)), string(make([]byte, MaxEntryNameLength)))))
+	assert.Equal(t, 454, MaxEntryNameLength)
+	longest := ExecLoginPrefix + strings.Repeat("x", MaxEntryNameLength-len(ExecLoginPrefix))
+	assert.Equal(t, 500, len(keychainAccount(yamlHex(identityIDLen), longest)))
+	assert.Less(t, len(keychainAccount(yamlHex(identityIDLen), strings.Repeat("x", MaxEntryNameLength))), 500, "a profile's prefix is the shorter one")
 }
 
 // TestTheOwnerRecordIsBoundToTheEntriesRecordingTheUser asserts the record
@@ -67,7 +72,7 @@ func TestTheOwnerRecordIsBoundToTheEntriesRecordingTheUser(t *testing.T) {
 
 	for _, name := range []string{"prod", "staging", "bobs"} {
 		moved := ownerConfig()
-		moved.CurrentServer = name
+		moved.DefaultProfile = name
 		got = CacheBindingForOwner("/d", moved, "https://r.ex", "u-alice", "").record("tok", time.Time{}, "", "https://r.ex", "c-1")
 		require.NotNil(t, got.CurrentServer)
 		assert.Empty(t, *got.CurrentServer, "the current server is no input, whichever entry it is: %s", name)
@@ -101,26 +106,26 @@ func TestAnOwnerRecordIsServedOnlyWhileTheUsersEntriesAreAsTheyWere(t *testing.T
 	}{
 		{"nothing changes", func(*Config) {}, true},
 		{"another user's entry is added", func(c *Config) {
-			c.Servers["more-bob"] = Server{URL: server, TokenUserID: "u-bob", CacheBindingID: "b-more"}
+			c.SetEntry("more-bob", Server{URL: server, User: UserByID("u-bob"), CacheBindingID: "b-more"})
 		}, true},
-		{"another user's entry changes", func(c *Config) { s := c.Servers["bobs"]; s.CacheBindingID = "b-bob2"; c.Servers["bobs"] = s }, true},
-		{"another user's entry goes", func(c *Config) { delete(c.Servers, "bobs") }, true},
-		{"an entry at another URL changes", func(c *Config) { s := c.Servers["elsewhere"]; s.CacheBindingID = "x"; c.Servers["elsewhere"] = s }, true},
-		{"an entry of the user's changes id", func(c *Config) { s := c.Servers["staging"]; s.CacheBindingID = "b-staging2"; c.Servers["staging"] = s }, false},
+		{"another user's entry changes", func(c *Config) { s := c.Entry("bobs"); s.CacheBindingID = "b-bob2"; c.SetEntry("bobs", s) }, true},
+		{"another user's entry goes", func(c *Config) { c.DeleteEntry("bobs") }, true},
+		{"an entry at another URL changes", func(c *Config) { s := c.Entry("elsewhere"); s.CacheBindingID = "x"; c.SetEntry("elsewhere", s) }, true},
+		{"an entry of the user's changes id", func(c *Config) { s := c.Entry("staging"); s.CacheBindingID = "b-staging2"; c.SetEntry("staging", s) }, false},
 		{"the plugin login entry changes id", func(c *Config) {
-			s := c.Servers["exec-login-r.ex"]
+			s := c.Entry("exec-login-r.ex")
 			s.CacheBindingID = "x"
-			c.Servers["exec-login-r.ex"] = s
+			c.SetEntry("exec-login-r.ex", s)
 		}, false},
-		{"an entry of the user's goes", func(c *Config) { delete(c.Servers, "staging") }, false},
+		{"an entry of the user's goes", func(c *Config) { c.DeleteEntry("staging") }, false},
 		{"a new entry of the user's appears", func(c *Config) {
-			c.Servers["more"] = Server{URL: server, TokenUserID: "u-alice", CacheBindingID: "b-more"}
+			c.SetEntry("more", Server{URL: server, User: UserByID("u-alice"), CacheBindingID: "b-more"})
 		}, false},
-		{"an entry with no owner becomes the user's", func(c *Config) { s := c.Servers["unowned"]; s.TokenUserID = "u-alice"; c.Servers["unowned"] = s }, false},
-		{"another user's entry becomes the user's", func(c *Config) { s := c.Servers["bobs"]; s.TokenUserID = "u-alice"; c.Servers["bobs"] = s }, false},
-		{"an entry of the user's becomes another user's", func(c *Config) { s := c.Servers["staging"]; s.TokenUserID = "u-bob"; c.Servers["staging"] = s }, false},
-		{"the current server moves to another of the user's", func(c *Config) { c.CurrentServer = "staging" }, true},
-		{"the current server moves off the user's entries", func(c *Config) { c.CurrentServer = "bobs" }, true},
+		{"an entry with no owner becomes the user's", func(c *Config) { s := c.Entry("unowned"); s.User = UserByID("u-alice"); c.SetEntry("unowned", s) }, false},
+		{"another user's entry becomes the user's", func(c *Config) { s := c.Entry("bobs"); s.User = UserByID("u-alice"); c.SetEntry("bobs", s) }, false},
+		{"an entry of the user's becomes another user's", func(c *Config) { s := c.Entry("staging"); s.User = UserByID("u-bob"); c.SetEntry("staging", s) }, false},
+		{"the current server moves to another of the user's", func(c *Config) { c.DefaultProfile = "staging" }, true},
+		{"the current server moves off the user's entries", func(c *Config) { c.DefaultProfile = "bobs" }, true},
 		{"token reuse is turned off", func(c *Config) { c.TokenReuse = false }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,17 +192,17 @@ func TestTheIdentifiedRecordListsOnlyThePluginLoginEntriesRecordingTheUser(t *te
 
 	assert.True(t, anchorFor(ownerConfig()).valid(alice))
 	other := ownerConfig()
-	s := other.Servers["exec-login-r.ex-b"]
+	s := other.Entry("exec-login-r.ex-b")
 	s.CacheBindingID = "x"
-	other.Servers["exec-login-r.ex-b"] = s
+	other.SetEntry("exec-login-r.ex-b", s)
 	assert.True(t, anchorFor(other).valid(alice), "another user's plugin login entry changing leaves the record served")
 	own := ownerConfig()
-	s = own.Servers["exec-login-r.ex"]
+	s = own.Entry("exec-login-r.ex")
 	s.CacheBindingID = "x"
-	own.Servers["exec-login-r.ex"] = s
+	own.SetEntry("exec-login-r.ex", s)
 	assert.False(t, anchorFor(own).valid(alice))
 	second := ownerConfig()
-	second.Servers["exec-login-two"] = Server{URL: server, TokenUserID: "u-alice", CacheBindingID: "b2", Provenance: clierr.ProvenanceExecLogin}
+	second.SetEntry("exec-login-two", Server{URL: server, User: UserByID("u-alice"), CacheBindingID: "b2", Provenance: clierr.ProvenanceExecLogin})
 	assert.False(t, anchorFor(second).valid(alice), "a second entry of the user's refuses the fallback")
 }
 
@@ -212,14 +217,16 @@ func TestTheFallbackFiltersByTheAuthConfigTheEntryRecords(t *testing.T) {
 	t.Parallel()
 	const server = "https://r.ex"
 	build := func() *Config {
-		return &Config{TokenReuse: true, Servers: map[string]Server{
-			"prod":          {URL: server, CacheBindingID: "b-prod", TokenUserID: "u-alice", TokenAuthConfig: "ldap"},
-			"plain":         {URL: server, CacheBindingID: "b-plain", TokenUserID: "u-alice"},
-			"exec-login-a":  {URL: server, CacheBindingID: "b-a", TokenUserID: "u-alice", TokenAuthConfig: "ldap", Provenance: clierr.ProvenanceExecLogin},
-			"exec-login-b":  {URL: server, CacheBindingID: "b-b", TokenUserID: "u-alice", TokenAuthConfig: "github", Provenance: clierr.ProvenanceExecLogin},
-			"exec-login-c":  {URL: server, CacheBindingID: "b-c", TokenUserID: "u-alice", Provenance: clierr.ProvenanceExecLogin},
-			"exec-login-bo": {URL: server, CacheBindingID: "b-bo", TokenUserID: "u-bob", TokenAuthConfig: "ldap", Provenance: clierr.ProvenanceExecLogin},
-		}}
+		return &Config{TokenReuse: true, Profiles: map[string]Server{
+			"prod":  {URL: server, CacheBindingID: "b-prod", User: UserByID("u-alice"), AuthConfig: "ldap"},
+			"plain": {URL: server, CacheBindingID: "b-plain", User: UserByID("u-alice")},
+		},
+			PluginLogins: map[string]Server{
+				"exec-login-a":  {URL: server, CacheBindingID: "b-a", User: UserByID("u-alice"), AuthConfig: "ldap", Provenance: clierr.ProvenanceExecLogin},
+				"exec-login-b":  {URL: server, CacheBindingID: "b-b", User: UserByID("u-alice"), AuthConfig: "github", Provenance: clierr.ProvenanceExecLogin},
+				"exec-login-c":  {URL: server, CacheBindingID: "b-c", User: UserByID("u-alice"), Provenance: clierr.ProvenanceExecLogin},
+				"exec-login-bo": {URL: server, CacheBindingID: "b-bo", User: UserByID("u-bob"), AuthConfig: "ldap", Provenance: clierr.ProvenanceExecLogin},
+			}}
 	}
 	cfg := build()
 	assert.Equal(t, []string{"exec-login-a"}, cfg.AnsweringFallbackPluginEntries(server, "prod", "", ""), "the entry's auth config, then the user's logins that recorded it")
@@ -234,9 +241,9 @@ func TestTheFallbackFiltersByTheAuthConfigTheEntryRecords(t *testing.T) {
 	anchorFor := func(c *Config) *CacheAnchor { return &CacheAnchor{Dir: "/d", Stamp: "s", Cfg: stamped(c, "s")} }
 	assert.True(t, anchorFor(build()).valid(rec))
 	later := build()
-	c := later.Servers["exec-login-c"]
-	c.TokenAuthConfig = "ldap"
-	later.Servers["exec-login-c"] = c
+	c := later.Entry("exec-login-c")
+	c.AuthConfig = "ldap"
+	later.SetEntry("exec-login-c", c)
 	assert.False(t, anchorFor(later).valid(rec), "a listed entry that recorded an auth config since ends the record")
 }
 

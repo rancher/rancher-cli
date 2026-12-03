@@ -65,7 +65,7 @@ func TestListTokensShowsTheTokenEachRecordNames(t *testing.T) {
 func TestListTokensShowsTheAuthConfigTheRecordServes(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1", TokenUserID: "user-alice"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1", User: config.UserByID("user-alice")}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	loaded, err := config.Load(config.FilePath(dir))

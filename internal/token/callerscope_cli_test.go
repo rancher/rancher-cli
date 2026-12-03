@@ -82,7 +82,7 @@ func storedLoginCLIDir(t *testing.T, url string) string {
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(config.EnvToken, "")
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: url}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: url}, gatedSeed))

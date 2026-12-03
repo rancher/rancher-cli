@@ -1,11 +1,11 @@
 NAME:
-   rancher auth logout - Clear stored login credentials for a server
+   rancher auth logout - Clear stored login credentials for a profile or kubectl login
 
 USAGE:
    rancher auth logout [flags] [name]
 
 FLAGS:
-   --all       log out of all configured servers
+   --all       log out of all profiles and kubectl logins
    --help, -h  show help
 
 GLOBAL FLAGS:
@@ -14,4 +14,4 @@ GLOBAL FLAGS:
    --debug                     print telemetry upload details on stderr (development builds)
    --no-input                  never prompt; fail with an error when the input is ambiguous
    --output string, -o string  table|wide|json|yaml|name|template=<go-template>
-   --profile string            the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too
+   --profile string            the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too

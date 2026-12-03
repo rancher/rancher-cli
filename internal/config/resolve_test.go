@@ -67,8 +67,8 @@ func (s stubStore) ResolvedBackend() (string, bool) { return "", true }
 func TestEffectiveSurfacesStoreError(t *testing.T) {
 	t.Parallel()
 	c := &Config{
-		CurrentServer: "acme",
-		Servers:       map[string]Server{"acme": {URL: "https://r.ex"}},
+		DefaultProfile: "acme",
+		Profiles:       map[string]Server{"acme": {URL: "https://r.ex"}},
 	}
 	t.Run("non-ErrNoToken failure surfaces as credential store error", func(t *testing.T) {
 		t.Parallel()
@@ -88,8 +88,8 @@ func TestEffectiveFromFile(t *testing.T) {
 	store := NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(ServerRef{Name: "acme"}, "id:secret"))
 	c := &Config{
-		CurrentServer: "acme",
-		Servers:       map[string]Server{"acme": {URL: "https://r.ex", CA: "PEM"}},
+		DefaultProfile: "acme",
+		Profiles:       map[string]Server{"acme": {URL: "https://r.ex", CA: "PEM"}},
 	}
 	t.Run("file values", func(t *testing.T) {
 		eff, err := c.Effective(store)
@@ -156,8 +156,8 @@ func TestEffectiveClearsCAAndNameOnDivergentEnvURL(t *testing.T) {
 	store := NewFileStore(t.TempDir())
 	require.NoError(t, store.SetToken(ServerRef{Name: "prod"}, "id:secret"))
 	c := &Config{
-		CurrentServer: "prod",
-		Servers:       map[string]Server{"prod": {URL: "https://prod.example.com", CA: "PROD-CA"}},
+		DefaultProfile: "prod",
+		Profiles:       map[string]Server{"prod": {URL: "https://prod.example.com", CA: "PROD-CA"}},
 	}
 
 	t.Run("divergent RANCHER_CLI_URL clears the stored CA and server name", func(t *testing.T) {
@@ -426,8 +426,8 @@ func TestIsDefaultDir(t *testing.T) {
 // effectiveTestConfig is a one-server config with the current-server pointer set.
 func effectiveTestConfig(name, url string) *Config {
 	return &Config{
-		CurrentServer: name,
-		Servers:       map[string]Server{name: {URL: url}},
+		DefaultProfile: name,
+		Profiles:       map[string]Server{name: {URL: url}},
 	}
 }
 
@@ -507,8 +507,8 @@ func TestSameServerURLMatchesCanonicalForm(t *testing.T) {
 func TestEffectiveKeepsKnownServersWithResolvedContext(t *testing.T) {
 	store := NewFileStore(t.TempDir())
 	c := &Config{
-		CurrentServer: "acme",
-		Servers: map[string]Server{
+		DefaultProfile: "acme",
+		Profiles: map[string]Server{
 			"acme":  {URL: "https://r.ex"},
 			"other": {URL: "https://o.ex"},
 		},
@@ -516,13 +516,13 @@ func TestEffectiveKeepsKnownServersWithResolvedContext(t *testing.T) {
 	eff, err := c.Effective(store)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"acme": "https://r.ex", "other": "https://o.ex"},
-		eff.KnownServers, "inventory survives the resolved-context branch")
+		eff.KnownProfiles, "inventory survives the resolved-context branch")
 
-	c.CurrentServer = ""
+	c.DefaultProfile = ""
 	eff, err = c.Effective(store)
 	require.NoError(t, err)
 	assert.Equal(t, "", eff.URL)
-	assert.Len(t, eff.KnownServers, 2, "inventory present when no current server resolves")
+	assert.Len(t, eff.KnownProfiles, 2, "inventory present when no default profile resolves")
 }
 
 // TestEffectiveConnectionMatchesEffectiveWithoutTheCredential asserts that
@@ -531,8 +531,8 @@ func TestEffectiveKeepsKnownServersWithResolvedContext(t *testing.T) {
 // takes no store, so a store that fails every read cannot affect it.
 func TestEffectiveConnectionMatchesEffectiveWithoutTheCredential(t *testing.T) {
 	c := &Config{
-		CurrentServer: "prod",
-		Servers: map[string]Server{
+		DefaultProfile: "prod",
+		Profiles: map[string]Server{
 			"prod":    {URL: "https://prod.example.com", CA: "PROD-CA"},
 			"prod-eu": {URL: "https://eu.example.com"},
 		},
@@ -559,7 +559,8 @@ func TestEffectiveConnectionMatchesEffectiveWithoutTheCredential(t *testing.T) {
 			assert.Equal(t, full.URL, conn.URL)
 			assert.Equal(t, full.CA, conn.CA)
 			assert.Equal(t, full.CASource, conn.CASource)
-			assert.Equal(t, full.KnownServers, conn.KnownServers)
+			assert.Equal(t, full.KnownProfiles, conn.KnownProfiles)
+			assert.Equal(t, full.KnownPluginLogins, conn.KnownPluginLogins)
 			assert.Equal(t, full.ServersWithCA, conn.ServersWithCA)
 			assert.Empty(t, conn.Token, "the connection carries no credential")
 		})
@@ -585,7 +586,7 @@ func TestEffectiveRefusesAnUnusableURLBeforeAnyStoreRead(t *testing.T) {
 				ce, ok := errors.AsType[*clierr.Error](err)
 				require.True(t, ok)
 				assert.Equal(t, clierr.CodeValidation, ce.Code)
-				assert.Contains(t, ce.Message, "the server URL in server entry 'prod' cannot be used: ")
+				assert.Contains(t, ce.Message, "the server URL in profile 'prod' cannot be used: ")
 				assert.NotContains(t, ce.Message, "pwzq7")
 				assert.NotContains(t, ce.Message, "hostzq7")
 			})

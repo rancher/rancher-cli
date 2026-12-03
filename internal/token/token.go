@@ -285,7 +285,7 @@ func clusterFlag() runtime.ArgSpec {
 func clusterRequiredError(server string) error {
 	msg := engine.ClusterRequiredPlainMessage + ", or --user-id for a token for Rancher itself"
 	if shown := config.DisplayServerURL(server); shown != "" {
-		msg += "; the command in the hint lists the clusters of the current server, and --server (" + shown + ") does not change that"
+		msg += "; the command in the hint lists the clusters of the server that command connects to, and --server (" + shown + ") does not change that"
 	}
 	return inKubeconfig(engine.ClusterRequiredError(msg))
 }
@@ -320,7 +320,7 @@ func tlsRemedyFor(from config.CASource, shim bool) tlstrust.Remedy {
 		r.CA = " and pass it with " + flag
 	default:
 		r.CA = " and pass it with " + flag + " (a kubeconfig the CLI wrote also carries the CA in " +
-			"certificate-authority-data: save the CA on the server entry and write that kubeconfig again)"
+			"certificate-authority-data: save the CA for the profiles at the server and write that kubeconfig again)"
 	}
 	return r
 }
@@ -339,6 +339,17 @@ func (t tokenCmd) directClientFor() directClientFactory {
 // caller could not read.
 func NewTokenCommand(dir string, store config.CredStore, anchor *config.CacheAnchor) runtime.Command {
 	return &tokenCmd{dir: dir, store: store, anchor: anchor}
+}
+
+// anchorStamp is the binding stamp the invocation read before its first config
+// load, "" for a command built without an anchor. A config load of the call
+// passes it to config.LoadForPlugin: the empty config of an ignored file
+// carries it.
+func (t tokenCmd) anchorStamp() string {
+	if t.anchor == nil {
+		return ""
+	}
+	return t.anchor.Stamp
 }
 
 // cacheDir is the directory a record this invocation writes is bound to:
@@ -1007,8 +1018,8 @@ func (deleteTokenCmd) Describe() runtime.Descriptor {
 			"lists the deleted keys; data.kept " +
 			"the keys the exec plugin rewrote meanwhile, left in place; data.revoked and data.notRevoked report each " +
 			"token as auth logout does. A token the command could not revoke because the server's certificate " +
-			"failed verification is listed with code TLS_TRUST and the certificate's details. Exits 0 when every local delete succeeds, whatever the server answered, " +
-			"unless a Ctrl-C or termination signal left a token unreached: then INTERRUPTED (exit 130), with both " +
+			"failed verification is listed with code TLS_TRUST and the certificate's details. Exits 0 when every local delete succeeds, whatever response the server gives, " +
+			"unless Ctrl-C or a termination signal leaves a token unreached: then INTERRUPTED (exit 130), with both " +
 			"lists in the error's details.",
 		CommandType:  runtime.Local,
 		ServerAccess: runtime.ServerAccessWrite,
@@ -1734,7 +1745,7 @@ func (t tokenCmd) resolveConnWithCA(flagServer, flagCluster, caIn, wantName, use
 
 	var cfg *config.Config
 	if flagServer == "" || caIn == "" {
-		loaded, cerr := config.Load(config.FilePath(t.dir))
+		loaded, cerr := config.LoadForPlugin(t.dir, t.anchorStamp())
 		if cerr != nil {
 			return "", "", "", "", config.CASource{}, entryChoice{}, fromBelow(cerr)
 		}
@@ -1813,6 +1824,9 @@ func connectionTarget(cfg *config.Config, flagServer, cluster, caIn, wantName st
 		if variable := config.EnvCACertFor(server); variable != "" {
 			caIn, from = variable, config.CASource{Kind: config.CASourceVariable}
 		} else {
+			if err := serverCARefusal(cfg, server, identified); err != nil {
+				return "", "", config.CASource{}, entryChoice{}, err
+			}
 			var entry string
 			caIn, entry = caForServer(cfg, server, identified)
 			if caIn != "" {
@@ -1846,8 +1860,8 @@ func checkServerOrigin(server string, origin config.ServerURLOrigin) error {
 
 // caReadError is the refusal of a CA that cannot be read. The flag and the
 // variable are values the exec block or the environment of kubectl supplies,
-// so a change there answers it; the CA path a server entry saves is in
-// config.yaml, which no change inside kubectl or the kubeconfig reaches.
+// so a change there answers it; the CA path a profile or plugin login saves
+// is in config.yaml, which no change inside kubectl or the kubeconfig reaches.
 func caReadError(from config.CASource, shim bool, cause error) *clierr.Error {
 	marker := errFixInKubeconfig
 	if from.Kind == config.CASourceEntry {
@@ -1858,13 +1872,16 @@ func caReadError(from config.CASource, shim bool, cause error) *clierr.Error {
 
 // caReadSource names where an unreadable CA came from: the flag the call
 // was given (--cacerts for the legacy shim), RANCHER_CLI_CACERT, or the
-// server entry that saves it.
+// profile or plugin login that saves it.
 func caReadSource(from config.CASource, shim bool) string {
 	switch from.Kind {
 	case config.CASourceVariable:
 		return config.EnvCACert
 	case config.CASourceEntry:
-		return "the CA of server entry " + clierr.ShellQuote(from.Entry)
+		if config.IsExecLoginEntryName(from.Entry) {
+			return "the CA of kubectl login " + clierr.ShellQuote(from.Entry)
+		}
+		return "the CA of profile " + clierr.ShellQuote(from.Entry)
 	}
 	return caFlagName(shim)
 }
@@ -2020,7 +2037,7 @@ func hostname() string {
 	return host
 }
 
-// matchingServerNames returns the names of the cfg.Servers entries whose URL
+// matchingServerNames returns the names of the profiles and plugin logins whose URL
 // matches server (compared by scheme+host via config.SameServerURL), sorted
 // for determinism. caForServer and storedTokenForServer both select from this
 // one candidate set, so a change to the matching policy cannot apply to one
@@ -2049,7 +2066,7 @@ type pluginCredentialRejected struct {
 }
 
 func (e *pluginCredentialRejected) Error() string {
-	return "the plugin-created login " + e.name + " was rejected by the server"
+	return "the kubectl login " + e.name + " was rejected by the server"
 }
 
 // storedCredential is one stored login credential with the entry it came
@@ -2093,7 +2110,7 @@ func provenanceTier(s config.Server) int {
 // record for that server becomes a miss.
 func candidateRanker(cfg *config.Config) func(string) int {
 	return func(n string) int {
-		return provenanceTier(cfg.Servers[n])
+		return provenanceTier(cfg.Entry(n))
 	}
 }
 
@@ -2142,7 +2159,7 @@ func ownerCredential(cfg *config.Config, store CredentialReader, server string, 
 	candidates = slices.DeleteFunc(candidates, func(n string) bool { return !usableEntry(cfg, n) })
 	if !cfg.TokenReuse {
 		candidates = slices.DeleteFunc(candidates, func(n string) bool {
-			return cfg.Servers[n].Provenance == clierr.ProvenanceExecLogin
+			return cfg.Entry(n).Provenance == clierr.ProvenanceExecLogin
 		})
 	}
 	rankOf := candidateRanker(cfg)
@@ -2314,23 +2331,50 @@ const legacyTokenTTL = 15 * time.Minute
 // client that verifies the server is marked (rejectedOverVerified), and the
 // sign-in that follows verifies the server too.
 func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, server, clusterID, wantName string, ignoreCurrentContext bool, p runtime.Prompter) (Token, lookupFacts, config.CacheBinding, error) {
-	cfg, err := config.Load(config.FilePath(t.dir))
+	cfg, err := config.LoadForPlugin(t.dir, t.anchorStamp())
 	if err != nil {
-		// A call that names an entry may have read config.yaml for it only
-		// here (one with --cacert reads it nowhere before), so the name is the
-		// condition, not what the first read identified. The shim's name is a
-		// cache label, not an entry.
-		entry, identified := t.resolved.name, t.resolved.name != ""
-		if !identified && !ignoreCurrentContext {
-			entry = wantName
+		return Token{}, lookupFacts{}, config.CacheBinding{}, t.unreadableConfig(err, wantName, ignoreCurrentContext, p)
+	}
+	// With token reuse on, a credentials.yaml or a credential store change
+	// record another version of the CLI wrote is a file the plugin login
+	// would read or write, and that version still uses it: this call acts as
+	// on a bare install. Token reuse is off for it: no login is kept, and it
+	// writes no cache record. The change lives in this call's own load.
+	noRecord := cfg.TokenReuse && config.CheckCredentialFilesVersion(t.dir, cfg) != nil
+	if noRecord {
+		cfg.TokenReuse = false
+	}
+	bindingOf := func(b config.CacheBinding) config.CacheBinding {
+		if noRecord {
+			return config.NoCacheRecord()
 		}
-		if entry != "" {
-			return Token{}, lookupFacts{}, config.CacheBinding{}, configUnreadableError(entry, identified, err)
-		}
-		p.Notice(fmt.Sprintf("config unreadable: %v - skipping token creation from the stored credential", err))
-		return Token{}, lookupFacts{}, config.CacheBinding{}, errNoStoredCredential
+		return b
 	}
 	lookup := lookupStoredLogin(cfg, t.store, server, wantName, clusterID, ignoreCurrentContext, t.resolved, t.user)
+	if first := lookup.Err; config.IsConfigChangedDuringRead(first) {
+		// config.yaml changed while a credential helper was read: the token
+		// is dropped before anything is sent with it, config.yaml is built
+		// again through the one builder, with the binding stamp read before
+		// that load, and the call is resolved once more against it - an
+		// ignored file is the bare install, a profile that is gone identifies
+		// nothing, a renewed one is read again. A change during this second
+		// read is the error, retryable; there is no third. When nothing moved
+		// during it, the stamp file and config.yaml disagree and stay so:
+		// the error is config.SecondReadError's refusal, whose remedy is a
+		// login.
+		cfg, err = config.LoadForPlugin(t.dir, config.NewCacheAnchor(t.dir).Stamp)
+		if err != nil {
+			return Token{}, lookupFacts{}, config.CacheBinding{}, t.unreadableConfig(err, wantName, ignoreCurrentContext, p)
+		}
+		noRecord = cfg.TokenReuse && config.CheckCredentialFilesVersion(t.dir, cfg) != nil
+		if noRecord {
+			cfg.TokenReuse = false
+		}
+		lookup = lookupStoredLogin(cfg, t.store, server, wantName, clusterID, ignoreCurrentContext, t.resolved, t.user)
+		if lookup.Err != nil {
+			lookup.Err = fromBelow(config.SecondReadError(t.dir, first, lookup.Err))
+		}
+	}
 	facts := lookupFacts{reuseOn: cfg.TokenReuse, entry: lookup.Identified, entryUser: lookup.entryUser, entryAuthConfig: lookup.entryAuthConfig, noPluginLogin: lookup.noPluginLogin}
 	if lookup.identifiedErr {
 		return Token{}, facts, config.CacheBinding{}, lookup.Err
@@ -2342,7 +2386,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 	// it read is asked at the write, once the read has fixed it. The
 	// binding is built from this load alone, so building it after the read
 	// changes nothing.
-	binding := config.CacheBindingForLookup(t.cacheDir(), cfg, server, identified, "", t.user.userID, t.user.authConfig, ignoreCurrentContext).ReadFrom(t.store)
+	binding := bindingOf(config.CacheBindingForLookup(t.cacheDir(), cfg, server, identified, "", t.user.userID, t.user.authConfig, ignoreCurrentContext).ReadFrom(t.store))
 	switch lookup.Outcome {
 	case LookupRefused, LookupReadFailed:
 		// A hard store/helper failure (missing binary, timeout, malformed
@@ -2356,7 +2400,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 	// The entry that answered decides the binding: the identified entry's
 	// own credential binds the record to that entry alone, and so does a
 	// sign-in after the server rejects it.
-	binding = config.CacheBindingForLookup(t.cacheDir(), cfg, server, identified, sc.name, t.user.userID, t.user.authConfig, ignoreCurrentContext).ReadFrom(t.store)
+	binding = bindingOf(config.CacheBindingForLookup(t.cacheDir(), cfg, server, identified, sc.name, t.user.userID, t.user.authConfig, ignoreCurrentContext).ReadFrom(t.store))
 	// The one stored login reused without verifying the server: a plugin
 	// login entry that was signed in with --skip-verify and saves no CA, by a
 	// call that passes --skip-verify. Every other goes over a verified client,
@@ -2453,7 +2497,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 			if created.AuthConfig == "" {
 				return Token{}, facts, binding, t.user.refuseNoAuthConfig(ctx, created, fresh, sc)
 			}
-			if sc.entry.TokenUserID != "" && sc.entry.TokenAuthConfig == "" {
+			if sc.entry.User.ID != "" && sc.entry.AuthConfig == "" {
 				binding, _ = binding.RecordAuthConfig(t.dir, sc.name, created.AuthConfig)
 			}
 			if created.AuthConfig != t.user.authConfig {
@@ -2462,6 +2506,28 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 		}
 	}
 	return Token{Token: bearer, ExpiresAt: expiresAt, fresh: fresh, binding: binding, loginToken: stored, loginClient: client}, facts, binding, nil
+}
+
+// unreadableConfig is what a load of config.yaml in storedCredToken that
+// failed gives the call. A version that is not an integer, or a body no build
+// of this version writes, is refused as at every other load of the call. A call that names an entry may have read
+// config.yaml for it only there (one with --cacert reads it nowhere before),
+// so the name is the condition, not what the first read identified; it stops
+// with configUnreadableError. The shim's name is a cache label, not an entry.
+// Any other call is noticed and goes on as one with no stored credential.
+func (t tokenCmd) unreadableConfig(err error, wantName string, ignoreCurrentContext bool, p runtime.Prompter) error {
+	if config.IsConfigValidationRefusal(err) {
+		return fromBelow(err)
+	}
+	entry, identified := t.resolved.name, t.resolved.name != ""
+	if !identified && !ignoreCurrentContext {
+		entry = wantName
+	}
+	if entry != "" {
+		return configUnreadableError(entry, identified, err)
+	}
+	p.Notice(fmt.Sprintf("config unreadable: %v - skipping token creation from the stored credential", err))
+	return errNoStoredCredential
 }
 
 // classifyRejection maps a 401 or 403 from any credential-authenticated
@@ -2484,7 +2550,7 @@ func (t tokenCmd) classifyRejection(err error, sc storedCredential, cluster stri
 			fmt.Sprintf("the stored login credential for %q cannot create tokens: %s; "+grantCluster, sc.name, clierr.From(err).Message, clierr.ShellQuote(cluster))).WithCause(err), errNoFixInKubeconfig)
 	case errors.Is(err, errCredentialForbidden):
 		return withMarker(clierr.New(clierr.CodeRBAC,
-			fmt.Sprintf("the stored login credential for %q cannot create tokens: %s; %s", sc.name, clierr.From(err).Message, noTokenPermissionTextOf(sc.entry.TokenUserID, configStatusEntry(sc), ext))).WithCause(err), errNoFixInKubeconfig)
+			fmt.Sprintf("the stored login credential for %q cannot create tokens: %s; %s", sc.name, clierr.From(err).Message, noTokenPermissionTextOf(sc.entry.User.ID, configStatusEntry(sc), ext))).WithCause(err), errNoFixInKubeconfig)
 	case errors.Is(err, errCredentialUnauthorized) && sc.entry.Provenance == clierr.ProvenanceExecLogin:
 		return &pluginCredentialRejected{name: sc.name}
 	case errors.Is(err, errCredentialUnauthorized):
@@ -2500,22 +2566,47 @@ func (t tokenCmd) classifyRejection(err error, sc storedCredential, cluster stri
 	return err
 }
 
-// caForServer returns the CA of the configured server entry the call
-// means, and that entry's name: the identified entry's, when identifyEntry
-// found one, even if it has none. Otherwise the CA of an entry whose URL matches server (compared
-// by scheme+host via SameServerURL), or "" if none matches - an explicit
-// --server with no --cacert never silently borrows a different server's
-// trust root. Among several matching entries and no identified one, the
-// first by sorted entry name, so repeated calls with the same config always
-// return the same CA regardless of map-iteration order; no entry is
-// preferred for being the default.
+// serverCARefusal is the refusal of a call whose CA comes from the profiles
+// at server when they do not all hold the same CA: the identified profile's,
+// or with none identified the first profile's at server. Every profile at one
+// server uses one CA, and the plugin never picks one of two. A call that
+// identified a plugin login reads that login's own CA and is not refused.
+func serverCARefusal(cfg *config.Config, server, identified string) error {
+	name := identified
+	if name == "" {
+		profiles := cfg.ProfilesAtServer(server)
+		if len(profiles) == 0 {
+			return nil
+		}
+		name = profiles[0]
+	}
+	err := cfg.CheckServerCA(name)
+	if ce, ok := errors.AsType[*clierr.Error](err); ok {
+		return withMarker(ce, errNoFixInKubeconfig)
+	}
+	return err
+}
+
+// caForServer returns the CA of the profile or plugin login the call means,
+// and its name: the identified entry's, when identifyEntry found one, even
+// if it has none. Otherwise the CA of the profiles whose URL matches server
+// (compared by scheme+host via SameServerURL), which every profile at one
+// server shares; with no profile there, the CA of a plugin login there; ""
+// if none matches - an explicit --server with no --cacert never silently
+// borrows a different server's trust root. The name is the first by sorted
+// name, so repeated calls with the same config always return the same CA
+// regardless of map-iteration order; no profile is preferred for being the
+// default.
 func caForServer(cfg *config.Config, server, identified string) (ca, entry string) {
 	if identified != "" {
-		return cfg.Servers[identified].CA, identified
+		return cfg.Entry(identified).CA, identified
+	}
+	if profiles := cfg.ProfilesAtServer(server); len(profiles) > 0 {
+		return cfg.Profiles[profiles[0]].CA, profiles[0]
 	}
 	matches := matchingServerNames(cfg, server)
 	if len(matches) == 0 {
 		return "", ""
 	}
-	return cfg.Servers[matches[0]].CA, matches[0]
+	return cfg.Entry(matches[0]).CA, matches[0]
 }

@@ -1,7 +1,9 @@
 package configcmd
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -180,7 +182,7 @@ func TestConfigInfoCompletionBlock(t *testing.T) {
 
 // TestConfigInfoEffectiveStoreSources asserts the env > config > default
 // resolution the command exists to make visible (an env-supplied store
-// is invisible in config.yaml and list-servers).
+// is invisible in config.yaml).
 // No t.Parallel(): t.Setenv.
 func TestConfigInfoEffectiveStoreSources(t *testing.T) {
 	t.Run("a variable that disagrees with the declaration is reported, not applied", func(t *testing.T) {
@@ -306,54 +308,107 @@ func TestConfigInfoEffectiveStoreSources(t *testing.T) {
 	})
 }
 
+// TestConfigInfoJSONAlwaysCarriesProfilesAndPluginLogins asserts that
+// config status -o json has profiles and pluginLogins, each an object, also
+// when it is empty, and that the text has no section for an empty one.
+func TestConfigInfoJSONAlwaysCarriesProfilesAndPluginLogins(t *testing.T) {
+	t.Setenv(config.EnvCredentialStore, "")
+	for _, tc := range []struct {
+		name     string
+		profiles map[string]config.Server
+	}{
+		{"a profile and no plugin login", map[string]config.Server{"prod": {URL: "https://r.ex"}}},
+		{"no profile and no plugin login", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := &config.Config{Profiles: tc.profiles}
+			cfg.SetPath(config.FilePath(dir))
+			require.NoError(t, cfg.Write())
+			res := execConfigInfoResult(t, dir)
+			raw, err := json.Marshal(res.Data)
+			require.NoError(t, err)
+			var data map[string]any
+			require.NoError(t, json.Unmarshal(raw, &data))
+			for key, want := range map[string]int{"profiles": len(tc.profiles), "pluginLogins": 0} {
+				require.Contains(t, data, key)
+				got, ok := data[key].(map[string]any)
+				require.True(t, ok, "%s is an object, as when it lists an entry: %T", key, data[key])
+				assert.Len(t, got, want, key)
+				if want == 0 {
+					assert.NotContains(t, res.Text, key+":")
+				}
+			}
+		})
+	}
+	reference, err := os.ReadFile(filepath.Join("..", "..", "..", "REFERENCE.md"))
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(strings.Fields(string(reference)), " "),
+		"`rancher config status -o json` always has `profiles` and `pluginLogins`, each an empty object when there are none.",
+		"REFERENCE.md states the shape a reader can rely on")
+}
+
 // TestConfigInfoReportsTokenReuseAndCLIOwnedEntries asserts the setting is
 // always reported and that every entry with a CLI-owned current token or
 // superseded records gets a section with owner, expiry, the records with
 // their derived state, last attempt, and recovery sequence; a logged-out
 // entry's own token is listed the same way; a user-supplied entry with
 // superseded records lists the records without a current-token note;
-// entries without CLI tokens have no section.
+// every profile is listed, and one without CLI tokens has no token section
+// (a pasted token is listed with its URL and provenance). Profiles are listed under
+// profiles and kubectl logins under pluginLogins, beside defaultProfile, as
+// in config.yaml; neither servers nor currentServer is present.
 func TestConfigInfoReportsTokenReuseAndCLIOwnedEntries(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
+	cfg := &config.Config{TokenReuse: true, Profiles: map[string]config.Server{
 		"plain":         {URL: "https://p.ex"},
 		"user-supplied": {URL: "https://u.ex", Provenance: clierr.ProvenanceUserSupplied},
 		"user-supplied-records": {URL: "https://us.ex", Provenance: clierr.ProvenanceUserSupplied,
 			SupersededTokens: []config.SupersededToken{
 				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-c", SupersededAt: "2026-09-01T00:00:00Z"},
 			}},
-		"exec-login-r.ex": {URL: "https://r.ex:8443", Provenance: clierr.ProvenanceExecLogin,
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, TokenUserID: "user-a", CredentialExpiresAt: "2026-10-01T00:00:00Z",
-			SupersededTokens: []config.SupersededToken{
-				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-b"}, UserID: "user-b", ExpiresAt: "2026-09-20T00:00:00Z", SupersededAt: "2026-09-02T00:00:00Z"},
-				{Ref: clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-x"}, UserID: "user-a", SupersededAt: "2026-09-03T00:00:00Z",
-					LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "503"}},
-				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-nobody"}, SupersededAt: "2026-09-04T00:00:00Z"},
-			}},
 		"prod": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-out"},
-			TokenUserID: "user-a", LoggedOutAt: "2026-09-04T12:00:00Z"},
+			User: config.UserByID("user-a"), LoggedOutAt: "2026-09-04T12:00:00Z"},
 		"noref": {URL: "https://n.ex", Provenance: clierr.ProvenanceDerived},
-	}}
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-r.ex": {URL: "https://r.ex:8443", Provenance: clierr.ProvenanceExecLogin,
+				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, User: config.UserByID("user-a"), CredentialExpiresAt: "2026-10-01T00:00:00Z",
+				SupersededTokens: []config.SupersededToken{
+					{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-b"}, UserID: "user-b", ExpiresAt: "2026-09-20T00:00:00Z", SupersededAt: "2026-09-02T00:00:00Z"},
+					{Ref: clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-x"}, UserID: "user-a", SupersededAt: "2026-09-03T00:00:00Z",
+						LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "503"}},
+					{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-nobody"}, SupersededAt: "2026-09-04T00:00:00Z"},
+				}},
+		}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res := execConfigInfoResult(t, dir)
 	text := clierr.ExpandRemedies(res.Text, "")
 	data := res.Data.(map[string]any)
 	assert.Equal(t, true, data["tokenReuse"])
-	servers := data["servers"].(map[string]any)
-	assert.Len(t, servers, 4)
-	noref := servers["noref"].(map[string]any)
+	assert.Contains(t, data, "defaultProfile")
+	assert.NotContains(t, data, "currentServer")
+	assert.NotContains(t, data, "servers")
+	profiles := data["profiles"].(map[string]any)
+	assert.Len(t, profiles, 5, "every profile is listed")
+	logins := data["pluginLogins"].(map[string]any)
+	assert.Len(t, logins, 1)
+	noref := profiles["noref"].(map[string]any)
 	assert.Equal(t, "cannot revoke by name: no tokenRef recorded", noref["currentToken"].(map[string]any)["note"])
-	_, hasPlain := servers["plain"]
-	assert.False(t, hasPlain)
-	_, hasUser := servers["user-supplied"]
-	assert.False(t, hasUser)
+	for _, name := range []string{"plain", "user-supplied"} {
+		p := profiles[name].(map[string]any)
+		assert.NotContains(t, p, "currentToken", name)
+		assert.NotContains(t, p, "supersededTokens", name)
+	}
+	assert.Equal(t, "userSupplied", profiles["user-supplied"].(map[string]any)["provenance"])
+	assert.Equal(t, "https://u.ex", profiles["user-supplied"].(map[string]any)["url"])
 
 	// A user-supplied token is never CLI-created: the entry is listed for
 	// its superseded records only, with no current-token section and no
 	// "cannot revoke by name" note.
-	us := servers["user-supplied-records"].(map[string]any)
+	us := profiles["user-supplied-records"].(map[string]any)
 	_, hasCurrent := us["currentToken"]
 	assert.False(t, hasCurrent)
 	usRecs := us["supersededTokens"].([]map[string]any)
@@ -361,7 +416,7 @@ func TestConfigInfoReportsTokenReuseAndCLIOwnedEntries(t *testing.T) {
 	assert.Equal(t, "token-old", usRecs[0]["ref"].(map[string]any)["name"])
 	assert.Equal(t, 1, strings.Count(text, "cannot revoke by name"), "only the noref entry carries the note")
 
-	e := servers["exec-login-r.ex"].(map[string]any)
+	e := logins["exec-login-r.ex"].(map[string]any)
 	assert.Equal(t, "execLogin", e["provenance"])
 	assert.Equal(t, "user-a", e["tokenUserId"])
 	assert.Equal(t, "2026-10-01T00:00:00Z", e["credentialExpiresAt"])
@@ -376,18 +431,19 @@ func TestConfigInfoReportsTokenReuseAndCLIOwnedEntries(t *testing.T) {
 	ext := recs[0]["recovery"].([]string)
 	assert.Equal(t, clierr.MarkRemedy("rancher auth login 'recover-r.ex-8443' --url 'https://r.ex:8443'"), ext[0])
 
-	p := servers["prod"].(map[string]any)
+	p := profiles["prod"].(map[string]any)
 	assert.Equal(t, "2026-09-04T12:00:00Z", p["loggedOutAt"])
 	assert.Equal(t, "no stored credential", p["credential"])
 	cur := p["currentToken"].(map[string]any)
 	assert.Equal(t, "token-out", cur["ref"].(map[string]any)["name"])
 	assert.NotEmpty(t, cur["recovery"], "a logged-out entry's own token is listed like a superseded record")
 
-	// Text: two spaces per level. servers → entry → supersededTokens →
+	// Text: two spaces per level. profiles or pluginLogins → entry → supersededTokens →
 	// one section per record keyed by the token → its fields; recovery
 	// commands are list items one level under "recovery:".
 	assert.Contains(t, text, "tokenReuse: true\n")
-	assert.Contains(t, text, "servers:\n  exec-login-r.ex:\n    provenance: execLogin\n")
+	assert.Contains(t, text, "pluginLogins:\n  exec-login-r.ex:\n    provenance: execLogin\n")
+	assert.Contains(t, text, "profiles:\n  noref:\n")
 	assert.Contains(t, text, "    supersededTokens:\n      ext/token-b:\n        userId: user-b\n")
 	assert.Contains(t, text, "        state: differentOwner\n")
 	assert.Contains(t, text, "        recovery:\n          log in as user 'user-b' (the token's owner), then run:\n          rancher auth login 'recover-r.ex-8443' --url 'https://r.ex:8443'\n          rancher --profile 'recover-r.ex-8443' delete token ")
@@ -483,20 +539,20 @@ func TestSetCompletionNoteOnAnUnpinnedDirectory(t *testing.T) {
 func TestConfigInfoShowsTheRecordedAuthConfig(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{
-		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a", TokenAuthConfig: "corp-ldap",
+	cfg := &config.Config{PluginLogins: map[string]config.Server{
+		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"), AuthConfig: "corp-ldap",
 			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}},
-		"exec-login-r.ex-2": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a",
+		"exec-login-r.ex-2": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"),
 			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live-2"}},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res := execConfigInfoResult(t, dir)
-	servers := res.Data.(map[string]any)["servers"].(map[string]any)
-	with := servers["exec-login-r.ex"].(map[string]any)
+	logins := res.Data.(map[string]any)["pluginLogins"].(map[string]any)
+	with := logins["exec-login-r.ex"].(map[string]any)
 	assert.Equal(t, "user-a", with["tokenUserId"])
 	assert.Equal(t, "corp-ldap", with["tokenAuthConfig"])
-	without := servers["exec-login-r.ex-2"].(map[string]any)
+	without := logins["exec-login-r.ex-2"].(map[string]any)
 	assert.NotContains(t, without, "tokenAuthConfig")
 	assert.Equal(t, 1, strings.Count(res.Text, "tokenAuthConfig: corp-ldap"), res.Text)
 }

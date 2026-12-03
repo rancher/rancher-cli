@@ -82,7 +82,7 @@ func TestARecordBoundToNoEntryIsSelectedOnlyByTheCommandsThatHaveNoEntry(t *test
 	}{
 		{"logout of a profile", func(x *revFixture) LocalDelete { return x.req(DeleteForLogout, "alice-prod") }, false},
 		{"logout of another profile", func(x *revFixture) LocalDelete { return x.req(DeleteForLogout, "bob") }, false},
-		{"delete-server of a profile", func(x *revFixture) LocalDelete { return x.req(DeleteForDeleteServer, "bob") }, false},
+		{"delete-server of a profile", func(x *revFixture) LocalDelete { return x.req(DeleteForDeleteProfile, "bob") }, false},
 		{"logout --all", func(x *revFixture) LocalDelete { return x.req(DeleteForLogoutAll) }, true},
 		{"delete-token", func(x *revFixture) LocalDelete { return x.deleteToken("srv") }, true},
 	}
@@ -134,12 +134,12 @@ func TestARecordBoundToNoEntryIsSelectedOnlyByTheCommandsThatHaveNoEntry(t *test
 func TestARecordWhoseListNamesOnlyRemovedEntriesIsRevokedThroughTheServer(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
 	x.login("alice-prod", "alice")
-	x.entry("plugin", config.Server{Provenance: clierr.ProvenanceExecLogin})
+	x.entry("exec-login-plugin", config.Server{Provenance: clierr.ProvenanceExecLogin})
 	x.edit(func(cfg *config.Config) { cfg.TokenReuse = true })
 	ct := x.token("alice")
 	b := config.CacheBindingForServer(config.CanonicalDir(x.dir), x.load(), x.url, false)
 	x.cache("srv", ct, b, true)
-	x.edit(func(cfg *config.Config) { delete(cfg.Servers, "plugin") })
+	x.edit(func(cfg *config.Config) { cfg.DeleteEntry("exec-login-plugin") })
 	mark := len(x.f.DeleteRequests())
 
 	d, rep, err := x.run(x.req(DeleteForLogout, "alice-prod"))
@@ -201,10 +201,10 @@ func TestAnOwnerRecordIsPlacedOnTheEntryItsListKeepsFirst(t *testing.T) {
 		t.Helper()
 		x := newRevFixture(t, testrancher.Options{})
 		x.login("bob", "bob")
-		x.entry("zeta", config.Server{TokenUserID: "user-alice"})
+		x.entry("zeta", config.Server{User: config.UserByID("user-alice")})
 		ct := x.token("alice")
 		x.ownerRecord("owner", ct, "user-alice")
-		x.entry("alpha", config.Server{TokenUserID: "user-alice"})
+		x.entry("alpha", config.Server{User: config.UserByID("user-alice")})
 		return x, ct
 	}
 	t.Run("the listed entry that exists", func(t *testing.T) {
@@ -220,14 +220,14 @@ func TestAnOwnerRecordIsPlacedOnTheEntryItsListKeepsFirst(t *testing.T) {
 	})
 	t.Run("no listed entry left, an entry that records the owner", func(t *testing.T) {
 		x, ct := setup(t)
-		x.edit(func(cfg *config.Config) { delete(cfg.Servers, "zeta") })
+		x.edit(func(cfg *config.Config) { cfg.DeleteEntry("zeta") })
 		d, _, err := x.run(x.deleteToken("owner"))
 		require.NoError(t, err)
 		assert.Equal(t, "alpha", itemOf(t, d, ct).entry)
 	})
 	t.Run("no entry records the owner, the trust of the server", func(t *testing.T) {
 		x, ct := setup(t)
-		x.edit(func(cfg *config.Config) { delete(cfg.Servers, "zeta"); delete(cfg.Servers, "alpha") })
+		x.edit(func(cfg *config.Config) { cfg.DeleteEntry("zeta"); cfg.DeleteEntry("alpha") })
 		mark := len(x.f.DeleteRequests())
 		d, rep, err := x.run(x.deleteToken("owner"))
 		require.NoError(t, err)
@@ -290,15 +290,15 @@ func TestAnEmptyOwnerRecordIsInTheScopeOfTheEntriesThatRecordItsOwner(t *testing
 	t.Run("delete-server puts the target last", func(t *testing.T) {
 		x, ct := setup(t)
 		x.login("alice-prod", "alice")
-		x.entry("alice-work", config.Server{TokenUserID: "user-alice"})
-		d, _, err := x.run(x.req(DeleteForDeleteServer, "alice-prod"))
+		x.entry("alice-work", config.Server{User: config.UserByID("user-alice")})
+		d, _, err := x.run(x.req(DeleteForDeleteProfile, "alice-prod"))
 		require.NoError(t, err)
 		assert.Equal(t, "alice-work", itemOf(t, d, ct).entry, "the target is going away")
 	})
 	t.Run("logout puts the targets first", func(t *testing.T) {
 		x, ct := setup(t)
 		x.login("alice-prod", "alice")
-		x.entry("alice-work", config.Server{TokenUserID: "user-alice"})
+		x.entry("alice-work", config.Server{User: config.UserByID("user-alice")})
 		d, _, err := x.run(x.req(DeleteForLogout, "alice-work"))
 		require.NoError(t, err)
 		assert.Equal(t, "alice-work", itemOf(t, d, ct).entry)
@@ -308,7 +308,7 @@ func TestAnEmptyOwnerRecordIsInTheScopeOfTheEntriesThatRecordItsOwner(t *testing
 		x.login("aaa-bob", "bob")
 		ct := x.token("alice")
 		x.cache("owner", ct, config.CacheBindingForOwner(config.CanonicalDir(x.dir), x.load(), x.url, "user-alice", "X"), true)
-		x.entry("alice-prod", config.Server{TokenUserID: "user-alice", TokenAuthConfig: "Y"})
+		x.entry("alice-prod", config.Server{User: config.UserByID("user-alice"), AuthConfig: "Y"})
 		d, _, err := x.run(x.req(DeleteForLogout, "alice-prod"))
 		require.NoError(t, err)
 		notPlanned(t, d, ct)
@@ -316,7 +316,7 @@ func TestAnEmptyOwnerRecordIsInTheScopeOfTheEntriesThatRecordItsOwner(t *testing
 	})
 	t.Run("an entry whose URL cannot be used is not in scope", func(t *testing.T) {
 		x, ct := setup(t)
-		x.entry("broken", config.Server{URL: x.url + "/pq@x", TokenUserID: "user-alice"})
+		x.entry("broken", config.Server{URL: x.url + "/pq@x", User: config.UserByID("user-alice")})
 		d, _, err := x.run(x.req(DeleteForLogout, "broken"))
 		require.NoError(t, err)
 		notPlanned(t, d, ct)
@@ -386,7 +386,7 @@ func TestAnEmptyOwnerRecordOfACommandWithNoTargetIsPlacedOnTheProfileThatRecords
 			x.login("aaa-bob", "bob")
 			ct := x.token("alice")
 			x.ownerRecord("owner", ct, "user-alice")
-			x.entry("a-broken", config.Server{URL: x.url + "/pq@x", TokenUserID: "user-alice"})
+			x.entry("a-broken", config.Server{URL: x.url + "/pq@x", User: config.UserByID("user-alice")})
 			x.login("alice-prod", "alice")
 			d, _, err := x.run(c.req(x))
 			require.NoError(t, err)
@@ -402,7 +402,7 @@ func TestAnEmptyOwnerRecordOfACommandWithNoTargetIsPlacedOnTheProfileThatRecords
 		}{
 			{"delete-token", func(x *revFixture) LocalDelete { return x.deleteToken("owner") }, "alice-prod"},
 			{"logout --all", func(x *revFixture) LocalDelete { return x.req(DeleteForLogoutAll) }, "alice-prod"},
-			{"delete-server of the first", func(x *revFixture) LocalDelete { return x.req(DeleteForDeleteServer, "alice-prod") }, "alice-work"},
+			{"delete-server of the first", func(x *revFixture) LocalDelete { return x.req(DeleteForDeleteProfile, "alice-prod") }, "alice-work"},
 		}
 		for _, c := range cases {
 			x := newRevFixture(t, testrancher.Options{})
@@ -415,89 +415,6 @@ func TestAnEmptyOwnerRecordOfACommandWithNoTargetIsPlacedOnTheProfileThatRecords
 			require.NoError(t, err, c.name)
 			assert.Equal(t, c.want, itemOf(t, d, ct).entry, c.name)
 		}
-	})
-}
-
-// TestAnUpdateServerKeepsTheMovedEntryAsTheFallbackAndSendsNothing asserts
-// that under config update-server an owner record no other entry holds is
-// placed on the moved entry: nothing is sent, the token is written to the
-// entry's superseded tokens, and the item says the token stays on the old
-// server and is revoked by hand. An own-credential record with no entry keeps
-// the reason of a record no entry holds. When the moved entry cannot be used as
-// loaded, an owner record goes to a usable entry that records its owner, with
-// its auth config, never to one of another user that sorts first; with none
-// the moved entry keeps it.
-func TestAnUpdateServerKeepsTheMovedEntryAsTheFallbackAndSendsNothing(t *testing.T) {
-	t.Run("an owner record the moved entry records", func(t *testing.T) {
-		x := newRevFixture(t, testrancher.Options{})
-		x.login("prod", "alice")
-		ct := x.token("alice")
-		x.ownerRecord("owner", ct, "user-alice")
-		mark := len(x.f.DeleteRequests())
-
-		d, err := x.localDelete(x.req(DeleteForUpdateServer, "prod"))
-		require.NoError(t, err)
-		assert.Len(t, x.f.DeleteRequests(), mark, "update-server sends nothing")
-		n := notRevoked(t, d.Report(), ct.Ref.Name)
-		assert.Equal(t, "prod", n.Entry)
-		assert.Equal(t, reasonOtherServer, n.Reason)
-		var recorded []string
-		for _, r := range x.load().Servers["prod"].SupersededTokens {
-			recorded = append(recorded, r.Ref.Name)
-		}
-		assert.Contains(t, recorded, ct.Ref.Name, "the token is written to the moved entry's superseded tokens")
-	})
-	t.Run("an own-credential record with no entry keeps its reason", func(t *testing.T) {
-		x := newRevFixture(t, testrancher.Options{})
-		x.login("prod", "alice")
-		x.login("gone", "alice")
-		ct := x.token("alice")
-		x.cache("own", ct, x.own("gone"), true)
-		x.edit(func(cfg *config.Config) { delete(cfg.Servers, "gone") })
-		d, err := x.localDelete(x.req(DeleteForUpdateServer, "prod"))
-		require.NoError(t, err)
-		n := notRevoked(t, d.Report(), ct.Ref.Name)
-		assert.Equal(t, reasonNoEntry, n.Reason, "not otherServer")
-		assert.Empty(t, n.Entry)
-	})
-
-	// An owner record of alice whose list names the moved entry, made while it
-	// was usable and recorded alice; then the entry's URL cannot be used.
-	movedUnusable := func(t *testing.T, authConfig string, others func(x *revFixture)) (*revFixture, LoginCredential) {
-		t.Helper()
-		x := newRevFixture(t, testrancher.Options{})
-		x.entry("moved", config.Server{TokenUserID: "user-alice"})
-		ct := x.token("alice")
-		x.cache("owner", ct, config.CacheBindingForOwner(config.CanonicalDir(x.dir), x.load(), x.url, "user-alice", authConfig), true)
-		x.edit(func(cfg *config.Config) {
-			s := cfg.Servers["moved"]
-			s.URL = x.url + "/pq@x"
-			cfg.Servers["moved"] = s
-		})
-		others(x)
-		return x, ct
-	}
-	t.Run("the moved entry cannot be used, a usable entry records the owner", func(t *testing.T) {
-		x, ct := movedUnusable(t, "", func(x *revFixture) {
-			x.login("aaa-bob", "bob")
-			x.entry("zzz-alice", config.Server{TokenUserID: "user-alice"})
-		})
-		d, err := x.localDelete(x.req(DeleteForUpdateServer, "moved"))
-		require.NoError(t, err)
-		n := notRevoked(t, d.Report(), ct.Ref.Name)
-		assert.Equal(t, "zzz-alice", n.Entry, "not the profile of another user that sorts first")
-		assert.Equal(t, reasonNotAttempted, n.Reason)
-		assert.Equal(t, retryNextLogin, n.Retry)
-	})
-	t.Run("the moved entry cannot be used, the entry that records the owner has another auth config", func(t *testing.T) {
-		x, ct := movedUnusable(t, "X", func(x *revFixture) {
-			x.login("aaa-bob", "bob")
-			x.entry("zzz-alice", config.Server{TokenUserID: "user-alice", TokenAuthConfig: "Y"})
-		})
-		d, err := x.localDelete(x.req(DeleteForUpdateServer, "moved"))
-		require.NoError(t, err)
-		n := notRevoked(t, d.Report(), ct.Ref.Name)
-		assert.Equal(t, "moved", n.Entry, "no usable entry passes the owner test: the parent stays as chosen")
 	})
 }
 
@@ -515,7 +432,7 @@ func TestALogoutListsTheRecordsItLeft(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
 		x.login("alice-prod", "alice")
 		x.login("bob", "bob")
-		x.entry("broken", config.Server{URL: x.url + "/pq@x", TokenUserID: "user-carol"})
+		x.entry("broken", config.Server{URL: x.url + "/pq@x", User: config.UserByID("user-carol")})
 		x.emptyServerRecord("srv1", x.token("alice"))
 		x.emptyServerRecord("srv2", x.token("bob"))
 		x.cache("bobs-own", x.token("bob"), x.own("bob"), true)

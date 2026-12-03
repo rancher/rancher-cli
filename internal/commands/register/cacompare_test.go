@@ -21,10 +21,10 @@ import (
 const (
 	caTestHTTPS   = "https://qa1.example.com"
 	caTestHTTP    = "http://qa1.example.com"
-	noCertificate = "cannot be compared: the text holds no certificate"
+	noCertificate = "cannot be compared: the text has no certificate"
 	noSystemRoots = "none (system roots)"
 	noOtherLacks  = "no certificate the other side lacks"
-	conflictTail  = "; to add a new server choose a different name, or to change this entry's trust run: "
+	conflictTail  = "; to log in to another server, use a different profile name; to change the CA of every profile at this server, run: "
 )
 
 // caFixture holds six generated certificates (index 1 to 6) with their
@@ -75,7 +75,7 @@ func probeFor(t *testing.T, url, selector string) Probe {
 }
 
 func conflictHint(selector string) string {
-	return clierr.NewCommand("config update-server").Arg("qa1").With(CAUpdateArg(selector)).String()
+	return clierr.NewCommand(config.SetServerCAWords).Arg("qa1").With(CAUpdateArg(selector)).String()
 }
 
 type caCase struct {
@@ -264,62 +264,55 @@ func caCases() []caCase {
 // splitConflict cuts the message at the tail that keeps the --cacert value
 // as typed, and returns the head and the tail.
 func splitConflict(msg string) (string, string) {
-	head, rest, ok := strings.Cut(msg, "; to add a new server")
+	head, rest, ok := strings.Cut(msg, "; to log in to another server")
 	if !ok {
 		return msg, ""
 	}
-	return head, "; to add a new server" + rest
+	return head, "; to log in to another server" + rest
 }
 
 // assertConflict asserts the CONFLICT of a different CA: the code, the
-// head with the two sides and no path or PEM text, the unchanged tail and
-// hint, and the entry untouched.
+// head with the two sides and no path or PEM text, and the unchanged tail
+// and hint.
 func assertConflict(t *testing.T, f *caFixture, err error, given, wantSaved, wantGiven string) {
 	t.Helper()
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
 	head, tail := splitConflict(ce.Message)
-	assert.Equal(t, `server entry "qa1" already exists with a different CA (saved: `+wantSaved+`; --cacert: `+wantGiven+`)`, head)
+	assert.Equal(t, `profile "qa1" has a different CA saved for its server (saved: `+wantSaved+`; --cacert: `+wantGiven+`)`, head)
 	assert.NotContains(t, head, f.dir)
 	assert.NotContains(t, head, "-----BEGIN")
 	assert.Equal(t, conflictTail+conflictHint(given), tail)
 	assert.Equal(t, conflictHint(given), ce.Hint)
 }
 
-// TestCommitCreateSameURLCompareCertificatesNotSelectors asserts, over every
-// way two selectors can relate, that an entry keeps its saved CA when the
+// TestCheckGivenCAComparesCertificatesNotSelectors asserts, over every way
+// two selectors can relate, that a profile keeps its saved CA when the
 // --cacert value holds the same certificates and that any other CA is a
 // CONFLICT that lists the fingerprints that differ.
-func TestCommitCreateSameURLCompareCertificatesNotSelectors(t *testing.T) {
+func TestCheckGivenCAComparesCertificatesNotSelectors(t *testing.T) {
 	for _, tc := range caCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCAFixture(t)
 			saved, given := tc.setup(t, f)
-			original := config.Server{URL: caTestHTTPS, CA: saved}
-			cfg := writableCfg(t, map[string]config.Server{"qa1": original}, "qa1")
-			before := readBytes(t, cfg.Path())
 			probe := probeFor(t, caTestHTTPS, given)
 
-			out, err := commitCreate(cfg, "qa1", probe)
+			out, err := CheckGivenCA("qa1", config.Server{URL: caTestHTTPS, CA: saved}, probe)
 
-			assert.Equal(t, original, cfg.Servers["qa1"], "the entry is never rewritten")
-			assert.Equal(t, before, readBytes(t, cfg.Path()), "no config write")
 			switch tc.want {
 			case "noop":
 				require.NoError(t, err)
-				assert.False(t, out.Created)
-				assert.False(t, out.KeptSavedCA)
-				assert.Equal(t, saved, out.CASelector)
-				assert.Equal(t, probe.CABytes, out.CABytes)
+				assert.False(t, out.Kept)
+				assert.Equal(t, saved, out.Selector)
+				assert.Equal(t, probe.CABytes, out.Bytes)
 			case "kept":
 				require.NoError(t, err)
-				assert.False(t, out.Created)
-				assert.True(t, out.KeptSavedCA)
-				assert.Equal(t, saved, out.CASelector, "the outcome describes the saved entry")
+				assert.True(t, out.Kept)
+				assert.Equal(t, saved, out.Selector, "the saved selector stays")
 				savedBytes, rerr := config.ResolveCA(saved)
 				require.NoError(t, rerr)
-				assert.Equal(t, savedBytes, out.CABytes, "the bytes of the saved selector")
+				assert.Equal(t, savedBytes, out.Bytes, "the bytes of the saved selector")
 			default:
 				wantSaved, wantGiven := tc.sides(f, saved, given)
 				assertConflict(t, f, err, given, wantSaved, wantGiven)
@@ -328,73 +321,51 @@ func TestCommitCreateSameURLCompareCertificatesNotSelectors(t *testing.T) {
 	}
 }
 
-// TestCommitCreateKeptSavedCALeavesAnEmptyDefaultEmpty asserts that keeping
-// the saved CA leaves the default as it was and the entry as saved.
-func TestCommitCreateKeptSavedCALeavesAnEmptyDefaultEmpty(t *testing.T) {
-	f := newCAFixture(t)
-	saved := f.write(t, "a.pem", f.pems[1])
-	given := f.write(t, "b.pem", f.pems[1])
-	original := config.Server{URL: caTestHTTPS, CA: saved}
-	cfg := writableCfg(t, map[string]config.Server{"qa1": original}, "")
-
-	out, err := commitCreate(cfg, "qa1", probeFor(t, caTestHTTPS, given))
-	require.NoError(t, err)
-	assert.True(t, out.KeptSavedCA)
-	assert.False(t, out.Created)
-	assert.Empty(t, out.CurrentServer)
-	assert.Equal(t, original, cfg.Servers["qa1"])
-}
-
-// TestCommitCreateHTTPSameCertificateKeepsSavedCAWithNoBytes asserts that
+// TestCheckGivenCAHTTPSameCertificateKeepsSavedCAWithNoBytes asserts that
 // under http the saved CA is kept for the same certificates and the bytes
-// handed back are empty (an http entry never reads its CA for trust), and
-// that once the saved file is gone the same call is a CONFLICT with no
-// other failure.
-func TestCommitCreateHTTPSameCertificateKeepsSavedCAWithNoBytes(t *testing.T) {
+// handed back are empty (an http profile never reads its CA for trust), and
+// that once the saved file is gone the same call is a CONFLICT with no other
+// failure.
+func TestCheckGivenCAHTTPSameCertificateKeepsSavedCAWithNoBytes(t *testing.T) {
 	f := newCAFixture(t)
 	saved := f.write(t, "a.pem", f.pems[1])
 	given := f.write(t, "b.pem", strings.ReplaceAll(f.pems[1], "\n", "\r\n"))
-	original := config.Server{URL: caTestHTTP, CA: saved}
-	cfg := writableCfg(t, map[string]config.Server{"qa1": original}, "qa1")
+	existing := config.Server{URL: caTestHTTP, CA: saved}
 	probe := probeFor(t, caTestHTTP, given)
 	require.Empty(t, probe.CABytes)
 
-	out, err := commitCreate(cfg, "qa1", probe)
+	out, err := CheckGivenCA("qa1", existing, probe)
 	require.NoError(t, err)
-	assert.True(t, out.KeptSavedCA)
-	assert.Equal(t, saved, out.CASelector)
-	assert.Empty(t, out.CABytes, "the bytes of an http selector are empty")
+	assert.True(t, out.Kept)
+	assert.Equal(t, saved, out.Selector)
+	assert.Empty(t, out.Bytes, "the bytes of an http selector are empty")
 
 	require.NoError(t, os.Remove(saved))
-	_, err = commitCreate(cfg, "qa1", probe)
+	_, err = CheckGivenCA("qa1", existing, probe)
 	assertConflict(t, f, err, given, readProblem(saved), f.fps[1])
-	assert.Equal(t, original, cfg.Servers["qa1"])
 }
 
-// TestCommitCreateHTTPUnreadableNewFileIsAConflict asserts that under http a
+// TestCheckGivenCAHTTPUnreadableNewFileIsAConflict asserts that under http a
 // --cacert file that cannot be read is a CONFLICT that says the --cacert
 // side cannot be compared and names no part of the path in the text before
 // the tail. A path below a plain file is the unreadable file.
-func TestCommitCreateHTTPUnreadableNewFileIsAConflict(t *testing.T) {
+func TestCheckGivenCAHTTPUnreadableNewFileIsAConflict(t *testing.T) {
 	f := newCAFixture(t)
 	saved := f.write(t, "a.pem", f.pems[1])
 	plain := f.write(t, "plain.txt", "not a directory")
 	given := filepath.Join(plain, "ca.pem")
-	original := config.Server{URL: caTestHTTP, CA: saved}
-	cfg := writableCfg(t, map[string]config.Server{"qa1": original}, "qa1")
 	probe := probeFor(t, caTestHTTP, given)
 
-	_, err := commitCreate(cfg, "qa1", probe)
+	_, err := CheckGivenCA("qa1", config.Server{URL: caTestHTTP, CA: saved}, probe)
 	_, rerr := os.ReadFile(given)
 	require.Error(t, rerr, "the --cacert path is unreadable on this system")
 	assertConflict(t, f, err, given, f.fps[1], readProblem(given))
-	assert.Equal(t, original, cfg.Servers["qa1"])
 }
 
-// TestCommitCreateHTTPSUnreadableNewFileFailsInPrepare asserts that under
-// https a --cacert file that cannot be read never reaches the comparison:
-// Prepare refuses it as VALIDATION.
-func TestCommitCreateHTTPSUnreadableNewFileFailsInPrepare(t *testing.T) {
+// TestPrepareRefusesAnUnreadableCacertUnderHTTPS asserts that under https a
+// --cacert file that cannot be read never reaches the comparison: Prepare
+// refuses it as VALIDATION.
+func TestPrepareRefusesAnUnreadableCacertUnderHTTPS(t *testing.T) {
 	f := newCAFixture(t)
 	plain := f.write(t, "plain.txt", "not a directory")
 
@@ -430,6 +401,6 @@ func TestCertificateFingerprintsFollowTheRootPoolRule(t *testing.T) {
 // prompt: it names no flag.
 func TestKeptSavedCAWarningNamesNoFlag(t *testing.T) {
 	warning := KeptSavedCAWarning("qa1")
-	assert.Equal(t, `server entry "qa1" keeps its saved CA, which holds the same certificates`, warning)
+	assert.Equal(t, `profile "qa1" keeps the CA saved for its server, which has the same certificates`, warning)
 	assert.NotContains(t, warning, "--")
 }

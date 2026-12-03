@@ -7,14 +7,15 @@ USAGE:
 FLAGS:
    --auth-flow flow          identity-provider flow
    --auth-provider name      auth config name to sign in with (for example corp-ldap); a provider name or type such as openldap also works; with several matches the CLI asks, or lists them in the error
-   --cacert path             PEM CA bundle, a path or the literal PEM, saved with the entry (requires --url); when absent, RANCHER_CLI_CACERT connects the login with or without --url, and is never saved
-   --credential-store store  credential store this directory keeps its credentials in: auto, keychain, file or exec:<name>; a change of store takes only this entry's credential and needs the other entries logged out of the store being left first
-   --default                 make this entry (profile) the default for runs that name none with --profile or RANCHER_CLI_PROFILE
+   --cacert path             PEM CA bundle, a path or the literal PEM, saved with the profile (requires --url); when absent, RANCHER_CLI_CACERT connects the login with or without --url, and is never saved
+   --credential-store store  credential store this directory keeps its credentials in: auto, keychain, file or exec:<name>; a change of store takes only this profile's credential and needs the other profiles and kubectl logins logged out of the store being left first
+   --default                 make this profile the default for runs that name none with --profile or RANCHER_CLI_PROFILE
+   --from-helper             for a credential helper that cannot store: record the Rancher user of the credential the helper has for the profile, and store nothing; needs the name as an argument, and takes no sign-in flag and no --credential-store
    --help, -h                show help
    --no-verify               store the token without an authenticated round-trip against the server
    --token-stdin             read the API token (id:secret) from stdin
    --ttl duration            session-token lifetime duration, e.g. 90d
-   --url url                 Rancher server url to add and log into; when name is omitted, the server's hostname becomes the entry name
+   --url url                 Rancher server url to log into; with a name no profile has, the profile is created; when name is omitted, the server's hostname becomes the profile name
 
 GLOBAL FLAGS:
    --color string              auto|always|never
@@ -22,4 +23,4 @@ GLOBAL FLAGS:
    --debug                     print telemetry upload details on stderr (development builds)
    --no-input                  never prompt; fail with an error when the input is ambiguous
    --output string, -o string  table|wide|json|yaml|name|template=<go-template>
-   --profile string            the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too
+   --profile string            the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too

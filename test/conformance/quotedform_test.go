@@ -1252,11 +1252,11 @@ func TestQuotedFormKnownSites(t *testing.T) {
 		counts[function]++
 	}
 	for function, want := range map[string]int{
-		"internal/clierr.IDText":                          1,
-		"internal/runtime.OnceOnlyLine":                   1,
-		"internal/token.successTextID":                    1,
-		"internal/engine/extres.kubeconfigHeader":         2,
-		"internal/commands/auth.decorateDelegatedFailure": 1,
+		"internal/clierr.IDText":                  1,
+		"internal/runtime.OnceOnlyLine":           1,
+		"internal/token.successTextID":            1,
+		"internal/engine/extres.kubeconfigHeader": 2,
+		"internal/commands/register.CheckGivenCA": 1,
 	} {
 		assert.Equal(t, want, counts[function], "the sinks found in %s", function)
 	}

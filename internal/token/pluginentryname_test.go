@@ -20,7 +20,7 @@ import (
 )
 
 // TestPluginLoginEntryIsNamedForTheServerAndTheUser asserts the plugin
-// login entry the plugin-created login makes is named for the server and,
+// login entry the kubectl login makes is named for the server and,
 // for a call with --user-id, the user, so one server holds one such entry
 // for each user; a call without --user-id keeps the name of the server
 // alone.
@@ -35,18 +35,18 @@ func TestPluginLoginEntryIsNamedForTheServerAndTheUser(t *testing.T) {
 	require.NoError(t, err)
 	for user, entry := range map[string]string{"user-carol": x.pluginEntryOf("user-carol"), "user-alice": x.pluginEntryOf("user-alice")} {
 		assert.True(t, strings.HasPrefix(entry, config.ExecLoginPrefix), "%s is in the plugin's namespace", entry)
-		assert.Equal(t, user, cfg.Servers[entry].TokenUserID, entry)
+		assert.Equal(t, user, cfg.Entry(entry).User.ID, entry)
 		assert.True(t, strings.HasSuffix(entry, "-"+user), "%s is named for the user", entry)
-		assert.Equal(t, clierr.ProvenanceExecLogin, cfg.Servers[entry].Provenance)
+		assert.Equal(t, clierr.ProvenanceExecLogin, cfg.Entry(entry).Provenance)
 	}
-	assert.NotContains(t, cfg.Servers, x.pluginEntry(), "no entry has the name of the server alone")
+	assert.NotContains(t, cfg.EntryNames(), x.pluginEntry(), "no entry has the name of the server alone")
 
 	y := newOwnerFixture(t, true, testrancher.Options{})
 	y.entry("prod", "", "", false)
 	_, err = y.call("kube-c-test", "", "carol", nil)
 	require.NoError(t, err)
 	_, host := y.stored(y.pluginEntry())
-	assert.Equal(t, "user-carol", host.TokenUserID, "a call without --user-id makes the entry named for the server alone")
+	assert.Equal(t, "user-carol", host.User.ID, "a call without --user-id makes the entry named for the server alone")
 }
 
 // TestUserIDPluginCreatedLoginWritesInPlaceOnlyOverItsOwnUser asserts the
@@ -66,10 +66,10 @@ func TestUserIDPluginCreatedLoginWritesInPlaceOnlyOverItsOwnUser(t *testing.T) {
 			assert.Equal(t, "user-carol", got)
 			login, s := x.stored(name)
 			assert.NotEmpty(t, login, "the entry is logged in in place")
-			assert.Equal(t, "user-carol", s.TokenUserID)
+			assert.Equal(t, "user-carol", s.User.ID)
 			cfg, err := config.Load(config.FilePath(x.dir))
 			require.NoError(t, err)
-			assert.Len(t, cfg.Servers, 1, "no second entry is made")
+			assert.Len(t, cfg.EntryNames(), 1, "no second entry is made")
 		})
 	}
 	for _, holds := range []bool{false, true} {
@@ -100,7 +100,7 @@ func TestUserIDPluginCreatedLoginWritesInPlaceOnlyOverItsOwnUser(t *testing.T) {
 // before the sign-in, on every operating system, with the login of an
 // entry of a shorter name as the remedy; one name at the limit is written.
 func TestPluginLoginEntryNameLengthIsBounded(t *testing.T) {
-	require.Equal(t, 467, config.MaxEntryNameLength, "500 less the 32-character account id and the colon")
+	require.Equal(t, 454, config.MaxEntryNameLength, "500 less the plugin login prefix of the account, the 32-character account id and the colon")
 	for _, tc := range []struct {
 		length  int
 		refused bool
@@ -124,7 +124,7 @@ func TestPluginLoginEntryNameLengthIsBounded(t *testing.T) {
 			}
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeValidation, ce.Code)
-			assert.Equal(t, "the exec plugin's login entry for this server would have a name of 468 characters, and the credential store accepts at most 467; "+
+			assert.Equal(t, "the kubectl login for this server would have a name of 455 characters, and the credential store accepts at most 454; "+
 				"<name> stands for a name of your choice; to log in under a shorter name, pipe an API token of 'user-carol' to: rancher auth login <name> --url '"+x.serverID()+"' --token-stdin", msg)
 			assert.NotContains(t, notices.String(), "Enter username", "nothing is signed in")
 			login, _ := x.stored(name)
@@ -142,7 +142,7 @@ func (f *requestCounter) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("no request is expected before the entry name is checked")
 }
 
-// refusedHostLogin runs the plugin-created login for a server whose URL has
+// refusedHostLogin runs the kubectl login for a server whose URL has
 // the host, over an empty directory with a transport that fails the test when
 // it is used, and returns the directory, the transport and the error.
 func refusedHostLogin(t *testing.T, host string) (string, *requestCounter, error) {
@@ -150,7 +150,7 @@ func refusedHostLogin(t *testing.T, host string) (string, *requestCounter, error
 	keyring.MockInit()
 	t.Setenv(config.EnvCredentialStore, "")
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{}, TokenReuse: true, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, TokenReuse: true, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	server := "https://" + host
@@ -165,7 +165,7 @@ func refusedHostLogin(t *testing.T, host string) (string, *requestCounter, error
 }
 
 // TestPluginLoginRefusesAHostThatPrintsAsAnotherNameBeforeAnySignIn asserts a
-// plugin-created login for a server whose URL host holds a character a
+// kubectl login for a server whose URL host holds a character a
 // terminal removes is refused before any request, with the login under a name
 // of the operator's own as the remedy, the refused host nowhere in the text,
 // and nothing written: no entry, no credential.
@@ -177,7 +177,7 @@ func TestPluginLoginRefusesAHostThatPrintsAsAnotherNameBeforeAnySignIn(t *testin
 	dir, tr, err := refusedHostLogin(t, host)
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, "the server URL's host holds U+200B, which is removed when a name is printed; the kubectl plugin cannot create its login entry for it; "+
+	assert.Equal(t, "the server URL's host holds U+200B, which is removed when a name is printed; the exec plugin cannot create a kubectl login for it; "+
 		"<url> stands for the server's address; <name> stands for a name of your choice; to log in under a name of your own, pipe an API token to: rancher auth login <name> --url '<url>' --token-stdin", msg)
 	assert.Equal(t, msg, output.Printable(msg), "the text holds nothing a printer removes")
 	assert.NotContains(t, msg, host)
@@ -185,7 +185,7 @@ func TestPluginLoginRefusesAHostThatPrintsAsAnotherNameBeforeAnySignIn(t *testin
 	assert.Zero(t, tr.calls.Load(), "no request is made")
 	cfg, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.Empty(t, cfg.Servers, "no entry is written")
+	assert.Empty(t, cfg.EntryNames(), "no entry is written")
 	_, serr := os.Stat(config.CredentialsFilePath(dir))
 	assert.ErrorIs(t, serr, os.ErrNotExist, "no credential is stored")
 }
@@ -199,7 +199,7 @@ func TestPluginLoginRefusesAHostThatIsNotValidUTF8(t *testing.T) {
 	_, tr, err := refusedHostLogin(t, host)
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, "the server URL's host is not valid UTF-8; the kubectl plugin cannot create its login entry for it; "+
+	assert.Equal(t, "the server URL's host is not valid UTF-8; the exec plugin cannot create a kubectl login for it; "+
 		"<url> stands for the server's address; <name> stands for a name of your choice; to log in under a name of your own, pipe an API token to: rancher auth login <name> --url '<url>' --token-stdin", msg)
 	assert.NotContains(t, msg, "\xff")
 	assert.Zero(t, tr.calls.Load(), "no request is made")
@@ -234,7 +234,7 @@ func TestAUserIDOrAuthConfigWithAnInvisibleCharacterNeverReachesThePluginLogin(t
 		assert.Empty(t, x.seen(), "no request, no cache read")
 		cfg, lerr := config.Load(config.FilePath(x.dir))
 		require.NoError(t, lerr)
-		assert.Empty(t, cfg.Servers)
+		assert.Empty(t, cfg.EntryNames())
 	})
 	t.Run("--auth-provider", func(t *testing.T) {
 		x := newAuthConfigFixture(t, true, testrancher.Options{})
@@ -243,7 +243,7 @@ func TestAUserIDOrAuthConfigWithAnInvisibleCharacterNeverReachesThePluginLogin(t
 		assert.Empty(t, x.seen(), "no request, no cache read")
 		cfg, lerr := config.Load(config.FilePath(x.dir))
 		require.NoError(t, lerr)
-		assert.Empty(t, cfg.Servers)
+		assert.Empty(t, cfg.EntryNames())
 	})
 }
 
@@ -263,7 +263,7 @@ func TestPluginLoginRefusesTheSuffixedNameWhenAnotherServerHoldsTheDerivedOne(t 
 	name := config.ExecLoginEntryNameFor(serverID, "", "")
 	require.NotEqual(t, serverID, other)
 	require.Equal(t, name, config.ExecLoginEntryNameFor(other, "", ""), "both URLs derive one name")
-	cfg := &config.Config{Servers: map[string]config.Server{name: {URL: other}}, TokenReuse: true, CredentialStore: "file"}
+	cfg := &config.Config{PluginLogins: map[string]config.Server{name: {URL: other}}, TokenReuse: true, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.Equal(t, name+"-2", config.CollisionFreeName(cfg, name, serverID), "the name the login writes is the suffixed one")
@@ -281,7 +281,7 @@ func TestPluginLoginRefusesTheSuffixedNameWhenAnotherServerHoldsTheDerivedOne(t 
 	assert.Zero(t, tr.calls.Load(), "no request is made")
 	after, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	assert.Len(t, after.Servers, 1, "no entry is written")
+	assert.Len(t, after.EntryNames(), 1, "no entry is written")
 }
 
 // TestPluginLoginHostRefusalPutsTheInlineCAClauseAfterTheUrlClause asserts a
@@ -290,16 +290,16 @@ func TestPluginLoginRefusesTheSuffixedNameWhenAnotherServerHoldsTheDerivedOne(t 
 // the CA comes from, and that the text holds nothing a printer removes.
 func TestPluginLoginHostRefusalPutsTheInlineCAClauseAfterTheUrlClause(t *testing.T) {
 	const pem = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"
-	const head = "the server URL's host holds U+200B, which is removed when a name is printed; the kubectl plugin cannot create its login entry for it; " +
+	const head = "the server URL's host holds U+200B, which is removed when a name is printed; the exec plugin cannot create a kubectl login for it; " +
 		"<url> stands for the server's address; <name> stands for a name of your choice; "
 	const tail = " and --cacert needs a file; " + config.CAFileMeaning + "; to log in under a name of your own, pipe an API token to: rancher auth login <name> --url '<url>' --cacert <file> --token-stdin"
 	for name, tc := range map[string]struct {
 		from config.CASource
 		want string
 	}{
-		"the exec entry":       {config.CASource{}, head + "this exec entry carries the CA inline" + tail},
+		"the exec entry":       {config.CASource{}, head + "this exec block carries the CA inline" + tail},
 		"RANCHER_CLI_CACERT":   {config.CASource{Kind: config.CASourceVariable}, head + "RANCHER_CLI_CACERT carries the CA inline" + tail},
-		"another server entry": {config.CASource{Kind: config.CASourceEntry, Entry: "prod"}, head + "server entry 'prod' carries the CA inline in config.yaml" + tail},
+		"another server entry": {config.CASource{Kind: config.CASourceEntry, Entry: "prod"}, head + "profile 'prod' carries the CA inline in config.yaml" + tail},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ce := userCheck{clusterID: "c-test", serverID: "https://r.example.com", caSource: pem, caFrom: tc.from}.

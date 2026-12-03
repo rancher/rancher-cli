@@ -1,0 +1,18 @@
+NAME:
+   rancher auth set-server-ca - Set the CA of a profile's server; every profile at that server uses it
+
+USAGE:
+   rancher auth set-server-ca [flags] <name>
+
+FLAGS:
+   --cacert path   PEM CA bundle, a path or the PEM text itself
+   --clear-cacert  return the profiles at the server to the system roots
+   --help, -h      show help
+
+GLOBAL FLAGS:
+   --color string              auto|always|never
+   --config string, -c string  path to the config directory [$RANCHER_CLI_CONFIG_DIR]
+   --debug                     print telemetry upload details on stderr (development builds)
+   --no-input                  never prompt; fail with an error when the input is ambiguous
+   --output string, -o string  table|wide|json|yaml|name|template=<go-template>
+   --profile string            the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too

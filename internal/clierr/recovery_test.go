@@ -1,7 +1,9 @@
 package clierr
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -87,6 +89,15 @@ func TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL(t *testing.T) {
 	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-1' --apply --yes", ext[1])
 	assert.Contains(t, RecoverySequenceAssumption, "RANCHER_CLI_URL")
 	assert.Contains(t, RecoverySequenceAssumption, "RANCHER_CLI_TOKEN")
+	assert.Equal(t, 3, len(ext), "three commands, as the docs say")
+	assert.Contains(t, RecoverySequenceAssumption, "with RANCHER_CLI_TOKEN set, or RANCHER_CLI_URL naming another server, its --profile step is refused")
+	assert.NotContains(t, RecoverySequenceAssumption, "override", "a run with --profile is refused, never sent to another server")
+	reference, err := os.ReadFile(filepath.Join("..", "..", "REFERENCE.md"))
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(strings.Fields(string(reference)), " "),
+		"`RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` are unset; with `RANCHER_CLI_TOKEN` set, or `RANCHER_CLI_URL` naming another server, the step with `--profile` is refused.",
+		"REFERENCE.md states the assumption as the text does")
+	assert.NotContains(t, RecoverySequenceAssumption, "current server", "the sequence selects a profile with --profile")
 }
 
 // TestRecoverySequenceQuotesHostileValues asserts values from persisted or

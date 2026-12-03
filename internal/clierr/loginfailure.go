@@ -400,7 +400,7 @@ func (d LoginFailureDetails) TextDetails() []DetailLine {
 		lines = append(lines, fateLine(LabelPart("cluster token"), d.ClusterToken))
 	}
 	if d.ConfigRecovery != nil {
-		parts := []DetailPart{ValuePart("config entry ", d.ConfigRecovery.Entry), LabelPart(" could not be restored")}
+		parts := []DetailPart{ValuePart("profile or kubectl login ", d.ConfigRecovery.Entry), LabelPart(" could not be restored")}
 		if d.ConfigRecovery.Command != "" {
 			parts = append(parts, ValuePart("; remove it with: ", d.ConfigRecovery.Command))
 		}
@@ -408,9 +408,12 @@ func (d LoginFailureDetails) TextDetails() []DetailLine {
 		if d.ConfigRecovery.Prior != nil {
 			lines = append(lines, DetailLine{
 				Indent: "  ",
-				Parts:  append([]DetailPart{LabelPart("prior entry: ")}, d.ConfigRecovery.Prior.text()...),
+				Parts:  append([]DetailPart{LabelPart("prior state: ")}, d.ConfigRecovery.Prior.text()...),
 			})
 		}
+	}
+	if d.Recovery == "" {
+		return lines
 	}
 	return append(lines, Line(ValuePart("recover: ", d.Recovery)))
 }

@@ -97,11 +97,11 @@ func newProfileFixtureIn(t *testing.T, inDefault bool) *profileFixture {
 	}
 	t.Chdir(t.TempDir())
 	cfg := &config.Config{
-		CurrentServer:   "alice",
+		DefaultProfile:  "alice",
 		CredentialStore: "file",
-		Servers: map[string]config.Server{
-			"alice": {URL: ts.URL, TokenUserID: "user-alice"},
-			"bob":   {URL: ts.URL, TokenUserID: "user-bob"},
+		Profiles: map[string]config.Server{
+			"alice": {URL: ts.URL, User: config.UserByID("user-alice")},
+			"bob":   {URL: ts.URL, User: config.UserByID("user-bob")},
 			"carol": {URL: ts.URL},
 		},
 	}
@@ -121,7 +121,7 @@ func (f *profileFixture) currentServer(t *testing.T) string {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(f.dir))
 	require.NoError(t, err)
-	return cfg.CurrentServer
+	return cfg.DefaultProfile
 }
 
 // profileCommand is one command of the manifest as the tests run it.
@@ -188,7 +188,7 @@ func TestEveryCommandHasAProfileClass(t *testing.T) {
 	}
 	assert.Equal(t, 2, counts[profileRefused], "only the exec plugin commands refuse --profile")
 	assert.Equal(t, profileChecked, byName["kubeconfig"])
-	for _, name := range []string{"config status", "config path", "config edit", "config add-server", "config update-server", "config delete-server", "config list-servers", "telemetry status", "auth list-tokens", "auth delete-token"} {
+	for _, name := range []string{"config status", "config path", "config edit", "telemetry status", "auth list-tokens", "auth delete-token"} {
 		assert.Equal(t, profileWarned, byName[name], name)
 	}
 	assert.Greater(t, counts[profileChecked], 200, "the server commands are checked")
@@ -220,7 +220,7 @@ func TestTheExecPluginCommandsRefuseTheProfileFlag(t *testing.T) {
 				assert.Empty(t, requests)
 				ce := renderedError(t, "json", stderr)
 				assert.Equal(t, clierr.CodeValidation, ce.Code)
-				assert.Equal(t, c.name+": --profile does not apply; the exec plugin uses the server entry its kubeconfig names", ce.Message)
+				assert.Equal(t, c.name+": --profile does not apply; the exec plugin uses the profile or kubectl login its kubeconfig names", ce.Message)
 				assert.Equal(t, "rancher "+c.name+" --help", ce.Hint)
 			})
 		}
@@ -244,7 +244,10 @@ const unknownProfileWarning = "no profile named 'gone' (given with --profile); t
 // commands that act with a profile fail with NOT_FOUND naming the flag and
 // listing the entries, the commands that open the directory without a profile
 // run and say so once in the notices, and the commands that read no directory
-// say nothing.
+// say nothing. auth set-default-profile asks for a name, and the two commands
+// that take their profile from a required argument alone (auth set-server-ca,
+// auth delete-profile) refuse the line for its missing argument, with no
+// request.
 func TestAProfileNameThatMatchesNoServerEntryFailsOrWarnsByClass(t *testing.T) {
 	restoreRawArgv(t)
 	f := newProfileFixture(t)
@@ -264,11 +267,16 @@ func TestAProfileNameThatMatchesNoServerEntryFailsOrWarnsByClass(t *testing.T) {
 				switch c.class {
 				case profileChecked, profileSelfChecked:
 					assert.NotZero(t, code)
-					if c.name == "auth set-default-profile" {
+					switch c.name {
+					case "auth set-default-profile":
 						assert.Contains(t, stderr, "error (AMBIGUOUS_SELECTION): profile name required", "the command takes no profile from --profile and asks for a name")
 						return
+					case "auth set-server-ca", "auth delete-profile":
+						assert.Contains(t, stderr, "error (VALIDATION): argument <"+c.desc.Args[0].Name+"> is required", "the command takes no profile from --profile")
+						assert.Empty(t, f.srv.take(), "no request")
+						return
 					}
-					assert.Contains(t, stderr, "error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are the server entries alice, bob, carol")
+					assert.Contains(t, stderr, "error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are alice, bob, carol; list them with: rancher --config '"+f.dir+"' config status")
 					assert.Empty(t, f.srv.take(), "no request")
 				case profileWarned:
 					assert.Equal(t, 1, strings.Count(stderr, unknownProfileWarning), stderr)
@@ -357,7 +365,7 @@ func TestTheExecPluginNeverReadsTheProfileVariable(t *testing.T) {
 	f := newProfileFixture(t)
 	cfg, err := config.Load(config.FilePath(f.dir))
 	require.NoError(t, err)
-	cfg.Servers["dave"] = config.Server{URL: "https://u:p@c.test"}
+	setEntry(cfg, "dave", config.Server{URL: "https://u:p@c.test"})
 	require.NoError(t, cfg.Write())
 	for _, argv := range [][]string{
 		{"auth", "get-token", "--server", "https://c.test", "--name", "dave", "--cluster", "c-abc", "--no-input"},

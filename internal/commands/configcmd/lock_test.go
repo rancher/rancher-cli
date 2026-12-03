@@ -13,15 +13,6 @@ import (
 	"github.com/rancher/rancher-cli/internal/ui"
 )
 
-// runDeleteServer runs `config delete-server <name>` with the production delete.
-// Errors are reported via assert.
-func runDeleteServer(t *testing.T, dir, name string) {
-	t.Helper()
-	cmd := &configDeleteServerCmd{dir: dir, delete: config.DeleteLoginToken}
-	_, err := cmd.Execute(t.Context(), cmdtest.Input{Pos: []string{name}}, ui.Discard())
-	assert.NoError(t, err)
-}
-
 // runSetDefaultProfile runs `auth set-default-profile <name>`. Errors are
 // reported via assert.
 func runSetDefaultProfile(t *testing.T, dir, name string) {
@@ -47,23 +38,6 @@ func runSetCompletion(t *testing.T, dir, network, timeout string) {
 	assert.NoError(t, err)
 }
 
-func TestDeleteServerSerializedUnderConfigLock(t *testing.T) {
-	dir := cmdtest.SeedTwoServerConfig(t)
-	cmdtest.AssertSerializedWithLoadUnderLock(t, dir,
-		func() { runDeleteServer(t, dir, "acme") },
-		func() { cmdtest.WriteSentinelServer(t, dir) },
-		func() { runDeleteServer(t, dir, "acme2") },
-	)
-	cfg, err := config.Load(config.FilePath(dir))
-	require.NoError(t, err)
-	_, ok := cfg.Servers["sentinel"]
-	assert.True(t, ok, "sentinel committed by mutateWhileHeld must survive both deletes")
-	_, ok = cfg.Servers["acme"]
-	assert.False(t, ok, "acme must be absent after delete-server")
-	_, ok = cfg.Servers["acme2"]
-	assert.False(t, ok, "acme2 must be absent after delete-server")
-}
-
 func TestSetDefaultProfileSerializedUnderConfigLock(t *testing.T) {
 	dir := cmdtest.SeedTwoServerConfig(t)
 	// first switches to acme, second switches to acme2; final current server
@@ -75,9 +49,9 @@ func TestSetDefaultProfileSerializedUnderConfigLock(t *testing.T) {
 	)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["sentinel"]
+	_, ok := cfg.LookupEntry("sentinel")
 	assert.True(t, ok, "sentinel committed by mutateWhileHeld must survive")
-	assert.Equal(t, "acme2", cfg.CurrentServer, "current server must be the second command's target")
+	assert.Equal(t, "acme2", cfg.DefaultProfile, "current server must be the second command's target")
 }
 
 func TestSetCompletionSerializedUnderConfigLock(t *testing.T) {
@@ -91,7 +65,7 @@ func TestSetCompletionSerializedUnderConfigLock(t *testing.T) {
 	)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	_, ok := cfg.Servers["sentinel"]
+	_, ok := cfg.LookupEntry("sentinel")
 	assert.True(t, ok, "sentinel committed by mutateWhileHeld must survive")
 	assert.True(t, cfg.Completion.Network, "network enabled by first command must survive second command's write")
 	assert.Equal(t, "1s", cfg.Completion.Timeout, "timeout set by second command must be present")

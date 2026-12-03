@@ -508,7 +508,7 @@ func TestGetTokenCancelledDuringWaitRevokesEveryProducersChild(t *testing.T) {
 					parent, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0,
 						ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true))
 					require.NoError(t, err)
-					seedEntry(t, x.dir, x.store, "stored", config.Server{URL: x.url, Provenance: tc.provenance, TokenRef: parent.Ref, TokenUserID: parent.UserID}, parent.Token, tc.reuse)
+					seedEntry(t, x.dir, x.store, "stored", config.Server{URL: x.url, Provenance: tc.provenance, TokenRef: parent.Ref, User: config.UserByID(parent.UserID)}, parent.Token, tc.reuse)
 					parentBearer = parent.Token
 				}
 				loginsBefore := x.f.LoginCount()
@@ -533,7 +533,7 @@ func TestGetTokenCancelledDuringWaitRevokesEveryProducersChild(t *testing.T) {
 				if tc.stored {
 					assert.Equal(t, loginsBefore, x.f.LoginCount(), "the stored credential produced the child; no login ran")
 				} else {
-					assert.Equal(t, loginsBefore+1, x.f.LoginCount(), "the plugin-created login ran")
+					assert.Equal(t, loginsBefore+1, x.f.LoginCount(), "the kubectl login ran")
 					entry, present := x.entry(t)
 					require.True(t, present, "the exec-login entry was persisted before the wait")
 					assert.Equal(t, clierr.ProvenanceExecLogin, entry.Provenance)
@@ -543,7 +543,7 @@ func TestGetTokenCancelledDuringWaitRevokesEveryProducersChild(t *testing.T) {
 				creates := x.f.CreateRequests()
 				require.NotEmpty(t, creates)
 				child := creates[len(creates)-1].Name
-				// The acquisition of a plugin-created login revokes its own
+				// The acquisition of a kubectl login revokes its own
 				// interim session token; only the child's delete is this wait's.
 				var childDeletes []testrancher.DeleteRecord
 				for _, del := range x.f.DeleteRequests()[before:] {

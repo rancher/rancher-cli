@@ -20,7 +20,7 @@ func writeProfiles(t *testing.T, dir string, current string, names ...string) {
 	for _, n := range names {
 		servers[n] = config.Server{URL: "https://" + n + ".example.com"}
 	}
-	cfg := &config.Config{CurrentServer: current, Servers: servers}
+	cfg := cmdtest.WithEntries(&config.Config{DefaultProfile: current}, servers)
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 }
@@ -43,7 +43,7 @@ func defaultOnDisk(t *testing.T, dir string) string {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	return cfg.CurrentServer
+	return cfg.DefaultProfile
 }
 
 // TestSetDefaultProfileSetsTheDefaultAndRendersText asserts the result words

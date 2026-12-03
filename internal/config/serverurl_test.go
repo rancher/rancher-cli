@@ -139,6 +139,11 @@ func TestServerURLOriginTexts(t *testing.T) {
 	require.Error(t, rawAt)
 	const rawAtText = "it holds an @ after the host, which usually means a password with a /, ? or # in it"
 	rancher := clierr.Rancher
+	own := clierr.RancherOwnProfile
+	movePlain := func(name string) string {
+		return "<url> is the server's address; move the profile to it with: " + own + " " + string(DeleteProfileWords) + " '" + name + "'; then " +
+			own + " auth login '" + name + "' --url <url>"
+	}
 	const form = "the server URL in "
 	for _, tc := range []struct {
 		name   string
@@ -156,14 +161,12 @@ func TestServerURLOriginTexts(t *testing.T) {
 			form + "--server cannot be used: it holds a user name or password; give a URL like https://host, without a user name or password; " +
 				"when kubectl runs this command, the URL is the --server argument of the kubeconfig's exec block"},
 		{"an ordinary entry", EntryOrigin("prod"), userinfo,
-			form + "server entry 'prod' cannot be used: it holds a user name or password; change the entry's URL with " +
-				rancher + " config update-server 'prod' --url <url>"},
+			form + "profile 'prod' cannot be used: it holds a user name or password; " + movePlain("prod")},
 		{"an ordinary entry and a scheme", EntryOrigin("prod"), ErrServerURLScheme,
-			form + "server entry 'prod' cannot be used: its scheme is not http or https; change the entry's URL with " +
-				rancher + " config update-server 'prod' --url <url>"},
+			form + "profile 'prod' cannot be used: its scheme is not http or https; " + movePlain("prod")},
 		{"an exec plugin entry", EntryOrigin(ExecLoginPrefix + "abc"), userinfo,
-			form + "server entry '" + ExecLoginPrefix + "abc' cannot be used: it holds a user name or password; " +
-				"if the entry holds a login, run: " + clierr.RancherOwnProfile + " auth logout '" + ExecLoginPrefix + "abc'; then remove the entry with: " + rancher + " config delete-server '" + ExecLoginPrefix + "abc'"},
+			form + "kubectl login '" + ExecLoginPrefix + "abc' cannot be used: it holds a user name or password; " +
+				"remove the kubectl login with: " + own + " auth logout '" + ExecLoginPrefix + "abc'; then remove that kubectl login under pluginLogins with: " + rancher + " " + string(EditWords)},
 		{"a typed flag and an at sign after the host", ServerURLOrigin{Source: "--url"}, rawAt,
 			form + "--url cannot be used: " + rawAtText + "; give a URL like https://host, without a user name or password"},
 		{"the variable and an at sign after the host", ServerURLOrigin{Source: EnvURL}, rawAt,
@@ -172,11 +175,10 @@ func TestServerURLOriginTexts(t *testing.T) {
 			form + "--server cannot be used: " + rawAtText + "; give a URL like https://host, without a user name or password; " +
 				"when kubectl runs this command, the URL is the --server argument of the kubeconfig's exec block"},
 		{"an ordinary entry and an at sign after the host", EntryOrigin("prod"), rawAt,
-			form + "server entry 'prod' cannot be used: " + rawAtText + "; change the entry's URL with " +
-				rancher + " config update-server 'prod' --url <url>"},
+			form + "profile 'prod' cannot be used: " + rawAtText + "; " + movePlain("prod")},
 		{"an exec plugin entry and an at sign after the host", EntryOrigin(ExecLoginPrefix + "abc"), rawAt,
-			form + "server entry '" + ExecLoginPrefix + "abc' cannot be used: " + rawAtText + "; " +
-				"if the entry holds a login, run: " + clierr.RancherOwnProfile + " auth logout '" + ExecLoginPrefix + "abc'; then remove the entry with: " + rancher + " config delete-server '" + ExecLoginPrefix + "abc'"},
+			form + "kubectl login '" + ExecLoginPrefix + "abc' cannot be used: " + rawAtText + "; " +
+				"remove the kubectl login with: " + own + " auth logout '" + ExecLoginPrefix + "abc'; then remove that kubectl login under pluginLogins with: " + rancher + " " + string(EditWords)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -210,8 +212,8 @@ func TestRefusalWithoutRepairIsTheFirstClauseOfText(t *testing.T) {
 		assert.NotContains(t, got, "admin")
 		assert.NotContains(t, got, "1234")
 	}
-	assert.Equal(t, "the server URL in server entry 'prod' cannot be used: "+reason.Error(), EntryOrigin("prod").RefusalWithoutRepair(reason))
-	assert.Equal(t, EntryOrigin("prod").RefusalWithoutRepair(reason)+"; this command removes the entry", EntryOrigin("prod").RemovedText(reason))
+	assert.Equal(t, "the server URL in profile 'prod' cannot be used: "+reason.Error(), EntryOrigin("prod").RefusalWithoutRepair(reason))
+	assert.Equal(t, EntryOrigin("prod").RefusalWithoutRepair(reason)+"; this command removes the profile", EntryOrigin("prod").RemovedText(reason))
 }
 
 // TestAdviseRecord asserts the one decision about a token record's server, in
@@ -476,20 +478,20 @@ func TestCAFileProblemNamesNoPath(t *testing.T) {
 func TestErrNotLoggedInForLeavesAnUnusableURLOut(t *testing.T) {
 	t.Parallel()
 	name := ExecLoginPrefix + "entryzq9"
-	usable := ErrNotLoggedInFor(map[string]string{name: "https://hostzq7"}, nil)
+	usable := errNotLoggedInFor(map[string]string{name: "https://hostzq7"}, nil)
 	assert.Contains(t, usable.Message, "--url 'https://hostzq7'")
 	assert.NotEmpty(t, usable.Hint)
 
 	for _, raw := range []string{"https://u:pwzq7@hostzq7", "https://u:pwzq7@hostzq7:abc", "u:pwzq7@hostzq7:1"} {
-		err := ErrNotLoggedInFor(map[string]string{name: raw}, map[string]bool{name: true})
+		err := errNotLoggedInFor(map[string]string{name: raw}, map[string]bool{name: true})
 		assert.NotContains(t, err.Message, "pwzq7", raw)
 		assert.NotContains(t, err.Message, "hostzq7", raw)
 		assert.NotContains(t, err.Message, "auth login "+"'", raw)
 		assert.Empty(t, err.Hint, raw)
-		assert.NotContains(t, err.Message, "config update-server", "the entry's URL cannot change")
-		assert.Contains(t, err.Message, "the server URL in server entry '"+name+"' cannot be used: ", raw)
-		assert.Contains(t, err.Message, "if the entry holds a login, run: "+clierr.RancherOwnProfile+" auth logout '"+name+"'; then remove the entry with: "+
-			clierr.Rancher+" config delete-server '"+name+"'", raw)
+		assert.NotContains(t, err.Message, string(DeleteProfileWords), "a kubectl login has no profile to move")
+		assert.Contains(t, err.Message, "the server URL in "+EntryLabel(name)+" cannot be used: ", raw)
+		assert.Contains(t, err.Message, "remove the kubectl login with: "+clierr.RancherOwnProfile+" auth logout '"+name+"'; then remove that kubectl login under pluginLogins with: "+
+			clierr.Rancher+" "+string(EditWords), raw)
 	}
 }
 

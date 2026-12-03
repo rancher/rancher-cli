@@ -186,6 +186,13 @@ func (w *evOriginWalk) composite(f *evFile, x *ast.CompositeLit, path string, de
 	}
 }
 
+// evEntryLookups are the methods of config.Config that return the entry of a
+// name from its two entry maps.
+var evEntryLookups = map[string]bool{
+	"internal/config.Config.Entry":       true,
+	"internal/config.Config.LookupEntry": true,
+}
+
 // call accepts a conversion, append, a call that returns no string, a call
 // that takes no string that is not constant (a source) and an allowlisted
 // call, and reports any other call that returns a string.
@@ -213,6 +220,16 @@ func (w *evOriginWalk) call(f *evFile, x *ast.CallExpr, path string, depth, resu
 		return
 	}
 	key, _ := evCallee(info, x)
+	if evEntryLookups[key] {
+		// A lookup of an entry reads the profiles or the plugin logins of
+		// its receiver: it is followed to both maps the way an index is
+		// followed to its container.
+		if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok {
+			w.walk(f, sel.X, evJoinPath("Profiles", path), depth+1, 0)
+			w.walk(f, sel.X, evJoinPath("PluginLogins", path), depth+1, 0)
+		}
+		return
+	}
 	if _, ok := w.allow.originCallees[key]; ok && key != "" {
 		w.r.used["callee:"+key] = true
 		return
@@ -515,7 +532,8 @@ func evApplyOriginRows(r *evResults, sites map[evOriginSite]string, allow evAllo
 // FlagFragmentAfterWord, ShellWord and TypedLine's Bare, Value and Joined
 // reaches the builder from its source with no change on the way. The walk
 // goes back through locals, parameters (to every direct call site, with the
-// field path kept), field reads, composite-literal fields, index, range,
+// field path kept), field reads, composite-literal fields, index, the entry
+// lookups of config.Config (to the two entry maps of the receiver), range,
 // append, type assertions, conversions, package-level variables, calls that
 // return no string, and calls that take no string other than constants (a
 // source such as created.GetName() or in.String("cluster")). Any other call

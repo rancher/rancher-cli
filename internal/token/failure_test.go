@@ -75,6 +75,99 @@ func TestFailLoginCarriesConfigRecoveryAtCommit(t *testing.T) {
 	assert.Empty(t, ce.Hint, "a multi-step recovery is never a hint")
 }
 
+// TestARefusalTheSameLoginMeetsAgainNamesOnlyWhatItLeft asserts the recovery
+// of a login refused by a rule the same login meets again: empty when every
+// token it created is revoked, and, when one could not be revoked, only that
+// token's delete, run by its owner or an administrator. Neither names the
+// login, which is refused again, in the recovery or as the hint.
+func TestARefusalTheSameLoginMeetsAgainNamesOnlyWhatItLeft(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		cleanup RevokeOutcome
+		left    bool
+	}{
+		{"every token revoked", RevokeOutcome{Result: ResultRevoked}, false},
+		{"a token that could not be revoked", RevokeOutcome{Result: ResultFailed, Error: "503"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ref := &TokenRef{Kind: TokenKindExt, Name: "token-d"}
+			cleanup := tc.cleanup
+			cleanup.Ref = ref
+			cred := LoginCredential{Token: "ext/token-d:s", Provenance: ProvenanceDerived, Ref: ref,
+				SessionTokenCleanup: RevokeOutcome{Ref: &TokenRef{Kind: TokenKindV3, Name: "s1"}, Result: ResultRevoked}}
+			st := LoginStates{Config: clierr.ConfigNotWritten, NoLoginAgain: true, CredentialCleanup: &cleanup}
+			err := FailLogin(clierr.New(clierr.CodeAuth, "a login cannot change a profile's user"), clierr.StageCommit, st, cred, "prod")
+			ce, ok := errors.AsType[*clierr.Error](err)
+			require.True(t, ok)
+			d, ok := ce.Details.(clierr.LoginFailureDetails)
+			require.True(t, ok)
+			assert.NotContains(t, d.Recovery, "auth login", "the same login is refused again")
+			assert.NotContains(t, d.Recovery, "log in again")
+			assert.Empty(t, ce.Hint, "no command is the next step for every caller")
+			if !tc.left {
+				assert.Empty(t, d.Recovery)
+				return
+			}
+			assert.Equal(t, "no credential was stored; log in to a profile as the token's owner or an administrator (<new-name> stands for its name), "+
+				"then revoke ext/token-d with: rancher --profile <new-name> delete token 'token-d' --apply --yes",
+				clierr.ExpandRemediesProfile(d.Recovery, "", " --profile 'prod'"), "the command names the new login's profile, never the invocation's")
+		})
+	}
+}
+
+// TestEveryCommandOfTheRecoveryOfALoginRefusedAgainNamesTheProfileOfTheNewLogin
+// asserts the whole recovery of a login refused by a rule the same login
+// meets again, for each token it could leave: every command runs with the
+// profile the user logs in to, never with the profile of the invocation,
+// which may be the refused one of the other user. A login does not make its
+// profile the default.
+func TestEveryCommandOfTheRecoveryOfALoginRefusedAgainNamesTheProfileOfTheNewLogin(t *testing.T) {
+	t.Parallel()
+	const (
+		owner = "no credential was stored; log in to a profile as the token's owner or an administrator (<new-name> stands for its name), then "
+		admin = "log in to a profile as an administrator (<new-name> stands for its name), then "
+		mark  = `a leftover token created by this login carries "[op:m]" in its description; `
+	)
+	failed := &RevokeOutcome{Result: ResultFailed, Error: "500"}
+	known := func(kind clierr.TokenKind, name, expires string) clierr.TokenFate {
+		return clierr.TokenFate{Outcome: clierr.CreateKnown, Kind: kind, Ref: &TokenRef{Kind: kind, Name: name}, Marked: true, Cleanup: failed, ExpiresAt: expires}
+	}
+	marked := func(kind clierr.TokenKind) clierr.TokenFate {
+		return clierr.TokenFate{Outcome: clierr.CreateUnknown, Kind: kind, Marked: true}
+	}
+	for _, tc := range []struct {
+		name  string
+		fate  clierr.TokenFate
+		whole string
+	}{
+		{"an ext token", known(clierr.TokenKindExt, "token-abc", ""),
+			owner + "revoke ext/token-abc with: rancher --profile <new-name> delete token 'token-abc' --apply --yes"},
+		{"an ext token whose name cannot be written", known(clierr.TokenKindExt, "a'b", ""),
+			owner + "revoke ext/a'b; find it with: rancher --profile <new-name> get tokens; " + clierr.LeftOutNote},
+		{"a v3 token", known(clierr.TokenKindV3, "token-v3", "2026-10-12T10:00:00Z"),
+			"no credential was stored; v3/token-v3 expires at 2026-10-12T10:00:00Z; to delete it sooner, " + admin +
+				"run: rancher --profile <new-name> delete management-token 'token-v3' --apply --yes --allow-deprecated"},
+		{"a marked ext token with no name", marked(clierr.TokenKindExt),
+			owner + "list tokens with: rancher --profile <new-name> get tokens; " + mark + "revoke it with the found name"},
+		{"a marked v3 token with no name", marked(clierr.TokenKindV3),
+			"no credential was stored; " + admin + "list tokens with: rancher --profile <new-name> get management-tokens; " + mark + "revoke it with the found name"},
+		{"a marked token of unknown kind", marked(""),
+			owner + "list tokens with: rancher --profile <new-name> get tokens; an administrator can also list management tokens with: rancher --profile <new-name> get management-tokens; " +
+				mark + "revoke it with the found name; an administrator can revoke one from the management-token list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			text, hint := residualRecovery(tc.fate, "prod", "m", false, loginAgain{refused: true})
+			assert.Equal(t, clierr.Command{}, hint, "no command is the next step for every caller")
+			got := clierr.ExpandRemediesProfile(text, "", " --profile 'prod'")
+			assert.Equal(t, tc.whole, got)
+			assert.Equal(t, strings.Count(got, "rancher "), strings.Count(got, "rancher --profile <new-name> "), "every command names the new login's profile: %s", got)
+		})
+	}
+}
+
 // TestLoginFailureKeepsThePrimaryCauseChain asserts that composition never
 // breaks errors.Is/As: a cancelled commit still is context.Canceled, a
 // store sentinel is still reachable, and the classified primary is still

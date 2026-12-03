@@ -34,11 +34,11 @@ func IdentifyEntry(cfg *Config, server, name, cluster string, legacyShim bool) I
 		return Identification{}
 	}
 	entry := ""
-	if _, ok := cfg.Servers[name]; ok {
+	if _, ok := cfg.LookupEntry(name); ok {
 		entry = name
 	} else if cluster != "" {
 		if e, found := strings.CutSuffix(name, "-"+cluster); found {
-			if _, ok := cfg.Servers[e]; ok {
+			if _, ok := cfg.LookupEntry(e); ok {
 				entry = e
 			}
 		}
@@ -46,5 +46,5 @@ func IdentifyEntry(cfg *Config, server, name, cluster string, legacyShim bool) I
 	if entry == "" {
 		return Identification{}
 	}
-	return Identification{Entry: entry, OtherURL: !SameServerURL(cfg.Servers[entry].URL, server)}
+	return Identification{Entry: entry, OtherURL: !SameServerURL(cfg.Entry(entry).URL, server)}
 }

@@ -19,16 +19,21 @@ import (
 	"github.com/rancher/rancher-cli/internal/telemetry"
 )
 
-// configEditSkeleton seeds the temp buffer when no config file exists yet -
-// commented-out so an unedited save still parses (as an empty config) rather
-// than erroring. Carries no example server block: config edit can no longer
-// create one (servers/currentServer are rejected at commit), so seeding one
-// would only teach a workflow this command immediately refuses.
-const configEditSkeleton = `# No rancher CLI config file exists yet at this path.
+// configEditSkeleton seeds the temp buffer when no config file exists yet. Its
+// first line is the version this build reads (config.ConfigVersion, which a
+// test compares it with): a setting typed into the buffer then saves as a
+// file every command loads, and an edit with no version is refused. The rest
+// is commented out, and an unedited save writes a file with nothing
+// configured. Carries no example profile: config edit cannot create one
+// (an added profile is rejected at commit), and seeding one would only
+// teach a workflow this command immediately refuses.
+const configEditSkeleton = `version: 2
+# No rancher CLI config file exists yet at this path.
 # Save this file as-is (or empty) to leave nothing configured.
-# config edit cannot add or change servers or the current server - use
-# rancher config add-server / update-server / delete-server, and
-# rancher auth set-default-profile for the default.
+# config edit cannot add or change profiles or the default profile - use
+# rancher auth login, auth set-server-ca, auth delete-profile and
+# auth set-default-profile. It can remove a kubectl login under
+# pluginLogins, after rancher auth logout of it.
 `
 
 type configEditCmd struct {
@@ -100,11 +105,14 @@ func (c configEditCmd) Execute(ctx context.Context, _ runtime.Input, p runtime.P
 
 		cfg, lerr := config.Load(tempPath)
 		verr := lerr
+		if offense := editedVersionOffense(raw); offense != nil {
+			verr = offense
+		}
 		if verr == nil {
 			verr = config.Validate(cfg)
 		}
 		if verr == nil {
-			verr = checkEditRestrictions(baseline, existed, cfg)
+			verr = checkEditRestrictions(realPath, baseline, existed, cfg)
 		}
 
 		if verr != nil {
@@ -285,10 +293,10 @@ func credentialStoreOffense(before, after string) string {
 	case after == "":
 		return "credentialStore removed (no command removes a declaration; a different --config starts a fresh directory)"
 	case before == "":
-		return clierr.Text("credentialStore set; <name> is the entry to log in; log out the other entries first when there are any",
+		return clierr.Text("credentialStore set; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any",
 			clierr.Lead("; use: "), loginWithStore(after))
 	default:
-		return clierr.Text("credentialStore changed; <name> is the entry to log in; log out the other entries first when there are any",
+		return clierr.Text("credentialStore changed; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any",
 			clierr.Lead("; use: "), loginWithStore(after))
 	}
 }
@@ -298,62 +306,116 @@ func loginWithStore(after string) clierr.Command {
 	return clierr.NewCommand("auth login").Placeholder("<name>").FlagValue("--credential-store", after)
 }
 
+// editedVersionOffense is the refusal of an edited buffer whose YAML
+// document is a mapping with no version key or with any version other than
+// the integer config.ConfigVersion: every command after the edit would
+// refuse the file. A buffer that is not YAML, or decodes to null, gets no
+// refusal here; the load reports the first, and the second is the empty
+// config.
+func editedVersionOffense(raw []byte) error {
+	dv, err := config.ReadDocumentVersion(raw)
+	if err != nil || dv.Null || dv.NotMapping || (dv.Present && !dv.NotInteger && dv.Version == config.ConfigVersion) {
+		return nil
+	}
+	return clierr.New(clierr.CodeValidation,
+		fmt.Sprintf("version must be the integer %d (every command refuses a config.yaml of another version)", config.ConfigVersion))
+}
+
 // checkEditRestrictions diffs the edited buffer against the pre-edit
-// baseline and rejects any change to servers or currentServer - the
-// registration/update/delete/use verbs are the single-write-path invariant's
-// only drivers of entry and pointer state; config edit's own compare-and-
-// write check (a raw byte comparison against a possibly-changed concurrent
-// file) is a DIFFERENT, unrelated guard and runs separately, after this one
-// passes. baselineExisted false means there was no prior file at all (an
-// empty Config, not one parsed from zero bytes).
-func checkEditRestrictions(baseline []byte, baselineExisted bool, edited *config.Config) error {
-	before := &config.Config{Servers: map[string]config.Server{}}
+// baseline and rejects any change to profiles, plugin logins or the default
+// profile, except the removal of a plugin login - the login, logout,
+// set-server-ca, delete-profile and set-default verbs are the
+// single-write-path invariant's only drivers of profile and default state.
+// No command removes a plugin login, and its removal by hand, after its
+// logout, is the way out the plugin's remedies name: the logout deletes the
+// login's stored credential and cache records, and a removal before it is
+// refused.
+// config edit's
+// own compare-and-write check (a raw byte comparison against a
+// possibly-changed concurrent file) is a DIFFERENT, unrelated guard and runs
+// separately, after this one passes. baselineExisted false means there was
+// no prior file at all (an empty Config, not one parsed from zero bytes);
+// realPath is the file the baseline was read from, which an error about it
+// names.
+func checkEditRestrictions(realPath string, baseline []byte, baselineExisted bool, edited *config.Config) error {
+	before := &config.Config{Profiles: map[string]config.Server{}, PluginLogins: map[string]config.Server{}}
 	if baselineExisted {
 		parsed, err := config.ParseConfig(baseline)
+		if ve, ok := errors.AsType[*config.VersionError](err); ok {
+			return ve.In(realPath)
+		}
+		if be, ok := errors.AsType[*config.BodyError](err); ok {
+			return be.In(realPath)
+		}
 		if err != nil {
-			return err
+			return fmt.Errorf("parsing %s: %w", realPath, err)
 		}
 		before = parsed
 	}
 
-	names := make(map[string]bool, len(before.Servers)+len(edited.Servers))
-	for n := range before.Servers {
-		names[n] = true
-	}
-	for n := range edited.Servers {
-		names[n] = true
-	}
-	sorted := make([]string, 0, len(names))
-	for n := range names {
-		sorted = append(sorted, n)
-	}
-	sort.Strings(sorted)
-
 	var offenses []string
 	caFileSaid := false
-	for _, n := range sorted {
-		b, bOK := before.Servers[n]
-		e, eOK := edited.Servers[n]
-		switch {
-		case !bOK && eOK:
-			offenses = append(offenses, clierr.Text(fmt.Sprintf("servers.%s added; <url> is the server's address", n),
-				clierr.Lead("; add it with: "), clierr.NewCommand("config add-server").Arg(n).FlagText(" --url <url>")))
-		case bOK && !eOK:
-			offenses = append(offenses, clierr.Text(fmt.Sprintf("servers.%s removed", n), clierr.Lead("; use: "), deleteServerCommand(n)))
-		case bOK && eOK && !reflect.DeepEqual(b, e):
-			caFlags := config.CAFileArg("--cacert") + " or --clear-cacert changes the CA instead"
-			if !caFileSaid {
-				// The message names <file> once; the first server that
-				// changed says what it stands for.
-				caFlags += "; " + config.CAFileMeaning
-				caFileSaid = true
+	for _, kind := range []struct {
+		key           string
+		before, after map[string]config.Server
+	}{
+		{"profiles", before.Profiles, edited.Profiles},
+		{"pluginLogins", before.PluginLogins, edited.PluginLogins},
+	} {
+		names := make(map[string]bool, len(kind.before)+len(kind.after))
+		for n := range kind.before {
+			names[n] = true
+		}
+		for n := range kind.after {
+			names[n] = true
+		}
+		sorted := make([]string, 0, len(names))
+		for n := range names {
+			sorted = append(sorted, n)
+		}
+		sort.Strings(sorted)
+		for _, n := range sorted {
+			b, bOK := kind.before[n]
+			e, eOK := kind.after[n]
+			plugin := kind.key == "pluginLogins"
+			switch {
+			case !bOK && eOK && plugin:
+				offenses = append(offenses, fmt.Sprintf("%s.%s added; only the exec plugin writes a kubectl login", kind.key, n))
+			case !bOK && eOK:
+				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s added; <url> is the server's address", kind.key, n),
+					clierr.Lead("; create it with: "), clierr.NewCommand(config.LoginWords).Arg(n).FlagText(" --url <url>")))
+			case bOK && !eOK && plugin && b.LoggedOutAt == "":
+				// The logout deletes the login's stored credential and cache
+				// records; removed before it, they would be left with no
+				// entry to list them.
+				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s removed before its logout", kind.key, n),
+					clierr.Lead("; log out of it first with: "), config.LogoutHintFor(n)))
+			case bOK && !eOK && plugin:
+				// Allowed after its logout: the way out the plugin's remedies
+				// name.
+			case bOK && !eOK:
+				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s removed", kind.key, n), clierr.Lead("; use: "), clierr.NewCommand(config.DeleteProfileWords).Arg(n)))
+			case bOK && eOK && !reflect.DeepEqual(b, e) && plugin:
+				offenses = append(offenses, fmt.Sprintf("%s.%s changed; only the exec plugin writes a kubectl login, and config edit can only remove it", kind.key, n))
+			case bOK && eOK && !reflect.DeepEqual(b, e):
+				meaning := ""
+				if !caFileSaid {
+					// The message names <file> once; the first profile that
+					// changed says what it stands for.
+					meaning = "; " + config.CAFileMeaning
+					caFileSaid = true
+				}
+				move := clierr.NewSequence().
+					Then("", clierr.NewCommand(config.DeleteProfileWords).Arg(n)).
+					Then("then ", clierr.NewCommand(config.LoginWords).Arg(n).FlagText(" --url <url>"))
+				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s changed", kind.key, n),
+					clierr.Lead("; change the CA of its server with: "), clierr.NewCommand(config.SetServerCAWords).Arg(n).FlagText(config.CAFileFlag),
+					meaning+"; <url> is the server's address", clierr.Lead("; move it to another URL with: "), move))
 			}
-			offenses = append(offenses, clierr.Text(fmt.Sprintf("servers.%s changed; <url> is the server's address; ", n)+caFlags,
-				clierr.Lead("; use: "), clierr.NewCommand("config update-server").Arg(n).FlagText(" --url <url>")))
 		}
 	}
-	if before.CurrentServer != edited.CurrentServer {
-		offenses = append(offenses, clierr.Text("currentServer changed; <name> is the entry to make the default",
+	if before.DefaultProfile != edited.DefaultProfile {
+		offenses = append(offenses, clierr.Text("defaultProfile changed; <name> is the profile to make the default",
 			clierr.Lead("; use: "), clierr.NewCommand("auth set-default-profile").Placeholder("<name>")))
 	}
 	// The setting decides whether the exec plugin reads its own login

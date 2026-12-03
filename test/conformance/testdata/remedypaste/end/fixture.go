@@ -17,7 +17,7 @@ func texts() []string {
 		"run:\nrancher get users\nthen check it",
 		"run: rancher get users, then check it",                                             // hit
 		"(use: rancher auth set-default-profile x)",                                         // hit
-		"run rancher config delete-server x again",                                          // hit
+		"run rancher auth delete-profile x again",                                           // hit
 		"run: rancher get users # note",                                                     // hit
 		"run: rancher get users rancher get pods",                                           // hit
 		clierr.Text("run", clierr.Lead(": "), clierr.NewCommand("get users"), " again now"), // hit
@@ -35,7 +35,7 @@ func texts() []string {
 
 // command is a builder: one returned value.
 func command(name string) string {
-	return clierr.Rancher + " config delete-server" + clierr.ShellQuoteArgs("", name)
+	return clierr.Rancher + " auth delete-profile" + clierr.ShellQuoteArgs("", name)
 }
 
 // guarded is a builder with a guard that returns early.
@@ -43,5 +43,5 @@ func guarded(name string) string {
 	if name == "" {
 		return ""
 	}
-	return clierr.Rancher + " config delete-server" + clierr.ShellQuoteArgs("", name)
+	return clierr.Rancher + " auth delete-profile" + clierr.ShellQuoteArgs("", name)
 }

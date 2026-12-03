@@ -26,7 +26,7 @@ func validManifest(t *testing.T) transitionManifest {
 		ID:      id,
 		Steps: []transitionStep{
 			{
-				Kind: transitionDelete, Entry: "prod", Source: backendFile,
+				Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendFile,
 				VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "tok"),
 			},
 			{Kind: transitionPin, Target: backendKeychain},
@@ -95,18 +95,14 @@ func TestTransitionUnsafeOrUnreadableIsTerminal(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(TransitionPath(dir), []byte("\t: not yaml ["), 0o600))
 		}},
-		{name: "a version this release does not understand", want: "version 99", setup: func(t *testing.T, dir string) {
-			t.Helper()
-			require.NoError(t, os.WriteFile(TransitionPath(dir), []byte("version: 99\nid: 0123456789abcdef0123456789abcdef\n"), 0o600))
-		}},
 		{name: "no identifier", want: "identifier", setup: func(t *testing.T, dir string) {
 			t.Helper()
-			require.NoError(t, os.WriteFile(TransitionPath(dir), []byte("version: 1\n"), 0o600))
+			require.NoError(t, os.WriteFile(TransitionPath(dir), []byte("version: 2\n"), 0o600))
 		}},
 		{name: "no steps", want: "is empty", setup: func(t *testing.T, dir string) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(TransitionPath(dir),
-				[]byte("version: 1\nid: 0123456789abcdef0123456789abcdef\n"), 0o600))
+				[]byte("version: 2\nid: 0123456789abcdef0123456789abcdef\n"), 0o600))
 		}},
 		{name: "a move an earlier build recorded", want: "step 1 is of no known kind", setup: func(t *testing.T, dir string) {
 			t.Helper()
@@ -120,7 +116,7 @@ func TestTransitionUnsafeOrUnreadableIsTerminal(t *testing.T) {
 			acct, aerr := newKeychainAccountID()
 			require.NoError(t, aerr)
 			require.NoError(t, os.WriteFile(TransitionPath(dir), []byte(
-				"version: 1\nid: 0123456789abcdef0123456789abcdef\nsteps:\n- kind: move\n  entry: staging\n  source: file\n  destination: keychain\n"+
+				"version: 2\nid: 0123456789abcdef0123456789abcdef\nsteps:\n- kind: move\n  entry: staging\n  source: file\n  destination: keychain\n"+
 					"  verificationId: "+vid+"\n  credentialDigest: "+credentialFingerprint(vid, "tok")+"\n  destAccountId: "+acct+"\n"), 0o600))
 		}},
 		{name: "a pin recorded as impossible", want: "recorded as impossible", setup: func(t *testing.T, dir string) {
@@ -130,7 +126,7 @@ func TestTransitionUnsafeOrUnreadableIsTerminal(t *testing.T) {
 			// edit would leave it; read back, it would render a terminal
 			// step with no entry to name.
 			require.NoError(t, os.WriteFile(TransitionPath(dir), []byte(
-				"version: 1\nid: 0123456789abcdef0123456789abcdef\nsteps:\n- kind: pin\n  target: file\n  terminal: true\n  lastError: cannot recover\n"), 0o600))
+				"version: 2\nid: 0123456789abcdef0123456789abcdef\nsteps:\n- kind: pin\n  target: file\n  terminal: true\n  lastError: cannot recover\n"), 0o600))
 		}},
 		{name: "a step recorded as impossible with no cause", want: "without a cause", setup: func(t *testing.T, dir string) {
 			t.Helper()
@@ -139,7 +135,7 @@ func TestTransitionUnsafeOrUnreadableIsTerminal(t *testing.T) {
 			// it; read back, it would refuse the next command with an
 			// empty reason.
 			require.NoError(t, os.WriteFile(TransitionPath(dir), []byte(
-				"version: 1\nid: 0123456789abcdef0123456789abcdef\nsteps:\n- kind: delete\n  entry: prod\n  source: keychain\n"+
+				"version: 2\nid: 0123456789abcdef0123456789abcdef\nsteps:\n- kind: delete\n  entry: prod\n  entryKind: profile\n  source: keychain\n"+
 					"  verificationId: 0123456789abcdef0123456789abcdef\n"+
 					"  credentialDigest: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"+
 					"  sourceAccountId: 0123456789abcdef0123456789abcdef\n  terminal: true\n"), 0o600))
@@ -207,7 +203,7 @@ func TestTransitionStepValidation(t *testing.T) {
 	require.NoError(t, aerr)
 	digest := credentialFingerprint(vid, "tok")
 	ok := transitionStep{
-		Kind: transitionDelete, Entry: "prod", Source: backendFile,
+		Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendFile,
 		VerificationID: vid, CredentialDigest: digest,
 	}
 	with := func(f func(*transitionStep)) transitionStep {
@@ -401,7 +397,7 @@ func TestTransitionLockSkipsTheFlockUnderTheVariable(t *testing.T) {
 func TestTransitionIncompleteNamesTheStepAndItsError(t *testing.T) {
 	t.Parallel()
 	err := transitionIncomplete(transitionStep{
-		Kind: transitionDelete, Entry: "staging", LastError: "keyring get: the keychain is locked",
+		Kind: transitionDelete, Entry: "staging", EntryKind: stepEntryKind("staging"), LastError: "keyring get: the keychain is locked",
 	})
 	ce, ok := errorsAsClierr(err)
 	require.True(t, ok)
@@ -509,7 +505,7 @@ func TestAnUnsafeManifestIsReportedEvenWhenUnnamed(t *testing.T) {
 		}
 		dir := t.TempDir()
 		backing := filepath.Join(dir, "elsewhere.yaml")
-		require.NoError(t, os.WriteFile(backing, []byte("version: 1\n"), 0o600))
+		require.NoError(t, os.WriteFile(backing, []byte("version: 2\n"), 0o600))
 		require.NoError(t, os.Symlink(backing, TransitionPath(dir)))
 
 		_, _, err := LoadTransition(dir, &Config{})

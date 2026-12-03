@@ -1,0 +1,13 @@
+{"line":["auth","set-server-ca","--cacert","v"],"kind":"runs","command":"auth set-server-ca","flags":{"cacert":"v"},"exit":0}
+{"line":["auth","set-server-ca","--cacert=v"],"kind":"runs","command":"auth set-server-ca","flags":{"cacert":"v"},"exit":0}
+{"line":["auth","set-server-ca","-cacert","v"],"kind":"runs","command":"auth set-server-ca","flags":{"cacert":"v"},"exit":0}
+{"line":["auth","set-server-ca","--cacert"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --cacert; pass --help for usage","  hint: rancher schema"]}
+{"line":["auth","set-server-ca","--clear-cacert"],"kind":"runs","command":"auth set-server-ca","flags":{"clear-cacert":true},"exit":0}
+{"line":["auth","set-server-ca","--clear-cacert="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --clear-cacert= has an empty value; a bool flag typed with = takes true or false","  hint: write --clear-cacert or --clear-cacert=true|false"]}
+{"line":["auth","set-server-ca","--clear-cacert=false"],"kind":"runs","command":"auth set-server-ca","flags":{"clear-cacert":false},"exit":0}
+{"line":["auth","set-server-ca","--clear-cacert= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --clear-cacert= has an empty value; a bool flag typed with = takes true or false","  hint: write --clear-cacert or --clear-cacert=true|false"]}
+{"line":["auth","set-server-ca","-clear-cacert"],"kind":"runs","command":"auth set-server-ca","flags":{"clear-cacert":true},"exit":0}
+{"line":["auth","set-server-ca"],"kind":"runs","command":"auth set-server-ca","exit":0}
+{"line":["auth","set-server-ca","--help"],"kind":"help","command":"auth set-server-ca","exit":0,"helpPath":"auth-set-server-ca.txt"}
+{"line":["auth","set-server-ca","x"],"kind":"runs","command":"auth set-server-ca","args":["x"],"exit":0}
+{"line":["auth","set-server-ca","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): unknown flag at argument 3 after rancher; pass --help for usage","  hint: rancher schema"]}

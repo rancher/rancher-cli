@@ -5,8 +5,7 @@ import (
 	"slices"
 )
 
-// A change of an entry's credential - a login, a logout, a URL change, a
-// deletion - is several durable writes to different files, and a cache
+// A change of an entry's credential - a login, a logout, a deletion - is several durable writes to different files, and a cache
 // writer taking no lock can land between any two. Its first config write
 // therefore advances the entry's cache binding id and pauses the entry's
 // cache writes in one write, so every record made before it is a miss and
@@ -74,7 +73,7 @@ func resumeWith(cfg *Config, hold string, own []string) bool {
 	}
 	locked := os.Getenv(EnvConfigNoLock) == ""
 	changed := false
-	for name, s := range cfg.Servers {
+	for name, s := range cfg.Entries() {
 		if !s.Paused() {
 			continue
 		}
@@ -82,7 +81,7 @@ func resumeWith(cfg *Config, hold string, own []string) bool {
 			continue
 		}
 		s.CacheWritesPaused = ""
-		cfg.Servers[name] = s
+		cfg.SetEntry(name, s)
 		changed = true
 	}
 	return changed
@@ -130,7 +129,7 @@ type PausedEntry struct {
 // sorted, each with its reason.
 func PausedEntries(dir string, cfg *Config) []PausedEntry {
 	var names []string
-	for name, s := range cfg.Servers {
+	for name, s := range cfg.Entries() {
 		if s.Paused() {
 			names = append(names, name)
 		}
@@ -142,7 +141,7 @@ func PausedEntries(dir string, cfg *Config) []PausedEntry {
 	hold := pauseHold(dir, cfg)
 	out := make([]PausedEntry, 0, len(names))
 	for _, name := range names {
-		out = append(out, PausedEntry{Entry: name, Reason: pauseReason(cfg.Servers[name], hold)})
+		out = append(out, PausedEntry{Entry: name, Reason: pauseReason(cfg.Entry(name), hold)})
 	}
 	return out
 }
@@ -182,7 +181,9 @@ type ResumeResult struct {
 func TryResumeCacheWrites(dir, entry string) (ResumeResult, error) {
 	var res ResumeResult
 	tried, err := tryWithLock(dir, func() error {
-		cfg, err := Load(FilePath(dir))
+		// The exec plugin's reading: a config file of another version is the
+		// empty config, which holds no pause.
+		cfg, err := LoadForPlugin(dir, "")
 		if err != nil {
 			return err
 		}
@@ -192,7 +193,7 @@ func TryResumeCacheWrites(dir, entry string) (ResumeResult, error) {
 				return werr
 			}
 		}
-		res.Stays = pauseReason(cfg.Servers[entry], hold)
+		res.Stays = pauseReason(cfg.Entry(entry), hold)
 		return nil
 	})
 	res.Tried = tried

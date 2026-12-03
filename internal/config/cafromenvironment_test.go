@@ -50,16 +50,15 @@ func TestPersistLoginRecordsWhetherTheLoginConnectedWithTheVariable(t *testing.T
 			require.NoError(t, err)
 			cfg, err := Load(path)
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantMarked, cfg.Servers["prod"].CAFromEnvironment)
-			assert.Equal(t, tc.wantCA, cfg.Servers["prod"].CA)
+			assert.Equal(t, tc.wantMarked, cfg.Entry("prod").CAFromEnvironment)
+			assert.Equal(t, tc.wantCA, cfg.Entry("prod").CA)
 		})
 	}
 }
 
 // TestAcceptedTrustClearsTheVariableRecord asserts an accepted trust prompt,
 // which gives the entry a CA, clears the record that the entry has none
-// because the login used the variable; so does restoring a snapshot that
-// takes a pending trust, and a restore without one keeps the record.
+// because the login used the variable.
 func TestAcceptedTrustClearsTheVariableRecord(t *testing.T) {
 	dir, path := persistFixture(t, noCAEntry(true))
 	store := NewFileStore(dir)
@@ -73,21 +72,16 @@ func TestAcceptedTrustClearsTheVariableRecord(t *testing.T) {
 	require.NoError(t, err)
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	got := cfg.Servers["prod"]
+	got := cfg.Entry("prod")
 	assert.Equal(t, in.PendingTrust.CA, got.CA)
 	assert.False(t, got.CAFromEnvironment, "the entry has a CA now")
-
-	snap := noCAEntry(true)
-	assert.False(t, restoredEntry(snap, &PendingTrust{CA: "new-ca", Fingerprint: "f1"}, false).CAFromEnvironment)
-	assert.True(t, restoredEntry(snap, nil, false).CAFromEnvironment, "a restore without a trust is the entry as it was")
-	assert.True(t, snap.CAFromEnvironment, "the snapshot itself is untouched")
 }
 
 // TestServerRecordsTheVariableInConfigYAML asserts the field is written as
 // caFromEnvironment, only when set, and read back.
 func TestServerRecordsTheVariableInConfigYAML(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &Config{CurrentServer: "a", Servers: map[string]Server{
+	cfg := &Config{DefaultProfile: "a", Profiles: map[string]Server{
 		"a": {URL: "https://a.ex", CAFromEnvironment: true},
 		"b": {URL: "https://b.ex"},
 	}}
@@ -97,16 +91,16 @@ func TestServerRecordsTheVariableInConfigYAML(t *testing.T) {
 	raw, err := os.ReadFile(FilePath(dir))
 	require.NoError(t, err)
 	var doc struct {
-		Servers map[string]map[string]any `json:"servers"`
+		Profiles map[string]map[string]any `json:"profiles"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
-	assert.Equal(t, true, doc.Servers["a"]["caFromEnvironment"])
-	assert.NotContains(t, doc.Servers["b"], "caFromEnvironment")
+	assert.Equal(t, true, doc.Profiles["a"]["caFromEnvironment"])
+	assert.NotContains(t, doc.Profiles["b"], "caFromEnvironment")
 
 	back, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.True(t, back.Servers["a"].CAFromEnvironment)
-	assert.False(t, back.Servers["b"].CAFromEnvironment)
+	assert.True(t, back.Entry("a").CAFromEnvironment)
+	assert.False(t, back.Entry("b").CAFromEnvironment)
 }
 
 // TestAFailedRollbackOfAMarkedEntryReportsTheRecord asserts the recovery

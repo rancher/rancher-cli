@@ -143,9 +143,9 @@ func runCreateFieldCompletion(t *testing.T, words []string, currentWord string) 
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: "http://127.0.0.1:1"}},
-		Completion:    config.CompletionConfig{Network: false},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "http://127.0.0.1:1"}},
+		Completion:     config.CompletionConfig{Network: false},
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -363,9 +363,9 @@ func TestCompletionOffersNothingOnALineWithAOnceFlagTwice(t *testing.T) {
 	restoreRawArgv(t)
 	rec := extraArgsEnv(t)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: os.Getenv(config.EnvURL)}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: os.Getenv(config.EnvURL)}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(os.Getenv(config.EnvConfigDir)))
 	require.NoError(t, cfg.Write())

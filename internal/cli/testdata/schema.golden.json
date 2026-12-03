@@ -754,13 +754,35 @@
     {
       "args": [
         {
+          "desc": "profile `name`",
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": false,
+      "commandType": "local",
+      "desc": "Deletes the profile's stored login token in every backend and the exec-credential cache records made from its login, revokes on the server the ones of those tokens that the CLI created and recorded, as auth logout does, then removes the profile and clears the default profile when it named the profile. The CA of a server goes with the last profile at it. data.revoked and data.notRevoked report each token; a token left on the removed profile has retry manual, with the commands that revoke it in recovery. A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. Refuses with CONFLICT, keeping the profile, when a login touched the profile while the command ran. Exits 0 when every local delete succeeds, whatever response the server gives. Ctrl-C or a termination signal ends the command with INTERRUPTED (exit 130) when it stops the local delete or leaves a token unreached. Both lists are in the error's details. The profile stays; run the command again to remove it. A signal after the local delete that leaves no token unreached does not stop it. It refuses the name of a kubectl login: log that out with `rancher auth logout <name>`, then remove `pluginLogins.<name>` with `rancher config edit`. --profile, when typed, must name the argument; RANCHER_CLI_PROFILE is ignored.",
+      "examples": [
+        "rancher auth delete-profile prod"
+      ],
+      "group": "auth",
+      "name": "auth delete-profile",
+      "serverAccess": "write",
+      "shape": "text",
+      "toolset": "core",
+      "usage": "Delete a profile and its stored credentials"
+    },
+    {
+      "args": [
+        {
           "name": "name",
           "type": "string"
         }
       ],
       "auth": false,
       "commandType": "local",
-      "desc": "Deletes the exec-credential cache records whose name or key is the argument, or every record with --all, then deletes on the server each cached token the exec plugin created and recorded, with the token itself as the bearer. Read-only mode set by config or the environment does not stop those deletes. data.deleted lists the deleted keys; data.kept the keys the exec plugin rewrote meanwhile, left in place; data.revoked and data.notRevoked report each token as auth logout does. A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. Exits 0 when every local delete succeeds, whatever the server answered, unless a Ctrl-C or termination signal left a token unreached: then INTERRUPTED (exit 130), with both lists in the error's details.",
+      "desc": "Deletes the exec-credential cache records whose name or key is the argument, or every record with --all, then deletes on the server each cached token the exec plugin created and recorded, with the token itself as the bearer. Read-only mode set by config or the environment does not stop those deletes. data.deleted lists the deleted keys; data.kept the keys the exec plugin rewrote meanwhile, left in place; data.revoked and data.notRevoked report each token as auth logout does. A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. Exits 0 when every local delete succeeds, whatever response the server gives, unless Ctrl-C or a termination signal leaves a token unreached: then INTERRUPTED (exit 130), with both lists in the error's details.",
       "examples": [
         "rancher auth delete-token --all",
         "rancher auth delete-token prod"
@@ -865,7 +887,7 @@
     {
       "args": [
         {
-          "desc": "server entry `name`",
+          "desc": "profile `name`; with --url, a name no profile has creates one",
           "name": "name",
           "type": "string"
         }
@@ -878,7 +900,7 @@
       ],
       "flags": [
         {
-          "desc": "Rancher server `url` to add and log into; when name is omitted, the server's hostname becomes the entry name",
+          "desc": "Rancher server `url` to log into; with a name no profile has, the profile is created; when name is omitted, the server's hostname becomes the profile name",
           "name": "url",
           "type": "string"
         },
@@ -888,7 +910,7 @@
           "type": "bool"
         },
         {
-          "desc": "PEM CA bundle, a `path` or the literal PEM, saved with the entry (requires --url); when absent, RANCHER_CLI_CACERT connects the login with or without --url, and is never saved",
+          "desc": "PEM CA bundle, a `path` or the literal PEM, saved with the profile (requires --url); when absent, RANCHER_CLI_CACERT connects the login with or without --url, and is never saved",
           "env": [
             "RANCHER_CLI_CACERT"
           ],
@@ -919,7 +941,7 @@
           "type": "string"
         },
         {
-          "desc": "make this entry (profile) the default for runs that name none with --profile or RANCHER_CLI_PROFILE",
+          "desc": "make this profile the default for runs that name none with --profile or RANCHER_CLI_PROFILE",
           "name": "default",
           "type": "bool"
         },
@@ -929,9 +951,14 @@
           "type": "bool"
         },
         {
-          "desc": "credential `store` this directory keeps its credentials in: auto, keychain, file or exec:<name>; a change of store takes only this entry's credential and needs the other entries logged out of the store being left first",
+          "desc": "credential `store` this directory keeps its credentials in: auto, keychain, file or exec:<name>; a change of store takes only this profile's credential and needs the other profiles and kubectl logins logged out of the store being left first",
           "name": "credential-store",
           "type": "string"
+        },
+        {
+          "desc": "for a credential helper that cannot store: record the Rancher user of the credential the helper has for the profile, and store nothing; needs the name as an argument, and takes no sign-in flag and no --credential-store",
+          "name": "from-helper",
+          "type": "bool"
         }
       ],
       "group": "auth",
@@ -950,7 +977,7 @@
       ],
       "auth": false,
       "commandType": "local",
-      "desc": "Deletes the server entry's stored login token in every backend and the exec-credential cache records made from its login, then deletes on the server the tokens among them the CLI created and recorded: the login token, its superseded tokens and the cached cluster tokens. Read-only mode set by config or the environment does not stop those deletes. data.revoked lists the tokens the server confirmed deleted; data.notRevoked lists the rest with a reason and a retry: nextLogin (the next login the CLI creates for the entry deletes it), manual (recovery holds the commands) or none (a pasted token, not the CLI's). A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. Exits 0 when every local delete succeeds, whatever the server answered. A Ctrl-C or termination signal that stops the local delete, or leaves a token unreached, ends it with INTERRUPTED (exit 130), with both lists in the error's details; a signal after the local delete that leaves no token unsent does not stop it. The exec-credential cache records of the cluster tokens kubectl got by signing in on its own belong to no server entry: a logout of a server entry leaves them, and data.leftCache lists the key of each, as `rancher auth delete-token` takes it.",
+      "desc": "Deletes the stored login token of the profile or kubectl login in every backend and the exec-credential cache records made from its login, then deletes on the server the tokens among them the CLI created and recorded: the login token, its superseded tokens and the cached cluster tokens. Read-only mode set by config or the environment does not stop those deletes. data.revoked lists the tokens the server confirmed deleted; data.notRevoked lists the rest with a reason and a retry: nextLogin (the next login the CLI creates for that profile or kubectl login deletes it), manual (recovery has the commands) or none (a pasted token, not the CLI's). A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. Exits 0 when every local delete succeeds, whatever response the server gives. Ctrl-C or a termination signal ends the command with INTERRUPTED (exit 130) when it stops the local delete or leaves a token unreached. Both lists are in the error's details. A signal after the local delete that leaves no token unreached does not stop it. The exec-credential cache records of the cluster tokens kubectl got by signing in on its own belong to no profile or kubectl login: a logout leaves them, and data.leftCache lists the key of each, as `rancher auth delete-token` takes it.",
       "examples": [
         "rancher auth logout",
         "rancher auth logout prod",
@@ -958,7 +985,7 @@
       ],
       "flags": [
         {
-          "desc": "log out of all configured servers",
+          "desc": "log out of all profiles and kubectl logins",
           "name": "all",
           "type": "bool"
         }
@@ -968,7 +995,7 @@
       "serverAccess": "write",
       "shape": "text",
       "toolset": "core",
-      "usage": "Clear stored login credentials for a server"
+      "usage": "Clear stored login credentials for a profile or kubectl login"
     },
     {
       "args": [
@@ -980,7 +1007,7 @@
       ],
       "auth": false,
       "commandType": "local",
-      "desc": "Makes the profile the default for every run that names none with --profile or RANCHER_CLI_PROFILE. For now a profile is a server entry of the config directory. --clear removes the default. --profile and RANCHER_CLI_PROFILE override it for one run. It changes the default for every process on the config directory.",
+      "desc": "Makes the profile the default for every run that names none with --profile or RANCHER_CLI_PROFILE. --clear removes the default. --profile and RANCHER_CLI_PROFILE override it for one run. It changes the default for every process on the config directory.",
       "examples": [
         "rancher auth set-default-profile prod",
         "rancher auth set-default-profile --clear"
@@ -997,12 +1024,47 @@
       "serverAccess": "none",
       "shape": "text",
       "toolset": "core",
-      "usage": "Set the default profile (the server entry used when a run names none)"
+      "usage": "Set the default profile (the profile used when a run names none)"
+    },
+    {
+      "args": [
+        {
+          "desc": "a profile at the server",
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": false,
+      "commandType": "local",
+      "desc": "Writes the CA of every profile at the profile's server in one write, and lists each profile whose CA changed. --cacert takes a file or the PEM text itself; --clear-cacert returns the profiles to the system roots. The server is checked with the new CA first; a certificate that fails is TLS_TRUST and nothing is written, and a server that cannot be reached is a warning. The CA saved before need not be readable. Stored logins and cached kubectl credentials are kept. A kubectl login keeps its own CA. --profile, when typed, must name the argument; RANCHER_CLI_PROFILE is ignored.",
+      "examples": [
+        "rancher auth set-server-ca prod --cacert /etc/rancher/ca.pem",
+        "rancher auth set-server-ca prod --clear-cacert"
+      ],
+      "flags": [
+        {
+          "desc": "PEM CA bundle, a `path` or the PEM text itself",
+          "name": "cacert",
+          "type": "string"
+        },
+        {
+          "desc": "return the profiles at the server to the system roots",
+          "name": "clear-cacert",
+          "type": "bool"
+        }
+      ],
+      "group": "auth",
+      "name": "auth set-server-ca",
+      "serverAccess": "read",
+      "shape": "text",
+      "toolset": "core",
+      "usage": "Set the CA of a profile's server; every profile at that server uses it"
     },
     {
       "auth": true,
       "commandType": "local",
-      "desc": "Checks the current server's connectivity and stored credential and reports the server and Rancher versions, the identity, the token and the credential store. Also reports credentialStoreChange when the directory has a credential store change record, the same report config status gives. A failure before the report keeps its own hint and names an unfinished change in its message; while the change record cannot be read, `rancher config status` is the hint and the failure's own remedy stays in its message.",
+      "desc": "Checks connectivity and the credential for the server the run uses (its profile's server, or RANCHER_CLI_URL) and reports the server and Rancher versions, the identity, the token and the credential store. Also reports credentialStoreChange when the directory has a credential store change record, the same report config status gives. A failure before the report keeps its own hint and names an unfinished change in its message; while the change record cannot be read, `rancher config status` is the hint and the failure's own remedy stays in its message.",
       "examples": [
         "rancher auth status -o json"
       ],
@@ -1011,7 +1073,7 @@
       "serverAccess": "read",
       "shape": "text",
       "toolset": "core",
-      "usage": "Verify connectivity and credentials against the current server"
+      "usage": "Verify connectivity and credentials against the server the run uses"
     },
     {
       "auth": true,
@@ -1592,60 +1654,6 @@
       "usage": "Print a shell completion script (ignores -o; always the raw script)"
     },
     {
-      "args": [
-        {
-          "name": "name",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "auth": false,
-      "commandType": "local",
-      "examples": [
-        "rancher config add-server qa1 --url https://qa1.example.com"
-      ],
-      "flags": [
-        {
-          "desc": "Rancher server `url` (scheme required)",
-          "name": "url",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "desc": "PEM CA bundle, a `path` or the literal PEM",
-          "name": "cacert",
-          "type": "string"
-        }
-      ],
-      "group": "config",
-      "name": "config add-server",
-      "serverAccess": "read",
-      "shape": "text",
-      "toolset": "core",
-      "usage": "Add a Rancher server entry"
-    },
-    {
-      "args": [
-        {
-          "name": "name",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "auth": false,
-      "commandType": "local",
-      "desc": "Deletes the entry's stored login token in every backend and the exec-credential cache records made from its login, deletes on the server the tokens among them the CLI created and recorded, as auth logout does, then removes the entry. data.revoked and data.notRevoked report each token; a token left on the removed entry is manual, with recovery holding the commands that revoke it. A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. Refuses with CONFLICT, keeping the entry, when a login or a URL change touched the entry while the command ran. Exits 0 when every local delete succeeds, whatever the server answered. A Ctrl-C or termination signal that stops the local delete, or leaves a token unreached, ends it with INTERRUPTED (exit 130), with both lists in the error's details and the entry kept for a rerun to remove; a signal after the local delete that leaves no token unsent does not stop it.",
-      "examples": [
-        "rancher config delete-server prod"
-      ],
-      "group": "config",
-      "name": "config delete-server",
-      "serverAccess": "write",
-      "shape": "text",
-      "toolset": "core",
-      "usage": "Delete a configured server and its stored credentials"
-    },
-    {
       "auth": false,
       "commandType": "local",
       "examples": [
@@ -1657,16 +1665,6 @@
       "shape": "text",
       "toolset": "core",
       "usage": "Edit the config file in $VISUAL or $EDITOR (needs a TTY)"
-    },
-    {
-      "auth": false,
-      "commandType": "local",
-      "group": "config",
-      "name": "config list-servers",
-      "serverAccess": "none",
-      "shape": "tabular",
-      "toolset": "core",
-      "usage": "List configured servers"
     },
     {
       "auth": false,
@@ -1727,7 +1725,7 @@
       ],
       "auth": false,
       "commandType": "local",
-      "desc": "Stores the token-reuse setting in config.yaml (default off). With it on, the first auth get-token cache miss for a server runs one interactive login, stores the resulting unscoped login credential under a server entry named exec-login-<host> (exec-login-<host>-<user id> for a call with --user-id, exec-login-<host>-<user id>-<auth config> with --auth-provider too) with provenance execLogin, and creates cluster-scoped tokens from it silently for every cluster of that server; with --user-id and no --cluster the token is one for Rancher itself. Off restores the per-cluster interactive login without deleting the stored credential; the output then lists every dormant plugin-created login and the commands that remove it (`rancher auth logout <entry>`, then `rancher config delete-server <entry>`) together with any superseded tokens it still names. auth login credentials are never affected.",
+      "desc": "Stores the token-reuse setting in config.yaml (default off). With it on, the first auth get-token cache miss for a server runs one interactive login, stores the resulting unscoped login credential under a kubectl login named exec-login-<host> (exec-login-<host>-<user id> for a call with --user-id, exec-login-<host>-<user id>-<auth config> with --auth-provider too) with provenance execLogin, and creates cluster-scoped tokens from it silently for every cluster of that server; with --user-id and no --cluster the token is one for Rancher itself. Off restores the per-cluster interactive login without deleting the stored credential; the output then lists every dormant kubectl login and the commands that remove it (`rancher auth logout <name>`, then the removal of `pluginLogins.<name>` with `rancher config edit`) together with any superseded tokens it still names. auth login credentials are never affected.",
       "examples": [
         "rancher config set-token-reuse on",
         "rancher config set-token-reuse off"
@@ -1742,7 +1740,7 @@
     {
       "auth": false,
       "commandType": "local",
-      "desc": "Reports the resolved config file path (and whether it exists), the current server (empty when not logged in), and the effective credential-store policy with its source: the RANCHER_CLI_CREDENTIAL_STORE environment variable, the config file's credentialStore key, or the built-in default (auto). Under auto, also reports the backend pin a login recorded when present. With no pin it reports where the entries' stored credentials are: credentialStoreInUse, keychain when an entry has an identity record or file when only credentials.yaml holds them; credentialStoreError when they are in both, which every credential command refuses; or, when nothing is stored, credentialStoreDefault, the OS-native keychain a login will try first on this platform (named from the platform alone, never probed). Also reports a nested completion section (network: live API completion on/off; timeout: effective per-TAB budget after clamping/default; timeoutRaw: only when the stored value was clamped or unparseable). Also reports tokenReuse and, under servers, every entry whose current token is CLI-owned or that names superseded tokens: provenance, owner, expiry, logged-out state, and for each token the recovery sequence that revokes it. Also reports cacheWritesPaused: every entry whose exec-credential cache writes are paused while a change of its credential finishes, with the reason the pause stays - pinStep (a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout, config delete-server or config update-server --url finishes it), changeRecordUnreadable (the store change record cannot be read, as credentialStoreChange reports; restore or move it aside), noLock (the change ran with RANCHER_CLI_CONFIG_NO_LOCK; a login or logout of the entry clears it), or none (the next exec-credential cache miss or credential change resumes it). Also reports credentialStoreChange when the directory has a credential store change record, read the way every `rancher auth login`, `rancher auth logout`, `rancher config delete-server` and `rancher config update-server --url` reads it before its own work: state active (unfinished; those commands retry the work left), abandoned (a change that never started; the next of them removes it) or damaged (the record cannot be read or trusted, named by config.yaml or not; error names the file and what to do, and those commands refuse until it is restored or moved aside), the record's id, the id config.yaml names, the file, and under remaining each piece of work left: kind (delete or pin), entry, store, cannotFinish when no retry can finish it, and lastError. A change whose last step finished is not reported. The first place to check when tab-completion shows no candidates.",
+      "desc": "Reports the resolved config file path (and whether it exists), the default profile (empty when none is set), and the effective credential-store policy with its source: the RANCHER_CLI_CREDENTIAL_STORE environment variable, the config file's credentialStore key, or the built-in default (auto). Under auto, also reports the backend pin a login recorded when present. With no pin it reports where the stored credentials of the profiles and kubectl logins are: credentialStoreInUse, keychain when a profile or kubectl login has an identity record or file when only credentials.yaml has them; credentialStoreError when they are in both, which every credential command refuses; or, when nothing is stored, credentialStoreDefault, the OS-native keychain a login will try first on this platform (named from the platform alone, never probed). Also reports a nested completion section (network: live API completion on/off; timeout: effective per-TAB budget after clamping/default; timeoutRaw: only when the stored value was clamped or unparseable). Also reports tokenReuse; under profiles, every profile, and under pluginLogins, every kubectl login whose current token the CLI created or that names superseded tokens: provenance, owner, expiry and logged-out state, and, for each profile or kubectl login that has tokens the CLI created, the recovery sequence that revokes each token. Also reports cacheWritesPaused: every profile or kubectl login whose exec-credential cache writes are paused while a change of its credential finishes, with the reason the pause stays - pinStep (a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout or auth delete-profile finishes it), changeRecordUnreadable (the store change record cannot be read, as credentialStoreChange reports; restore or move it aside), noLock (the change ran with RANCHER_CLI_CONFIG_NO_LOCK; a login or logout of that profile or kubectl login clears it), or none (the next exec-credential cache miss or credential change resumes it). Also reports credentialStoreChange when the directory has a credential store change record, read the way every `rancher auth login`, `rancher auth logout` and `rancher auth delete-profile` reads it before its own work: state active (unfinished; those commands retry the work left), abandoned (a change that never started; the next of them removes it) or damaged (the record cannot be read or trusted, named by config.yaml or not; error names the file and what to do, and those commands refuse until it is restored or moved aside), the record's id, the id config.yaml names, the file, and under remaining each piece of work left: kind (delete or pin), entry (the profile or kubectl login a delete is for), store, cannotFinish when no retry can finish it, and lastError. A change whose last step finished is not reported. The first place to check when tab-completion shows no candidates.",
       "examples": [
         "rancher config status"
       ],
@@ -1752,44 +1750,6 @@
       "shape": "text",
       "toolset": "core",
       "usage": "Print config diagnostics: file path and effective credential store"
-    },
-    {
-      "args": [
-        {
-          "name": "name",
-          "required": true,
-          "type": "string"
-        }
-      ],
-      "auth": false,
-      "commandType": "local",
-      "desc": "A URL change deletes the entry's stored credentials and the exec-credential cache records made from its login, and sends nothing to the old address: the tokens the CLI created there stay recorded on the entry with the old server named, or on another entry that still names it, and data.notRevoked lists each with its recovery. A CA-only change keeps the credentials.",
-      "examples": [
-        "rancher config update-server qa1 --cacert /etc/rancher/ca.pem"
-      ],
-      "flags": [
-        {
-          "desc": "new Rancher server `url` (scheme required)",
-          "name": "url",
-          "type": "string"
-        },
-        {
-          "desc": "PEM CA bundle, a `path` or the literal PEM",
-          "name": "cacert",
-          "type": "string"
-        },
-        {
-          "desc": "return the entry to system roots",
-          "name": "clear-cacert",
-          "type": "bool"
-        }
-      ],
-      "group": "config",
-      "name": "config update-server",
-      "serverAccess": "read",
-      "shape": "text",
-      "toolset": "core",
-      "usage": "Change a configured server's URL or CA"
     },
     {
       "args": [
@@ -9501,7 +9461,7 @@
     {
       "auth": true,
       "commandType": "local",
-      "desc": "Prints a kubeconfig whose user entry runs the rancher exec-credential plugin. One context reaches the cluster through the Rancher proxy. When the cluster has the Authorized Cluster Endpoint enabled and the multi-cluster-management feature is on, the file also carries the direct contexts Rancher's own kubeconfig carries: <entry>-fqdn when the endpoint names an fqdn, else one <entry>-<node> per control-plane node, and the direct context is current. When those contexts cannot be derived (the endpoint's feature is off, the nodes cannot be read, no control-plane node has an address), the proxy-only file is printed and one notice on stderr says why. The user entry's env records this config directory, absolute, and RANCHER_CLI_CREDENTIAL_STORE (empty when the directory declares its store, else the value set now): the file works for this user on this machine only. Notices on stderr say so, and name the stored login kubectl's exec plugin will use when it is not this session's. The exec entry names that login's recorded owner with --user-id, and the plugin hands kubectl only that user's tokens; a notice says when the login records no owner. When the login also recorded the auth config its tokens are made through, the entry names it with --auth-provider beside --user-id, and the plugin hands kubectl only tokens made through it; a login that recorded none gets no --auth-provider, and no notice. installHint says how to install rancher, or how to regenerate the file for another --exec-command.",
+      "desc": "Prints a kubeconfig whose user entry runs the rancher exec-credential plugin. One context reaches the cluster through the Rancher proxy. When the cluster has the Authorized Cluster Endpoint enabled and the multi-cluster-management feature is on, the file also carries the direct contexts Rancher's own kubeconfig carries: <entry>-fqdn when the endpoint names an fqdn, else one <entry>-<node> per control-plane node, and the direct context is current. When those contexts cannot be derived (the endpoint's feature is off, the nodes cannot be read, no control-plane node has an address), the proxy-only file is printed and one notice on stderr says why. The user entry's env records this config directory, absolute, and RANCHER_CLI_CREDENTIAL_STORE (empty when the directory declares its store, else the value set now): the file works for this user on this machine only. Notices on stderr say so, and name the stored login kubectl's exec plugin will use when it is not this session's. The exec block names a Rancher user with --user-id, and the plugin hands kubectl only that user's tokens: for a profile, the user the profile records (a profile that records none is refused); for a run with no profile (only RANCHER_CLI_URL and RANCHER_CLI_TOKEN, or a RANCHER_CLI_URL other than the server of the profile the run would use), the user the server reports for the token, read before anything is written (a failed read writes nothing). When the profile, or for a run with no profile the stored login the exec plugin will use, when it records that user, also recorded the auth config its tokens are made through, the exec block names it with --auth-provider beside --user-id, and the plugin hands kubectl only tokens made through it; one that recorded none gets no --auth-provider, and no notice. installHint says how to install rancher, or how to regenerate the file for another --exec-command.",
       "examples": [
         "rancher kubeconfig --cluster prod > prod.yaml",
         "rancher kubeconfig --cluster prod --exec-command ~/bin/rancher > prod.yaml"
@@ -14875,7 +14835,7 @@
       "auth": true,
       "commandType": "local",
       "contract": "internal",
-      "desc": "Compatibility adapter for kubeconfigs generated by Rancher with kubeconfig-generate-token disabled, which invoke the legacy CLI's `rancher token`. New integrations and agents use `rancher auth get-token`; this command exists so existing kubeconfigs keep working after swapping the binary. --user is the cache-slot key and basic-auth username default; it does not pick a stored login, and the call never uses a login stored with `rancher auth login`: it uses the server's one plugin login entry while token reuse is on, whatever its user. Otherwise, and also when the server has several plugin login entries, it signs in. To use a stored login, write the kubeconfig with `rancher kubeconfig`. --skip-verify applies to a new sign-in and to the reuse of a plugin login entry that has no saved CA and whose login came from a sign-in that did not verify the server. Any other stored login is sent only over a connection that verifies the server. After the server rejects (HTTP 401) a stored login sent over a connection that verifies the server, the sign-in that follows verifies the server too.",
+      "desc": "Compatibility adapter for kubeconfigs generated by Rancher with kubeconfig-generate-token disabled, which invoke the legacy CLI's `rancher token`. New integrations and agents use `rancher auth get-token`; this command exists so existing kubeconfigs keep working after swapping the binary. --user is the cache-slot key and basic-auth username default; it does not pick a stored login, and the call never uses a login stored with `rancher auth login`: it uses the server's one kubectl login while token reuse is on, whatever its user. Otherwise, and also when the server has several kubectl logins, it signs in. To use a stored login, write the kubeconfig with `rancher kubeconfig`. --skip-verify applies to a new sign-in and to the reuse of a kubectl login that has no saved CA and whose login came from a sign-in that did not verify the server. Any other stored login is sent only over a connection that verifies the server. After the server rejects (HTTP 401) a stored login sent over a connection that verifies the server, the sign-in that follows verifies the server too.",
       "examples": [
         "rancher token --server https://rancher.example.com --user my-cluster"
       ],
@@ -14924,7 +14884,7 @@
           "type": "string"
         },
         {
-          "desc": "skip TLS verification for a new sign-in and for reuse of the plugin login entry it saves (insecure)",
+          "desc": "skip TLS verification for a new sign-in and for reuse of the kubectl login it saves (insecure)",
           "name": "skip-verify",
           "type": "bool"
         }
@@ -15082,7 +15042,7 @@
       "name": "RANCHER_CLI_URL"
     },
     {
-      "desc": "the profile (a server entry of the config directory) a run uses when --profile is not given; empty counts as unset; never read by auth get-token and token",
+      "desc": "the profile a run uses when --profile is not given; empty counts as unset; never read by auth get-token and token",
       "flag": "--profile",
       "name": "RANCHER_CLI_PROFILE"
     },
@@ -15170,12 +15130,22 @@
   "errorCodes": [
     {
       "code": "NOT_LOGGED_IN",
-      "desc": "the config directory has no server entry other than the exec plugin's own login entries, or the selected server entry has no stored credential and RANCHER_CLI_TOKEN is not set",
+      "desc": "the config directory has no profile, or the selected profile has no stored credential and RANCHER_CLI_TOKEN is not set",
       "exit": 2
     },
     {
       "code": "NO_DEFAULT_PROFILE",
-      "desc": "the config directory has server entries (profiles) but no default, or its default names no entry, and the run named none with --profile or RANCHER_CLI_PROFILE",
+      "desc": "the config directory has profiles but no default profile, or its default names no profile, and the run named none with --profile or RANCHER_CLI_PROFILE",
+      "exit": 2
+    },
+    {
+      "code": "HELPER_CANNOT_STORE",
+      "desc": "a login signed in and the directory's credential helper responded that it cannot store a credential: nothing was stored and the token the login created was revoked; a login with --from-helper records the user of the credential the helper has instead",
+      "exit": 2
+    },
+    {
+      "code": "HELPER_HAS_NO_CREDENTIAL",
+      "desc": "a login with --from-helper found no credential in the directory's credential helper for the profile at its server: the helper must have one, or create one; nothing was stored or recorded",
       "exit": 2
     },
     {
@@ -15190,12 +15160,12 @@
     },
     {
       "code": "AMBIGUOUS_SELECTION",
-      "desc": "more than one value matched and none was selected; the error lists the candidates the command holds",
+      "desc": "more than one value matched and none was selected; the error lists the candidates the command has",
       "exit": 2
     },
     {
       "code": "CONFLICT",
-      "desc": "a write collided with existing state: a resource changed on the server since it was read, a name already exists, a server entry is registered with a different URL or CA, the config directory changed while the command ran, or the server answered 409",
+      "desc": "a write collided with existing state: a resource changed on the server since it was read, a name already exists, a profile has a different CA saved for its server than the one --cacert names, the config directory changed while the command ran, or the server returned 409",
       "exit": 5
     },
     {
@@ -15210,12 +15180,12 @@
     },
     {
       "code": "CREDENTIAL_REPLACED",
-      "desc": "the stored credential for the server entry was replaced by another config directory that shares this one's identity, or by a login in progress",
+      "desc": "the stored credential of a profile or kubectl login was replaced by another config directory that shares this one's identity, or by a login in progress",
       "exit": 3
     },
     {
       "code": "LOGIN_INCOMPLETE",
-      "desc": "a login for the server entry is in progress, or ended before it recorded its credential identity",
+      "desc": "a login for a profile or kubectl login is in progress, or ended before it recorded its credential identity",
       "exit": 3
     },
     {
@@ -15229,8 +15199,13 @@
       "exit": 14
     },
     {
+      "code": "CONFIG_VERSION",
+      "desc": "a file of the config directory was written by another release of the CLI; details name the file (file), the version number it has (foundVersion, null when it has none) and the version number this release writes (expectedVersion), both integers; a file with no version number or a lower one was written by an earlier release, and the message gives the steps that remove the directory and log in again with this release; a higher one was written by a newer release, and the remedy is to run that newer release",
+      "exit": 15
+    },
+    {
       "code": "NOT_FOUND",
-      "desc": "no such resource, server entry, or name: the server answered 404 for an object or for an API through a downstream cluster, the config directory has no such entry, or the name matched nothing in already-fetched data; when the command holds the list of names it could have meant, the error lists them as candidates",
+      "desc": "no such resource, profile, or name: the server returned 404 for an object or for an API through a downstream cluster, the config directory has no such profile, or the name matched nothing in already-fetched data; when the command has the list of names it could have meant, the error lists them as candidates",
       "exit": 4
     },
     {
@@ -15240,7 +15215,7 @@
     },
     {
       "code": "VALIDATION",
-      "desc": "the request was refused before or by the server: a missing or invalid flag or argument, a mutation under read-only mode, a disabled feature, an object the server refused (HTTP 400 or 422, or a 403 from Kubernetes admission: a ResourceQuota, a LimitRanger, PodSecurity, a namespace that is being deleted or may not be deleted, a ValidatingAdmissionPolicy, or a refusal by one of the ServiceAccount, Priority, RuntimeClass, PersistentVolumeClaimResize or CertificateSubjectRestriction admission plugins; for `app install`, `app upgrade` and `app uninstall`, also the 500 Rancher answers when Kubernetes admission refuses the pod it runs Helm in), or, for `create password-change-request`, a missing or wrong current password that Rancher reports with a 500",
+      "desc": "the request was refused before or by the server: a missing or invalid flag or argument, a mutation under read-only mode, a disabled feature, a config.yaml whose `version` is not an integer, an object the server refused (HTTP 400 or 422, or a 403 from Kubernetes admission: a ResourceQuota, a LimitRanger, PodSecurity, a namespace that is being deleted or may not be deleted, a ValidatingAdmissionPolicy, or a refusal by one of the ServiceAccount, Priority, RuntimeClass, PersistentVolumeClaimResize or CertificateSubjectRestriction admission plugins; for `app install`, `app upgrade` and `app uninstall`, also the 500 that Rancher returns when Kubernetes admission refuses the pod it runs Helm in), or, for `create password-change-request`, a missing or wrong current password that Rancher reports with a 500",
       "exit": 2
     },
     {
@@ -15273,6 +15248,7 @@
     "AMBIGUOUS_SELECTION": 2,
     "AUTH": 3,
     "CAPABILITY_UNSUPPORTED": 11,
+    "CONFIG_VERSION": 15,
     "CONFIRMATION_REQUIRED": 2,
     "CONFLICT": 5,
     "CREDENTIAL_REPLACED": 3,
@@ -15280,6 +15256,8 @@
     "CREDENTIAL_TRANSITION_INCOMPLETE": 3,
     "DRY_RUN_NOT_APPLICABLE": 2,
     "GENERIC": 1,
+    "HELPER_CANNOT_STORE": 2,
+    "HELPER_HAS_NO_CREDENTIAL": 2,
     "INTERRUPTED": 130,
     "LOCK_TIMEOUT": 8,
     "LOGIN_INCOMPLETE": 3,
@@ -15382,7 +15360,7 @@
     },
     {
       "appliesTo": "notPlugin",
-      "desc": "the profile this run uses: a server entry of the config directory, by name; overrides RANCHER_CLI_PROFILE and the default (`rancher auth set-default-profile`); never written; refused by the exec plugin commands, which never read RANCHER_CLI_PROFILE",
+      "desc": "the profile this run uses, by name; overrides RANCHER_CLI_PROFILE and the default profile (`rancher auth set-default-profile`); never written; refused by the exec plugin commands, which never read RANCHER_CLI_PROFILE",
       "env": [
         "RANCHER_CLI_PROFILE"
       ],
@@ -15415,24 +15393,22 @@
         "auth get-token",
         "auth list-tokens",
         "auth delete-token",
-        "auth set-default-profile"
+        "auth set-default-profile",
+        "auth set-server-ca",
+        "auth delete-profile"
       ],
       "desc": "Authenticate with a Rancher server, manage API tokens, and inspect the session.",
       "name": "auth"
     },
     {
       "commands": [
-        "config list-servers",
-        "config add-server",
-        "config update-server",
-        "config delete-server",
         "config path",
         "config status",
         "config edit",
         "config set-completion",
         "config set-token-reuse"
       ],
-      "desc": "Manage local CLI configuration: server list, active context, credential store, editor, and shell completion.",
+      "desc": "Manage local CLI configuration: config file path, status and editing, credential store, kubectl plugin token reuse, and shell completion.",
       "name": "config"
     },
     {

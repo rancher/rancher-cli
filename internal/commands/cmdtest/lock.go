@@ -77,7 +77,7 @@ func WriteSentinelServer(t *testing.T, dir string) {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	cfg.Servers["sentinel"] = config.Server{URL: "https://sentinel.example"}
+	cfg.SetEntry("sentinel", config.Server{URL: "https://sentinel.example"})
 	b, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(config.FilePath(dir), b, 0600))
@@ -92,8 +92,8 @@ func SeedTwoServerConfig(t *testing.T) string {
 	dir := t.TempDir()
 	cfg := &config.Config{
 		CredentialStore: "file",
-		CurrentServer:   "acme",
-		Servers: map[string]config.Server{
+		DefaultProfile:  "acme",
+		Profiles: map[string]config.Server{
 			"acme":  {URL: "https://acme.example"},
 			"acme2": {URL: "https://acme2.example"},
 		},

@@ -43,20 +43,15 @@ const (
 	DeleteForLogoutAll
 	// DeleteForDeleteToken is auth delete-token: the records Select picks.
 	DeleteForDeleteToken
-	// DeleteForDeleteServer is config delete-server: as a logout of the
-	// entry, which the command removes afterwards.
-	DeleteForDeleteServer
-	// DeleteForUpdateServer is config update-server's URL change: nothing
-	// is read or revoked, the old server's tokens are recorded, and so are
-	// the tokens of the cache records the new URL stops the plugin from
-	// serving.
-	DeleteForUpdateServer
+	// DeleteForDeleteProfile is auth delete-profile: as a logout of the
+	// profile, which the command removes afterwards.
+	DeleteForDeleteProfile
 )
 
 // readsLogin reports whether the command logs its targets out: it reads
 // their login tokens, clears their TokenRef and stamps LoggedOutAt.
 func (c DeleteCommand) readsLogin() bool {
-	return c == DeleteForLogout || c == DeleteForLogoutAll || c == DeleteForDeleteServer
+	return c == DeleteForLogout || c == DeleteForLogoutAll || c == DeleteForDeleteProfile
 }
 
 func (c DeleteCommand) advancesBinding() bool { return c != DeleteForDeleteToken }
@@ -70,12 +65,6 @@ type LocalDelete struct {
 	// logout --all a name with no entry (an identity record left behind)
 	// is deleted too.
 	Targets []string
-	// Updated is the entry config update-server writes for its one target
-	// (config.ServerAfterUpdate). Its plan also takes the records that
-	// entry stops the lookup from serving (config.StaleAfterURLChange): the
-	// next read would delete them, and their tokens would be in no revoke
-	// source.
-	Updated *config.Server
 	// Cache is the store whose cache the two holds run on.
 	Cache config.CredStore
 	// Select picks auth delete-token's records by name; nil for --all
@@ -111,7 +100,7 @@ type Deletion struct {
 	// view is the config the last span loaded - the first, the record
 	// write after the revokes, or a span the command reports through
 	// Refresh: what the report's entry and retry are judged by, so a login
-	// or a URL change that landed meanwhile is seen.
+	// that landed meanwhile is seen.
 	view  *config.Config
 	items []*revocationItem
 	// DeletedFrom lists, per target, the backends its login token was
@@ -147,7 +136,7 @@ type Deletion struct {
 	loginDeleted map[string]bool
 	cacheDeleted map[string]bool
 	cacheFailed  bool
-	// removed names the entries config delete-server removed, or left with
+	// removed names the profiles auth delete-profile removed, or left with
 	// no login for its rerun to remove: no login of theirs retires their
 	// records.
 	removed map[string]bool
@@ -182,12 +171,14 @@ func DeleteAndRecord(ctx context.Context, cfg *config.Config, req LocalDelete) (
 		cacheDeleted: map[string]bool{}, removed: map[string]bool{}, clients: map[string]revokeClient{}}
 	before := map[string]config.Server{}
 	for _, n := range req.Targets {
-		if s, ok := cfg.Servers[n]; ok {
+		if s, ok := cfg.LookupEntry(n); ok {
 			before[n] = s.Clone()
 		}
 	}
 	if req.Command.readsLogin() {
-		d.readLogins(cfg, before)
+		if err := d.readLogins(cfg, before); err != nil {
+			return nil, err
+		}
 	}
 
 	var cacheErr error
@@ -247,8 +238,12 @@ func DeleteAndRecord(ctx context.Context, cfg *config.Config, req LocalDelete) (
 // of each target the CLI created and named while it holds a login, and of
 // one in the state a failed restore leaves (CLI-created, no TokenRef,
 // stamped). An entry the CLI did not create is never read: no revoke uses
-// its bearer, and a credential helper may create a token on a read.
-func (d *Deletion) readLogins(cfg *config.Config, before map[string]config.Server) {
+// its bearer, and a credential helper may create a token on a read. A read
+// that fails leaves the login unread, except a credential helper's read
+// refused while the binding stamp file and config.yaml disagree and stay
+// so: that refusal is the error, before anything is written or deleted,
+// since only a login clears it.
+func (d *Deletion) readLogins(cfg *config.Config, before map[string]config.Server) error {
 	var store config.CredStore
 	for _, n := range d.req.Targets {
 		s, ok := before[n]
@@ -258,11 +253,18 @@ func (d *Deletion) readLogins(cfg *config.Config, before map[string]config.Serve
 		if store == nil {
 			st, err := config.OpenStoreFor(cfg, d.req.Dir)
 			if err != nil {
-				return
+				return nil
 			}
 			store = st
 		}
-		if tok, err := store.GetToken(config.ServerRef{Name: n, URL: s.URL}); err == nil && tok != "" {
+		tok, err := store.GetToken(config.ServerRef{Name: n, URL: s.URL})
+		if err != nil {
+			if mismatch := stampMismatch(d.req.Dir, err); mismatch != nil {
+				return mismatch
+			}
+			continue
+		}
+		if tok != "" {
 			d.loginRead[n] = tok
 		}
 	}
@@ -270,6 +272,20 @@ func (d *Deletion) readLogins(cfg *config.Config, before map[string]config.Serve
 		d.Notices = append(d.Notices, ns.DrainNotices()...)
 	}
 	d.loginStore = store
+	return nil
+}
+
+// stampMismatch is the refusal of a credential helper's read that err holds
+// when the binding stamp file and config.yaml disagree and stay so
+// (config.OnePassReadError); nil for any other err.
+func stampMismatch(dir string, err error) error {
+	if !config.IsConfigChangedDuringRead(err) {
+		return nil
+	}
+	if perr := config.OnePassReadError(dir, err); errors.Is(perr, config.ErrBindingStampMismatch) {
+		return perr
+	}
+	return nil
 }
 
 func loginReadable(s config.Server) bool {
@@ -301,9 +317,14 @@ func (d *Deletion) deleteLogins(ctx context.Context, cfg *config.Config, before 
 		from, ns, err := d.req.DeleteLogin(ctx, ref)
 		d.Notices = append(d.Notices, ns...)
 		if err != nil {
-			if d.loginGone(ref) {
+			gone, gerr := d.loginGone(ref)
+			if gone {
 				d.DeletedFrom[n] = from
 				d.loginDeleted[n] = true
+			}
+			if gerr != nil {
+				d.Notices = append(d.Notices, fmt.Sprintf("deleting the login of %s failed: %v", n, err))
+				return &LoginDeleteError{Target: n, Err: gerr}
 			}
 			return &LoginDeleteError{Target: n, Err: err}
 		}
@@ -319,16 +340,18 @@ func (d *Deletion) deleteLogins(ctx context.Context, cfg *config.Config, before 
 // loginGone reads, after a failed delete, the store readLogins read a
 // target's login token from, and reports whether it no longer holds the
 // token. A target whose token was not read, or a read that fails, counts
-// as still holding it.
-func (d *Deletion) loginGone(ref config.ServerRef) bool {
+// as still holding it. A credential helper's read refused while the binding
+// stamp file and config.yaml disagree and stay so is also returned: it is
+// the error the delete reports, since only a login clears it.
+func (d *Deletion) loginGone(ref config.ServerRef) (bool, error) {
 	if d.loginRead[ref.Name] == "" {
-		return false
+		return false, nil
 	}
 	_, err := d.loginStore.GetToken(ref)
 	if ns, ok := d.loginStore.(config.NoticeSource); ok {
 		d.Notices = append(d.Notices, ns.DrainNotices()...)
 	}
-	return errors.Is(err, config.ErrNoToken)
+	return errors.Is(err, config.ErrNoToken), stampMismatch(d.req.Dir, err)
 }
 
 // restore puts back, under the same lock, each target whose login delete
@@ -342,7 +365,7 @@ func (d *Deletion) restore(cfg *config.Config, before map[string]config.Server) 
 		if d.loginDeleted[n] || !ok {
 			continue
 		}
-		e, ok := cfg.Servers[n]
+		e, ok := cfg.LookupEntry(n)
 		if !ok {
 			continue
 		}
@@ -360,14 +383,14 @@ func (d *Deletion) restore(cfg *config.Config, before map[string]config.Server) 
 		if len(e.SupersededTokens) == 0 {
 			e.SupersededTokens = nil
 		}
-		cfg.Servers[n] = e
+		cfg.SetEntry(n, e)
 	}
 	if !changed {
 		return nil
 	}
 	if err := config.WriteStep("restore", cfg); err != nil {
 		// The records stay on disk, so the items keep their entry.
-		return fmt.Errorf("restoring the server entries whose login token was not deleted: %w", err)
+		return fmt.Errorf("restoring the profiles and kubectl logins whose login token was not deleted: %w", err)
 	}
 	for _, it := range restored {
 		it.wrote, it.entry = false, ""
@@ -455,8 +478,7 @@ func (d *Deletion) AddUnproven(server string) {
 
 // RevokeTokens sends one DELETE per token it may revoke, sequentially and
 // outside every lock, from the copies the local delete read, under one
-// budget; a cancelled context stops before the next one. No update-server
-// token is ever ready to send: each carries its reason from the plan.
+// budget; a cancelled context stops before the next one.
 func (d *Deletion) RevokeTokens(ctx context.Context) {
 	budget, cancel := context.WithTimeout(context.WithoutCancel(ctx), revocationBudget)
 	defer cancel()
@@ -523,7 +545,7 @@ func (d *Deletion) retryWithLogin(budget context.Context, deadline time.Time, it
 	if it.ref.Kind == TokenKindV3 || !ok || !revocationClock().Before(deadline) {
 		return
 	}
-	s := d.cfg.Servers[login]
+	s := d.cfg.Entry(login)
 	out, err := d.send(budget, login, d.loginRead[login], s.Provenance, *it.ref)
 	if err != nil {
 		return
@@ -553,13 +575,13 @@ func (d *Deletion) send(budget context.Context, trust, bearer string, provenance
 }
 
 func (d *Deletion) newClient(trust string) revokeClient {
-	s := d.cfg.Servers[trust]
+	s := d.cfg.Entry(trust)
 	// An entry whose URL is unusable (hand-edited in config.yaml) is never
 	// dialed and its stored token never sent.
 	if _, err := credhelper.CheckServerURL(s.URL); err != nil {
 		origin := config.EntryOrigin(trust)
 		text := origin.Text(err)
-		if d.req.Command == DeleteForDeleteServer && slices.Contains(d.req.Targets, trust) {
+		if d.req.Command == DeleteForDeleteProfile && slices.Contains(d.req.Targets, trust) {
 			// The command removes the entry: the repair is not the entry's URL.
 			text = origin.RemovedText(err)
 		}
@@ -650,7 +672,7 @@ func (d *Deletion) Settle(ctx context.Context) []string {
 		// not read, so the view holds even when the write fails.
 		d.view = cfg
 		changed := false
-		for name, s := range cfg.Servers {
+		for name, s := range cfg.Entries() {
 			n := len(s.SupersededTokens)
 			s.SupersededTokens = slices.DeleteFunc(s.SupersededTokens, func(r config.SupersededToken) bool {
 				return slices.Contains(remove[name], r.Ref)
@@ -668,7 +690,7 @@ func (d *Deletion) Settle(ctx context.Context) []string {
 			if len(s.SupersededTokens) == 0 {
 				s.SupersededTokens = nil
 			}
-			cfg.Servers[name] = s
+			cfg.SetEntry(name, s)
 			changed = true
 		}
 		if !changed {
@@ -677,7 +699,7 @@ func (d *Deletion) Settle(ctx context.Context) []string {
 		return config.WriteStep("settle", cfg)
 	})
 	if err != nil {
-		return []string{clierr.Text(fmt.Sprintf("could not record the revocation results on the server entries (%v); the records stay", err),
+		return []string{clierr.Text(fmt.Sprintf("could not record the revocation results on the profiles and kubectl logins (%v); the records stay", err),
 			clierr.Lead(", listed by: "), clierr.NewCommand(config.StatusWords))}
 	}
 	return nil

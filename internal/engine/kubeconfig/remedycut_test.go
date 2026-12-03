@@ -22,23 +22,20 @@ import (
 // show and the commands are left out.
 func cutRows(t *testing.T) map[string][]struct{ text, fact string } {
 	t.Helper()
-	cfg := &config.Config{Servers: map[string]config.Server{
+	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod": {URL: "https://r.example.test"}, "staging": {URL: "https://r.example.test"},
 	}}
-	exec := config.ExecLoginPrefix + "r.example.test"
-	owner := func(lk tokenpkg.StoredLogin) string {
-		_, notice := lookupCall{cfg: cfg, clusterID: "c-1"}.recordedOwner(lk)
-		return notice.Marked()
-	}
-	const noOwner = "records no owner; the exec plugin does not check the user"
 	reserved := reservedName(config.LegacyCachePrefix+"x", "c-1", "https://r.example.test", "", config.CASource{})
 	require.Error(t, reserved)
-	cfg.Servers[exec] = config.Server{URL: "https://r.example.test"}
+	refusal := func(clusterID string) string {
+		err := unknownUserRefusal("prod", "", clusterID)
+		require.Error(t, err)
+		return err.(*clierr.Error).Message
+	}
 	return map[string][]struct{ text, fact string }{
-		"recordedOwner": {
-			{owner(tokenpkg.StoredLogin{Outcome: tokenpkg.LookupAnswered, Entry: "prod", Identified: "prod"}), noOwner},
-			{owner(tokenpkg.StoredLogin{Outcome: tokenpkg.LookupAnswered, Entry: exec, Identified: "staging"}), noOwner},
-			{owner(tokenpkg.StoredLogin{Outcome: tokenpkg.LookupAnswered, Entry: exec, Identified: exec, PluginEntry: true}), noOwner},
+		"unknownUserRefusal": {
+			{refusal("c-1"), "profile 'prod' records no Rancher user"},
+			{refusal(""), "profile 'prod' records no Rancher user"},
 		},
 		"lookupNotice": {
 			{lookupNotice(lookupCall{cfg: cfg, dir: "/x", name: "prod", clusterID: "c-1", serverID: "https://r.example.test"}, tokenpkg.StoredLogin{Outcome: tokenpkg.LookupNone}).Marked(),

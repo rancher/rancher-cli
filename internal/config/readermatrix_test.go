@@ -217,13 +217,13 @@ func readerMatrixRows() []readerMatrixRow {
 			name:     "a declared file directory changes to the keychain by name while another entry has a credential left there",
 			declared: backendFile, flag: backendKeychain,
 			prod: matrixSeed{backendFile, "prod-old"}, stagingLeft: matrixSeed{backendKeychain, "staging-logged-out"},
-			refused: "the keychain still holds a credential of staging from an earlier login",
+			refused: "the keychain still has a credential of staging from an earlier login",
 		},
 		{
 			name:     "a keychain directory changes to the file store by name while another entry has a credential left there",
 			declared: backendKeychain, flag: backendFile,
 			prod: matrixSeed{backendKeychain, "prod-old"}, stagingLeft: matrixSeed{backendFile, "staging-logged-out"},
-			refused: "still holds a credential of staging from an earlier login",
+			refused: "still has a credential of staging from an earlier login",
 		},
 		{
 			name: "an unpinned directory that has stored nothing changes to a helper by name",
@@ -275,12 +275,12 @@ func runReaderMatrixRow(t *testing.T, row readerMatrixRow) {
 	stubMatrixProbe(t, row.probe, &reading, &violations)
 
 	urls := map[string]string{"prod": "https://r.ex", "staging": "https://staging.ex"}
-	cfg := &Config{CredentialStore: row.declared, CurrentServer: "prod", Servers: map[string]Server{
+	cfg := &Config{CredentialStore: row.declared, DefaultProfile: "prod", Profiles: map[string]Server{
 		"prod": {URL: urls["prod"], CacheBindingID: "b0"},
 	}}
 	hasStaging := row.staging.store != "" || row.stagingLeft.store != "" || row.stagingBare
 	if hasStaging {
-		cfg.Servers["staging"] = Server{URL: urls["staging"]}
+		cfg.SetEntry("staging", Server{URL: urls["staging"]})
 	}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -309,8 +309,8 @@ func runReaderMatrixRow(t *testing.T, row readerMatrixRow) {
 	if row.prodNew {
 		c, lerr := Load(FilePath(dir))
 		require.NoError(t, lerr)
-		delete(c.Servers, "prod")
-		c.CurrentServer = ""
+		c.DeleteEntry("prod")
+		c.DefaultProfile = ""
 		require.NoError(t, c.Write())
 	}
 	baseline := map[string]string{}
@@ -336,8 +336,8 @@ func runReaderMatrixRow(t *testing.T, row readerMatrixRow) {
 		// A reader that still gets prod's previous credential once its id
 		// has advanced must find prod's cache writes paused, so no record
 		// made from it is written under the new id.
-		advanced := lerr == nil && now.Servers["prod"].CacheBindingID != "b0"
-		paused := lerr == nil && now.Servers["prod"].Paused()
+		advanced := lerr == nil && now.Entry("prod").CacheBindingID != "b0"
+		paused := lerr == nil && now.Entry("prod").Paused()
 		for _, e := range entries {
 			tok, err := read(e)
 			if IsCredentialsInBothStores(err) {
@@ -461,7 +461,7 @@ func seedMatrixCopy(t *testing.T, dir, entry, url, store, token string) (keychai
 		return seedKeychainCredential(t, dir, entry, token)
 	default:
 		name, _ := execHelperName(store)
-		require.NoError(t, newExecStore(name, dir).SetToken(ref, token))
+		require.NoError(t, newExecStore(name, dir, nil).SetToken(ref, token))
 	}
 	return ""
 }
@@ -476,12 +476,12 @@ func readMatrixEntry(dir, entry string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, ok := c.Servers[entry]; !ok {
+	if _, ok := c.LookupEntry(entry); !ok {
 		// No command reads a credential for an entry config.yaml
 		// does not have.
 		return "", errMatrixNotConfigured
 	}
-	return store.GetToken(ServerRef{Name: entry, URL: c.Servers[entry].URL})
+	return store.GetToken(ServerRef{Name: entry, URL: c.Entry(entry).URL})
 }
 
 // matrixStored is what one store holds for an entry, read directly rather
@@ -500,7 +500,7 @@ func matrixStored(t *testing.T, dir, entry, url, store string) string {
 		return keychainTokenFor(t, dir, entry)
 	default:
 		name, _ := execHelperName(store)
-		tok, err = newExecStore(name, dir).GetToken(ref)
+		tok, err = newExecStore(name, dir, nil).GetToken(ref)
 	}
 	if errors.Is(err, ErrNoToken) {
 		return ""

@@ -31,7 +31,7 @@ func TestTheCompletionTypesEqualTheSupportedOnes(t *testing.T) {
 func TestCompletionTargetsFollowEachCommandsOwnChoice(t *testing.T) {
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(config.EnvCACert, "")
-	cfg := &config.Config{CurrentServer: "cur", Servers: map[string]config.Server{
+	cfg := &config.Config{DefaultProfile: "cur", Profiles: map[string]config.Server{
 		"cur":   {URL: "https://cur.example.com"},
 		"other": {URL: "https://other.example.com"},
 	}}

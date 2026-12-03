@@ -74,11 +74,11 @@ func entryReport(name string, s config.Server) map[string]any {
 	if s.Provenance != "" {
 		m["provenance"] = string(s.Provenance)
 	}
-	if s.TokenUserID != "" {
-		m["tokenUserId"] = s.TokenUserID
+	if s.User.ID != "" {
+		m["tokenUserId"] = s.User.ID
 	}
-	if s.TokenAuthConfig != "" {
-		m["tokenAuthConfig"] = s.TokenAuthConfig
+	if s.AuthConfig != "" {
+		m["tokenAuthConfig"] = s.AuthConfig
 	}
 	if s.CredentialExpiresAt != "" {
 		m["credentialExpiresAt"] = s.CredentialExpiresAt
@@ -89,7 +89,7 @@ func entryReport(name string, s config.Server) map[string]any {
 	}
 	switch {
 	case s.CLIOwned():
-		m["currentToken"] = tokenReport(name, s.URL, s.URL, *s.TokenRef, s.TokenUserID, s.CredentialExpiresAt)
+		m["currentToken"] = tokenReport(name, s.URL, s.URL, *s.TokenRef, s.User.ID, s.CredentialExpiresAt)
 	case s.CLICreated() && s.LoggedOutAt == "":
 		// The CLI created the token but never recorded its name: nothing
 		// can be revoked by name, and the surface says so rather than
@@ -147,7 +147,7 @@ func recordState(s config.Server, rec config.SupersededToken) string {
 	if rec.Server != "" && config.CanonicalServerIdentity(rec.Server) != config.CanonicalServerIdentity(s.URL) {
 		return "otherServer"
 	}
-	return string(config.RecordOwnerState(rec, s.TokenUserID))
+	return string(config.RecordOwnerState(rec, s.User.ID))
 }
 
 // sequenceLines renders the recovery sequence, one command per line, then

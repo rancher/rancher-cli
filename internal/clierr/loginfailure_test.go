@@ -236,7 +236,7 @@ func TestLoginFailureDetailsTextIncludesThePrimaryDetails(t *testing.T) {
 	assert.Equal(t, 1, countLines(lines, "  probe line"))
 
 	plain := detailTexts(LoginFailureDetails{Primary: PrimaryFailure{Code: CodeGeneric, Message: "m"}, Stage: StageCommit}.TextDetails())
-	assert.Equal(t, []string{"failed: m (GENERIC)", "stage: commit", "recover: "}, plain)
+	assert.Equal(t, []string{"failed: m (GENERIC)", "stage: commit"}, plain, "an empty recovery has no line")
 }
 
 func countLines(lines []string, want string) int {
@@ -250,7 +250,7 @@ func countLines(lines []string, want string) int {
 }
 
 // TestProvenanceExecLoginIsFourthValue asserts the persisted provenance a
-// plugin-created login carries is distinct from the three acquisition
+// kubectl login carries is distinct from the three acquisition
 // values and serializes as the documented string.
 func TestProvenanceExecLoginIsFourthValue(t *testing.T) {
 	t.Parallel()
@@ -308,8 +308,8 @@ func TestLoginFailureDetailsCarriesClusterTokenAndConfigRecovery(t *testing.T) {
 	assert.Contains(t, lines, "stage: clusterToken")
 	assert.Contains(t, lines, "config: rollbackFailed")
 	assert.Contains(t, lines, "cluster token ext/token-c1: known, marked; cleanup: revoked")
-	assert.Contains(t, lines, "config entry exec-login-r.ex could not be restored; remove it with: rancher config delete-server 'exec-login-r.ex'")
-	assert.Contains(t, lines, "  prior entry: https://r.ex, CA inline PEM (59 bytes) fingerprint ab12, provenance execLogin, token ext/token-old (user user-a, expires 2026-09-20T08:00:00Z), 1 superseded token")
+	assert.Contains(t, lines, "profile or kubectl login exec-login-r.ex could not be restored; remove it with: rancher config delete-server 'exec-login-r.ex'")
+	assert.Contains(t, lines, "  prior state: https://r.ex, CA inline PEM (59 bytes) fingerprint ab12, provenance execLogin, token ext/token-old (user user-a, expires 2026-09-20T08:00:00Z), 1 superseded token")
 	for _, l := range lines {
 		assert.NotContains(t, l, "BEGIN CERTIFICATE", "text never carries CA bytes")
 	}
@@ -341,7 +341,7 @@ func TestPriorEntryTextCarriesTheOwnerAsOneValue(t *testing.T) {
 		}
 		var prior []DetailPart
 		for _, l := range d.TextDetails() {
-			if l.Indent == "  " && len(l.Parts) > 0 && l.Parts[0].Label == "prior entry: " {
+			if l.Indent == "  " && len(l.Parts) > 0 && l.Parts[0].Label == "prior state: " {
 				prior = l.Parts
 			}
 		}

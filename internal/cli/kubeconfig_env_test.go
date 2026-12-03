@@ -30,6 +30,14 @@ func TestKubeconfigRecordsTheDirectoryTheCommandOpened(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"local","type":"management.cattle.io.cluster","metadata":{"name":"local"},"spec":{}}`))
 			return
 		}
+		// A run with no profile names the user the server reports for the
+		// token, read as auth status reads it.
+		if r.Method == http.MethodPost && r.URL.Path == "/k8s/clusters/local/apis/ext.cattle.io/v1/selfusers" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"apiVersion":"ext.cattle.io/v1","kind":"SelfUser","metadata":{},"status":{"userID":"u-env"}}`))
+			return
+		}
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(srv.Close)
@@ -82,6 +90,7 @@ func TestKubeconfigRecordsTheDirectoryTheCommandOpened(t *testing.T) {
 				assert.Equal(t, config.EnvConfigDir, ai.Exec.Env[0].Name)
 				assert.Equal(t, tc.want, ai.Exec.Env[0].Value)
 				assert.True(t, filepath.IsAbs(ai.Exec.Env[0].Value))
+				assert.Contains(t, ai.Exec.Args, "u-env", "the exec entry names the token's user")
 			}
 			assert.Contains(t, errOut.String(), "this kubeconfig records this machine's config directory "+tc.want+",")
 			// Nothing is stored for the session, so the lookup notice names

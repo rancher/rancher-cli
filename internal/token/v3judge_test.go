@@ -79,10 +79,10 @@ func stubV3Fixture(t *testing.T, stub *v3Stub) *revFixture {
 	t.Setenv(config.EnvCredentialStore, "")
 	x := &revFixture{t: t, srv: stub.srv, url: stub.srv.URL, dir: t.TempDir()}
 	x.store = config.NewFileStore(x.dir)
-	cfg := &config.Config{Servers: map[string]config.Server{}, CredentialStore: "file"}
+	cfg := &config.Config{Profiles: map[string]config.Server{}, CredentialStore: "file"}
 	cfg.SetPath(config.FilePath(x.dir))
 	require.NoError(t, cfg.Write())
-	x.entry("prod", config.Server{Provenance: clierr.ProvenanceDerived, TokenUserID: "user-alice"})
+	x.entry("prod", config.Server{Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-alice")})
 	ref := &TokenRef{Kind: TokenKindV3, Name: stubV3Name}
 	b := x.own("prod").WithCreatedToken(ref, "user-alice")
 	require.NoError(t, x.store.SetCachedCred("k", stubV3Bearer, time.Now().Add(time.Hour), "k", config.CanonicalServerIdentity(x.url), "", b))
@@ -191,7 +191,7 @@ func TestJudgeAV3TokenWithItsOwnBearer(t *testing.T) {
 				require.NotEmpty(t, deletes)
 				assert.Equal(t, stubV3Bearer, deletes[0], "the delete carries the token's own bearer")
 			}
-			recs := x.load().Servers["prod"].SupersededTokens
+			recs := x.load().Entry("prod").SupersededTokens
 			if tc.revoked {
 				assert.Contains(t, revokedNames(rep), stubV3Name)
 				assert.Empty(t, recs, "a revoked token's record is removed")

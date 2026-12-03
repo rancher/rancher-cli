@@ -348,7 +348,7 @@ func TestADeleteOfAnObjectTheCallerCannotGetWhenARequestFails(t *testing.T) {
 func TestTheClusterClientCanDeleteWithAUIDPrecondition(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "acme", Servers: map[string]config.Server{"acme": {URL: "https://rancher.invalid"}}}
+	cfg := &config.Config{DefaultProfile: "acme", Profiles: map[string]config.Server{"acme": {URL: "https://rancher.invalid"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	c, err := newClientFactory(dir, &countingStore{token: "id:secret"}).Cluster(t.Context(), "c-test")

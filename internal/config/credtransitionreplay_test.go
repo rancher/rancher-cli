@@ -30,7 +30,7 @@ func TestReplayDeleteIsConditional(t *testing.T) {
 			require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "prod", URL: "https://r.ex"}, stored))
 		}
 		return dir, transitionStep{
-			Kind: transitionDelete, Entry: "prod", Source: backendFile,
+			Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendFile,
 			VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "tok"),
 		}
 	}
@@ -91,7 +91,7 @@ func TestReplayLeavesARecordNamingALaterLoginInPlace(t *testing.T) {
 		ID: later, Fingerprint: credentialFingerprint(later, "new-tok"),
 	}))
 	step := transitionStep{
-		Kind: transitionDelete, Entry: "prod", Source: backendKeychain,
+		Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendKeychain,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, "old-tok"),
 		SourceAccountID: old,
 	}
@@ -133,7 +133,7 @@ func keychainDeleteStep(t *testing.T, entry, acct, token string) transitionStep 
 	vid, err := newTransitionID()
 	require.NoError(t, err)
 	return transitionStep{
-		Kind: transitionDelete, Entry: entry, Source: backendKeychain,
+		Kind: transitionDelete, Entry: entry, EntryKind: stepEntryKind(entry), Source: backendKeychain,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, token),
 		SourceAccountID: acct,
 	}
@@ -230,7 +230,7 @@ func TestReplayRetainsWhenTheRecordLockIsHeld(t *testing.T) {
 func TestRetirementOutcomeFollowsTheErrorsOwnVerdict(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	step := transitionStep{Kind: transitionDelete, Entry: "prod", Source: backendKeychain}
+	step := transitionStep{Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendKeychain}
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -262,7 +262,7 @@ func TestRetirementOutcomeFollowsTheErrorsOwnVerdict(t *testing.T) {
 // URL would then erase nothing, or something else.
 func TestAHelperStepAddressesTheURLItRecorded(t *testing.T) {
 	step := transitionStep{
-		Kind: transitionDelete, Entry: "prod", Source: "exec:vault",
+		Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: "exec:vault",
 		CanonicalURL: "https://old.ex",
 	}
 	acc := accessFor(t.TempDir(), step, step.Source, "", "https://new.ex")
@@ -271,6 +271,6 @@ func TestAHelperStepAddressesTheURLItRecorded(t *testing.T) {
 
 	// A step against a backend the entry's own URL addresses carries none,
 	// and follows the entry.
-	plain := transitionStep{Kind: transitionDelete, Entry: "prod", Source: backendFile}
+	plain := transitionStep{Kind: transitionDelete, Entry: "prod", EntryKind: stepEntryKind("prod"), Source: backendFile}
 	assert.Equal(t, "https://new.ex", accessFor(t.TempDir(), plain, plain.Source, "", "https://new.ex").url)
 }

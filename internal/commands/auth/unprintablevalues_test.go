@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/token"
 )
@@ -74,25 +75,26 @@ func TestLoginRemediesLeaveOutTheCommandForAnEntryNameThatCannotBePrinted(t *tes
 				"no saved CA notice":       variableNotice(value, ""),
 				"different CA notice":      variableNotice(value, "/etc/saved.pem"),
 			} {
-				assert.NotContains(t, text, "config update-server", what)
+				assert.NotContains(t, text, "auth set-server-ca", what)
 				assert.Equal(t, 1, strings.Count(text, clierr.LeftOutNote), what)
 			}
 
 			collision := nameCollisionError(value, "https://old.example.com", "https://new.example.com", false)
 			assert.Empty(t, collision.Hint)
-			assert.Contains(t, collision.Message, "is registered at https://old.example.com")
+			assert.Contains(t, collision.Message, "is at https://old.example.com")
 			assert.Equal(t, 1, strings.Count(collision.Message, clierr.LeftOutNote))
 
 			byURL := nameCollisionError("prod", "https://old.example.com", "https://o"+value+".example.com", false)
 			assert.Empty(t, byURL.Hint)
 			assert.Equal(t, 1, strings.Count(byURL.Message, clierr.LeftOutNote))
 
-			cfg := &config.Config{Servers: map[string]config.Server{value: {URL: "https://r.example.com"}}}
+			cfg := &config.Config{}
+			cmdtest.SetEntry(cfg, value, config.Server{URL: "https://r.example.com"})
 			_, err := resolveLoginTarget(cfg, value, "", "/etc/ca.pem")
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Empty(t, ce.Hint)
-			assert.Contains(t, ce.Message, "--cacert without --url changes trust")
+			assert.Contains(t, ce.Message, "--cacert without --url would change the CA of the server of profile")
 			assert.Equal(t, 1, strings.Count(ce.Message, clierr.LeftOutNote))
 		})
 	}

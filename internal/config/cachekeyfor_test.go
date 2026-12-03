@@ -43,7 +43,7 @@ func TestValidateEntryNameRefusesTheUserIDPrefix(t *testing.T) {
 	ce := ValidateEntryName("user-id:prod")
 	require.NotNil(t, ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, `server names starting with "user-id:" are reserved for the exec plugin's cache slots of calls with --user-id; use a different name`, ce.Message)
+	assert.Equal(t, `profile names starting with "user-id:" are reserved for the exec plugin's cache slots of calls with --user-id; use a different name`, ce.Message)
 	assert.Nil(t, ValidateEntryName("user-id"))
 	assert.Nil(t, ValidateEntryName("prod"))
 	assert.NotNil(t, ValidateEntryName(LegacyCachePrefix+"prod"))

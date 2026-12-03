@@ -106,7 +106,9 @@ func (b backendAccess) get() (string, error) {
 		if !ok {
 			return "", fmt.Errorf("unknown credential backend %q", b.backend)
 		}
-		tok, err := newExecStore(name, b.dir).GetToken(ServerRef{Name: b.entry, URL: b.url})
+		// Judged against no config: the token is only compared with the
+		// digest the step recorded, never sent or stored.
+		tok, err := newExecStore(name, b.dir, nil).GetToken(ServerRef{Name: b.entry, URL: b.url})
 		if errors.Is(err, ErrNoToken) {
 			return "", errBackendAbsent
 		}
@@ -136,7 +138,7 @@ func (b backendAccess) delete(ctx context.Context) error {
 		if !ok {
 			return fmt.Errorf("unknown credential backend %q", b.backend)
 		}
-		err := newExecStore(name, b.dir).DeleteToken(ServerRef{Name: b.entry, URL: b.url})
+		err := newExecStore(name, b.dir, nil).DeleteToken(ServerRef{Name: b.entry, URL: b.url})
 		if errors.Is(err, ErrNoToken) {
 			return nil
 		}

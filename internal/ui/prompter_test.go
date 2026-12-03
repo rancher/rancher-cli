@@ -272,7 +272,7 @@ func TestPrompterWritesALabelWithNothingToQuoteAsItIs(t *testing.T) {
 	t.Parallel()
 	for _, label := range []string{
 		"Enter token (id:secret): ",
-		"trust this certificate for this server entry? [y/N]: ",
+		"trust this certificate for this server? [y/N]: ",
 		"Enter username [admin]: ",
 		"name (o'brien): ",
 	} {

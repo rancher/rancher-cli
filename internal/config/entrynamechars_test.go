@@ -196,7 +196,7 @@ func TestPersistLoginCredentialRefusesOnlyANameThatIsNotYetAnEntry(t *testing.T)
 	require.NoError(t, err)
 	s := Server{URL: "https://r.ex"}
 	require.NoError(t, AdvanceCacheBinding(&s))
-	cfg.Servers[stored] = s
+	cfg.SetEntry(stored, s)
 	require.NoError(t, cfg.Write())
 
 	upd := settledInput()

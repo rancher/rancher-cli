@@ -43,7 +43,7 @@ say so in that message.
 |---|---|---|
 | `protocolVersion` | int | Always `1`. |
 | `serverURL` | string | **Canonical** server URL (see below). |
-| `name` | string | The user's config-entry name for the server. |
+| `name` | string | The name of the profile, or of the kubectl login (a login the kubectl exec plugin keeps for itself, under `pluginLogins`), the credential belongs to. |
 | `token` | string | `store` only - the credential to persist. |
 
 The CLI canonicalizes `serverURL` before every request: lowercase scheme and
@@ -62,10 +62,22 @@ refreshes 30 seconds before expiry, retries once if a token arrives already
 expired, and hard-errors on a malformed timestamp. This lets a helper *create*
 short-lived credentials rather than store long-lived ones.
 
+The CLI may call `get` twice in one command and drop the first response: when
+`config.yaml` changed while the helper ran, the CLI never uses the first
+token and calls `get` again. A helper that creates a token on each `get`
+then creates one that is never used.
+
 `store` → exit 0 with empty output or `{"protocolVersion":1}`. A read-only
 (credential-creating) helper responds `{"protocolVersion":1,"unsupported":true}`:
-`rancher auth login` then succeeds with a warning that the token was not
-persisted.
+`rancher auth login` then fails with `HELPER_CANNOT_STORE` (exit 2), revokes
+the token its sign-in created and stores nothing. That login costs one
+sign-in, because the helper says `unsupported` only in response to `store`.
+The message gives the login for such a helper, `rancher auth login <name> --url
+<url> --from-helper`: it reads the credential the helper has for the profile
+with `get`, asks the server whose it is, records that user in `config.yaml`
+and calls no `store`. When `get` returns no credential it fails with
+`HELPER_HAS_NO_CREDENTIAL` (exit 2) and records nothing. Scripts that relied
+on the earlier exit 0 of a plain login on such a helper use `--from-helper`.
 
 `erase` → exit 0; erasing a credential that does not exist is success
 (erase is idempotent). A helper that can tell whether a credential was
@@ -180,7 +192,8 @@ default on macOS and Linux (`sha256sum` is GNU-only) - and use the FULL
 digest: a truncated hash is a small keyspace and colliding identities would
 hand one server's token to another.
 
-1Password (read-only helper - the CLI warns at login instead of persisting).
+1Password (read-only helper - log in with `rancher auth login <name> --url <url>
+--from-helper`).
 Items are named `rancher-<64-hex>` from the full identity hash:
 
 ```sh

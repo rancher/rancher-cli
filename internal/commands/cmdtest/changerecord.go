@@ -35,7 +35,7 @@ func WriteChangeRecord(t *testing.T, dir string, named bool, steps ...ChangeStep
 	t.Helper()
 	id := randomHex(t)
 	var b strings.Builder
-	fmt.Fprintf(&b, "version: 1\nid: %s\nsteps:\n", id)
+	fmt.Fprintf(&b, "version: 2\nid: %s\nsteps:\n", id)
 	for _, s := range steps {
 		fmt.Fprintf(&b, "- kind: %s\n", s.Kind)
 		for _, kv := range [][2]string{
@@ -48,6 +48,11 @@ func WriteChangeRecord(t *testing.T, dir string, named bool, steps ...ChangeStep
 			}
 		}
 		if s.Kind == "delete" {
+			kind := "profile"
+			if config.IsExecLoginEntryName(s.Entry) {
+				kind = "pluginLogin"
+			}
+			fmt.Fprintf(&b, "  entryKind: %s\n", kind)
 			vid := randomHex(t)
 			fmt.Fprintf(&b, "  verificationId: %s\n  credentialDigest: %s\n", vid, digest(vid, s.Token))
 		}

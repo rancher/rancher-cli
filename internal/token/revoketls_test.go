@@ -132,6 +132,18 @@ func (x *revFixture) runSeeded(req LocalDelete, trust string, fromVariable bool,
 	return d, d.Report()
 }
 
+// saveServerCACommand is the command that saves the CA for the profiles at
+// the server of profile, with the marker of a command that names its own
+// profile.
+func saveServerCACommand(profile string) string {
+	return clierr.NewCommand(config.SetServerCAWords).Arg(profile).FlagText(config.CAFileFlag).String()
+}
+
+// plainSaveServerCACommand is saveServerCACommand as the invocation prints it.
+func plainSaveServerCACommand(profile string) string {
+	return clierr.ExpandRemedies(saveServerCACommand(profile), "")
+}
+
 const (
 	unknownAuthorityTail = "; if this server worked before, check the subject and issuer shown here - " +
 		"a certificate you don't recognize can mean something between you and the server, such as a proxy, is replacing its certificate"
@@ -164,8 +176,8 @@ func tlsRevokeRows() []tlsRevokeRow {
 				login := x.login("prod", "alice")
 				return x, x.req(DeleteForLogout, "prod"), login.Ref.Name
 			},
-			caEntry:    "; " + config.CAFileMeaning + "; save it for entry 'prod' with: rancher config update-server 'prod' --cacert <file>" + unknownAuthorityTail,
-			caVariable: "; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; " + config.CAFileMeaning + "; to save a CA for entry 'prod', run: rancher config update-server 'prod' --cacert <file>" + unknownAuthorityTail,
+			caEntry:    "; " + config.CAFileMeaning + "; save it for the profiles at the server of profile 'prod' with: " + plainSaveServerCACommand("prod") + unknownAuthorityTail,
+			caVariable: "; the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA; " + config.CAFileMeaning + "; to save a CA for the profiles at the server of profile 'prod', run: " + plainSaveServerCACommand("prod") + unknownAuthorityTail,
 		},
 		{
 			name: "manual", retry: retryManual,
@@ -189,7 +201,7 @@ func tlsRevokeRows() []tlsRevokeRow {
 				x := stubV3Fixture(t, newV3Stub(t, 0, 0))
 				return x, x.req(DeleteForLogout, "prod"), stubV3Name
 			},
-			caEntry:    "; a Rancher administrator who deletes the token needs that CA saved on their own entry for this server; " + config.CAFileMeaning + "; run: rancher config update-server <entry> --cacert <file>" + unknownAuthorityTail,
+			caEntry:    "; a Rancher administrator who deletes the token needs that CA saved for their own profile at this server; " + config.CAFileMeaning + "; run: " + clierr.ExpandRemedies(clierr.NewCommand(config.SetServerCAWords).Placeholder("<profile>").FlagText(config.CAFileFlag).String(), "") + unknownAuthorityTail,
 			caVariable: "; the CA came from RANCHER_CLI_CACERT in this command's environment - a Rancher administrator who deletes the token sets it to the server's CA in their own environment" + unknownAuthorityTail,
 		},
 	}
@@ -225,7 +237,7 @@ func TestEachRevokeRowWordsAnUnknownAuthorityForWhatRevokesTheToken(t *testing.T
 					assertCAFileMeaningOnce(t, clierr.ExpandRemedies(n.Error, ""), "--cacert", row.fileInCommand)
 				}
 				assert.Contains(t, n.Error, "the server presented a certificate signed by an unknown authority")
-				assert.Equal(t, strings.Contains(want, "rancher config update-server"), strings.Contains(n.Error, clierr.RemedyMarker), "the message opens a command with the marker exactly when it names one")
+				assert.Equal(t, strings.Contains(want, "rancher "+string(config.SetServerCAWords)), strings.Contains(n.Error, clierr.RancherOwnProfile), "the message opens a command with the marker exactly when it names one")
 				require.NotNil(t, n.Certificate)
 				assert.Equal(t, tlstrust.KindUnknownAuthority, n.Certificate.Kind)
 				assert.Equal(t, tlstrust.Fingerprint(cert), n.Certificate.Fingerprint)
@@ -239,7 +251,7 @@ func TestEachRevokeRowWordsAnUnknownAuthorityForWhatRevokesTheToken(t *testing.T
 // the next-login row included, whether or not the command removed the entry.
 // Mutation: build the URL clause from another entry or text.
 func TestEachRevokeRowNamesTheEntryTheRequestUsed(t *testing.T) {
-	const clause = "check that the server URL of entry 'prod' matches the certificate's hostname; a different CA cannot fix a hostname mismatch"
+	const clause = "check that the server URL of profile 'prod' matches the certificate's hostname; a different CA cannot fix a hostname mismatch"
 	for _, row := range tlsRevokeRows() {
 		for _, removed := range []bool{false, true} {
 			name := row.name + ", the entry stays"
@@ -250,7 +262,7 @@ func TestEachRevokeRowNamesTheEntryTheRequestUsed(t *testing.T) {
 				x, _, token := row.setup(t)
 				req := x.req(DeleteForLogout, "prod")
 				if removed {
-					req = x.req(DeleteForDeleteServer, "prod")
+					req = x.req(DeleteForDeleteProfile, "prod")
 				}
 				cert := tlsCert(t, "other", "other.example")
 				_, rep := x.runSeeded(req, "prod", false, tlsFailure(hostnameFailure(cert, "r.example")), tlsFailure(hostnameFailure(cert, "r.example")),
@@ -271,7 +283,7 @@ func TestEachRevokeRowNamesTheEntryTheRequestUsed(t *testing.T) {
 }
 
 // TestARemovedEntrysTokenGetsTheRecoveryWording asserts a token recorded on
-// an entry config delete-server removed is worded for the recovery login, as
+// an entry auth delete-profile removed is worded for the recovery login, as
 // its retry is manual, and one recorded on an entry that stays for the
 // next-login wording. Mutation: ignore what the command removed (retry reads
 // the entry as kept).
@@ -285,7 +297,7 @@ func TestARemovedEntrysTokenGetsTheRecoveryWording(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			x, _, token := rows[0].setup(t)
 			cert := tlsCert(t, "private-ca")
-			_, rep := x.runSeeded(x.req(DeleteForDeleteServer, "prod"), "prod", false, tlsFailure(unknownAuthorityFailure(cert)), tlsFailure(unknownAuthorityFailure(cert)),
+			_, rep := x.runSeeded(x.req(DeleteForDeleteProfile, "prod"), "prod", false, tlsFailure(unknownAuthorityFailure(cert)), tlsFailure(unknownAuthorityFailure(cert)),
 				func(d *Deletion) {
 					if removed {
 						d.RemoveEntry("prod")
@@ -313,14 +325,14 @@ func TestAV3TokenWhoseBothRequestsFailTheCertificateReportsTheMessageOnce(t *tes
 	assert.NotContains(t, n.Error, "logout ")
 	assert.Equal(t, 1, strings.Count(n.Error, "the server presented"), "the message once")
 
-	recs := x.load().Servers["prod"].SupersededTokens
+	recs := x.load().Entry("prod").SupersededTokens
 	require.Len(t, recs, 1)
 	require.NotNil(t, recs[0].LastAttempt)
 	stamp := recs[0].LastAttempt.Error
 	assert.True(t, strings.HasPrefix(stamp, "logout Post "), "the stamp keeps the two-half text: %s", stamp)
 	assert.Contains(t, stamp, "; delete Delete ")
 	assert.Contains(t, stamp, "tls: failed to verify certificate")
-	assert.NotContains(t, stamp, "config update-server")
+	assert.NotContains(t, stamp, string(config.SetServerCAWords))
 }
 
 // TestAV3LogoutCertificateFailureThenADeleteStatusHasNoCode asserts a logout
@@ -364,9 +376,9 @@ func TestTheStampKeepsTheTextOfTheRequestNotTheReportedMessage(t *testing.T) {
 	x.login("prod", "alice")
 	old := x.token("alice")
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.SupersededTokens = []config.SupersededToken{{Ref: *old.Ref, UserID: "user-alice", SupersededAt: "2026-10-01T00:00:00Z"}}
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 	cert := tlsCert(t, "private-ca")
 	cause := unknownAuthorityFailure(cert)
@@ -374,7 +386,7 @@ func TestTheStampKeepsTheTextOfTheRequestNotTheReportedMessage(t *testing.T) {
 	assert.Equal(t, clierr.CodeTLSTrust, notRevoked(t, rep, old.Ref.Name).Code)
 
 	var stamp *clierr.RevokeOutcome
-	for _, r := range x.load().Servers["prod"].SupersededTokens {
+	for _, r := range x.load().Entry("prod").SupersededTokens {
 		if r.Ref == *old.Ref {
 			stamp = r.LastAttempt
 		}
@@ -383,7 +395,7 @@ func TestTheStampKeepsTheTextOfTheRequestNotTheReportedMessage(t *testing.T) {
 	want := (&url.Error{Op: "Delete", URL: kube.BaseURL(x.url) + ExtTokensPath + "/" + old.Ref.Name, Err: cause}).Error()
 	assert.Equal(t, want, stamp.Error)
 	assert.NotContains(t, stamp.Error, clierr.RemedyMarker)
-	assert.NotContains(t, stamp.Error, "update-server")
+	assert.NotContains(t, stamp.Error, string(config.SetServerCAWords))
 }
 
 // TestACertificateFailureOfAKeptEntryOpensItsCommandsWithTheMarker asserts the report and
@@ -396,10 +408,10 @@ func TestACertificateFailureOfAKeptEntryOpensItsCommandsWithTheMarker(t *testing
 	cert := tlsCert(t, "private-ca")
 	d, rep := x.runSeeded(x.req(DeleteForLogout, "prod"), "prod", false, tlsFailure(unknownAuthorityFailure(cert)), tlsFailure(unknownAuthorityFailure(cert)), nil)
 	n := notRevoked(t, rep, login.Ref.Name)
-	assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), "rancher config update-server 'prod' --cacert <file>")
-	assert.Contains(t, n.Error, clierr.Rancher)
-	assert.Contains(t, strings.Join(remedytest.DetailTexts(rep.TextDetails()), "\n"), clierr.Rancher)
-	assert.Contains(t, strings.Join(d.TextLines(), "\n"), clierr.Rancher)
+	assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), plainSaveServerCACommand("prod"))
+	assert.Contains(t, n.Error, clierr.RancherOwnProfile)
+	assert.Contains(t, strings.Join(remedytest.DetailTexts(rep.TextDetails()), "\n"), clierr.RancherOwnProfile)
+	assert.Contains(t, strings.Join(d.TextLines(), "\n"), clierr.RancherOwnProfile)
 }
 
 // TestACertificateFailureShowsAfterTheTokenLineInTheSuccessText asserts the
@@ -414,7 +426,7 @@ func TestACertificateFailureShowsAfterTheTokenLineInTheSuccessText(t *testing.T)
 	cert := tlsCert(t, "private-ca")
 	d, rep := x.runSeeded(x.req(DeleteForLogout, "prod"), "prod", false, tlsFailure(unknownAuthorityFailure(cert)), tlsFailure(unknownAuthorityFailure(cert)), nil)
 	reported := notRevoked(t, rep, login.Ref.Name).Error
-	assert.Contains(t, clierr.ExpandRemedies(reported, ""), "; save it for entry 'prod' with: rancher config update-server 'prod' --cacert <file>")
+	assert.Contains(t, clierr.ExpandRemedies(reported, ""), "; save it for the profiles at the server of profile 'prod' with: "+plainSaveServerCACommand("prod"))
 	lines := d.TextLines()
 	var at int
 	for i, l := range lines {
@@ -514,7 +526,7 @@ func TestARevokeThroughTheClientOfADeletionWrapsACertificateFailure(t *testing.T
 	assert.Equal(t, "failed", n.Reason)
 	assert.Equal(t, clierr.CodeTLSTrust, n.Code)
 	assert.True(t, strings.HasPrefix(n.Error, "the server presented a certificate signed by an unknown authority"), n.Error)
-	assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), "; save it for entry 'prod' with: rancher config update-server 'prod' --cacert <file>")
+	assert.Contains(t, clierr.ExpandRemedies(n.Error, ""), "; save it for the profiles at the server of profile 'prod' with: "+plainSaveServerCACommand("prod"))
 	require.NotNil(t, n.Certificate)
 	assert.NotEmpty(t, n.Certificate.Fingerprint)
 	assert.Equal(t, tlstrust.KindUnknownAuthority, n.Certificate.Kind)
@@ -523,7 +535,7 @@ func TestARevokeThroughTheClientOfADeletionWrapsACertificateFailure(t *testing.T
 // TestAMarkedEntryWithTheVariableUnsetIsWordedAsAnEntryWithNoCA asserts an
 // entry marked as connected with RANCHER_CLI_CACERT, run with the variable
 // unset or naming another server, verifies against the system roots and says
-// "save it for entry", not that the variable supplied the CA; with the
+// "save it for the profiles at the server", not that the variable supplied the CA; with the
 // variable set it says the variable did. Mutation: fromVariable =
 // s.CAFromEnvironment.
 func TestAMarkedEntryWithTheVariableUnsetIsWordedAsAnEntryWithNoCA(t *testing.T) {
@@ -558,7 +570,7 @@ func TestAMarkedEntryWithTheVariableUnsetIsWordedAsAnEntryWithNoCA(t *testing.T)
 				assert.Contains(t, n.Error, "the CA came from RANCHER_CLI_CACERT - unset it, or set it to the server's CA")
 				return
 			}
-			assert.Contains(t, n.Error, "; save it for entry 'prod' with: ")
+			assert.Contains(t, n.Error, "; save it for the profiles at the server of profile 'prod' with: ")
 			assert.NotContains(t, n.Error, "RANCHER_CLI_CACERT")
 		})
 	}
@@ -596,24 +608,6 @@ func TestNoCodeForAClosedServerOrAnUnreadableCA(t *testing.T) {
 	})
 }
 
-// TestAnUpdateServerListCarriesNoCode asserts the tokens config
-// update-server lists, which sends no request, have no code or certificate
-// in their JSON. It is a shape check.
-func TestAnUpdateServerListCarriesNoCode(t *testing.T) {
-	x := newRevFixture(t, testrancher.Options{})
-	login := x.login("prod", "alice")
-	d, err := x.localDelete(x.req(DeleteForUpdateServer, "prod"))
-	require.NoError(t, err)
-	rep := d.Report()
-	n := notRevoked(t, rep, login.Ref.Name)
-	b, err := json.Marshal(n)
-	require.NoError(t, err)
-	var got map[string]any
-	require.NoError(t, json.Unmarshal(b, &got))
-	assert.NotContains(t, got, "code")
-	assert.NotContains(t, got, "certificate")
-}
-
 // TestATLSErrorOfARevokeOutcomeIsNeverSerialized asserts an outcome holding
 // the classified error marshals to JSON, and into the config.yaml a record
 // stamp is written to, without it. Mutation: drop json:"-" from TLSError.
@@ -625,7 +619,7 @@ func TestATLSErrorOfARevokeOutcomeIsNeverSerialized(t *testing.T) {
 	assert.NotContains(t, string(b), "classified")
 
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {
 		URL: "https://r.example",
 		SupersededTokens: []config.SupersededToken{{Ref: TokenRef{Kind: TokenKindExt, Name: "token-a"}, UserID: "u-1",
 			SupersededAt: "2026-10-01T00:00:00Z", LastAttempt: &out}},
@@ -672,7 +666,7 @@ func TestTheDetailLinesOfACertificateFailureFollowTheTokenLine(t *testing.T) {
 }
 
 // TestARevocationReportsDetailsPrintTheCertificateFailure asserts
-// RevocationReport's text details, which config delete-server's failures
+// RevocationReport's text details, which auth delete-profile's failures
 // carry, print the message and the fingerprint under the token. Mutation:
 // keep TextLine in RevocationReport.TextDetails.
 func TestARevocationReportsDetailsPrintTheCertificateFailure(t *testing.T) {
@@ -761,9 +755,9 @@ func TestTheRealClientKeepsTheHostAndPortOfItsEntry(t *testing.T) {
 	require.NoError(t, err)
 	hostPort := "localhost:" + u.Port()
 	x.edit(func(cfg *config.Config) {
-		s := cfg.Servers["prod"]
+		s := cfg.Entry("prod")
 		s.URL, s.CA = "https://"+hostPort, ca
-		cfg.Servers["prod"] = s
+		setEntry(cfg, "prod", s)
 	})
 
 	d, rep, err := x.run(x.req(DeleteForLogout, "prod"))
@@ -771,7 +765,7 @@ func TestTheRealClientKeepsTheHostAndPortOfItsEntry(t *testing.T) {
 	assert.Equal(t, hostPort, d.clients["prod"].hostPort)
 	n := notRevoked(t, rep, login.Ref.Name)
 	assert.Equal(t, clierr.CodeTLSTrust, n.Code)
-	assert.Contains(t, n.Error, "the server's certificate is not valid for "+hostPort+"; check that the server URL of entry 'prod' matches")
+	assert.Contains(t, n.Error, "the server's certificate is not valid for "+hostPort+"; check that the server URL of profile 'prod' matches")
 	require.NotNil(t, n.Certificate)
 	assert.Equal(t, tlstrust.KindHostnameMismatch, n.Certificate.Kind)
 }
@@ -782,17 +776,17 @@ func TestTheRealClientKeepsTheHostAndPortOfItsEntry(t *testing.T) {
 // used) and the next-login CA clause the recorded entry (the one whose login
 // revokes the token). Mutation: build the URL clause from the recorded entry.
 func TestTheURLClauseNamesTheTrustEntryAndTheCAClauseTheRecordedEntry(t *testing.T) {
-	cfg := &config.Config{Servers: map[string]config.Server{
-		"dev":  {URL: "https://r.example", TokenUserID: "u-1"},
-		"prod": {URL: "https://r.example", TokenUserID: "u-1"},
+	cfg := &config.Config{Profiles: map[string]config.Server{
+		"dev":  {URL: "https://r.example", User: config.UserByID("u-1")},
+		"prod": {URL: "https://r.example", User: config.UserByID("u-1")},
 	}}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}, clients: map[string]revokeClient{"prod": {}}}
 	it := &revocationItem{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a"}, server: config.CanonicalServerIdentity("https://r.example"),
 		owner: "u-1", entry: "dev", trust: "prod", reason: reasonFailed}
 	require.Equal(t, retryNextLogin, d.retry(it))
 	r := d.revokeTLSRemedy(it)
-	assert.Equal(t, "the server URL of entry 'prod'", r.URL)
-	assert.Equal(t, "; "+config.CAFileMeaning+"; save it for entry 'dev' with: "+clierr.Rancher+" config update-server 'dev' --cacert <file>", r.CA)
+	assert.Equal(t, "the server URL of profile 'prod'", r.URL)
+	assert.Equal(t, "; "+config.CAFileMeaning+"; save it for the profiles at the server of profile 'dev' with: "+saveServerCACommand("dev"), r.CA)
 }
 
 // nextLoginWarning is the warning of entry's tokens a next login revokes.
@@ -833,7 +827,7 @@ func TestTheNextLoginWarningSaysToSaveTheCAFirstForAnUnknownAuthority(t *testing
 	t.Run("one token, an unknown authority", func(t *testing.T) {
 		w := oneToken(t, unknown, false)
 		assert.Contains(t, w, "1 token(s) recorded on prod are revoked by the next login of prod as user-alice; run it with: "+clierr.RancherOwnProfile+" auth login 'prod'")
-		assert.True(t, strings.HasSuffix(w, "; its revoke failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+clierr.Rancher+" config update-server 'prod' --cacert <file>"), w)
+		assert.True(t, strings.HasSuffix(w, "; its revoke failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+saveServerCACommand("prod")), w)
 		assertCAFileMeaningOnce(t, clierr.ExpandRemedies(w, ""), "--cacert", true)
 	})
 	t.Run("an expired certificate", func(t *testing.T) {
@@ -854,7 +848,7 @@ func TestTheNextLoginWarningSaysToSaveTheCAFirstForAnUnknownAuthority(t *testing
 		// Both revokes fail on the certificate: all of them.
 		w := nextLoginWarning(t, d, "prod")
 		assert.Contains(t, w, "2 token(s) recorded on prod")
-		assert.Contains(t, w, "; their revokes failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+clierr.Rancher+" config update-server 'prod' --cacert <file>")
+		assert.Contains(t, w, "; their revokes failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+saveServerCACommand("prod"))
 		assertCAFileMeaningOnce(t, clierr.ExpandRemedies(w, ""), "--cacert", true)
 
 		x2 := newRevFixture(t, testrancher.Options{})
@@ -872,7 +866,7 @@ func TestTheNextLoginWarningSaysToSaveTheCAFirstForAnUnknownAuthority(t *testing
 		dd.RevokeTokens(t.Context())
 		w = nextLoginWarning(t, dd, "prod")
 		assert.Contains(t, w, "2 token(s) recorded on prod")
-		assert.True(t, strings.HasSuffix(w, "; the revoke of 1 of them failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+clierr.Rancher+" config update-server 'prod' --cacert <file>"), w)
+		assert.True(t, strings.HasSuffix(w, "; the revoke of 1 of them failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+saveServerCACommand("prod")), w)
 		assertCAFileMeaningOnce(t, clierr.ExpandRemedies(w, ""), "--cacert", true)
 
 		x3 := newRevFixture(t, testrancher.Options{})
@@ -891,23 +885,33 @@ func TestTheNextLoginWarningSaysToSaveTheCAFirstForAnUnknownAuthority(t *testing
 		d3.RevokeTokens(t.Context())
 		w = nextLoginWarning(t, d3, "prod")
 		assert.Contains(t, w, "3 token(s) recorded on prod")
-		assert.True(t, strings.HasSuffix(w, "; the revokes of 2 of them failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+clierr.Rancher+" config update-server 'prod' --cacert <file>"), w)
+		assert.True(t, strings.HasSuffix(w, "; the revokes of 2 of them failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+saveServerCACommand("prod")), w)
 		assertCAFileMeaningOnce(t, clierr.ExpandRemedies(w, ""), "--cacert", true)
 	})
 }
 
-// TestTheNextLoginWarningOfAnExecLoginEntryFollowsTheSignInText asserts the
-// same clause follows the text of an entry the kubectl sign-in revokes, which
-// has no login command of its own.
-func TestTheNextLoginWarningOfAnExecLoginEntryFollowsTheSignInText(t *testing.T) {
+// TestTheNextLoginWarningOfAnExecLoginEntryNamesItsRemoval asserts the
+// warning of an entry the kubectl sign-in revokes, and the TLS remedy of its
+// failed revoke on an unknown authority: no clause saves the CA, as no
+// command saves the CA of a kubectl login; both name the removal of the
+// kubectl login (its logout, then config edit), after which the next kubectl
+// call signs in with the CA its kubeconfig names.
+func TestTheNextLoginWarningOfAnExecLoginEntryNamesItsRemoval(t *testing.T) {
 	const name = "exec-login-r.example.com"
-	cfg := &config.Config{Servers: map[string]config.Server{name: {URL: "https://r.example.com", TokenUserID: "u-1", Provenance: clierr.ProvenanceExecLogin}}}
+	cfg := &config.Config{PluginLogins: map[string]config.Server{name: {URL: "https://r.example.com", User: config.UserByID("u-1"), Provenance: clierr.ProvenanceExecLogin}}}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}, clients: map[string]revokeClient{name: {}}}
 	d.items = []*revocationItem{{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a"}, server: config.CanonicalServerIdentity("https://r.example.com"),
 		owner: "u-1", entry: name, trust: name, reason: reasonFailed, tlsErr: clierr.New(clierr.CodeTLSTrust, "m"),
 		cert: &tlstrust.Details{Kind: tlstrust.KindUnknownAuthority}}}
-	w := nextLoginWarning(t, d, name)
-	assert.Equal(t, "1 token(s) recorded on "+name+" are revoked by the next kubectl sign-in through "+name+" as u-1"+
-		"; its revoke failed on the server's certificate; "+config.CAFileMeaning+"; first save the server's CA with: "+clierr.Rancher+" config update-server '"+name+"' --cacert <file>", w)
-	assertCAFileMeaningOnce(t, clierr.ExpandRemedies(w, ""), "--cacert", true)
+	w := clierr.ExpandRemedies(nextLoginWarning(t, d, name), "")
+	assert.True(t, strings.HasPrefix(w, "1 token(s) recorded on "+name+" are revoked by the exec plugin's next sign-in through "+name+" as u-1"+
+		"; its revoke failed on the server's certificate; kubectl login '"+name+"' keeps the CA it signed in with"), w)
+	ca := clierr.ExpandRemedies(d.revokeTLSRemedy(d.items[0]).CA, "")
+	for _, text := range []string{w, ca} {
+		assert.NotContains(t, text, "--cacert")
+		assert.NotContains(t, text, config.CAFileMeaning)
+		assert.Contains(t, text, "rancher auth logout '"+name+"'")
+		assert.Contains(t, text, "rancher config edit")
+		assert.Contains(t, text, "the next kubectl call then signs in with the CA its kubeconfig names")
+	}
 }

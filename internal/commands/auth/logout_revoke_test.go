@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,8 +57,8 @@ func newRevokeDir(t *testing.T, opts testrancher.Options) revokeDir {
 		return cred
 	}
 	r := revokeDir{dir: t.TempDir(), url: srv.URL, client: srv.Client(), f: f, login: create(), cache: create()}
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]config.Server{
-		"prod": {URL: srv.URL, Provenance: clierr.ProvenanceDerived, TokenRef: r.login.Ref, TokenUserID: r.login.UserID, CacheBindingID: "b1"},
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{
+		"prod": {URL: srv.URL, Provenance: clierr.ProvenanceDerived, TokenRef: r.login.Ref, User: config.UserByID(r.login.UserID), CacheBindingID: "b1"},
 	}}
 	cfg.SetPath(config.FilePath(r.dir))
 	require.NoError(t, cfg.Write())
@@ -141,8 +142,8 @@ func TestLogoutReadsNoLoginTheCLIDidNotCreate(t *testing.T) {
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
 			e := tc.entry
-			e.URL = cfg.Servers["prod"].URL
-			cfg.Servers["prod"] = e
+			e.URL = cfg.Entry("prod").URL
+			cmdtest.SetEntry(cfg, "prod", e)
 			require.NoError(t, cfg.Write())
 			clearHelperLog(t, statePath)
 
@@ -268,7 +269,7 @@ func TestALogoutThatCannotTakeTheCacheLockDeletesNothing(t *testing.T) {
 			assert.Equal(t, r.login.Token, tok, "the login token stays")
 			after, err := config.Load(config.FilePath(r.dir))
 			require.NoError(t, err)
-			assert.Equal(t, before.Servers, after.Servers, "nothing is written")
+			assert.Equal(t, maps.Collect(before.Entries()), maps.Collect(after.Entries()), "nothing is written")
 			b, rerr := os.ReadFile(filepath.Join(r.dir, "token-cache.yaml"))
 			require.NoError(t, rerr)
 			assert.NotEmpty(t, b, "the cache record stays")
@@ -338,11 +339,11 @@ func TestALogoutReportsAgainstAnEntryChangeMadeDuringTheRevokes(t *testing.T) {
 		wantEntry string
 	}{
 		{"a URL change", func(cfg *config.Config) {
-			s := cfg.Servers["prod"]
-			s.URL, s.LoggedOutAt, s.TokenUserID = "https://prod2.ex", "", ""
-			cfg.Servers["prod"] = s
+			s := cfg.Entry("prod")
+			s.URL, s.LoggedOutAt, s.User = "https://prod2.ex", "", config.UserByID("")
+			cmdtest.SetEntry(cfg, "prod", s)
 		}, "prod"},
-		{"the entry removed", func(cfg *config.Config) { delete(cfg.Servers, "prod") }, ""},
+		{"the entry removed", func(cfg *config.Config) { cfg.DeleteEntry("prod") }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var dir atomic.Pointer[string]
@@ -366,7 +367,7 @@ func TestALogoutReportsAgainstAnEntryChangeMadeDuringTheRevokes(t *testing.T) {
 			require.True(t, edited.Load())
 			after, err := config.Load(config.FilePath(r.dir))
 			require.NoError(t, err)
-			e, ok := after.Servers["prod"]
+			e, ok := after.LookupEntry("prod")
 			assert.Equal(t, tc.wantEntry != "", ok, "the change was written")
 			if ok {
 				assert.Equal(t, "https://prod2.ex", e.URL, "the change was written")
@@ -454,7 +455,7 @@ func TestALogoutWhoseLoginDeleteFailedAfterTheTokenWentCountsItDeleted(t *testin
 			assert.Empty(t, report.LoggedOut, "the logout did not complete")
 			assert.Contains(t, strings.Join(remedytest.DetailTexts(report.TextDetails()), "\n"), "to finish, run: "+clierr.RancherOwnProfile+" auth logout 'prod'")
 			assert.Contains(t, report.DeletedFrom["prod"], "keychain")
-			e, ok := mustLoad(t, r.dir).Servers["prod"]
+			e, ok := mustLoad(t, r.dir).LookupEntry("prod")
 			require.True(t, ok)
 			assert.Nil(t, e.TokenRef, "the TokenRef is not put back")
 			assert.NotEmpty(t, e.LoggedOutAt)

@@ -421,9 +421,9 @@ func TestEmptyBoolValueCompletesNothing(t *testing.T) {
 	restoreRawArgv(t)
 	rec := extraArgsEnv(t)
 	cfg := &config.Config{
-		CurrentServer: "srv",
-		Servers:       map[string]config.Server{"srv": {URL: os.Getenv(config.EnvURL)}},
-		Completion:    config.CompletionConfig{Network: true},
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: os.Getenv(config.EnvURL)}},
+		Completion:     config.CompletionConfig{Network: true},
 	}
 	cfg.SetPath(config.FilePath(os.Getenv(config.EnvConfigDir)))
 	require.NoError(t, cfg.Write())

@@ -21,7 +21,7 @@ import (
 
 var (
 	unfinishedNote = "a credential store change is unfinished; see it with: " + clierr.Rancher + " config status"
-	unreadableNote = "the credential store change record cannot be read; every auth login, auth logout, config delete-server and config update-server --url refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status"
+	unreadableNote = "the credential store change record cannot be read; every auth login, auth logout and auth delete-profile refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status"
 )
 
 // TestAuthStatusReportsTheCredentialStoreChange asserts auth status adds
@@ -83,7 +83,7 @@ func TestAuthStatusReportsTheCredentialStoreChange(t *testing.T) {
 				t.Helper()
 				cfg, err := config.Load(config.FilePath(dir))
 				require.NoError(t, err)
-				cfg.CurrentServer = ""
+				cfg.DefaultProfile = ""
 				require.NoError(t, cfg.Write())
 			}},
 		{name: "the credential cannot be read",

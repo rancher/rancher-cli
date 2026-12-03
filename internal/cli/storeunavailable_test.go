@@ -27,8 +27,8 @@ func seedKeychainDir(t *testing.T) string {
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "keychain", CurrentServer: "kc1",
-		Servers: map[string]config.Server{"kc1": {URL: "https://kc1.ex"}}}
+	cfg := &config.Config{CredentialStore: "keychain", DefaultProfile: "kc1",
+		Profiles: map[string]config.Server{"kc1": {URL: "https://kc1.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	ks, _, err := config.OpenResolvedStore("keychain", dir)
@@ -89,8 +89,8 @@ func TestCommandsFailAsCredentialStoreUnavailable(t *testing.T) {
 		{name: "auth logout --all", fail: cmdtest.FailingKeychain{FailGet: true},
 			args: []string{"auth", "logout", "--all"},
 			want: []string{"the keychain could not read the credential for 'kc1'", keychainCause, keychainRemedy}},
-		{name: "config delete-server", fail: cmdtest.FailingKeychain{FailGet: true},
-			args: []string{"config", "delete-server", "kc1"},
+		{name: "auth delete-profile", fail: cmdtest.FailingKeychain{FailGet: true},
+			args: []string{"auth", "delete-profile", "kc1"},
 			want: []string{"the keychain could not read the credential for 'kc1'", keychainCause, keychainRemedy}},
 		{name: "auth status, the stored-login read", read: true, fail: cmdtest.FailingKeychain{FailGet: true},
 			args: []string{"auth", "status"},
@@ -160,7 +160,7 @@ func TestLogoutOutsideTheKeychainStoreStaysResilient(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(stdout), &env), stdout)
 	assert.NotEqual(t, "Error", env.Kind)
 	require.Len(t, env.Warnings, 1, stdout)
-	assert.Contains(t, env.Warnings[0], "keychain unreachable, the credential identity record was kept")
+	assert.Contains(t, env.Warnings[0], "keychain unreachable, the identity record was kept")
 	_, terr := config.NewFileStore(dir).GetToken(config.ServerRef{Name: "kc1"})
 	assert.ErrorIs(t, terr, config.ErrNoToken, "the file credential is gone")
 }

@@ -12,11 +12,11 @@ import (
 	tokencomplete "github.com/rancher/rancher-cli/internal/token/complete"
 )
 
-// loginTarget is the server entry and the connection an auth login means:
-// the entry's name, the server to connect to, and the CA to trust.
+// loginTarget is the profile and the connection an auth login means: the
+// profile's name, the server to connect to, and the CA to trust.
 type loginTarget struct {
-	// name is the server entry: the one named, the one derived from --url's
-	// host, or the current one.
+	// name is the profile: the one named, the one derived from --url's
+	// host, or the default one.
 	name string
 	// server is the canonical --url, or the entry's URL.
 	server string
@@ -27,11 +27,16 @@ type loginTarget struct {
 	// variable is RANCHER_CLI_CACERT where it applies to the server, "" for
 	// none. The login connects with it before caSelector, and never saves it.
 	variable string
-	// known reports that an entry of that name exists.
-	known bool
+	// known reports that a profile of that name exists; existing is it.
+	known    bool
+	existing config.Server
+	// serverProfile is a profile at the server whose CA the login connects
+	// with when it was given no --cacert: the profile itself when it exists,
+	// else the first profile at that server; "" when no profile is there.
+	serverProfile string
 }
 
-// resolveLoginTarget decides which server entry and connection an auth
+// resolveLoginTarget decides which profile and connection an auth
 // login with this name, --url and --cacert means, over cfg and the
 // environment, and refuses the inputs that mean none. The login and the
 // completion of --auth-provider both call it.
@@ -42,19 +47,19 @@ func resolveLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarg
 
 	if name != "" {
 		if cacert != "" {
-			// Trust changes belong to registration, not authentication. A
+			// Trust changes belong to auth set-server-ca, not to a login. A
 			// suggested command must be valid verbatim: only a KNOWN name
-			// can receive a fully interpolated update-server hint; an
+			// can receive a fully interpolated set-server-ca hint; an
 			// absent/unknown name falls through to VALIDATION/NOT_FOUND
 			// below with no hint at all.
-			if _, ok := cfg.Servers[name]; ok {
+			if _, ok := cfg.LookupEntry(name); ok {
 				return loginTarget{}, clierr.New(clierr.CodeValidation,
-					fmt.Sprintf("--cacert without --url changes trust for %q, which belongs to registration", name)).
-					WithHintCommand(clierr.NewCommand("config update-server").Arg(name).FlagValue("--cacert", cacert))
+					fmt.Sprintf("--cacert without --url would change the CA of the server of profile %q, which auth set-server-ca does, for every profile at that server", name)).
+					WithHintCommand(clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagValue("--cacert", cacert))
 			}
 			return loginTarget{}, loginUnknownNameError(cfg, name)
 		}
-		existing, ok := cfg.Servers[name]
+		existing, ok := cfg.LookupEntry(name)
 		if !ok {
 			return loginTarget{}, loginUnknownNameError(cfg, name)
 		}
@@ -65,18 +70,18 @@ func resolveLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarg
 		// Matches the --cacert-without-url matrix's absent-name row: body
 		// guidance only, no machine hint (neither value is known here).
 		return loginTarget{}, clierr.New(clierr.CodeValidation,
-			clierr.Text("--cacert without --url and without a name has no entry to attach trust to; "+config.CAFileMeaning+"; pass a name to change an existing entry's trust",
-				clierr.Lead(" with: "), clierr.NewCommand("config update-server").Placeholder("<name>").FlagText(config.CAFileFlag)))
+			clierr.Text("--cacert without --url and without a name names no profile whose server's CA it could change; "+config.CAFileMeaning+"; pass a profile name to change the CA of its server",
+				clierr.Lead(" with: "), clierr.NewCommand(config.SetServerCAWords).Placeholder("<name>").FlagText(config.CAFileFlag)))
 	}
 
-	cur, srv, cerr := cfg.CurrentServerEntry()
+	cur, srv, cerr := cfg.DefaultProfileEntry()
 	if cerr == nil {
 		return entryLoginTarget(cur, srv)
 	}
 
-	if len(cfg.Servers) == 0 {
+	if cfg.EntryCount() == 0 {
 		return loginTarget{}, clierr.New(clierr.CodeNotLoggedIn,
-			"no servers configured; add one with: "+clierr.Rancher+" auth login --url <url>")
+			"no profile or kubectl login is stored; create a profile with: "+clierr.Rancher+" auth login --url <url>")
 	}
 	// Login never selects implicitly: with entries and no default it is the
 	// error every command that acts with a profile gives, and the CLI never
@@ -94,11 +99,11 @@ func entryLoginTarget(name string, entry config.Server) (loginTarget, error) {
 		return loginTarget{}, config.EntryOrigin(name).Refusal(err)
 	}
 	return loginTarget{name: name, server: entry.URL, caSelector: entry.CA, caFingerprint: entry.CAFingerprint,
-		variable: config.EnvCACertFor(entry.URL), known: true}, nil
+		variable: config.EnvCACertFor(entry.URL), known: true, existing: entry, serverProfile: name}, nil
 }
 
-// urlLoginTarget is the target of a login that registers its server with
-// --url.
+// urlLoginTarget is the target of a login given --url: a profile it
+// renews, or one it creates after its sign-in.
 func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, error) {
 	// canonical is resolved once and reused to derive an absent name from
 	// the URL's host, to detect a collision with an existing entry under
@@ -123,7 +128,7 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 		// derivation refuses it instead of coining one.
 		if strings.Contains(name, ":") {
 			return loginTarget{}, clierr.New(clierr.CodeValidation,
-				clierr.Text("a server name cannot be derived from an IPv6 address; pass an explicit name",
+				clierr.Text("a profile name cannot be derived from an IPv6 address; pass an explicit name",
 					clierr.Lead(": "), clierr.NewCommand("auth login").Placeholder("<name>").FlagText(" --url <url>")))
 		}
 		// With colons refused above, a derived name cannot land in the
@@ -135,7 +140,7 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 		}
 	}
 
-	existing, known := cfg.Servers[name]
+	existing, known := cfg.LookupEntry(name)
 	// An entry already stored under a name that prints as another name keeps
 	// working; a name that is not an entry yet is refused, before any request.
 	if !known {
@@ -146,8 +151,8 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 	// A known name whose canonicalized URL disagrees is a different server
 	// hiding behind a trusted name - refuse before any network call, rather
 	// than let a hijacking or a typo silently re-point the entry (or dial
-	// the wrong host first and only then fail deep inside registration).
-	// existing.URL is compared as stored: registration only ever stores it
+	// the wrong host first and only then fail deep inside the login).
+	// existing.URL is compared as stored: a login only ever stores it
 	// canonical.
 	if known && canonical != existing.URL {
 		return loginTarget{}, nameCollisionError(name, existing.URL, canonical, derived)
@@ -157,9 +162,26 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 	// effective selector - the flag's absence is never treated as a switch
 	// to system roots (that would silently strip a private CA on a plain
 	// re-login-with-add spelling).
-	caSelector := cacert
-	if cacert == "" && known {
-		caSelector = existing.CA
+	//
+	// A new name with --cacert absent: the profiles at that server share one
+	// CA, and the login connects with it and saves it, with its fingerprint,
+	// so no profile at one server holds a second CA.
+	caSelector, caFingerprint, serverProfile := cacert, "", ""
+	switch {
+	case known:
+		serverProfile = name
+		if cacert == "" {
+			caSelector = existing.CA
+		}
+	case cacert != "":
+	default:
+		trust, first, ok, err := cfg.ServerTrustAt(canonical)
+		if err != nil {
+			return loginTarget{}, err
+		}
+		if ok {
+			caSelector, caFingerprint, serverProfile = trust.CA, trust.Fingerprint, first
+		}
 	}
 	// With no --cacert the login connects with RANCHER_CLI_CACERT where it
 	// applies to this URL. The variable is never saved, so the entry keeps
@@ -169,7 +191,8 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 	if cacert == "" {
 		variable = config.EnvCACertFor(canonical)
 	}
-	return loginTarget{name: name, server: canonical, caSelector: caSelector, variable: variable, known: known}, nil
+	return loginTarget{name: name, server: canonical, caSelector: caSelector, caFingerprint: caFingerprint, variable: variable,
+		known: known, existing: existing, serverProfile: serverProfile}, nil
 }
 
 // LiveSource implements completion.Completer: --auth-provider completes
@@ -177,9 +200,9 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 func (loginCmd) LiveSource() completion.Source { return tokencomplete.AuthConfigSource() }
 
 // CompletionTarget is the server and CA auth login would connect with for
-// the line being completed: --url, else the entry named, else the current
-// entry, with the CA that choice trusts (--cacert, RANCHER_CLI_CACERT where
-// it applies, else the entry's saved CA). A line the command refuses gives
+// the line being completed: --url, else the profile named, else the default
+// profile, with the CA that choice trusts (--cacert, RANCHER_CLI_CACERT where
+// it applies, else the profile's saved CA). A line the command refuses gives
 // none.
 func (loginCmd) CompletionTarget(cfg *config.Config, req completion.Request) (server, caPEM string, ok bool) {
 	name := ""

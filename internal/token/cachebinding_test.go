@@ -17,8 +17,9 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-// anchorFor is the anchor the root hook builds in production: the binding
-// stamp read first, the config loaded after it. A config that will not
+// anchorFor is the anchor the root hook builds in production for the exec
+// plugin: the binding stamp read first, the config built after it with the
+// plugin's reading (config.LoadForPlugin). A config that will not
 // parse leaves the anchor without one, which is exactly what the root hook
 // stores in that case and is what makes every cache hit a miss.
 // Every invocation takes a fresh one: a process that started before a
@@ -26,7 +27,7 @@ import (
 // one anchor across two calls would hide exactly that.
 func anchorFor(dir string) *config.CacheAnchor {
 	anchor := config.NewCacheAnchor(dir)
-	cfg, lerr := config.Load(config.FilePath(dir))
+	cfg, lerr := config.LoadForPlugin(dir, anchor.Stamp)
 	if lerr != nil {
 		return anchor
 	}
@@ -124,7 +125,7 @@ func TestBareInstallServesItsOwnCacheRecords(t *testing.T) {
 
 	// Once the directory has an entry for that server, the record no
 	// longer says who it belongs to and stops being served.
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -139,7 +140,9 @@ func TestBareInstallServesItsOwnCacheRecords(t *testing.T) {
 // failing would take down the login and the logout that rewrite it, and it
 // would take down the exec plugin, which must keep working
 // from a bare install. The cost is the directory's warm cache, paid until
-// the next login or logout, and nothing more.
+// the next login or logout, and nothing more. In a directory whose store is
+// a credential helper, the helper's token is also refused until a login
+// rewrites the stamp file (config.SecondReadError).
 func TestADamagedBindingStampCostsTheCacheAndNothingElse(t *testing.T) {
 	for _, content := range []string{"", "not-a-stamp\n", "abcd\n"} {
 		dir := t.TempDir()
@@ -166,14 +169,15 @@ func TestADamagedBindingStampCostsTheCacheAndNothingElse(t *testing.T) {
 // cost here is paid by a cold process and multiplied by the caller's
 // fan-out, so the budget is asserted rather than left as prose: one stamp
 // read per command and one more per cache hit, no config load, no lock of
-// either kind and no keychain call on a hit or a clean miss. A later
-// change that adds a third stamp read, a config load, a lock or a
-// keychain call to a reader fails this test rather than quietly costing
-// every kubectl call.
+// either kind and no keychain call on a hit or a clean miss. Each config
+// load and each credentials.yaml read parses the file once for its version
+// (versionread). A later change that adds a third stamp read, a config load,
+// a second parse of a file, a lock or a keychain call to a reader fails this
+// test rather than quietly costing every kubectl call.
 func TestHotPathOperationCounts(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
@@ -228,11 +232,13 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// already holds: the identification run again, and for the kinds
 		// bound to a list the entries for the URL compared in memory.
 		kdir := t.TempDir()
-		kcfg := &config.Config{CurrentServer: "prod", TokenReuse: true, Servers: map[string]config.Server{
-			"prod":              {URL: "https://r.ex", CacheBindingID: "b1", TokenUserID: "u-abc12"},
-			"staging":           {URL: "https://r.ex", CacheBindingID: "b2"},
-			"exec-login-plugin": {URL: "https://r.ex", CacheBindingID: "b3", TokenUserID: "u-abc12", Provenance: clierr.ProvenanceExecLogin},
-		}}
+		kcfg := &config.Config{DefaultProfile: "prod", TokenReuse: true, Profiles: map[string]config.Server{
+			"prod":    {URL: "https://r.ex", CacheBindingID: "b1", User: config.UserByID("u-abc12")},
+			"staging": {URL: "https://r.ex", CacheBindingID: "b2"},
+		},
+			PluginLogins: map[string]config.Server{
+				"exec-login-plugin": {URL: "https://r.ex", CacheBindingID: "b3", User: config.UserByID("u-abc12"), Provenance: clierr.ProvenanceExecLogin},
+			}}
 		kcfg.SetPath(config.FilePath(kdir))
 		require.NoError(t, kcfg.Write())
 		kstore := config.NewFileStore(kdir)
@@ -306,7 +312,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 			served = cred.Status.Token
 		})
 		assert.Equal(t, "cached-tok", served, "the record is served")
-		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1}, ops,
+		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "versionread": 1}, ops,
 			"the connection's config load, then the confirmation; no credential read, no change record stat")
 		assert.Zero(t, keyringOps)
 		assert.Zero(t, locks)
@@ -328,7 +334,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 					want := map[string]int{"stampread": 1}
 					if resolved {
 						t.Setenv(execInfoEnv, execInfoFor(t, "https://r.ex/k8s/clusters/c-1", nil))
-						want = map[string]int{"configload": 1, "stampread": 1}
+						want = map[string]int{"configload": 1, "stampread": 1, "versionread": 1}
 					}
 					var served string
 					ops, keyringOps, locks, flocks := count(t, anchorFor(dir), func(anchor *config.CacheAnchor) {
@@ -362,11 +368,11 @@ func TestHotPathOperationCounts(t *testing.T) {
 		t.Setenv(config.EnvURL, "https://r.ex")
 		cdir := t.TempDir()
 		const id = "0123456789abcdef0123456789abcdef"
-		ccfg := &config.Config{CurrentServer: "prod", CredentialTransitionID: id,
-			Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+		ccfg := &config.Config{DefaultProfile: "prod", CredentialTransitionID: id,
+			Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 		ccfg.SetPath(config.FilePath(cdir))
 		require.NoError(t, ccfg.Write())
-		require.NoError(t, os.WriteFile(config.TransitionPath(cdir), []byte("version: 1\nid: "+id+"\nsteps:\n- kind: pin\n  target: file\n"), 0o600))
+		require.NoError(t, os.WriteFile(config.TransitionPath(cdir), []byte("version: 2\nid: "+id+"\nsteps:\n- kind: pin\n  target: file\n"), 0o600))
 		cstore := config.NewFileStore(cdir)
 		require.NoError(t, seedCache(t, cdir, cstore, key, "cached-tok", time.Now().Add(time.Hour), "prod", "https://r.ex", "c-1"))
 
@@ -380,7 +386,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 			served = cred.Status.Token
 		})
 		assert.Equal(t, "cached-tok", served, "the record is served")
-		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1}, ops,
+		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "versionread": 1}, ops,
 			"the connection's config load, then the confirmation; no credential read, no change record stat")
 		assert.Zero(t, keyringOps)
 		assert.Zero(t, locks)
@@ -406,7 +412,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		anchor := config.NewCacheAnchor(dir)
 		mutated, lerr := config.Load(config.FilePath(dir))
 		require.NoError(t, lerr)
-		mutated.Servers["staging"] = config.Server{URL: "https://s.ex"}
+		setEntry(mutated, "staging", config.Server{URL: "https://s.ex"})
 		mutated.SetPath(config.FilePath(dir))
 		require.NoError(t, mutated.Write())
 		loaded, aerr := config.Load(config.FilePath(dir))
@@ -432,7 +438,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// second judgement - because the reader re-anchors on the value
 		// the confirmation read rather than reading the file again.
 		late := t.TempDir()
-		lcfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+		lcfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 		lcfg.SetPath(config.FilePath(late))
 		require.NoError(t, lcfg.Write())
 		lstore := config.NewFileStore(late)
@@ -458,7 +464,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 			defer func() { mutating = false }()
 			next, lerr := config.Load(config.FilePath(late))
 			require.NoError(t, lerr)
-			next.Servers["staging"] = config.Server{URL: "https://s.ex"}
+			setEntry(next, "staging", config.Server{URL: "https://s.ex"})
 			next.SetPath(config.FilePath(late))
 			require.NoError(t, next.Write())
 		})
@@ -486,22 +492,27 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// counts are the base's plus the store check at the write: nothing
 		// for a declared store, a pin read for `auto`, and with no pin the
 		// unpinned decision's look at the identity records and its read of
-		// credentials.yaml.
+		// credentials.yaml. With token reuse on, the check of the credential
+		// files' versions before the lookup adds its read of credentials.yaml
+		// and its look at the store change record.
 		m := newMadeFrom(t)
 		for _, tc := range []struct {
 			name, decl, pin string
+			reuse           bool
 			want            map[string]int
 		}{
-			{"a declared store", "file", "",
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1}},
-			{"auto, pinned", "auto", "file",
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "pinread": 2}},
-			{"auto, unpinned", "auto", "",
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 3, "pinread": 2, "dirstat": 2}},
+			{"a declared store", "file", "", false,
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5}},
+			{"auto, pinned", "auto", "file", false,
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "pinread": 2, "versionread": 5}},
+			{"auto, unpinned", "auto", "", false,
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 3, "pinread": 2, "dirstat": 2, "versionread": 7}},
+			{"a declared store, token reuse on", "file", "", true,
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 2, "manifeststat": 1, "versionread": 6}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				mdir := t.TempDir()
-				mcfg := &config.Config{CredentialStore: tc.decl, Servers: map[string]config.Server{"prod": {URL: m.URL}}}
+				mcfg := &config.Config{CredentialStore: tc.decl, TokenReuse: tc.reuse, Profiles: map[string]config.Server{"prod": {URL: m.URL, CacheBindingID: "b1"}}}
 				mcfg.SetPath(config.FilePath(mdir))
 				require.NoError(t, mcfg.Write())
 				if tc.pin != "" {
@@ -537,7 +548,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// load, one look at the store change record - one stat, since
 		// config.yaml names none - and one write that resumes.
 		m := newMadeFrom(t)
-		base := map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1}
+		base := map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5}
 		for _, tc := range []struct {
 			name   string
 			setup  func(t *testing.T, dir string)
@@ -545,7 +556,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 			locks  int
 			writes []string
 		}{
-			{name: "the lock is free", extra: map[string]int{"configlocktry": 1, "configload": 1, "manifeststat": 1},
+			{name: "the lock is free", extra: map[string]int{"configlocktry": 1, "configload": 1, "manifeststat": 1, "versionread": 1},
 				locks: 1, writes: []string{"resume"}},
 			{name: "the lock is held", extra: map[string]int{"configlocktry": 1}, setup: func(t *testing.T, dir string) {
 				t.Helper()
@@ -591,7 +602,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// record does not yet name the direct endpoint it was asked for.
 		// Neither is the hot path, and neither touches the config lock.
 		pruned := t.TempDir()
-		pcfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+		pcfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 		pcfg.SetPath(config.FilePath(pruned))
 		require.NoError(t, pcfg.Write())
 		pstore := config.NewFileStore(pruned)
@@ -601,7 +612,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// entry's binding id moved, so the record is judgeable and invalid.
 		relogged, lerr := config.Load(config.FilePath(pruned))
 		require.NoError(t, lerr)
-		relogged.Servers["prod"] = config.Server{URL: "https://r.ex", CacheBindingID: "b2"}
+		setEntry(relogged, "prod", config.Server{URL: "https://r.ex", CacheBindingID: "b2"})
 		relogged.SetPath(config.FilePath(pruned))
 		require.NoError(t, relogged.Write())
 
@@ -629,7 +640,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 func TestTheShimsSlowPathJudgesByTheSameAnchor(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
@@ -669,7 +680,7 @@ func TestTheShimsSlowPathJudgesByTheSameAnchor(t *testing.T) {
 func TestACrashBetweenTheTwoHalvesTaxesEveryReader(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
@@ -695,7 +706,7 @@ func TestACrashBetweenTheTwoHalvesTaxesEveryReader(t *testing.T) {
 	// A stamping config write repairs it, because it writes both halves.
 	repaired, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	repaired.Servers["staging"] = config.Server{URL: "https://s.ex"}
+	setEntry(repaired, "staging", config.Server{URL: "https://s.ex"})
 	repaired.SetPath(config.FilePath(dir))
 	require.NoError(t, repaired.Write())
 
@@ -749,7 +760,7 @@ func TestOneRelativeSpellingIsNotOneDirectory(t *testing.T) {
 
 	// Seed the source directory, reached the way its owner reaches it.
 	t.Chdir(workA)
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(spelling))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(spelling)
@@ -768,7 +779,7 @@ func TestOneRelativeSpellingIsNotOneDirectory(t *testing.T) {
 	copied, lerr := config.Load(config.FilePath(spelling))
 	require.NoError(t, lerr)
 	require.Equal(t, cfg.BindingStamp, copied.BindingStamp, "the stamp travelled with the copy")
-	require.Equal(t, "b1", copied.Servers["prod"].CacheBindingID, "and so did the entry's binding")
+	require.Equal(t, "b1", copied.Entry("prod").CacheBindingID, "and so did the entry's binding")
 
 	storeB := config.NewFileStore(spelling)
 	t.Run("the native plugin serves nothing in the copy", func(t *testing.T) {
@@ -803,7 +814,7 @@ func TestOneDirectoryReachedByTwoSpellingsIsOneDirectory(t *testing.T) {
 	dir := filepath.Join(base, "x")
 	require.NoError(t, os.Mkdir(dir, 0o700))
 
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -840,7 +851,7 @@ func TestOneDirectoryReachedByTwoSpellingsIsOneDirectory(t *testing.T) {
 func TestAnUnrelatedEntryChangeCostsOneReloadNotTheHit(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -854,7 +865,7 @@ func TestAnUnrelatedEntryChangeCostsOneReloadNotTheHit(t *testing.T) {
 	// Then an unrelated entry arrives, which stamps the directory.
 	mutated, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	mutated.Servers["staging"] = config.Server{URL: "https://s.ex"}
+	setEntry(mutated, "staging", config.Server{URL: "https://s.ex"})
 	mutated.SetPath(config.FilePath(dir))
 	require.NoError(t, mutated.Write())
 
@@ -863,7 +874,7 @@ func TestAnUnrelatedEntryChangeCostsOneReloadNotTheHit(t *testing.T) {
 	loaded, aerr := config.Load(config.FilePath(dir))
 	require.NoError(t, aerr)
 	require.NotEqual(t, anchor.Stamp, loaded.BindingStamp, "the write landed between the two")
-	require.Equal(t, "b1", loaded.Servers["prod"].CacheBindingID, "and left this entry alone")
+	require.Equal(t, "b1", loaded.Entry("prod").CacheBindingID, "and left this entry alone")
 
 	cmd := tokenCmd{dir: dir, store: store, anchor: anchor.WithConfig(loaded)}
 	_, _, r, hit := cmd.probeFlagCache("prod", "https://r.ex", "c-1", "", "", ui.Discard())
@@ -879,7 +890,7 @@ func TestAnUnrelatedEntryChangeCostsOneReloadNotTheHit(t *testing.T) {
 func TestAChangeToTheEntryItselfIsStillAMiss(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{Servers: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 
@@ -892,9 +903,9 @@ func TestAChangeToTheEntryItselfIsStillAMiss(t *testing.T) {
 	// A login for this entry completes: its binding advances.
 	mutated, lerr := config.Load(config.FilePath(dir))
 	require.NoError(t, lerr)
-	entry := mutated.Servers["prod"]
+	entry := mutated.Entry("prod")
 	require.NoError(t, config.AdvanceCacheBinding(&entry))
-	mutated.Servers["prod"] = entry
+	setEntry(mutated, "prod", entry)
 	mutated.SetPath(config.FilePath(dir))
 	require.NoError(t, mutated.Write())
 

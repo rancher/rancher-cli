@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -117,12 +118,14 @@ func exitTableRows() []exitRow {
 
 		line("get", "cluster"),
 		line("get", "cluster").withConfig("not: [valid yaml\n"),
+		line("get", "cluster").withConfig("currentServer: a\nservers:\n  a:\n    url: " + unreachableURL + "\n"),
+		line("get", "cluster").withConfig("version: 3\nprofiles: 7\n"),
 		line("get", "cluster").withEnv(config.EnvURL+"="+unreachableURL, config.EnvToken+"=id:secret"),
-		line("get", "cluster").withConfig("servers:\n  a:\n    url: " + unreachableURL + "\n  b:\n    url: " + unreachableURL + "\n"),
-		line("--profile", "gone", "get", "cluster").withConfig("currentServer: a\nservers:\n  a:\n    url: " + unreachableURL + "\n"),
+		line("get", "cluster").withConfig(cmdtest.ConfigYAML("profiles:\n  a:\n    url: " + unreachableURL + "\n  b:\n    url: " + unreachableURL + "\n")),
+		line("--profile", "gone", "get", "cluster").withConfig(cmdtest.ConfigYAML("defaultProfile: a\nprofiles:\n  a:\n    url: " + unreachableURL + "\n")),
 		line("auth", "get-token", "--profile", "x"),
 		line("token", "--profile", "x"),
-		line("get", "cluster").withConfig("currentServer: a\nservers:\n  a:\n    url: "+unreachableURL+"\n").
+		line("get", "cluster").withConfig(cmdtest.ConfigYAML("defaultProfile: a\nprofiles:\n  a:\n    url: "+unreachableURL+"\n")).
 			withEnv(config.EnvProfile+"=a", config.EnvToken+"=id:secret"),
 		line("support-bundle", "--output-file", "bundle.tar.gz", "--targets", "webhook", "--clusters", "local").
 			withEnv(config.EnvURL+"="+unreachableURL, config.EnvToken+"=id:secret"),

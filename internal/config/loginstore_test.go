@@ -223,9 +223,9 @@ func TestALoginResolvesOneBackendSetAndOpensIt(t *testing.T) {
 			resetKeyringUsableCache()
 			t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
 
-			cfg := &Config{CredentialStore: tc.declared, Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+			cfg := &Config{CredentialStore: tc.declared, Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 			if tc.others {
-				cfg.Servers["other"] = Server{URL: "https://r.ex"}
+				cfg.SetEntry("other", Server{URL: "https://r.ex"})
 			}
 			b, err := loginBackendsOf(dir, cfg, "prod", tc.policy, tc.declaration)
 			require.NoError(t, err)
@@ -353,7 +353,7 @@ func TestAnAutoLoginNeverMovesADirectoryIntoPlaintext(t *testing.T) {
 			resetKeyringUsableCache()
 			t.Cleanup(func() { keyringUsable = orig; resetKeyringUsableCache() })
 
-			cfg := &Config{CredentialStore: tc.declared, Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}
+			cfg := &Config{CredentialStore: tc.declared, Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}
 			for _, err := range []error{
 				func() error {
 					_, err := loginBackendsOf(dir, cfg, "prod", "auto", "auto")
@@ -402,7 +402,7 @@ func TestAnUpgradeOnAOneEntryDirectoryLooksUpNoOtherEntry(t *testing.T) {
 	ops := map[string]int{}
 	t.Cleanup(SetIdentityObserverForTest(func(op string) { ops[op]++ }))
 
-	b, err := loginBackendsOf(dir, &Config{CredentialStore: "auto", Servers: map[string]Server{"prod": {URL: "https://r.ex"}}}, "prod", "auto", "")
+	b, err := loginBackendsOf(dir, &Config{CredentialStore: "auto", Profiles: map[string]Server{"prod": {URL: "https://r.ex"}}}, "prod", "auto", "")
 	require.NoError(t, err)
 	assert.Equal(t, backendKeychain, b.CommitsTo, "the upgrade goes through")
 	assert.Zero(t, ops["dirstat"], "no look at credstore-id/")

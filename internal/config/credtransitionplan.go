@@ -97,8 +97,8 @@ func CheckTransitionSources(dir string, cfg *Config, loginEntry, from, to string
 	if !isPhysicalBackend(from) {
 		return fmt.Errorf("a credential store change needs a physical backend to leave, not %q", from)
 	}
-	others := make([]string, 0, len(cfg.Servers))
-	for name := range cfg.Servers {
+	others := make([]string, 0, cfg.EntryCount())
+	for name := range cfg.Entries() {
 		if name != loginEntry {
 			others = append(others, name)
 		}
@@ -116,7 +116,7 @@ func CheckTransitionSources(dir string, cfg *Config, loginEntry, from, to string
 		// out does not stop the helper answering for it, so the remedies
 		// are another directory for the new store or removing the entry.
 		return clierr.New(clierr.CodeValidation, removeEntriesText(fmt.Sprintf(
-			"a login changes the store of its own credential only, and the credential helper %s may answer for %s, which would then read a store that holds nothing for %s; keep this directory on the helper and use a different --config for the new store, or remove %s",
+			"a login changes the store of its own credential only, and the credential helper %s may answer for %s, which would then read a store that has nothing for %s; keep this directory on the helper and use a different --config for the new store, or remove %s",
 			helper, strings.Join(others, ", "), pronounFor(others), pronounFor(others)), others))
 	}
 	if err := helperDestinationRefusal(to, others); err != nil {
@@ -168,7 +168,7 @@ func credentialsLeftIn(dir, to string, entries []string) ([]transitionRefusalRea
 		for _, entry := range entries {
 			if records[identityFileName(entry)] {
 				left = append(left, transitionRefusalReason{entry: entry, why: fmt.Sprintf(
-					"the keychain still holds a credential of %s from an earlier login, which a reader of %s would be served after the change", entry, entry)})
+					"the keychain still has a credential of %s from an earlier login, which a reader of %s would be served after the change", entry, entry)})
 			}
 		}
 	case backendFile:
@@ -179,7 +179,7 @@ func credentialsLeftIn(dir, to string, entries []string) ([]transitionRefusalRea
 		for _, entry := range entries {
 			if _, ok := tokens[entry]; ok {
 				left = append(left, transitionRefusalReason{entry: entry, why: fmt.Sprintf(
-					"the plaintext file %s still holds a credential of %s from an earlier login, which a reader of %s would be served after the change", CredentialsFilePath(dir), entry, entry)})
+					"the plaintext file %s still has a credential of %s from an earlier login, which a reader of %s would be served after the change", CredentialsFilePath(dir), entry, entry)})
 			}
 		}
 	default:
@@ -193,8 +193,8 @@ func credentialsLeftIn(dir, to string, entries []string) ([]transitionRefusalRea
 // from no store at all - an unpinned directory that has stored nothing -
 // where there is no source to read but every other entry still counts.
 func CheckHelperDestination(cfg *Config, loginEntry, to string) error {
-	others := make([]string, 0, len(cfg.Servers))
-	for name := range cfg.Servers {
+	others := make([]string, 0, cfg.EntryCount())
+	for name := range cfg.Entries() {
 		if name != loginEntry {
 			others = append(others, name)
 		}
@@ -236,15 +236,27 @@ func pronounFor(names []string) string {
 // removeEntriesText is the prose that ends with the request to remove the
 // named entries, then the command that removes each one, one command per
 // entry in the order given and separated by "; ", then the request to run the
-// command again. A command that cannot be printed is left out alone; when
-// none can be printed the text carries the note and no command.
+// command again. A profile is removed by auth delete-profile. No command
+// removes a kubectl login: its command is its logout, and the text then says
+// to remove its entry by hand with config edit. A command that cannot be
+// printed is left out alone; when none can be printed the text carries the
+// note and no command.
 func removeEntriesText(prose string, names []string) string {
 	deletes := make([]clierr.Command, 0, len(names))
+	pluginLogins := false
 	for _, name := range names {
-		deletes = append(deletes, clierr.NewCommand(DeleteServerWords).Arg(name))
+		if IsExecLoginEntryName(name) {
+			deletes = append(deletes, LogoutHintFor(name))
+			pluginLogins = true
+			continue
+		}
+		deletes = append(deletes, clierr.NewCommand(DeleteProfileWords).Arg(name))
 	}
-	parts := slices.Concat([]any{prose}, commandListParts(" with: ", deletes), []any{"; then run this command again"})
-	return clierr.Text(parts...)
+	parts := slices.Concat([]any{prose}, commandListParts(" with: ", deletes))
+	if pluginLogins {
+		parts = append(parts, "; then remove each kubectl login under pluginLogins", clierr.Lead(" with: "), clierr.NewCommand(EditWords))
+	}
+	return clierr.Text(append(parts, "; then run this command again")...)
 }
 
 // commandListParts is the parts of a clierr.Text for independent commands:
@@ -324,9 +336,9 @@ func credentialsHeldIn(dir, from string, entries []string) ([]transitionRefusalR
 // number the list has.
 func logOutFirst(names []string) string {
 	if len(names) == 1 {
-		return "log that entry out first"
+		return "log that profile or kubectl login out first"
 	}
-	return "log those entries out first"
+	return "log those profiles and kubectl logins out first"
 }
 
 // AddOldCopyDelete records the delete of the logging-in entry's credential
@@ -342,7 +354,7 @@ func (p *TransitionPlan) AddOldCopyDelete(entry, from, token, url, accountID str
 		return err
 	}
 	step := transitionStep{
-		Kind: transitionDelete, Entry: entry, Source: from,
+		Kind: transitionDelete, Entry: entry, EntryKind: stepEntryKind(entry), Source: from,
 		VerificationID: vid, CredentialDigest: credentialFingerprint(vid, token),
 		SourceAccountID: accountID,
 	}

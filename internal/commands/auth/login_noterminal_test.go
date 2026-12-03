@@ -22,12 +22,10 @@ import (
 // and the refusal of an auth config this CLI cannot sign in with, end in the
 // way to a login that needs neither: the login that takes a piped API token
 // for the entry, as the hint and in the message. The terminal and --no-input
-// forms differ in what they say first. On a plain login the command ends the
-// message. On the path of a new name with --url (a delegated login) the
-// message gives the login first, then the undo of the registration as the
-// alternative, and the hint is the login rather than the interactive login
-// that was refused. Details of the plain refusals stay empty: nothing was
-// signed in.
+// forms differ in what they say first. The command ends the message, and on
+// the path of a new name with --url it names --url; the hint is the login
+// rather than the interactive login that was refused. Details of the plain
+// refusals stay empty: nothing was signed in.
 func TestLoginProviderFlowWithoutATerminalPipesAnAPIToken(t *testing.T) {
 	t.Parallel()
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +96,7 @@ func TestLoginProviderFlowWithoutATerminalPipesAnAPIToken(t *testing.T) {
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok, "got %v", err)
 			assert.Equal(t, tc.code, ce.Code)
-			assert.Equal(t, tc.refusal+tc.lead+piped("new")+"; or undo the registration with: "+clierr.Rancher+" config delete-server 'new'", ce.Message)
+			assert.Equal(t, tc.refusal+tc.lead+piped("new"), ce.Message)
 			assert.Equal(t, piped("new"), ce.Hint)
 		})
 	}

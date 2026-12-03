@@ -64,7 +64,7 @@ func TestNoTokenPermissionTextLeavesTheCommandOutForAnIdThatIsNotAUserID(t *test
 			t.Parallel()
 			lead := permissionLead + "the user id " + tc.shown + " is not a Rancher user id, and the CLI prints no command for it; "
 			assert.Equal(t, lead+findGrant, noTokenPermissionText(tc.id, true))
-			assert.Equal(t, lead+"the exact id is the tokenUserId of server entry 'prod' in: "+clierr.Rancher+" config status -o json; "+findGrant,
+			assert.Equal(t, lead+"the exact id is the user id recorded for 'prod', shown by: "+clierr.Rancher+" config status -o json; "+findGrant,
 				noTokenPermissionTextOf(tc.id, "prod", true))
 			shown := clierr.RemedyOpenersToWord(noTokenPermissionText(tc.id, true))
 			assert.Equal(t, shown, clierr.WithoutUnsafeToDisplay(shown), "no hidden rune but the remedy marker")
@@ -178,7 +178,12 @@ func storedLoginFixture(t *testing.T, opts testrancher.Options, userID string, p
 	t.Helper()
 	opts.SeedToken = "seed-token:secret"
 	x := newPluginFixture(t, true, opts)
-	seedEntry(t, x.dir, x.store, "prod", config.Server{URL: x.url, Provenance: provenance, TokenUserID: userID}, opts.SeedToken, true)
+	name := "prod"
+	if provenance == clierr.ProvenanceExecLogin {
+		// A plugin login's name starts with exec-login-.
+		name = config.ExecLoginPrefix + name
+	}
+	seedEntry(t, x.dir, x.store, name, config.Server{URL: x.url, Provenance: provenance, User: config.UserByID(userID)}, opts.SeedToken, true)
 	return x
 }
 
@@ -239,7 +244,7 @@ func TestStoredLoginForbiddenForAClusterIsClusterAccess(t *testing.T) {
 	x := newPluginFixture(t, true, testrancher.Options{ScopedCreateStatus: http.StatusForbidden})
 	cred, err := AcquireLoginCredential(t.Context(), x.client(), LoginRequest{CAFlag: "--cacert", Server: x.url, AuthProvider: "localProvider", ResponseType: "json"}, 0, localPrompter())
 	require.NoError(t, err)
-	seedEntry(t, x.dir, x.store, x.entryName(), config.Server{URL: x.url, Provenance: clierr.ProvenanceExecLogin, TokenRef: cred.Ref, TokenUserID: "user-e2e"}, cred.Token, true)
+	seedEntry(t, x.dir, x.store, x.entryName(), config.Server{URL: x.url, Provenance: clierr.ProvenanceExecLogin, TokenRef: cred.Ref, User: config.UserByID("user-e2e")}, cred.Token, true)
 	_, err = x.getToken(t, "c-test", "n", localPrompter())
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "%v", err)
@@ -279,8 +284,8 @@ func forbiddenEntries() []forbiddenEntry {
 		}
 	}
 	return []forbiddenEntry{
-		{name: "auth login", functions: []string{"FailAcquire"}, text: acquire("prod")},
-		{name: "plugin login", functions: []string{"FailAcquire"}, text: acquire(config.ExecLoginPrefix + "r.example.com")},
+		{name: "auth login", functions: []string{"FailAcquireAgain"}, text: acquire("prod")},
+		{name: "plugin login", functions: []string{"FailAcquireAgain"}, text: acquire(config.ExecLoginPrefix + "r.example.com")},
 		{name: "sign-in over ext", functions: []string{"unscopedCreateRefusal"}, text: signIn(testrancher.Options{DerivedCreateStatus: http.StatusForbidden}, true)},
 		{name: "sign-in over Norman", functions: []string{"unscopedCreateRefusal", "signInTokenError"},
 			text: signIn(testrancher.Options{Legacy: true, V3TokenCreate: true, V3CreateStatus: http.StatusForbidden}, false)},

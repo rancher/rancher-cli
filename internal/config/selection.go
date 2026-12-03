@@ -2,8 +2,9 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -67,26 +68,19 @@ func (s Selection) typed() string {
 	return "--profile " + clierr.ShellQuote(s.Name)
 }
 
-// profileNames is the names of the entries a profile can be, sorted: every
-// server entry but the exec plugin's own login entries.
+// profileNames is the names of the profiles, sorted.
 func (c *Config) profileNames() []string {
-	names := make([]string, 0, len(c.Servers))
-	for n := range c.Servers {
-		if !IsExecLoginEntryName(n) {
-			names = append(names, n)
-		}
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(c.Profiles))
 }
 
 // ProfileNames is the names --profile accepts, sorted.
 func (c *Config) ProfileNames() []string { return c.profileNames() }
 
-// HasProfile reports whether name is an entry --profile can name.
+// HasProfile reports whether name is a profile, the entries --profile can
+// name.
 func (c *Config) HasProfile(name string) bool {
-	_, ok := c.Servers[name]
-	return ok && !IsExecLoginEntryName(name)
+	_, ok := c.Profiles[name]
+	return ok
 }
 
 // ErrUnknownProfile is the NOT_FOUND of a selection that names no entry,
@@ -96,38 +90,38 @@ func (c *Config) ErrUnknownProfile(sel Selection) *clierr.Error {
 	msg := fmt.Sprintf("no profile named %s (given with %s)", clierr.ShellQuote(sel.Name), sel.Where())
 	if len(names) == 0 {
 		login := clierr.NewCommand(LoginWords).Placeholder("<name>").FlagText(" --url <url>")
-		has := "the config directory has no server entry yet"
-		if len(c.Servers) > 0 {
-			has = "the config directory has only the exec plugin's own login entries"
+		has := "the config directory has no profile yet"
+		if len(c.PluginLogins) > 0 {
+			has = "the config directory has only kubectl logins"
 		}
 		return clierr.New(clierr.CodeNotFound, clierr.Text(msg+"; "+has+"; <name> stands for a name of your choice and <url> for the address of your Rancher server",
-			clierr.Lead("; add one with: "), login))
+			clierr.Lead("; create one with: "), login))
 	}
 	cands := make([]clierr.Candidate, 0, len(names))
 	for _, n := range names {
 		cands = append(cands, clierr.Candidate{ID: n, Name: n})
 	}
 	shown := names[:min(len(names), clierr.CandidateLimit)]
-	msg += "; the profiles are the server entries " + strings.Join(shown, ", ")
+	msg += "; the profiles are " + strings.Join(shown, ", ")
 	if len(names) > len(shown) {
 		msg += fmt.Sprintf(" and %d more", len(names)-len(shown))
 	}
-	list := clierr.NewCommand("config list-servers")
+	list := clierr.NewCommand("config status")
 	return clierr.New(clierr.CodeNotFound, clierr.Text(msg, clierr.Lead("; list them with: "), list)).
 		WithCandidatesCut(cands, clierr.CandidateLimit).WithHintCommand(list)
 }
 
-// selectedEntry is the entry the selection names, or the NOT_FOUND error of
-// a name that no server entry has.
+// selectedEntry is the profile the selection names, or the NOT_FOUND error
+// of a name that no profile has.
 func (c *Config) selectedEntry(sel Selection) (string, Server, error) {
 	if !c.HasProfile(sel.Name) {
 		return "", Server{}, c.ErrUnknownProfile(sel)
 	}
-	return sel.Name, c.Servers[sel.Name], nil
+	return sel.Name, c.Profiles[sel.Name], nil
 }
 
 // SelectionError is the refusal of a run whose selection by flag or variable
-// cannot be used: a name that no server entry has (NOT_FOUND, reported before the
+// cannot be used: a name that no profile has (NOT_FOUND, reported before the
 // variables below; a set RANCHER_CLI_URL does not hide it), then
 // RANCHER_CLI_URL for another server and RANCHER_CLI_TOKEN set (VALIDATION:
 // the token may belong to another user than the profile's). A run that named
@@ -142,7 +136,7 @@ func (c *Config) SelectionError(sel Selection) error {
 	}
 	if v := os.Getenv(EnvURL); v != "" && !SameServerURL(v, s.URL) {
 		return clierr.New(clierr.CodeValidation,
-			sel.typed()+" is the entry for the server "+clierr.ShellQuote(s.URL)+", and "+EnvURL+" is "+clierr.ShellQuote(v)+
+			sel.typed()+" is a profile at the server "+clierr.ShellQuote(s.URL)+", and "+EnvURL+" is "+clierr.ShellQuote(v)+
 				"; two sources disagree: unset "+EnvURL+", or use a profile for that server")
 	}
 	if os.Getenv(EnvToken) != "" {

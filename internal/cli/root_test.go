@@ -1118,7 +1118,7 @@ func TestSchemaCommandEndToEnd(t *testing.T) {
 func TestSchemaReportsConfigSourcedReadOnly(t *testing.T) {
 	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("readOnly: true\n"), 0o600))
+	writeConfig(t, dir, "readOnly: true\n")
 
 	root, err := BuildRoot("v-test")
 	require.NoError(t, err)

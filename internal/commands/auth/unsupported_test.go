@@ -53,14 +53,12 @@ func pipedLoginHint(name, serverURL string) string {
 // CLI cannot sign in with, --auth-provider as the auth config's id, its
 // provider type and its provider name is CAPABILITY_UNSUPPORTED, exit 11,
 // naming the auth config and its type, with the login that takes a piped API
-// token in the message and as the hint, on a registered entry (the command
-// ends the message) and on a new name with --url (the login comes first, the
-// undo of the registration follows as the alternative). Mutations: refuse
+// token at the end of the message and as the hint, on a profile that exists
+// and on a new name with --url (the login names --url). Mutations: refuse
 // only by id (the type and provider name rows fail); read an unknown type as
 // a miss (the fooProvider rows fail); drop the call of token.AuthLoginRemedy
-// from authenticateAndStore (the registered-entry rows fail on the message
-// and hint); drop the call of token.AuthLoginRemedyOf from its delegated
-// path (the new-name rows fail).
+// for a profile that exists from authenticateAndStore (those rows fail on the
+// message and hint); drop the one for a new name (the new-name rows fail).
 func TestEveryUnsupportedProviderTypeIsRefusedWithAPipedLoginByAuthLogin(t *testing.T) {
 	t.Parallel()
 	var entries []string
@@ -109,9 +107,6 @@ func TestEveryUnsupportedProviderTypeIsRefusedWithAPipedLoginByAuthLogin(t *test
 					assert.Equal(t, 11, ce.ExitCode())
 					want := "--auth-provider " + value + " names an auth config this CLI cannot sign in with: " + u.id + " (" + u.typ + "); " + note +
 						"; to log in with an API token, pipe it to: " + pipedLoginHint(entry, fake.URL)
-					if delegated {
-						want += "; or undo the registration with: " + clierr.Rancher + " config delete-server 'new'"
-					}
 					assert.Equal(t, want, ce.Message)
 					assert.Equal(t, pipedLoginHint(entry, fake.URL), ce.Hint)
 				})

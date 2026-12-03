@@ -37,15 +37,15 @@ func TestACallWithNoServerIsNeverGivenOneByAnEntry(t *testing.T) {
 	}
 }
 
-// TestRancherCLIURLAsTheServerGivesTheCAOfTheFirstEntryByName asserts that a
+// TestRancherCLIURLAsTheServerGivesTheCAOfTheProfilesThere asserts that a
 // server taken from RANCHER_CLI_URL takes RANCHER_CLI_CACERT first, and else
-// the CA of the first entry at that URL by name, also when that entry has none
-// and another has one.
-func TestRancherCLIURLAsTheServerGivesTheCAOfTheFirstEntryByName(t *testing.T) {
+// the CA the profiles at that URL hold; profiles there that hold two CAs are
+// refused unless the variable gives the CA.
+func TestRancherCLIURLAsTheServerGivesTheCAOfTheProfilesThere(t *testing.T) {
 	dir := t.TempDir()
 	ca := selfSignedCAPEM(t)
-	cfg := &config.Config{CurrentServer: "zeta", Servers: map[string]config.Server{
-		"alpha": {URL: "https://shared.example"},
+	cfg := &config.Config{DefaultProfile: "zeta", Profiles: map[string]config.Server{
+		"alpha": {URL: "https://shared.example", CA: ca},
 		"zeta":  {URL: "https://shared.example", CA: ca},
 	}}
 	cfg.SetPath(config.FilePath(dir))
@@ -57,11 +57,24 @@ func TestRancherCLIURLAsTheServerGivesTheCAOfTheFirstEntryByName(t *testing.T) {
 	server, got, _, err := cmd.resolveConn("", "c-1", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, "https://shared.example", server)
-	assert.Empty(t, got, "the first entry by name has no CA, and the entry with one is not used")
+	assert.Equal(t, ca, got, "the CA of the profiles at the server")
 
 	variable := selfSignedCAPEM(t)
 	t.Setenv(config.EnvCACert, variable)
 	_, got, _, err = cmd.resolveConn("", "c-1", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, variable, got, "RANCHER_CLI_CACERT comes first")
+
+	a := cfg.Entry("alpha")
+	a.CA = ""
+	cfg.SetEntry("alpha", a)
+	require.NoError(t, cfg.Write())
+	_, got, _, err = cmd.resolveConn("", "c-1", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, variable, got, "the variable replaces two CAs")
+	t.Setenv(config.EnvCACert, "")
+	_, _, _, err = cmd.resolveConn("", "c-1", "", false)
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
 }

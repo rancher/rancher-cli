@@ -160,7 +160,7 @@ needs `SKILL.md` and the files in `references/`.
 | Group | Commands |
 |---|---|
 | [Authentication](COMMANDS.md#authentication) | login, logout, status, and the exec plugin (`auth get-token`) |
-| [Servers & configuration](COMMANDS.md#servers--configuration) | servers, config file, completion settings |
+| [Configuration](COMMANDS.md#configuration) | config file, completion settings |
 | [Create](COMMANDS.md#create) | project, namespace, secret, resource -f, token, kubeconfig, cluster, machine-config, cloud-credential |
 | [Projects & access](COMMANDS.md#projects--access) | project namespace membership, grant, revoke |
 | [Cluster scaling & autoscaling](COMMANDS.md#cluster-scaling--autoscaling) | machine-pool scale, cluster-autoscaler set/clear/pause/resume, Kubernetes version upgrade, upgrade strategy (`cluster set-upgrade-strategy`), etcd snapshot (`cluster save-etcd-snapshot`), etcd snapshot restore (`cluster restore-etcd-snapshot`) |
@@ -303,7 +303,7 @@ Formats: `-o table` (default) · `wide` · `json` · `yaml` · `name` ·
   `3` auth · `4` not-found · `5` conflict/precondition · `6` RBAC ·
   `8` lock-timeout · `9` Prime required · `10` TLS trust ·
   `11` capability unsupported · `14` credential store unavailable ·
-  `130` interrupted · `1` generic; every code
+  `15` config directory file from another release · `130` interrupted · `1` generic; every code
   with its meaning: [REFERENCE.md](REFERENCE.md#error-codes). Ctrl-C or a
   termination signal ends the command with `INTERRUPTED`, exit `130` for
   either; a second signal forces a command that did not stop on the first
@@ -319,8 +319,11 @@ Formats: `-o table` (default) · `wide` · `json` · `yaml` · `name` ·
 ## Configuration
 
 - **File:** `${XDG_CONFIG_HOME:-~/.config}/rancher/config.yaml` (mode `0600`):
-  `servers`, `currentServer` (the name of the active server), `credentialStore`,
-  `completion`, `readOnly`, `telemetry`. Credentials are not stored here.
+  `version`, `profiles` (one user on one Rancher server each),
+  `defaultProfile` (the profile a run uses when it names none), `pluginLogins`
+  (the kubectl logins: logins the kubectl exec plugin keeps for itself),
+  `credentialStore`, `completion`,
+  `readOnly`, `telemetry`. Credentials are not stored here.
 - **Directory precedence:** `--config <dir>` > `RANCHER_CLI_CONFIG_DIR` >
   `$XDG_CONFIG_HOME/rancher` > `~/.config/rancher`.
 - **Credential store:** OS keychain or a `0600` file; custom backends plug
@@ -328,8 +331,8 @@ Formats: `-o table` (default) · `wide` · `json` · `yaml` · `name` ·
   The config directory records the credential store its first login used;
   change it with
   `rancher auth login <name> --credential-store keychain|file|auto|exec:<name>`.
-  Changing the credential store applies only to that entry's credential, and
-  requires the other entries to be logged out of the credential store you
+  Changing the credential store applies only to that profile's credential, and
+  requires the other profiles and kubectl logins to be logged out of the credential store you
   are leaving first. How the credential store is chosen, how the CLI checks
   the keychain, and the credential store pin:
   [REFERENCE.md](REFERENCE.md#platforms--credential-stores).

@@ -129,7 +129,7 @@ func TestConfigWriteNoLockLosesUpdate(t *testing.T) {
 	createSignal(t, dir, "start")
 
 	// Both must report "loaded" - they now hold stale snapshots (both read
-	// an empty Servers map before either wrote).
+	// a config with no entries before either wrote).
 	expectLine(t, linesA, "loaded", "A", 10*time.Second)
 	expectLine(t, linesB, "loaded", "B", 10*time.Second)
 
@@ -146,7 +146,7 @@ func TestConfigWriteNoLockLosesUpdate(t *testing.T) {
 	// lost update.
 	cfg, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.Len(t, cfg.Servers, 1, "without the lock, one of the two concurrent writes overwrites the other; exactly one entry survives")
+	assert.Equal(t, 1, cfg.EntryCount(), "without the lock, one of the two concurrent writes overwrites the other; exactly one entry survives")
 }
 
 // TestConfigWriteWithLockPreservesUpdate is the green test that asserts the fix:
@@ -277,6 +277,6 @@ func TestConfigWriteWithLockPreservesUpdate(t *testing.T) {
 	// Both server entries must survive - no lost update.
 	cfg, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.Contains(t, cfg.Servers, "server-a", "server-a must survive")
-	assert.Contains(t, cfg.Servers, "server-b", "server-b must survive")
+	assert.Contains(t, cfg.EntryNames(), "server-a", "server-a must survive")
+	assert.Contains(t, cfg.EntryNames(), "server-b", "server-b must survive")
 }

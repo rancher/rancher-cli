@@ -92,7 +92,7 @@ func TestExecPluginRemediesParseAndPassTheGates(t *testing.T) {
 			seen[assertCommandReachesItsCommand(t, manifest, dir, line)] = true
 		})
 	}
-	for _, want := range []string{"auth login", "auth logout", "kubeconfig", "config delete-server", "config status",
+	for _, want := range []string{"auth login", "auth logout", "kubeconfig", "config edit", "config status",
 		"config set-token-reuse", "kubeconfig", "inspect cluster", "get cluster", "get pod"} {
 		assert.True(t, seen[want], "no remedy runs %s", want)
 	}
@@ -151,14 +151,14 @@ func TestTheRemediesOfTheOtherPackagesParseAndPassTheGates(t *testing.T) {
 	}
 	entry := config.ExecLoginPrefix + "r.example.com"
 	for _, withCA := range []map[string]bool{nil, {entry: true}} {
-		ce := config.ErrNotLoggedInFor(map[string]string{entry: url}, withCA)
+		ce := config.ErrNotLoggedInFor(nil, map[string]string{entry: url}, withCA)
 		texts = append(texts, ce.Message)
 		if ce.Hint != "" {
 			texts = append(texts, ce.Hint)
 		}
 	}
-	texts = append(texts, config.ErrNotLoggedInFor(map[string]string{"prod": url, "staging": url}, nil).Message,
-		config.ErrNotLoggedInFor(nil, nil).Message, clierr.NewCommand(config.TokenReuseOffWords).String())
+	texts = append(texts, config.ErrNotLoggedInFor(map[string]string{"prod": url, "staging": url}, nil, nil).Message,
+		config.ErrNotLoggedInFor(nil, nil, nil).Message, clierr.NewCommand(config.TokenReuseOffWords).String())
 	credential := clierr.LoginFailureDetails{CredentialRecovery: &clierr.CredentialRecovery{
 		Command: config.LogoutHintFor("prod").Field(), DataLossRisk: "deletes the stored login",
 	}}
@@ -254,7 +254,7 @@ func parseWithTree(t *testing.T, words []string) (ran, configDir string, setFlag
 
 // TestRemediesNameADashedEntryAfterTheDoubleDash asserts every command a
 // builder writes about a name that starts with a dash prints the name after
-// "--", and the real command tree reads each as the command the builder
+// "--" (config edit takes no name), and the real command tree reads each as the command the builder
 // means and a name. The texts come from the production builders.
 func TestRemediesNameADashedEntryAfterTheDoubleDash(t *testing.T) {
 	testfs.SkipOnWindows(t, "the words are split by a POSIX shell, the one the remedies are quoted for")
@@ -266,7 +266,7 @@ func TestRemediesNameADashedEntryAfterTheDoubleDash(t *testing.T) {
 			commands := remedyCommands(expanded)
 			require.Len(t, commands, len(want), expanded)
 			for i, command := range commands {
-				if !strings.Contains(command, "<name>") {
+				if !strings.Contains(command, "<name>") && want[i] != string(config.EditWords) {
 					assert.True(t, strings.HasSuffix(command, " -- '-x'") || strings.Contains(command, " -- '-x' "), command)
 				}
 				ran, configDir, _ := parseWithTree(t, shellWords(t, placeholderValues.Replace(command)))

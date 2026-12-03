@@ -15,7 +15,6 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
-	"github.com/rancher/rancher-cli/internal/commands/register"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/testrancher"
@@ -41,20 +40,26 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	add := func(site, text, command string) {
 		rows = append(rows, DashedNameRemedy{Site: site, Text: text, Command: clierr.MarkRemedy("rancher" + command)})
 	}
+	// addFlagsFirst is add for a command that writes its flags before "--":
+	// it names a profile of its own, so the invocation adds no --profile.
+	addFlagsFirst := func(site, text, command string) {
+		rows = append(rows, DashedNameRemedy{Site: site, Text: text, Command: clierr.RancherOwnProfile + command})
+	}
 
-	saveCA := " config update-server --cacert <file> -- '-x'"
-	add("the CA from the variable, plain login", loginVariableRemedy(false, name), saveCA)
-	add("save the CA for the entry", loginSaveCARemedy(name), saveCA)
-	add("no saved CA notice", variableNotice(name, ""), saveCA)
-	add("different saved CA notice", variableNotice(name, "/etc/saved.pem"), saveCA)
+	saveCA := " auth set-server-ca --cacert <file> -- '-x'"
+	addFlagsFirst("the CA from the variable, plain login", loginVariableRemedy(false, name), saveCA)
+	addFlagsFirst("save the CA for the entry", loginSaveCARemedy(name), saveCA)
+	addFlagsFirst("no saved CA notice", variableNotice(name, ""), saveCA)
+	addFlagsFirst("different saved CA notice", variableNotice(name, "/etc/saved.pem"), saveCA)
 
 	collision := nameCollisionError(name, "https://old.example.com", "https://new.example.com", false)
-	add("name collision hint", collision.Hint, " config update-server --url 'https://new.example.com' -- '-x'")
+	add("name collision, remove the profile", collision.Message, " auth delete-profile -- '-x'")
+	addFlagsFirst("name collision, log in again", collision.Message, " auth login --url 'https://new.example.com' -- '-x'")
 
-	cfg := &config.Config{Servers: map[string]config.Server{name: {URL: "https://r.example.com"}}}
+	cfg := cmdtest.WithEntries(&config.Config{}, map[string]config.Server{name: {URL: "https://r.example.com"}})
 	_, err := resolveLoginTarget(cfg, name, "", "/etc/ca.pem")
 	ce := asClierr(t, err)
-	add("--cacert without --url", ce.Hint, " config update-server --cacert '/etc/ca.pem' -- '-x'")
+	addFlagsFirst("--cacert without --url", ce.Hint, " auth set-server-ca --cacert '/etc/ca.pem' -- '-x'")
 
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, name, "https://r.ex", "", false)
@@ -76,7 +81,7 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	_, err = tlsLoginCmd(dir, store).Execute(t.Context(),
 		cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{name}}, cmdtest.StdinPrompter("id:sec\n"))
 	ce = asClierr(t, err)
-	add("the stored CA file is missing", ce.Message, " config delete-server -- '-x'")
+	addFlagsFirst("the stored CA file is missing", ce.Message, saveCA)
 
 	fix := selfSignedFixture(t, "127.0.0.1", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	tlsSrv := newTLSFake(t, fix)
@@ -84,9 +89,9 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	seedServer(t, dir, name, tlsSrv.URL, "", false)
 	_, err = tlsLoginCmd(dir, store).Execute(t.Context(),
 		cmdtest.Input{Str: map[string]string{"url": tlsSrv.URL}, Pos: []string{name}},
-		ui.New(&bytes.Buffer{}, newLineReader("y", "id:sec"), false, true))
+		ui.New(&bytes.Buffer{}, newLineReader("id:sec"), false, true))
 	ce = asClierr(t, err)
-	add("a known entry with a rotated CA", ce.Message, " auth login -- '-x'")
+	addFlagsFirst("a profile with a rotated CA", ce.Message, saveCA)
 
 	f := testrancher.New(testrancher.Options{})
 	srv := httptest.NewServer(f)
@@ -96,7 +101,7 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	cmd := newPlainLoginCmd(dir, store)
 	cmd.beforeCommitHook = func() {
 		cfg, _ := config.Load(config.FilePath(dir))
-		cfg.Servers[name] = config.Server{URL: srv.URL + "/changed"}
+		cmdtest.SetEntry(cfg, name, config.Server{URL: srv.URL + "/changed"})
 		_ = cfg.Write()
 	}
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{name}}
@@ -104,13 +109,8 @@ func DashedNameRemedies(t *testing.T) []DashedNameRemedy {
 	ce = asClierr(t, err)
 	add("the entry changed during the login", ce.Hint, " auth login -- '-x'")
 
-	dir, _ = cmdtest.FilePolicyDir(t)
-	seedServer(t, dir, name, "https://r.ex", "", false)
-	snap := register.AuthSnapshot{Name: name, CanonicalURL: "https://r.ex"}
-	verifyErr := clierr.New(clierr.CodeGeneric, "verify failed")
-	undone := asClierr(t, decorateDelegatedVerifyFailure(t.Context(), dir, verifyErr, snap))
-	add("undo the registration", undone.Message, " config delete-server -- '-x'")
-	add("log in again after the registration", undone.Hint, " auth login -- '-x'")
+	again := loginRun{name: name, serverURL: "https://r.ex", created: true}.again()
+	addFlagsFirst("the login a failed first login names", clierr.Text("log in again", clierr.Lead(" with: "), again), " auth login --url 'https://r.ex' -- '-x'")
 	return rows
 }
 
@@ -145,26 +145,21 @@ func FixedCommandRemedies(t *testing.T) []FixedCommandRemedy {
 	name := []string{"x"}
 
 	dir, _ := cmdtest.FilePolicyDir(t)
-	_, err := resolveLoginTarget(&config.Config{Servers: map[string]config.Server{}}, "", "", "/etc/ca.pem")
+	_, err := resolveLoginTarget(&config.Config{Profiles: map[string]config.Server{}}, "", "", "/etc/ca.pem")
 	add("--cacert with no name and no --url", asClierr(t, err).Message,
-		ExpectedCommand{" config update-server <name> --cacert <file>", name})
-	_, err = resolveLoginTarget(&config.Config{Servers: map[string]config.Server{}}, "", "", "")
-	add("no servers configured", asClierr(t, err).Message, ExpectedCommand{" auth login --url <url>", nil})
-	_, err = urlLoginTarget(&config.Config{Servers: map[string]config.Server{}}, "", "https://[::1]:1", "")
+		ExpectedCommand{" auth set-server-ca <name> --cacert <file>", name})
+	_, err = resolveLoginTarget(&config.Config{Profiles: map[string]config.Server{}}, "", "", "")
+	add("nothing stored", asClierr(t, err).Message, ExpectedCommand{" auth login --url <url>", nil})
+	_, err = urlLoginTarget(&config.Config{Profiles: map[string]config.Server{}}, "", "https://[::1]:1", "")
 	add("a name cannot be derived", asClierr(t, err).Message, ExpectedCommand{" auth login <name> --url <url>", name})
 
 	logoutBoth := []ExpectedCommand{{" auth logout <name>", name}, {" auth logout --all", nil}}
 	_, err = (&logoutCmd{dir: dir}).Execute(t.Context(), cmdtest.Input{Flag: map[string]bool{"all": true}, Pos: []string{"prod"}}, ui.Discard())
 	add("a name and --all", asClierr(t, err).Message, logoutBoth...)
 	_, err = (&logoutCmd{dir: dir}).Execute(t.Context(), cmdtest.Input{}, ui.Discard())
-	add("no current server", asClierr(t, err).Message, logoutBoth...)
+	add("no default profile", asClierr(t, err).Message, logoutBoth...)
 
 	add("the rotated token advisory", rotatedTokenAdvisory(false), ExpectedCommand{" auth login", nil})
-
-	seedServer(t, dir, "prod", "https://r.ex", "", false)
-	changed := register.AuthSnapshot{Name: "prod", CanonicalURL: "https://other.ex"}
-	got := decorateDelegatedVerifyFailure(t.Context(), dir, clierr.New(clierr.CodeGeneric, "verify failed"), changed)
-	add("the entry changed since the registration", asClierr(t, got).Message, ExpectedCommand{" config list-servers", nil})
 	return rows
 }
 
@@ -203,50 +198,6 @@ func TestDashedNameCommandsEndTheirClauseAfterTheFlags(t *testing.T) {
 	}
 }
 
-// TestADelegatedVerifyFailureEndsWithItsCommand asserts the verify failure
-// of a login that registered its entry: a non-TLS failure names the option to
-// bypass verification as the first alternative to the undo, a TLS_TRUST
-// failure has no option, and the command is last. An entry that changed since
-// the registration gets the command that lists the entries, with no hint.
-func TestADelegatedVerifyFailureEndsWithItsCommand(t *testing.T) {
-	t.Parallel()
-	del := clierr.Rancher + " config delete-server 'prod'"
-	list := clierr.Rancher + " config list-servers"
-	for _, tc := range []struct {
-		name        string
-		err         *clierr.Error
-		wantUndone  string
-		wantChanged string
-		wantCut     string
-	}{
-		{"a TLS_TRUST failure", clierr.New(clierr.CodeTLSTrust, "certificate is not trusted"),
-			"certificate is not trusted; undo the registration with: " + del,
-			`certificate is not trusted; server entry "prod" may have changed since registration; check it with: ` + list,
-			"certificate is not trusted; " + runtime.UnprintableConfigDirNote},
-		{"a failure that is not TLS", clierr.New(clierr.CodeGeneric, "verify failed"),
-			"verify failed; bypass verification with --no-verify; or undo the registration with: " + del,
-			`verify failed; bypass verification with --no-verify; server entry "prod" may have changed since registration; check it with: ` + list,
-			"verify failed; bypass verification with --no-verify; " + runtime.UnprintableConfigDirNote},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir, _ := cmdtest.FilePolicyDir(t)
-			seedServer(t, dir, "prod", "https://r.ex", "", false)
-
-			current := register.AuthSnapshot{Name: "prod", CanonicalURL: "https://r.ex"}
-			got := asClierr(t, decorateDelegatedVerifyFailure(t.Context(), dir, tc.err, current))
-			assert.Equal(t, tc.wantUndone, got.Message)
-			cut := runtime.IO{RemedyDir: "/d\x01"}.ExpandText(got.Message)
-			assert.Equal(t, tc.wantCut, cut, "a cut for an unprintable directory keeps the facts and the bypass")
-			assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod'", got.Hint)
-
-			changed := register.AuthSnapshot{Name: "prod", CanonicalURL: "https://other.ex"}
-			got = asClierr(t, decorateDelegatedVerifyFailure(t.Context(), dir, tc.err, changed))
-			assert.Equal(t, tc.wantChanged, got.Message)
-			assert.Empty(t, got.Hint)
-		})
-	}
-}
-
 // TestALoginHintIsWrittenOnlyForAnEntryAuthLoginAccepts asserts that auth
 // login refuses the exec plugin's own login entry names before the commit
 // stage, with no hint, and that the builder of the login hint gives none for
@@ -280,24 +231,24 @@ func TestALoginHintIsWrittenOnlyForAnEntryAuthLoginAccepts(t *testing.T) {
 func TestTheFactBeforeACommandSurvivesTheCutOfAnUnprintableDirectory(t *testing.T) {
 	t.Parallel()
 	kept := map[string]string{
-		"the CA from the variable, plain login":    "the CA came from RANCHER_CLI_CACERT",
-		"no saved CA notice":                       "has no saved CA",
-		"different saved CA notice":                "keeps its saved CA",
-		"there is no default profile":              "there is no default profile",
-		"the default profile is another":           "the default profile is",
-		"the stored CA file is missing":            "reading stored CA for server entry",
-		"a known entry with a rotated CA":          "is already registered",
-		"undo the registration":                    "verify failed",
-		"--cacert with no name and no --url":       "--cacert without --url",
-		"no servers configured":                    "no servers configured",
-		"a name cannot be derived":                 "a server name cannot be derived from an IPv6 address",
-		"a name and --all":                         "specify a server name or --all, not both",
-		"no current server":                        "no current server",
-		"the rotated token advisory":               "the server has no such token (revoked or rotated)",
-		"the entry changed since the registration": "verify failed",
+		"the CA from the variable, plain login": "the CA came from RANCHER_CLI_CACERT",
+		"no saved CA notice":                    "has no saved CA",
+		"different saved CA notice":             "keeps the CA saved for the profiles at its server",
+		"name collision, remove the profile":    "is at https://old.example.com",
+		"name collision, log in again":          "is at https://old.example.com",
+		"there is no default profile":           "there is no default profile",
+		"the default profile is another":        "the default profile is",
+		"the stored CA file is missing":         "reading the CA saved for profile",
+		"a profile with a rotated CA":           "the server presented a certificate",
+		"--cacert with no name and no --url":    "--cacert without --url",
+		"nothing stored":                        "no profile or kubectl login is stored",
+		"a name cannot be derived":              "a profile name cannot be derived from an IPv6 address",
+		"a name and --all":                      "specify a name or --all, not both",
+		"no default profile":                    "no default profile; name a profile or use --all",
+		"the rotated token advisory":            "the server has no such token (revoked or rotated)",
 	}
-	commandOnly := []string{"save the CA for the entry", "name collision hint", "--cacert without --url", "switch hint",
-		"the entry changed during the login", "log in again after the registration"}
+	commandOnly := []string{"save the CA for the entry", "--cacert without --url", "switch hint",
+		"the entry changed during the login", "the login a failed first login names"}
 	cut := func(text string) string { return runtime.IO{RemedyDir: "/d\x01"}.ExpandText(text) }
 	seen := map[string]bool{}
 	check := func(site, text string) {

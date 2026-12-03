@@ -16,7 +16,7 @@ import (
 // CA ca and the record marked.
 func execLoginEntry(ca string, marked bool) *Server {
 	return &Server{URL: "https://r.ex", CA: ca, Provenance: clierr.ProvenanceExecLogin,
-		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, TokenUserID: "user-a",
+		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, User: UserByID("user-a"),
 		SignedInWithSkipVerify: marked}
 }
 
@@ -24,9 +24,9 @@ func execLoginEntry(ca string, marked bool) *Server {
 // written as signedInWithSkipVerify, only when set, and read back.
 func TestServerRecordsASkipVerifySignInInConfigYAML(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &Config{CurrentServer: "a", Servers: map[string]Server{
-		"a": {URL: "https://a.ex", Provenance: clierr.ProvenanceExecLogin, SignedInWithSkipVerify: true},
-		"b": {URL: "https://b.ex", Provenance: clierr.ProvenanceExecLogin},
+	cfg := &Config{PluginLogins: map[string]Server{
+		"exec-login-a.ex": {URL: "https://a.ex", Provenance: clierr.ProvenanceExecLogin, SignedInWithSkipVerify: true},
+		"exec-login-b.ex": {URL: "https://b.ex", Provenance: clierr.ProvenanceExecLogin},
 	}}
 	cfg.SetPath(FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -34,16 +34,16 @@ func TestServerRecordsASkipVerifySignInInConfigYAML(t *testing.T) {
 	raw, err := os.ReadFile(FilePath(dir))
 	require.NoError(t, err)
 	var doc struct {
-		Servers map[string]map[string]any `json:"servers"`
+		PluginLogins map[string]map[string]any `json:"pluginLogins"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
-	assert.Equal(t, true, doc.Servers["a"]["signedInWithSkipVerify"])
-	assert.NotContains(t, doc.Servers["b"], "signedInWithSkipVerify")
+	assert.Equal(t, true, doc.PluginLogins["exec-login-a.ex"]["signedInWithSkipVerify"])
+	assert.NotContains(t, doc.PluginLogins["exec-login-b.ex"], "signedInWithSkipVerify")
 
 	back, err := Load(FilePath(dir))
 	require.NoError(t, err)
-	assert.True(t, back.Servers["a"].SignedInWithSkipVerify)
-	assert.False(t, back.Servers["b"].SignedInWithSkipVerify)
+	assert.True(t, back.Entry("exec-login-a.ex").SignedInWithSkipVerify)
+	assert.False(t, back.Entry("exec-login-b.ex").SignedInWithSkipVerify)
 }
 
 // TestEveryLoginWriteSetsOrClearsTheSkipVerifyRecord asserts the login
@@ -68,19 +68,19 @@ func TestEveryLoginWriteSetsOrClearsTheSkipVerifyRecord(t *testing.T) {
 		{"an update of an entry with a CA, skipped verification", execLoginEntry(persistRestoreBase, false), "", true, false, persistRestoreBase},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, path := persistFixture(t, tc.entry)
+			dir, path := persistFixtureAt(t, pluginEntryName, tc.entry)
 			store := NewFileStore(dir)
 			if tc.entry != nil {
-				require.NoError(t, store.SetToken(ServerRef{Name: "prod", URL: "https://r.ex"}, "ext/token-old:s"))
+				require.NoError(t, store.SetToken(ServerRef{Name: pluginEntryName, URL: "https://r.ex"}, "ext/token-old:s"))
 			}
-			in := pluginInput(dir, "prod", store)
+			in := pluginInput(dir, pluginEntryName, store)
 			in.CA = tc.ca
 			in.SignedInWithSkipVerify = tc.skipVerify
 			_, err := PersistLoginCredential(t.Context(), dir, in)
 			require.NoError(t, err)
 			cfg, err := Load(path)
 			require.NoError(t, err)
-			got := cfg.Servers["prod"]
+			got := cfg.Entry(pluginEntryName)
 			assert.Equal(t, tc.wantMarked, got.SignedInWithSkipVerify)
 			assert.Equal(t, tc.wantCA, got.CA)
 		})
@@ -93,17 +93,16 @@ func TestEveryLoginWriteSetsOrClearsTheSkipVerifyRecord(t *testing.T) {
 func TestARolledBackLoginKeepsTheEntrysSkipVerifyRecord(t *testing.T) {
 	for _, marked := range []bool{true, false} {
 		t.Run(map[bool]string{true: "marked", false: "not marked"}[marked], func(t *testing.T) {
-			dir, path := persistFixture(t, execLoginEntry("", marked))
+			dir, path := persistFixtureAt(t, pluginEntryName, execLoginEntry("", marked))
 			st := failStore{CredStore: NewFileStore(dir), out: CommitOutcome{Backend: clierr.BackendFile, State: CommitNotWritten}, err: errors.New("refused")}
-			in := pluginInput(dir, "prod", st)
+			in := pluginInput(dir, pluginEntryName, st)
 			in.CA = ""
 			in.SignedInWithSkipVerify = !marked
 			_, err := PersistLoginCredential(t.Context(), dir, in)
 			require.ErrorContains(t, err, "refused")
 			cfg, err := Load(path)
 			require.NoError(t, err)
-			assert.Equal(t, marked, cfg.Servers["prod"].SignedInWithSkipVerify)
-			assert.Equal(t, marked, restoredEntry(execLoginEntry("", marked), nil, true).SignedInWithSkipVerify)
+			assert.Equal(t, marked, cfg.Entry(pluginEntryName).SignedInWithSkipVerify)
 		})
 	}
 }

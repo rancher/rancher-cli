@@ -255,7 +255,7 @@ func newDay2Harness(t *testing.T, configure func(s *day2Server)) *day2Harness {
 	t.Setenv(config.EnvToken, "")
 	require.NoError(t, os.Unsetenv(config.EnvURL))
 	require.NoError(t, os.Unsetenv(config.EnvToken))
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "x", Servers: map[string]config.Server{"x": {URL: hs.URL, CA: string(pemFromServer(t, hs))}}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "x", Profiles: map[string]config.Server{"x": {URL: hs.URL, CA: string(pemFromServer(t, hs))}}}
 	cfg.SetPath(config.FilePath(cfgDir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(cfgDir).SetToken(config.ServerRef{Name: "x", URL: hs.URL}, day2Bearer))

@@ -68,7 +68,7 @@ var classifiedReads = map[string]classifiedRead{
 		"stays a string: the token goes into the login credential the command stores"},
 	"internal/commands/auth/login.go:promptForToken": {1, "asks for the token pasted at the prompt",
 		"stays a string: the token goes into the login credential the command stores"},
-	"internal/config/resolve.go:Config.EffectiveFor": {1, "reads the token variable into the connection settings",
+	"internal/config/resolve.go:Config.effectiveFor": {1, "reads the token variable into the connection settings",
 		"stays a string: the token is the bearer credential of the connection"},
 	"internal/config/selection.go:Config.SelectionError": {1, "refuses a selected profile when the token variable is set",
 		"no text: only whether the variable is set"},

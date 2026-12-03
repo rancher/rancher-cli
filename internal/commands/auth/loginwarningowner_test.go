@@ -34,9 +34,10 @@ func warningsInJSON(t *testing.T, warnings []string) []string {
 }
 
 // TestLoginKeptTokenWarningEscapesThePriorOwner asserts the warning of a login
-// over a token another user owns names that user with every invisible or
-// direction-changing rune written as an escape in the JSON envelope, never
-// removed, so the text shows the exact id.
+// that leaves a superseded token another user owns (here on a profile that
+// records no user, which the login's user is gained by) names that user with
+// every invisible or direction-changing rune written as an escape in the JSON
+// envelope, never removed, so the text shows the exact id.
 func TestLoginKeptTokenWarningEscapesThePriorOwner(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, owner, want string }{
@@ -52,9 +53,10 @@ func TestLoginKeptTokenWarningEscapesThePriorOwner(t *testing.T) {
 			seedServer(t, dir, "prod", fake.URL, "", false)
 			cfg, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			s := cfg.Servers["prod"]
-			s.Provenance, s.TokenRef, s.TokenUserID = clierr.ProvenanceDerived, &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-prior"}, tc.owner
-			cfg.Servers["prod"] = s
+			s := cfg.Entry("prod")
+			s.Provenance = clierr.ProvenanceUserSupplied
+			s.SupersededTokens = []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-prior"}, UserID: tc.owner, SupersededAt: "2026-01-01T00:00:00Z"}}
+			cmdtest.SetEntry(cfg, "prod", s)
 			require.NoError(t, cfg.Write())
 
 			res, err := newPlainLoginCmd(dir, store).Execute(t.Context(),

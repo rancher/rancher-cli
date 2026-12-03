@@ -1,7 +1,10 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"iter"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,8 +48,8 @@ func RefusedLoginHint(name string, s Server) (cmd clierr.Command, ok bool) {
 	}
 	switch s.Provenance {
 	case clierr.ProvenanceDerived, clierr.ProvenanceLegacySession:
-		if s.TokenAuthConfig != "" {
-			return login.FlagValue("--auth-provider", s.TokenAuthConfig), true
+		if s.AuthConfig != "" {
+			return login.FlagValue("--auth-provider", s.AuthConfig), true
 		}
 	}
 	return login.Flag("--token-stdin"), true
@@ -67,8 +70,9 @@ func withLoginHint(e *clierr.Error, name string) *clierr.Error {
 const (
 	// LoginWords logs in; LoginHintFor names the entry.
 	LoginWords clierr.CommandWord = "auth login"
-	// DeleteServerWords removes a server entry; the entry follows.
-	DeleteServerWords clierr.CommandWord = "config delete-server"
+	// DeleteProfileWords removes a profile and its credentials; the profile
+	// follows.
+	DeleteProfileWords clierr.CommandWord = "auth delete-profile"
 	// TokenReuseOffWords turns token reuse off.
 	TokenReuseOffWords clierr.CommandWord = "config set-token-reuse off"
 	// StatusWords reports the directory's state, a store change's included:
@@ -76,6 +80,9 @@ const (
 	// fixes, since its report shows the change record, what is left and why it
 	// stopped.
 	StatusWords clierr.CommandWord = "config status"
+	// EditWords opens config.yaml in an editor: the only way to remove a
+	// kubectl login, by hand.
+	EditWords clierr.CommandWord = "config edit"
 )
 
 // LogoutHintFor is the command that logs out entry name.
@@ -83,26 +90,62 @@ func LogoutHintFor(name string) clierr.Command {
 	return clierr.NewCommand("auth logout").Arg(name)
 }
 
+// SaveServerCA is the command that saves a CA for the profiles at the
+// server of profile name, without its CA flag: the caller adds CAFileFlag
+// beside the text that says what <file> is. ok is false for a kubectl login:
+// no command saves its CA.
+func SaveServerCA(name string) (save clierr.Command, ok bool) {
+	if IsExecLoginEntryName(name) {
+		return clierr.Command{}, false
+	}
+	return clierr.NewCommand(SetServerCAWords).Arg(name), true
+}
+
+// PluginLoginRemoval is the remedy that removes kubectl login name: its
+// logout, which revokes and deletes its credential and keeps the entry, then
+// the removal of its entry under pluginLogins by hand. No command removes a
+// kubectl login.
+func PluginLoginRemoval(name string) clierr.Sequence {
+	return clierr.NewSequence().
+		Then("", LogoutHintFor(name)).
+		Then("then remove that kubectl login under pluginLogins with: ", clierr.NewCommand(EditWords))
+}
+
 // ErrNotLoggedIn builds the standard not-logged-in error for callers that
-// HAVE the loaded config and can see stored servers: the current-server
-// pointer is empty, dangling, or (after a logout, which never touches the
-// pointer) simply credential-less, but server entries survive either way,
-// so the answer to "am I logged in" is "no - and here is the shortcut
-// back", never a hint that implies a blank machine. With no stored
-// servers it falls back to the blank-machine wording, which is then
-// accurate.
+// HAVE the loaded config and can see stored servers: the default profile is
+// empty, dangling, or (after a logout, which never touches the default)
+// simply credential-less, but profiles survive either way, so the answer to
+// "am I logged in" is "no - and here is the shortcut back", never a hint
+// that implies a blank machine. With no profile and no plugin login it falls
+// back to the blank-machine wording, which is then accurate.
 func (c *Config) ErrNotLoggedIn() *clierr.Error {
-	servers := make(map[string]string, len(c.Servers))
-	withCA := make(map[string]bool, len(c.Servers))
-	for n, s := range c.Servers {
-		servers[n] = s.URL
-		withCA[n] = s.CA != ""
-	}
+	profiles, pluginLogins, withCA := c.KnownEntries()
 	dangling := ""
-	if _, ok := c.Servers[c.CurrentServer]; c.CurrentServer != "" && !ok {
-		dangling = c.CurrentServer
+	if _, ok := c.Profiles[c.DefaultProfile]; c.DefaultProfile != "" && !ok {
+		dangling = c.DefaultProfile
 	}
-	return ErrNoServerFor(servers, withCA, dangling)
+	return ErrNoServerFor(profiles, pluginLogins, withCA, dangling)
+}
+
+// KnownEntries is the URL of every profile and of every plugin login, by
+// name, and the names of the entries that save a CA.
+func (c *Config) KnownEntries() (profiles, pluginLogins map[string]string, withCA map[string]bool) {
+	profiles = make(map[string]string, len(c.Profiles))
+	pluginLogins = make(map[string]string, len(c.PluginLogins))
+	withCA = map[string]bool{}
+	for n, s := range c.Profiles {
+		profiles[n] = s.URL
+		if s.CA != "" {
+			withCA[n] = true
+		}
+	}
+	for n, s := range c.PluginLogins {
+		pluginLogins[n] = s.URL
+		if s.CA != "" {
+			withCA[n] = true
+		}
+	}
+	return profiles, pluginLogins, withCA
 }
 
 // InlineCAHolder names where a CA carried inline (a PEM, not a path) comes
@@ -114,13 +157,15 @@ func InlineCAHolder(src CASource) string {
 	case src.Kind == CASourceVariable:
 		return EnvCACert + " carries the CA inline"
 	case src.Kind == CASourceEntry && src.Entry != "":
-		return "server entry " + clierr.ShellQuote(src.Entry) + " carries the CA inline in config.yaml"
+		return EntryLabel(src.Entry) + " carries the CA inline in config.yaml"
+	case src.Kind == CASourceLoginFlag:
+		return "the --cacert of this login carries the CA inline"
 	}
-	return "this exec entry carries the CA inline"
+	return "this exec block carries the CA inline"
 }
 
-// ErrNotLoggedInFor is ErrNotLoggedIn's core over a name→URL map, usable by
-// callers that carry Effective.KnownServers instead of a loaded Config
+// ErrNotLoggedInFor is ErrNotLoggedIn's core over name→URL maps, usable by
+// callers that carry Effective.KnownProfiles instead of a loaded Config
 // (kube.RESTConfig - the shared client factory behind nearly every server
 // command). Exact zero/one/many outcomes: zero known servers puts onboarding
 // guidance in the message BODY with no machine hint (neither a name nor a
@@ -129,46 +174,36 @@ func InlineCAHolder(src CASource) string {
 // selectable candidate plus body guidance, again with no template hint - a
 // rewritten constructor cannot adopt the executable-hint contract and keep a
 // placeholder form. withCA names the entries that save a CA: the login the
-// message gives for the plugin login entry's server then adds the CA it
-// needs, and drops the hint, which would not run as written.
-func ErrNotLoggedInFor(servers map[string]string, withCA map[string]bool) *clierr.Error {
-	return ErrNoServerFor(servers, withCA, "")
+// message gives for the plugin login's server then adds the CA it needs, and
+// drops the hint, which would not run as written.
+func ErrNotLoggedInFor(profiles, pluginLogins map[string]string, withCA map[string]bool) *clierr.Error {
+	return ErrNoServerFor(profiles, pluginLogins, withCA, "")
 }
 
 // ErrNoServerFor is ErrNotLoggedInFor for a directory whose default names no
-// entry: dangling is the name the default has, "" for a default that is
-// empty. A directory with at least one entry that is not the exec plugin's
-// own login entry gets NO_DEFAULT_PROFILE (the CLI never picks one, even
-// when one is left); a directory with no entry, or with plugin login entries
-// only, gets NOT_LOGGED_IN.
-func ErrNoServerFor(servers map[string]string, withCA map[string]bool, dangling string) *clierr.Error {
-	if len(servers) == 0 {
-		return clierr.New(clierr.CodeNotLoggedIn,
-			"not logged in and no "+EnvURL+" set; <url> is the address of your Rancher server; add a server with: "+clierr.Rancher+" auth login --url <url>")
-	}
-	names := make([]string, 0, len(servers))
-	profiles := make([]string, 0, len(servers))
-	for n := range servers {
-		names = append(names, n)
-		if !IsExecLoginEntryName(n) {
-			profiles = append(profiles, n)
-		}
-	}
-	sort.Strings(names)
-	sort.Strings(profiles)
+// profile: dangling is the name the default has, "" for a default that is
+// empty. A directory with at least one profile gets NO_DEFAULT_PROFILE (the
+// CLI never picks one, even when one is left); a directory with no profile,
+// with plugin logins or with nothing, gets NOT_LOGGED_IN.
+func ErrNoServerFor(profiles, pluginLogins map[string]string, withCA map[string]bool, dangling string) *clierr.Error {
 	if len(profiles) > 0 {
-		return errNoDefaultProfile(profiles, dangling)
+		return errNoDefaultProfile(slices.Sorted(maps.Keys(profiles)), dangling)
 	}
+	if len(pluginLogins) == 0 {
+		return clierr.New(clierr.CodeNotLoggedIn,
+			"not logged in and no "+EnvURL+" set; <url> is the address of your Rancher server; create a profile with: "+clierr.Rancher+" auth login --url <url>")
+	}
+	names := slices.Sorted(maps.Keys(pluginLogins))
 	if len(names) == 1 {
 		// auth login refuses the name; a login under the name derived
 		// from the server's host and port reaches the same server. The
 		// name is given, since auth login derives none from an IPv6
-		// address; it is free, the plugin login entry being the only one,
-		// and has no leading dash, which would read as a flag ([::1]).
-		url := servers[names[0]]
+		// address; it is free, the plugin login being the only entry, and
+		// has no leading dash, which would read as a flag ([::1]).
+		url := pluginLogins[names[0]]
 		name := strings.TrimLeft(clierr.HostEntryName("", url), "-")
-		msg := "not logged in - no current server; the only server entry, " +
-			clierr.ShellQuote(names[0]) + ", is the exec plugin's own login entry, which auth login refuses; "
+		msg := "not logged in - the config directory has no profile; its only login, " +
+			clierr.ShellQuote(names[0]) + ", is a kubectl login, and auth login does not accept its name; "
 		if _, err := credhelper.CheckServerURL(url); err != nil {
 			// No command can name an unusable URL: the text says how to
 			// repair the entry instead.
@@ -178,22 +213,21 @@ func ErrNoServerFor(servers map[string]string, withCA map[string]bool, dangling 
 			login := clierr.NewCommand(LoginWords).Arg(name).FlagValue("--url", url).FlagText(CAFileFlag)
 			return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg+InlineCAHolder(CASource{Kind: CASourceEntry, Entry: names[0]})+
 				" and --cacert needs a file; "+CAFileMeaning,
-				clierr.Lead("; log in under a server entry of your own with: "), login))
+				clierr.Lead("; create a profile with: "), login))
 		}
 		login := clierr.NewCommand(LoginWords).Arg(name).FlagValue("--url", url)
-		return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg, clierr.Lead("log in under a server entry of your own with: "), login)).
+		return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg, clierr.Lead("create a profile with: "), login)).
 			WithHintCommand(login)
 	}
 	newLogin := clierr.NewCommand(LoginWords).Placeholder("<name>").FlagText(" --url <url>")
-	return clierr.New(clierr.CodeNotLoggedIn, clierr.Text("not logged in - every server entry is the exec plugin's own login entry, which auth login refuses; <name> stands for a name of your choice and <url> for the address of your Rancher server",
-		clierr.Lead("; log in under a server entry of your own with: "), newLogin))
+	return clierr.New(clierr.CodeNotLoggedIn, clierr.Text("not logged in - the config directory has no profile, only kubectl logins, and auth login does not accept their names; <name> stands for a name of your choice and <url> for the address of your Rancher server",
+		clierr.Lead("; create a profile with: "), newLogin))
 }
 
 // errNoDefaultProfile is the NO_DEFAULT_PROFILE error for a directory whose
-// profiles (server entries that are not the exec plugin's own login entries)
-// are profiles, sorted, and whose default is empty or names no entry. Its
-// remedies come in the order that writes nothing first: --profile, then the
-// two commands that set the default.
+// profiles are profiles, sorted, and whose default is empty or names no
+// profile. Its remedies come in the order that writes nothing first:
+// --profile, then the two commands that set the default.
 func errNoDefaultProfile(profiles []string, dangling string) *clierr.Error {
 	msg := "no default profile"
 	if dangling != "" {
@@ -221,7 +255,7 @@ func errNoDefaultProfile(profiles []string, dangling string) *clierr.Error {
 		set = clierr.NewCommand("auth set-default-profile").Arg(profiles[0])
 		login = clierr.NewCommand(LoginWords).Arg(profiles[0]).Flag("--default")
 	} else {
-		msg += "; the profiles are the server entries " + list
+		msg += "; the profiles are " + list
 		use = "; name one with --profile <name>"
 		set = clierr.NewCommand("auth set-default-profile").Placeholder("<name>")
 		login = clierr.NewCommand(LoginWords).Placeholder("<name>").Flag("--default")
@@ -323,18 +357,18 @@ type Server struct {
 	// TokenRef names the stored credential's server-side token, read only by
 	// revocation. Missing or malformed means "cannot revoke by name".
 	TokenRef *clierr.TokenRef `json:"tokenRef,omitempty"`
-	// TokenUserID is the token's owner as the create response reported it,
-	// or, for a pasted token, as auth login's SelfSubjectReview reported it;
-	// empty when no response carried one (a SAML legacy credential, or a
+	// User is the token's owner as the create response reported it, or, for
+	// a pasted token, as auth login's SelfSubjectReview reported it; the zero
+	// value when no response carried one (a SAML legacy credential, or a
 	// pasted token stored with --no-verify).
-	TokenUserID string `json:"tokenUserId,omitempty"`
-	// TokenAuthConfig is the name of the auth config the token was made
+	User User `json:"user,omitzero"`
+	// AuthConfig is the name of the auth config the token was made
 	// through, as the principal of a token create response named it: the
 	// prefix of the principal's name. Empty when no response carried one (a
 	// pasted token, a v3 token, a login made before it was recorded); the
 	// first token the exec plugin creates from the login for a call that
 	// names an auth config records it.
-	TokenAuthConfig string `json:"tokenAuthConfig,omitempty"`
+	AuthConfig string `json:"authConfig,omitempty"`
 	// CredentialExpiresAt is the server-reported expiry, for display only:
 	// serving a token is decided by the server's answer, never by this.
 	CredentialExpiresAt string `json:"credentialExpiresAt,omitempty"`
@@ -342,11 +376,11 @@ type Server struct {
 	// entry left live; each is retired when a same-owner login replaces the
 	// credential, or listed until then.
 	SupersededTokens []SupersededToken `json:"supersededTokens,omitempty"`
-	// LoggedOutAt is stamped by auth logout and config delete-server, which
+	// LoggedOutAt is stamped by auth logout and auth delete-profile, which
 	// clear TokenRef in the same write: the entry then holds no login, and
 	// the token the logout deleted, when the CLI created and named it, is
 	// one of SupersededTokens until it is revoked. Every login clears the
-	// stamp, and so does a URL change. An entry an earlier version logged
+	// stamp. An entry an earlier version logged
 	// out keeps its TokenRef beside the stamp: that names a live token with
 	// no local credential, which config status lists like a superseded
 	// record without reading the store.
@@ -364,6 +398,37 @@ type Server struct {
 	// the config lock, PauseNoLock one made with RANCHER_CLI_CONFIG_NO_LOCK;
 	// any other value reads as paused too.
 	CacheWritesPaused string `json:"cacheWritesPaused,omitempty"`
+}
+
+// UserKindUser is the kind of a Rancher user: a user id of the form u-...
+const UserKindUser = "user"
+
+// User is the Rancher user a stored login belongs to: its kind, its id and
+// its login name. Kind is UserKindUser for every user this build records; a
+// new kind comes with a new config.yaml version, never under version 2. Name
+// is written by a later build and kept as read.
+type User struct {
+	Kind string `json:"kind,omitempty"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
+// UserByID is the user with the id id, of kind UserKindUser; the zero User
+// for an empty id, which is a user that is not known.
+func UserByID(id string) User {
+	if id == "" {
+		return User{}
+	}
+	return User{Kind: UserKindUser, ID: id}
+}
+
+// WithID is the user with the id id: u itself when it already has that id,
+// so a login name another build recorded stays, else UserByID(id).
+func (u User) WithID(id string) User {
+	if id != "" && u.ID == id {
+		return u
+	}
+	return UserByID(id)
 }
 
 // The values of CacheWritesPaused a change writes.
@@ -446,13 +511,23 @@ func RecordOwnerState(rec SupersededToken, currentUserID string) OwnerState {
 	}
 }
 
-// Config is the on-disk CLI configuration. Beyond server entries and
-// per-machine preferences it holds exactly one piece of session state: the
-// current-server pointer. Scope (cluster, project) is never persisted -
-// every command takes it per invocation.
+// Config is the on-disk CLI configuration. Beyond profiles, plugin logins
+// and per-machine preferences it holds exactly one piece of session state:
+// the default profile. Scope (cluster, project) is never persisted - every
+// command takes it per invocation.
 type Config struct {
-	CurrentServer   string            `json:"currentServer,omitempty"`
-	Servers         map[string]Server `json:"servers,omitempty"`
+	// Version is the version of the file: ConfigVersion, set by Write. Load
+	// reads the version before anything else and refuses a file of another
+	// version.
+	Version FileVersion `json:"version"`
+	// DefaultProfile names the profile a run uses when it names none.
+	DefaultProfile string `json:"defaultProfile,omitempty"`
+	// Profiles are the logins auth login creates, one user on one server
+	// each, by name.
+	Profiles map[string]Server `json:"profiles,omitempty"`
+	// PluginLogins are the logins the exec plugin keeps with token reuse on,
+	// by name; every name starts with ExecLoginPrefix.
+	PluginLogins    map[string]Server `json:"pluginLogins,omitempty"`
 	CredentialStore string            `json:"credentialStore,omitempty"`
 	// ReadOnly is one of the three OR'd sources (config/env/flag) that put a
 	// session into read-only mode - see runtime.IO.ReadOnly. One-way: there
@@ -491,6 +566,18 @@ type Config struct {
 	CredentialTransitionID string `json:"credentialTransitionId,omitempty"`
 
 	path string
+	// reading is how this config was read: ReadForPlugin when LoadForPlugin
+	// built it, else ReadStrict. A function that reloads the file for a
+	// caller holding this config reloads it the same way.
+	reading Reading
+	// ignoredFile marks the empty config LoadForPlugin gives the exec plugin in
+	// place of a config.yaml of another version. It has no path and cannot be
+	// written.
+	ignoredFile bool
+	// ignored is the version refusal every command gives that file, and
+	// ignoredPath its path; both are unset unless ignoredFile is.
+	ignored     *VersionError
+	ignoredPath string
 	// loadedInputs is what this config was read with of the inputs a cache
 	// record is judged against, or nil for one built in memory. Write
 	// compares against it to decide whether the directory needs a fresh
@@ -502,32 +589,135 @@ type Config struct {
 // FilePath returns the config-file path inside a config directory.
 func FilePath(dir string) string { return filepath.Join(dir, fileName) }
 
-// ParseConfig unmarshals raw config.yaml bytes into a Config, applying the
-// same Servers nil-guard Load does. Exported for callers that already hold
-// the bytes (config edit's before/after restriction diff) and would
-// otherwise have to round-trip through a temp file just to reuse Load.
+// newConfig is an empty Config with both maps made.
+func newConfig() *Config {
+	return &Config{Profiles: map[string]Server{}, PluginLogins: map[string]Server{}}
+}
+
+// ParseConfig reads raw config.yaml bytes into a Config. The version comes
+// first and alone, read as YAML with no decoding of the rest: a document
+// that decodes to null is the empty config, as a missing file is; a mapping
+// with no version key or an integer version other than ConfigVersion, or a
+// version that is not an integer, is a *VersionError, whatever the rest
+// holds; only a file of ConfigVersion has its body decoded. A file of
+// ConfigVersion that still has a key only an earlier version writes (servers,
+// currentServer), or a name in the map of the other kind, is a *BodyError. A
+// file that is not YAML, or not a mapping, gets the error of the body decode.
+// Exported
+// for callers that already hold the bytes (config edit's before/after
+// restriction diff) and would otherwise have to round-trip through a temp
+// file just to reuse Load.
 func ParseConfig(b []byte) (*Config, error) {
-	c := &Config{Servers: map[string]Server{}}
+	c := newConfig()
+	dv, err := ReadDocumentVersion(b)
+	if err != nil || dv.NotMapping {
+		// The decode every earlier version made gives the error text a
+		// file that is not YAML, or not a mapping, has always had.
+		if derr := yaml.Unmarshal(b, &Config{}); derr != nil {
+			return c, derr
+		}
+		if err != nil {
+			return c, err
+		}
+		return c, errors.New("the file is not a YAML mapping")
+	}
+	if dv.Null {
+		return c, nil
+	}
+	if !dv.Present || dv.NotInteger || dv.Version != ConfigVersion {
+		ve := &VersionError{NotInteger: dv.NotInteger, ListsServers: slices.Contains(dv.Keys, "servers")}
+		if dv.Present && !dv.NotInteger {
+			ve.Found = &dv.Version
+		}
+		return c, ve
+	}
+	if i := slices.IndexFunc(dv.Keys, func(k string) bool { return k == "servers" || k == "currentServer" }); i >= 0 {
+		return c, &BodyError{bodyText: dv.Keys[i] + ": only an earlier release of the CLI writes this key, and version 2 keeps profiles under the key profiles " +
+			"and the default profile under the key defaultProfile; follow the upgrade steps in the release notes of this release"}
+	}
+	// The version is judged above; the body decode leaves it alone
+	// (FileVersion).
 	if err := yaml.Unmarshal(b, c); err != nil {
 		return c, err
 	}
-	if c.Servers == nil {
-		c.Servers = map[string]Server{}
+	if text := misplacedEntryText(slices.Collect(maps.Keys(c.Profiles)), slices.Collect(maps.Keys(c.PluginLogins))); text != "" {
+		return newConfig(), &BodyError{bodyText: text}
+	}
+	c.Version = ConfigVersion
+	if c.Profiles == nil {
+		c.Profiles = map[string]Server{}
+	}
+	if c.PluginLogins == nil {
+		c.PluginLogins = map[string]Server{}
 	}
 	return c, nil
 }
 
-// Load reads a config file; a missing file yields an empty, usable Config.
+// BodyError is ParseConfig's refusal of a config.yaml of ConfigVersion whose
+// body holds what no build of that version writes: a key only an earlier
+// version writes, or a name in the map of the other kind. Only a hand edit
+// makes such a file. Like VersionError it carries no path: In gives the
+// refusal with the path of the file.
+type BodyError struct{ bodyText string }
+
+// Error names the key and what is wrong with it.
+func (e *BodyError) Error() string { return e.bodyText }
+
+// In is the VALIDATION refusal of the config.yaml at path, in the form of a
+// parse error.
+func (e *BodyError) In(path string) *clierr.Error {
+	return clierr.New(clierr.CodeValidation, "parsing "+path+": "+e.bodyText).WithCause(e)
+}
+
+// misplacedEntryText names the first name, in sorted order, that sits in the
+// section of the other kind: a name under ExecLoginPrefix in profiles, or one
+// without it in pluginLogins. It is empty when every name is in the section
+// of its kind. A name in both sections is in the wrong one in one of them.
+// config.yaml and credentials.yaml share the two keys and this refusal.
+func misplacedEntryText(profiles, pluginLogins []string) string {
+	slices.Sort(profiles)
+	for _, n := range profiles {
+		if IsExecLoginEntryName(n) {
+			return fmt.Sprintf("profiles: %q is a kubectl login's name (it starts with %s), and a kubectl login is kept under pluginLogins; move it there",
+				n, ExecLoginPrefix)
+		}
+	}
+	slices.Sort(pluginLogins)
+	for _, n := range pluginLogins {
+		if !IsExecLoginEntryName(n) {
+			return fmt.Sprintf("pluginLogins: %q is not a kubectl login's name (every one starts with %s), and a profile is kept under profiles; move it there",
+				n, ExecLoginPrefix)
+		}
+	}
+	return ""
+}
+
+// Load reads a config file; a missing file yields an empty, usable Config,
+// and so does a file whose YAML document decodes to null. A file of another
+// version is refused (ParseConfig): CONFIG_VERSION for no version or
+// another integer version, VALIDATION for a version that is not an integer.
 //
 // Every load reports itself to the operation observer, so the hot-path
 // budget - no reader adds a config load, and the one reload a stale view
 // costs adds exactly one - is asserted rather than assumed.
 func Load(path string) (*Config, error) {
-	observeIdentity("configload")
-	c := &Config{
-		Servers: map[string]Server{},
-		path:    path,
+	if strictLoadHook != nil {
+		strictLoadHook(path)
 	}
+	c, ve, err := loadFile(path)
+	if ve != nil {
+		return c, ve.In(path)
+	}
+	return c, err
+}
+
+// loadFile is the load both readings share: the config at path, or the
+// *VersionError of a file of another version for the caller to judge, or
+// the error of a file that cannot be read or parsed.
+func loadFile(path string) (*Config, *VersionError, error) {
+	observeIdentity("configload")
+	c := newConfig()
+	c.path = path
 	b, err := readFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -536,30 +726,56 @@ func Load(path string) (*Config, error) {
 			// actually adds an entry.
 			in := c.recordInputs()
 			c.loadedInputs = &in
-			return c, nil
+			return c, nil, nil
 		}
-		return c, err
+		return c, nil, err
 	}
 	parsed, err := ParseConfig(b)
+	if ve, ok := errors.AsType[*VersionError](err); ok {
+		return c, ve, nil
+	}
+	if be, ok := errors.AsType[*BodyError](err); ok {
+		return c, nil, be.In(path)
+	}
 	if err != nil {
-		return c, fmt.Errorf("parsing %s: %w", path, err)
+		return c, nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	parsed.path = path
 	in := parsed.recordInputs()
 	parsed.loadedInputs = &in
-	return parsed, nil
+	return parsed, nil, nil
+}
+
+// strictLoadHook is called by every Load, the strict reading, and by no load
+// of the exec plugin's reading. Nil in production; a test of a plugin command
+// sets it through SetStrictLoadHookForTest to fail on a strict load under that
+// command.
+var strictLoadHook func(path string)
+
+// SetStrictLoadHookForTest installs the hook every Load calls. The calling test
+// must not use t.Parallel(): the hook is a package-level seam.
+func SetStrictLoadHookForTest(fn func(path string)) (restore func()) {
+	prev := strictLoadHook
+	strictLoadHook = fn
+	return func() { strictLoadHook = prev }
 }
 
 // LoadAndStore parses config.yaml at dir and returns the loaded Config and
-// a lazy credential store for it. It encapsulates the Load + NewLazyStore
-// pairing used by both the CLI adapter (internal/cli resolveDeps) and the
-// legacy token shim's cache-miss branch, so a future change to either step
-// (a migration check, an extra Config field driving store selection) applies
-// in one place rather than two. takesSecrets is whether the command that
-// opens the store takes secrets (its descriptor's SecretInput): such a
-// command's store errors name where a value came from and never the value.
+// a lazy credential store for it, with the strict reading of every command.
+// takesSecrets is whether the command that opens the store takes secrets (its
+// descriptor's SecretInput): such a command's store errors name where a value
+// came from and never the value.
 func LoadAndStore(dir string, takesSecrets bool) (*Config, CredStore, error) {
-	cfg, err := Load(FilePath(dir))
+	return LoadAndStoreWith(ReadStrict, dir, "", takesSecrets)
+}
+
+// LoadAndStoreWith is LoadAndStore with the reading of the command that opens
+// the directory: the CLI adapter's resolveDeps and the legacy token shim's
+// cache miss load and open the store through it: a change to either step
+// applies to both. stamp is the binding stamp read before this load, which the
+// exec plugin's empty config carries (LoadForPlugin).
+func LoadAndStoreWith(r Reading, dir, stamp string, takesSecrets bool) (*Config, CredStore, error) {
+	cfg, err := r.Load(dir, stamp)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -575,9 +791,9 @@ func LoadAndStore(dir string, takesSecrets bool) (*Config, CredStore, error) {
 // the whole span inside config.WithLock (the command sites' lock boundary
 // tests are the enforcement point) - a direct load→Write from a new command
 // reintroduces the concurrent lost-update the lock exists to prevent.
-// A write that changes which entries exist, which URL one answers for,
-// which cache binding id one carries, the current server or the
-// token-reuse setting also advances the directory's binding stamp: the
+// A write that changes which profiles and plugin logins exist, which URL
+// one answers for, which cache binding id, user or auth config one carries,
+// or the token-reuse setting also advances the directory's binding stamp: the
 // stamp file first, then this file carrying the same value, so a reader
 // that saw the old stamp and then loaded the new config never judges a
 // cache record against entries that have moved - it re-anchors on the
@@ -589,6 +805,8 @@ func (c *Config) Write() error {
 	if c.path == "" {
 		return fmt.Errorf("config path is empty")
 	}
+	c.keepKinds()
+	c.Version = ConfigVersion
 	inputs := c.recordInputs()
 	stamped := c.loadedInputs == nil || !c.loadedInputs.equal(inputs)
 	if stamped {
@@ -627,16 +845,130 @@ func (c *Config) dir() string {
 // SetPath overrides the write target.
 func (c *Config) SetPath(p string) { c.path = p }
 
-// CurrentServerEntry resolves the server the current-server pointer names.
-// A dangling pointer errors here, at use time - Load stays lenient so repair
-// commands (auth set-default-profile, auth logout --all) can load and fix the file.
-func (c *Config) CurrentServerEntry() (string, Server, error) {
-	if c.CurrentServer == "" {
+// DefaultProfileEntry resolves the profile the default names. A dangling
+// default errors here, at use time - Load stays lenient so repair commands
+// (auth set-default-profile, auth logout --all) can load and fix the file.
+func (c *Config) DefaultProfileEntry() (string, Server, error) {
+	if c.DefaultProfile == "" {
 		return "", Server{}, c.ErrNotLoggedIn()
 	}
-	s, ok := c.Servers[c.CurrentServer]
+	s, ok := c.Profiles[c.DefaultProfile]
 	if !ok {
 		return "", Server{}, c.ErrNotLoggedIn()
 	}
-	return c.CurrentServer, s, nil
+	return c.DefaultProfile, s, nil
+}
+
+// kindOf is the map an entry of name belongs in: PluginLogins for a name
+// under ExecLoginPrefix, Profiles for any other.
+func (c *Config) kindOf(name string) *map[string]Server {
+	if IsExecLoginEntryName(name) {
+		return &c.PluginLogins
+	}
+	return &c.Profiles
+}
+
+// holder is the map of name's kind when it holds the entry name, else nil. A
+// file with a name in the map of the other kind is refused when it is read
+// (ParseConfig).
+func (c *Config) holder(name string) *map[string]Server {
+	own := c.kindOf(name)
+	if _, ok := (*own)[name]; ok {
+		return own
+	}
+	return nil
+}
+
+// LookupEntry is the profile or plugin login named name, and whether one
+// exists.
+func (c *Config) LookupEntry(name string) (Server, bool) {
+	m := c.holder(name)
+	if m == nil {
+		return Server{}, false
+	}
+	return (*m)[name], true
+}
+
+// Entry is the profile or plugin login named name, or the zero Server when
+// none exists.
+func (c *Config) Entry(name string) Server {
+	s, _ := c.LookupEntry(name)
+	return s
+}
+
+// HasEntry reports whether a profile or plugin login is named name.
+func (c *Config) HasEntry(name string) bool { return c.holder(name) != nil }
+
+// SetEntry writes the entry name into the map of its kind (PluginLogins for
+// a name under ExecLoginPrefix).
+func (c *Config) SetEntry(name string, s Server) {
+	m := c.kindOf(name)
+	if *m == nil {
+		*m = map[string]Server{}
+	}
+	(*m)[name] = s
+}
+
+// DeleteEntry removes the entry name from the map that holds it.
+func (c *Config) DeleteEntry(name string) {
+	if m := c.holder(name); m != nil {
+		delete(*m, name)
+	}
+}
+
+// Entries yields every profile and every plugin login with its name: the
+// profiles first, then the plugin logins, each map in no set order.
+func (c *Config) Entries() iter.Seq2[string, Server] {
+	return func(yield func(string, Server) bool) {
+		for n, s := range c.Profiles {
+			if !yield(n, s) {
+				return
+			}
+		}
+		for n, s := range c.PluginLogins {
+			if !yield(n, s) {
+				return
+			}
+		}
+	}
+}
+
+// EntryNames is the names of every profile and plugin login, sorted.
+func (c *Config) EntryNames() []string {
+	names := make([]string, 0, len(c.Profiles)+len(c.PluginLogins))
+	for n := range c.Entries() {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// EntryCount is the number of profiles and plugin logins.
+func (c *Config) EntryCount() int {
+	n := 0
+	for range c.Entries() {
+		n++
+	}
+	return n
+}
+
+// keepKinds clears, before a write, the values a profile may not carry, so
+// no write puts them on one: signedInWithSkipVerify describes a sign-in of
+// the exec plugin, and the provenance execLogin names a credential the exec
+// plugin created; both belong to a plugin login alone. No writer sets them
+// on a profile; only a hand edit of the file does, and a profile read with
+// the provenance execLogin would otherwise be listed among the exec plugin's
+// own logins. A profile whose provenance is cleared here reads as holding a
+// credential the CLI did not create, which no logout revokes.
+func (c *Config) keepKinds() {
+	for n, s := range c.Profiles {
+		if !s.SignedInWithSkipVerify && s.Provenance != clierr.ProvenanceExecLogin {
+			continue
+		}
+		s.SignedInWithSkipVerify = false
+		if s.Provenance == clierr.ProvenanceExecLogin {
+			s.Provenance = ""
+		}
+		c.Profiles[n] = s
+	}
 }

@@ -819,7 +819,7 @@ func TestUploadCommandSendsNoCredential(t *testing.T) {
 	dir := uploadEnv(t)
 	t.Setenv(config.EnvToken, "token-marker-789")
 	t.Setenv(config.EnvURL, "https://rancher.invalid")
-	cfg := &config.Config{CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: "https://rancher.invalid"}}}
+	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: "https://rancher.invalid"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	seedFinished(t, dir, 3, 1, 2)
@@ -963,7 +963,7 @@ func TestUploadCommandReportsFailures(t *testing.T) {
 		dir := uploadEnv(t)
 		paths := seedFinished(t, dir, 3, 1, 2)
 		srv := newUploadServer(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-			require.NoError(t, os.WriteFile(config.FilePath(dir), []byte("telemetry: \"false\"\n"), 0o600))
+			writeConfig(t, dir, "telemetry: \"false\"\n")
 			_, _ = w.Write([]byte("{}"))
 		})
 		withEndpoint(t, srv.URL)

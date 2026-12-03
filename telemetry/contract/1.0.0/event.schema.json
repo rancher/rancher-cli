@@ -196,6 +196,8 @@
           "enum": [
             "NOT_LOGGED_IN",
             "NO_DEFAULT_PROFILE",
+            "HELPER_CANNOT_STORE",
+            "HELPER_HAS_NO_CREDENTIAL",
             "CONFIRMATION_REQUIRED",
             "DRY_RUN_NOT_APPLICABLE",
             "AMBIGUOUS_SELECTION",
@@ -206,6 +208,7 @@
             "LOGIN_INCOMPLETE",
             "CREDENTIAL_TRANSITION_INCOMPLETE",
             "CREDENTIAL_STORE_UNAVAILABLE",
+            "CONFIG_VERSION",
             "NOT_FOUND",
             "RBAC",
             "VALIDATION",

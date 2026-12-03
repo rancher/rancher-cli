@@ -2,7 +2,6 @@ package cli
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/config"
@@ -18,26 +17,26 @@ func seedDeleteConfig(t *testing.T) string {
 	t.Helper()
 	keyring.MockInit()
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(
-		"currentContext: acme\nservers:\n  acme:\n    url: https://acme.ex\ncontexts:\n  acme:\n    server: acme\n"), 0o600))
+	writeConfig(t, dir,
+		"currentContext: acme\nprofiles:\n  acme:\n    url: https://acme.ex\ncontexts:\n  acme:\n    server: acme\n")
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "acme"}, "id:sec"))
 	t.Setenv(config.EnvConfigDir, dir)
 	return dir
 }
 
-// TestConfigDeleteServerThroughRootWritesNoPin asserts at the
-// resolveDeps level that running the real CLI's delete-server on a fresh
+// TestAuthDeleteProfileThroughRootWritesNoPin asserts at the
+// resolveDeps level that running the real CLI's delete-profile on a fresh
 // auto profile deletes the token WITHOUT probing or writing a credstore
 // pin. An eager OpenStore would pin on every command.
-func TestConfigDeleteServerThroughRootWritesNoPin(t *testing.T) {
+func TestAuthDeleteProfileThroughRootWritesNoPin(t *testing.T) {
 	dir := seedDeleteConfig(t)
 
 	root, err := BuildRoot("v-test")
 	require.NoError(t, err)
-	require.NoError(t, root.Run(t.Context(), []string{"rancher", "config", "delete-server", "acme"}))
+	require.NoError(t, root.Run(t.Context(), []string{"rancher", "auth", "delete-profile", "acme"}))
 
 	_, statErr := os.Stat(config.PinPath(dir))
-	assert.True(t, os.IsNotExist(statErr), "delete-server must not write a credstore pin")
+	assert.True(t, os.IsNotExist(statErr), "delete-profile must not write a credstore pin")
 	_, terr := config.NewFileStore(dir).GetToken(config.ServerRef{Name: "acme"})
 	assert.ErrorIs(t, terr, config.ErrNoToken, "token must be deleted")
 }

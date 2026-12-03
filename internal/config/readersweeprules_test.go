@@ -33,6 +33,7 @@ const (
 	answerUnfinished    = "store change unfinished"
 	answerStoreChange   = "store change refused"
 	answerUndisclosed   = "plaintext file not disclosed"
+	answerStampMoved    = "config.yaml changed during a helper read"
 )
 
 // sweepToken is the credential seeded for entry in store: a distinct value
@@ -78,6 +79,8 @@ func classifySweepError(err error) string {
 		return answerConflict
 	case errors.Is(err, ErrPersistAborted):
 		return answerUndisclosed
+	case IsConfigChangedDuringRead(err):
+		return answerStampMoved
 	}
 	ce, _ := errors.AsType[*clierr.Error](err)
 	code := ""

@@ -56,7 +56,7 @@ func clusterPagesServer(t *testing.T, pages map[string]steveFixturePage) (*httpt
 func factoryFor(t *testing.T, srvURL string) *clientFactory {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := &config.Config{CurrentServer: "srv", Servers: map[string]config.Server{"srv": {URL: srvURL}}}
+	cfg := &config.Config{DefaultProfile: "srv", Profiles: map[string]config.Server{"srv": {URL: srvURL}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return newClientFactory(dir, &countingStore{token: "tok"})

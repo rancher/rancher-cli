@@ -46,12 +46,15 @@ func TestIdentityFileName(t *testing.T) {
 }
 
 // TestKeychainAccount asserts the account format every raw keyring call in
-// the package spells.
+// the package spells: the kind prefix of a profile or a plugin login, the
+// identity, a colon and the name.
 func TestKeychainAccount(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "0123456789abcdef0123456789abcdef:prod",
+	assert.Equal(t, "profile:0123456789abcdef0123456789abcdef:prod",
 		keychainAccount("0123456789abcdef0123456789abcdef", "prod"))
-	assert.Equal(t, "0123456789abcdef0123456789abcdef:host:8443",
+	assert.Equal(t, "plugin-login:0123456789abcdef0123456789abcdef:exec-login-r.ex",
+		keychainAccount("0123456789abcdef0123456789abcdef", "exec-login-r.ex"))
+	assert.Equal(t, "profile:0123456789abcdef0123456789abcdef:host:8443",
 		keychainAccount("0123456789abcdef0123456789abcdef", "host:8443"))
 }
 
@@ -96,7 +99,7 @@ func TestIdentityRecordRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, rec, *got)
-	assert.Equal(t, rec.ID+":prod", got.Account())
+	assert.Equal(t, "profile:"+rec.ID+":prod", got.Account())
 	assert.Empty(t, got.PriorAccount())
 
 	pending := rec
@@ -112,7 +115,7 @@ func TestIdentityRecordRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, pending, *got)
-	assert.Equal(t, rec.ID+":prod", got.PriorAccount())
+	assert.Equal(t, "profile:"+rec.ID+":prod", got.PriorAccount())
 }
 
 // TestReadIdentityRecordAbsent asserts that a read never creates anything:
@@ -153,7 +156,8 @@ func TestIdentityRecordOwnerOnly(t *testing.T) {
 
 // TestReadIdentityRecordErrorStates asserts that every state that is not a
 // valid version-1 record for the entry is an error, and that the error
-// leaves the file exactly as it found it.
+// leaves the file exactly as it found it. A record of another version has
+// its own refusal (TestAnIdentityRecordOfAnotherVersionIsConfigVersion).
 func TestReadIdentityRecordErrorStates(t *testing.T) {
 	t.Parallel()
 
@@ -164,13 +168,12 @@ func TestReadIdentityRecordErrorStates(t *testing.T) {
 	}{
 		{name: "empty", content: "", wants: "empty"},
 		{name: "unparseable", content: "\tnot: [yaml", wants: "unreadable"},
-		{name: "unknown version", content: "version: 2\nentry: prod\nstate: active\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\n", wants: "version 2"},
-		{name: "another entry", content: "version: 1\nentry: staging\nstate: active\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\n", wants: "a record for another entry"},
-		{name: "no state", content: "version: 1\nentry: prod\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\n", wants: "in no known state"},
-		{name: "malformed id", content: "version: 1\nentry: prod\nstate: active\nid: NOTHEX\nfingerprint: " + strings.Repeat("a", 64) + "\n", wants: "missing its identity"},
-		{name: "malformed fingerprint", content: "version: 1\nentry: prod\nstate: active\nid: 0123456789abcdef0123456789abcdef\nfingerprint: abc\n", wants: "missing its fingerprint"},
-		{name: "active with an earlier identity", content: "version: 1\nentry: prod\nstate: active\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\nprior:\n  id: fedcba9876543210fedcba9876543210\n  fingerprint: " + strings.Repeat("b", 64) + "\n", wants: "still carrying an earlier identity"},
-		{name: "malformed earlier identity", content: "version: 1\nentry: prod\nstate: pending\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\nprior:\n  id: NOTHEX\n  fingerprint: " + strings.Repeat("b", 64) + "\n", wants: "unreadable earlier identity"},
+		{name: "another entry", content: "version: 1\nentry: profile:staging\nstate: active\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\n", wants: "a record for another profile or kubectl login"},
+		{name: "no state", content: "version: 1\nentry: profile:prod\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\n", wants: "in no known state"},
+		{name: "malformed id", content: "version: 1\nentry: profile:prod\nstate: active\nid: NOTHEX\nfingerprint: " + strings.Repeat("a", 64) + "\n", wants: "missing its identity"},
+		{name: "malformed fingerprint", content: "version: 1\nentry: profile:prod\nstate: active\nid: 0123456789abcdef0123456789abcdef\nfingerprint: abc\n", wants: "missing its fingerprint"},
+		{name: "active with an earlier identity", content: "version: 1\nentry: profile:prod\nstate: active\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\nprior:\n  id: fedcba9876543210fedcba9876543210\n  fingerprint: " + strings.Repeat("b", 64) + "\n", wants: "still carrying an earlier identity"},
+		{name: "malformed earlier identity", content: "version: 1\nentry: profile:prod\nstate: pending\nid: 0123456789abcdef0123456789abcdef\nfingerprint: " + strings.Repeat("a", 64) + "\nprior:\n  id: NOTHEX\n  fingerprint: " + strings.Repeat("b", 64) + "\n", wants: "unreadable earlier identity"},
 	}
 
 	for _, tc := range cases {
@@ -418,7 +421,7 @@ func TestListIdentityRecordsRejectsMisnamedRecord(t *testing.T) {
 		filepath.Join(identityDirPath(dir), identityFileName("staging")), data, identityFilePerm))
 
 	_, err = listIdentityRecords(dir)
-	require.ErrorContains(t, err, "names an entry it is not the record for")
+	require.ErrorContains(t, err, "names a profile or kubectl login it is not the record for")
 }
 
 // TestRemoveIdentityRecord asserts a removal takes the entry's record and
@@ -457,7 +460,8 @@ func TestWriteIdentityRecordRefusesUnreadable(t *testing.T) {
 
 // TestIdentityReadOperationCount asserts what a credential read costs in
 // filesystem operations: one stat of the directory, one no-follow open of
-// it, one stat of the record and one read. No lock, no second pass.
+// it, one stat of the record and one read, then one parse of its bytes for
+// the version. No lock, no second pass.
 func TestIdentityReadOperationCount(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, writeIdentityRecord(dir, activeRecord(t, "prod", "token-1")))
@@ -469,7 +473,7 @@ func TestIdentityReadOperationCount(t *testing.T) {
 	got, err := readIdentityRecord(dir, "prod")
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, []string{"dirstat", "diropen", "recordstat", "recordread"}, ops)
+	assert.Equal(t, []string{"dirstat", "diropen", "recordstat", "recordread", "versionread"}, ops)
 }
 
 // TestIdentityReadOperationCountWithoutDirectory asserts that a directory

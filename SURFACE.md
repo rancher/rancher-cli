@@ -62,7 +62,7 @@ means every object that the command's argument can name. `--force` is used only 
 
 Kept on purpose: `--scope` on `create oidc-client` (Rancher's OIDC client field is `scopes`) and on the `skill`
 commands (the install location, which coding-agent harnesses call a scope); `--force` on `app upgrade` (Helm) and on
-`node drain` (kubectl drain); `--profile` names a server entry (a profile), not kubectl's `--profile` (the profile to
+`node drain` (kubectl drain); `--profile` names a profile, not kubectl's `--profile` (the profile to
 capture) or the `--profile` of `kubectl debug`.
 
 Not checked yet: a test is added with one shared description per flag name used on two or more commands.
@@ -160,8 +160,7 @@ Checked by: `TestEveryShortFlagMeansWhatKubectlMeans` (internal/cli/surfaceconve
 ## 11. The object is an argument; its cluster, namespace or project is a flag
 
 The object a command acts on or creates is an argument. The cluster, namespace, project or Fleet workspace that the
-object belongs to is a flag. A server entry in the config directory is the argument `<name>` on the `auth` and `config` commands that manage it
-and `--profile <name>` on every other command, and a server's address is `--url`. An argument's placeholder is the kind of value (`<name>`, `<id>`, `<id|name>`), never the concept
+object belongs to is a flag. A profile is the argument `<name>` on the `auth` commands that manage it and `--profile <name>` on every other command, and a server's address is `--url`. An argument's placeholder is the kind of value (`<name>`, `<id>`, `<id|name>`), never the concept
 (`<cluster>`). The test fails on an argument named `cluster`, `namespace`, `project` or `server`, and on a flag named
 `--name`.
 
@@ -287,8 +286,8 @@ Not checked yet: a test is added with the completion allowlist for every value f
 
 A usage error has the form `error (VALIDATION): <command>: <what>`, names the flag or argument as typed, has the hint
 `hint: rancher <command> --help` (`rancher <group> --help` for an unknown subcommand), and the command exits 2. Exit 2
-is for usage errors, gate refusals (`CONFIRMATION_REQUIRED`, `DRY_RUN_NOT_APPLICABLE`), `AMBIGUOUS_SELECTION` and
-`NO_DEFAULT_PROFILE`.
+is for usage errors, gate refusals (`CONFIRMATION_REQUIRED`, `DRY_RUN_NOT_APPLICABLE`), `AMBIGUOUS_SELECTION`,
+`NO_DEFAULT_PROFILE`, `HELPER_CANNOT_STORE` and `HELPER_HAS_NO_CREDENTIAL`.
 `NOT_LOGGED_IN` exits 3, like the other login errors; it exits 2 today, and a later change makes it 3.
 
 Not checked yet: a test is added with the change that gives every usage error this form.

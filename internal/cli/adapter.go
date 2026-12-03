@@ -35,7 +35,7 @@ func GlobalFlags() []*Flag {
 		{Name: "output", Kind: stringFlag, Aliases: []string{"o"}, Once: true, Usage: "table|wide|json|yaml|name|template=<go-template>"},
 		{Name: "color", Kind: stringFlag, Once: true, Usage: "auto|always|never"},
 		{Name: "project", Kind: stringFlag, Once: true, Usage: "the project, by id or display name, on the cluster given by --cluster (only commands that take --project accept it)"},
-		{Name: "profile", Kind: stringFlag, Once: true, Usage: "the server entry (profile) this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too"},
+		{Name: "profile", Kind: stringFlag, Once: true, Usage: "the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too"},
 		{Name: "read-only", Kind: boolFlag, Usage: "refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it"},
 	}
 }
@@ -170,11 +170,17 @@ func resolveReadOnly(in *Input) (bool, []string) {
 		// about to hand a cached credential back.
 		anchor := config.NewCacheAnchor(dir)
 		setting := telemetry.ConfigUnreadable
-		if cfg, err := config.Load(config.FilePath(dir)); err == nil {
+		if cfg, err := lineReading(in).Load(dir, anchor.Stamp); err == nil {
 			setting = telemetry.ConfigSettingOf(cfg.Telemetry)
+			if cfg.IgnoresFile() {
+				// The exec plugin's empty config in place of a file of another
+				// version: that file may turn recording off, and nothing in
+				// the empty config says otherwise.
+				setting = telemetry.ConfigUnreadable
+			}
 			setStoredConfig(cfg, dir) // single load shared with completion
 			config.SetProcessCacheAnchor(anchor.WithConfig(cfg))
-			completionDebugf("config loaded: dir=%s currentServer=%q servers=%d", dir, cfg.CurrentServer, len(cfg.Servers))
+			completionDebugf("config loaded: dir=%s currentServer=%q servers=%d", dir, cfg.DefaultProfile, cfg.EntryCount())
 			if cfg.ReadOnly {
 				sources = append(sources, "config setting readOnly")
 			}
@@ -326,12 +332,13 @@ func installShellComplete(rc runtime.Command, cmd *Command) {
 // command and its remedies alike - the single place the directory is
 // resolved, so --config always takes effect - and this is the single place
 // the store is opened for it.
-// config.LoadAndStore encapsulates the Load + NewLazyStore pairing. The store
-// is LAZY: policy-name validation happens here (fail fast on every
-// resolveDeps-backed command), but the auto probe / credstore-pin write /
+// config.LoadAndStoreWith pairs the load, with the command's reading
+// (configReading), and NewLazyStore. The store is LAZY: policy-name
+// validation happens here (fail fast on every resolveDeps-backed
+// command), but the auto probe / credstore-pin write /
 // config-dir creation defer to the first credential call - an invocation
 // that never touches credentials leaves no store-init side effects.
-func resolveDeps(dir string, takesSecrets bool) (config.CredStore, *config.CacheAnchor, error) {
+func resolveDeps(dir string, takesSecrets bool, reading config.Reading) (config.CredStore, *config.CacheAnchor, error) {
 	// The stamp the root hook already read anchors this load too: it
 	// precedes every config load in the process, which is what the check
 	// needs, and reading a second one here would cost the plugin's cache
@@ -342,11 +349,34 @@ func resolveDeps(dir string, takesSecrets bool) (config.CredStore, *config.Cache
 	if !anchor.SameDirectory(dir) {
 		anchor = config.NewCacheAnchor(dir)
 	}
-	cfg, store, err := config.LoadAndStore(dir, takesSecrets)
+	cfg, store, err := config.LoadAndStoreWith(reading, dir, anchor.Stamp, takesSecrets)
 	if err != nil {
 		return nil, nil, err
 	}
 	return store, anchor.WithConfig(cfg), nil
+}
+
+// configReading is how a run of d reads config.yaml: the exec plugin commands,
+// the descriptors of shape ShapeExecJSON, ignore a file of another version
+// (config.LoadForPlugin); every other command refuses it.
+func configReading(d runtime.Descriptor) config.Reading {
+	if d.Shape == runtime.ShapeExecJSON {
+		return config.ReadForPlugin
+	}
+	return config.ReadStrict
+}
+
+// lineReading is configReading of the command the run's line ends at, the
+// strict reading for a line that ends at no command built from a descriptor.
+func lineReading(in *Input) config.Reading {
+	if in.p == nil || len(in.p.levels) == 0 {
+		return config.ReadStrict
+	}
+	d, ok := commandDescriptor(in.p.levels[in.p.end.level].cmd)
+	if !ok {
+		return config.ReadStrict
+	}
+	return configReading(d)
 }
 
 // openDirectory is resolveDeps behind a package var, so a test can make

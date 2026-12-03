@@ -93,7 +93,7 @@ func storedLoginDir(t *testing.T, url string) string {
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(config.EnvToken, "")
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod", Servers: map[string]config.Server{"prod": {URL: url}}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: url}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: url}, seedLogin))
@@ -144,7 +144,7 @@ func TestStoredLoginSteveRejections(t *testing.T) {
 }
 
 // TestPluginCreatedLoginCreatesTheTokenForTheResolvedClusterUnderTheGate
-// asserts the interactive path: the plugin-created login resolves
+// asserts the interactive path: the kubectl login resolves
 // --cluster through steve with the credential it just created, creates the
 // cluster token for the id, and prints the warning on stderr.
 func TestPluginCreatedLoginCreatesTheTokenForTheResolvedClusterUnderTheGate(t *testing.T) {

@@ -49,7 +49,7 @@ func TestEntryNameRuleAgreesWithThePrinterForEveryCodePoint(t *testing.T) {
 }
 
 // serverWriteRow is one reviewed function that writes an entry into a
-// config's Servers map.
+// config's profiles or plugin logins.
 type serverWriteRow struct {
 	file     string
 	function string
@@ -64,25 +64,27 @@ type serverWriteRow struct {
 	checkedBy string
 }
 
-// serverWriteRows lists every function of the repository that writes a Servers
-// entry, outside tests and testdata. A function that creates an entry calls
+// serverWriteRows lists every function of the repository that writes a
+// profile or a plugin login, outside tests and testdata. A function that creates an entry calls
 // config.CheckNewEntryName itself, or calls the function checkedBy names,
 // which calls it. A method is written Receiver.Method, without a pointer star.
 var serverWriteRows = []serverWriteRow{
-	{"internal/commands/register/register.go", "commitCreateWith", "creates", "adds the entry of a registration under the config lock; refuses the name before it removes credentials left under it", ""},
 	{"internal/config/persistlogin.go", "persistUnderLocks", "creates", "writes the entry of every login; the same call that resolves the name also refuses a name that is not yet an entry; the writes after a failed commit restore or rebuild the entry this call is writing", "resolveNewEntryName"},
 	{"internal/config/persistlogin.go", "loginRollback.undo", "updates", "restores the entry a login wrote", ""},
+	{"internal/config/persistlogin.go", "recordHelperLogin", "creates", "writes the profile of a login with --from-helper; refuses a new name before it writes", ""},
+	{"internal/config/persistlogin.go", "keptTrust", "updates", "rewrites the CA of profiles read from the same config", ""},
 	{"internal/config/persistlogin.go", "UpdateServerEntry", "updates", "rewrites an entry read from the same config", ""},
-	{"internal/commands/register/register.go", "ApplyUpdate", "updates", "rewrites an entry that exists; update-server fails when the entry is missing", ""},
-	{"internal/commands/configcmd/config_delete_server.go", "configDeleteServerCmd.removeEntry", "updates", "puts back an entry a delete removed", ""},
+	{"internal/commands/auth/deleteprofile.go", "deleteProfileCmd.removeProfile", "updates", "puts back a profile a delete removed", ""},
+	{"internal/config/servertrust.go", "Config.SetEntryTrust", "updates", "rewrites the CA of entries read from the same config", ""},
 	{"internal/token/revocation.go", "Deletion.restore", "updates", "puts back an entry read from the same config", ""},
 	{"internal/token/revocation.go", "Deletion.Settle", "updates", "rewrites an entry read from the same config", ""},
 	{"internal/token/revocationplan.go", "Deletion.firstWrite", "updates", "rewrites entries read from the same config", ""},
 	{"internal/config/cachepause.go", "resumeWith", "updates", "rewrites an entry read from the same config", ""},
-	{"internal/config/cacherevoke.go", "Config.StaleAfterURLChange", "updates", "rewrites an entry read from the same config, in a copy that only a lookup rule reads", ""},
 	{"internal/config/cachebinding.go", "CacheBinding.RecordAuthConfig", "updates", "rewrites an entry read from the same config", ""},
+	{"internal/config/config.go", "Config.keepKinds", "updates", "clears, before a write, the values a profile may not carry, on an entry read from the same config", ""},
 	{"internal/commands/cmdtest/fakehelper.go", "SeedExecLogout", "test support", "seeds a test directory", ""},
 	{"internal/commands/cmdtest/lock.go", "WriteSentinelServer", "test support", "seeds a test directory", ""},
+	{"internal/commands/cmdtest/config.go", "SetEntry", "test support", "writes a test fixture's entry into the map of its kind", ""},
 	{"internal/commands/cmdtest/lock.go", "SeedTwoServerConfig", "test support", "seeds a test directory with a populated literal", ""},
 	{"internal/commands/cmdtest/prelude.go", "RunPreludeRows", "test support", "seeds a test directory", ""},
 	{"internal/commands/cmdtest/prelude.go", "PreludeDir", "test support", "seeds a test directory with a populated literal", ""},
@@ -110,9 +112,8 @@ type creatorCallRow struct {
 // reaches authenticateAndStore through authenticatePlain without that check;
 // it sets no OwnsEntry, and PersistLoginCredential then creates no entry.
 var creatorCallRows = []creatorCallRow{
-	{"internal/commands/configcmd/config_add_server.go", "configAddServerCmd.Execute", "CommitCreateUnderLock", "internal/commands/configcmd/config_add_server.go", "configAddServerCmd.Execute"},
-	{"internal/commands/auth/login.go", "loginCmd.executeRegisterAndLogin", "CommitCreateUnderLock", "internal/commands/auth/logintarget.go", "urlLoginTarget"},
 	{"internal/commands/auth/login.go", "loginCmd.authenticateAndStore", "PersistLoginCredential", "internal/commands/auth/logintarget.go", "urlLoginTarget"},
+	{"internal/commands/auth/login.go", "loginCmd.recordFromHelper", "PersistLoginCredential", "internal/commands/auth/logintarget.go", "urlLoginTarget"},
 	{"internal/token/pluginlogin.go", "tokenCmd.pluginLogin", "PersistLoginCredential", "internal/token/pluginlogin.go", "tokenCmd.pluginLogin"},
 }
 
@@ -140,20 +141,29 @@ func callsFunction(node ast.Node, name string) bool {
 	return found
 }
 
-// isServersSelector reports whether e is X.Servers.
+// entryMapNames are the fields of config.Config that hold the profiles and
+// the plugin logins.
+var entryMapNames = []string{"Profiles", "PluginLogins"}
+
+// isServersSelector reports whether e is X.Profiles or X.PluginLogins.
 func isServersSelector(e ast.Expr) bool {
 	sel, ok := e.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "Servers"
+	return ok && slices.Contains(entryMapNames, sel.Sel.Name)
 }
 
-// serverWritesIn lists the places in node that write a Servers entry: an
-// assignment X.Servers[k] = v, an assignment X.Servers = v where v is not an
-// empty composite literal, and a composite literal with a Servers field set
+// serverWritesIn lists the places in node that write a profile or a plugin
+// login: a call X.SetEntry(name, s), an assignment X.Profiles[k] = v or
+// X.PluginLogins[k] = v, an assignment of either map where the value is not
+// an empty composite literal, and a composite literal with either field set
 // to a map literal that has an element.
 func serverWritesIn(fset *token.FileSet, node ast.Node) []string {
 	var places []string
 	ast.Inspect(node, func(n ast.Node) bool {
 		switch v := n.(type) {
+		case *ast.CallExpr:
+			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "SetEntry" {
+				places = append(places, fset.Position(v.Pos()).String())
+			}
 		case *ast.AssignStmt:
 			for i, lhs := range v.Lhs {
 				if idx, ok := lhs.(*ast.IndexExpr); ok && isServersSelector(idx.X) {
@@ -174,7 +184,7 @@ func serverWritesIn(fset *token.FileSet, node ast.Node) []string {
 				if !ok {
 					continue
 				}
-				if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Servers" {
+				if key, ok := kv.Key.(*ast.Ident); ok && slices.Contains(entryMapNames, key.Name) {
 					if lit, ok := kv.Value.(*ast.CompositeLit); ok && len(lit.Elts) > 0 {
 						places = append(places, fset.Position(kv.Pos()).String())
 					}
@@ -187,12 +197,12 @@ func serverWritesIn(fset *token.FileSet, node ast.Node) []string {
 }
 
 // TestEveryServerEntryWriteHasAReviewedRow asserts every function of the
-// repository that writes a Servers entry has a row in serverWriteRows, that a
+// repository that writes a profile or a plugin login has a row in serverWriteRows, that a
 // row matches a write, and that a function the table calls creating refuses a
 // new name: it calls config.CheckNewEntryName, or calls the function its row
 // names, which does. The scan reads every non-test Go file outside a testdata
-// directory. It does not see an alias (s := cfg.Servers; s[n] = ...),
-// maps.Copy into cfg.Servers, a write to a map passed as a parameter, a YAML
+// directory. It does not see an alias (s := cfg.Profiles; s[n] = ...),
+// maps.Copy into either map, the write inside Config.SetEntry itself, a write to a map passed as a parameter, a YAML
 // decode that creates keys, a hand-edited config.yaml, or a call through a
 // function value; the tests of the creating functions cover those.
 func TestEveryServerEntryWriteHasAReviewedRow(t *testing.T) {

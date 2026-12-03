@@ -39,11 +39,11 @@ func (s SetErrStore) SetToken(ref config.ServerRef, tok string) error {
 // keyring.MockInit first.
 func SeedUnpinned(t *testing.T, dir string, file, keychain map[string]string) {
 	t.Helper()
-	cfg := &config.Config{Servers: map[string]config.Server{}}
+	cfg := &config.Config{Profiles: map[string]config.Server{}}
 	for _, m := range []map[string]string{file, keychain} {
 		for name := range m {
-			cfg.Servers[name] = config.Server{URL: "https://" + name + ".ex"}
-			cfg.CurrentServer = name
+			cfg.SetEntry(name, config.Server{URL: "https://" + name + ".ex"})
+			cfg.DefaultProfile = name
 		}
 	}
 	cfg.SetPath(config.FilePath(dir))

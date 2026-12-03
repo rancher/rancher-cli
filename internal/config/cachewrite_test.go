@@ -21,7 +21,7 @@ func TestACacheWriteRefusesAPausedOrUnbuiltBinding(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	canon := CanonicalDir(dir)
-	cfg := &Config{Servers: map[string]Server{
+	cfg := &Config{Profiles: map[string]Server{
 		"locked":  {URL: "https://r.ex", CacheBindingID: "b1", CacheWritesPaused: PauseLocked},
 		"nolock":  {URL: "https://r.ex", CacheBindingID: "b2", CacheWritesPaused: PauseNoLock},
 		"unknown": {URL: "https://r.ex", CacheBindingID: "b3", CacheWritesPaused: "someday"},
@@ -69,13 +69,13 @@ func TestACacheWriteRefusesAPausedOrUnbuiltBinding(t *testing.T) {
 func TestAStoreThatForwardsItsCacheRefusesThePausedBindingToo(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cfg := &Config{Servers: map[string]Server{"prod": {URL: "https://r.ex", CacheWritesPaused: PauseLocked}}}
+	cfg := &Config{Profiles: map[string]Server{"prod": {URL: "https://r.ex", CacheWritesPaused: PauseLocked}}}
 	paused := CacheBindingFor(CanonicalDir(dir), cfg, "prod")
 	lazy, err := NewLazyStore(&Config{CredentialStore: "file"}, dir, false)
 	require.NoError(t, err)
 	for name, store := range map[string]CredStore{
 		"keychain": newPinnedKeyringStore(dir, false),
-		"helper":   newExecStore("fake", dir),
+		"helper":   newExecStore("fake", dir, nil),
 		"lazy":     lazy,
 	} {
 		err := store.SetCachedCred("k", "tok", time.Now().Add(time.Hour), "n", "https://r.ex", "c", paused)
@@ -87,7 +87,7 @@ func TestAStoreThatForwardsItsCacheRefusesThePausedBindingToo(t *testing.T) {
 }
 
 // TestALoginsOutcomeBindsToTheEntryItsLastWriteWrote asserts the binding
-// the plugin-created login hands its own cache record when the call
+// the kubectl login hands its own cache record when the call
 // identified the entry the login wrote: the entry as the login's last
 // write wrote it, id included, and the zero binding for a login that did
 // not get that far.
@@ -102,8 +102,8 @@ func TestALoginsOutcomeBindsToTheEntryItsLastWriteWrote(t *testing.T) {
 	require.NoError(t, lerr)
 	b := out.CacheBindingOver(CanonicalDir(dir), lookup)
 	assert.Equal(t, "prod", b.Entry())
-	assert.Equal(t, cfg.Servers["prod"].CacheBindingID, b.BindingID())
-	assert.Equal(t, cfg.Servers["prod"].Paused(), b.Paused())
+	assert.Equal(t, cfg.Entry("prod").CacheBindingID, b.BindingID())
+	assert.Equal(t, cfg.Entry("prod").Paused(), b.Paused())
 
 	in := settledInput()
 	in.OpenStore = fileOpen(failStore{out: CommitOutcome{State: clierr.CredentialNotWritten}, err: errors.New("backend refused")})
@@ -173,7 +173,7 @@ func TestTheStoreCheckComparesTheStoreReadWithWhatReadersResolve(t *testing.T) {
 			keyring.MockInit()
 			t.Setenv(EnvCredentialStore, tc.env)
 			dir := t.TempDir()
-			cfg := &Config{CredentialStore: tc.decl, Servers: map[string]Server{
+			cfg := &Config{CredentialStore: tc.decl, Profiles: map[string]Server{
 				"prod": {URL: "https://r.ex"}, "staging": {URL: "https://s.ex"},
 			}}
 			if tc.pin != "" {
@@ -189,7 +189,7 @@ func TestTheStoreCheckComparesTheStoreReadWithWhatReadersResolve(t *testing.T) {
 			if tc.unnamed {
 				// A call that names no entry reads the plugin login entries only.
 				cfg.TokenReuse = true
-				cfg.Servers["exec-login-r"] = Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin}
+				cfg.SetEntry("exec-login-r", Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin})
 				b = CacheBindingForServer(dir, cfg, "https://r.ex", false)
 			}
 			b.source = tc.source
@@ -218,7 +218,7 @@ func TestEveryStoreSaysWhichBackendItReads(t *testing.T) {
 	}
 	assert.Equal(t, backendFile, backendOf(NewFileStore(dir)))
 	assert.Equal(t, backendKeychain, backendOf(newPinnedKeyringStore(dir, true)))
-	assert.Equal(t, "exec:vault", backendOf(newExecStore("vault", dir)))
+	assert.Equal(t, "exec:vault", backendOf(newExecStore("vault", dir, nil)))
 
 	require.NoError(t, WritePin(dir, backendKeychain))
 	lazy, err := NewLazyStore(&Config{CredentialStore: "auto"}, dir, false)
@@ -267,7 +267,7 @@ func TestTheStoreCheckKnowsWhetherAStoreWasRead(t *testing.T) {
 	keyring.MockInit()
 	t.Setenv(EnvCredentialStore, "")
 	dir := t.TempDir()
-	cfg := &Config{CredentialStore: "file", Servers: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+	cfg := &Config{CredentialStore: "file", Profiles: map[string]Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
 
 	unread, err := NewLazyStore(cfg, dir, false)
 	require.NoError(t, err)

@@ -26,17 +26,19 @@ func v3RecoveryConfig(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
-	cfg := &config.Config{TokenReuse: true, Servers: map[string]config.Server{
-		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenUserID: "user-a",
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-cur"},
-			SupersededTokens: []config.SupersededToken{
-				{Ref: v3Ref("kubeconfig-u-x"), UserID: "user-a", SupersededAt: "2026-09-03T00:00:00Z", Server: "https://old.ex",
-					LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "logout 401; delete 403 Forbidden"}},
-				{Ref: v3Ref("kubeconfig-u-y"), UserID: "user-a", SupersededAt: "2026-09-04T00:00:00Z"},
-			}},
-		"out": {URL: "https://o.ex", Provenance: clierr.ProvenanceDerived, TokenUserID: "user-b", TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-out"},
+	cfg := &config.Config{TokenReuse: true, Profiles: map[string]config.Server{
+		"out": {URL: "https://o.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-b"), TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-out"},
 			LoggedOutAt: "2026-09-05T00:00:00Z"},
-	}}
+	},
+		PluginLogins: map[string]config.Server{
+			"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"),
+				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-cur"},
+				SupersededTokens: []config.SupersededToken{
+					{Ref: v3Ref("kubeconfig-u-x"), UserID: "user-a", SupersededAt: "2026-09-03T00:00:00Z", Server: "https://old.ex",
+						LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "logout 401; delete 403 Forbidden"}},
+					{Ref: v3Ref("kubeconfig-u-y"), UserID: "user-a", SupersededAt: "2026-09-04T00:00:00Z"},
+				}},
+		}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	return dir
@@ -52,14 +54,14 @@ func TestConfigStatusGivesAV3TokenTheAdministratorsDelete(t *testing.T) {
 	dir := v3RecoveryConfig(t)
 	res := execConfigInfoResult(t, dir)
 	text := clierr.ExpandRemedies(res.Text, "")
-	servers := res.Data.(map[string]any)["servers"].(map[string]any)
+	servers := res.Data.(map[string]any)["pluginLogins"].(map[string]any)
 	prod := servers["exec-login-r.ex"].(map[string]any)
 	recs := prod["supersededTokens"].([]map[string]any)
 	require.Len(t, recs, 2)
 	assert.Equal(t, []string{clierr.MarkRemedy(v3DeleteCommand("kubeconfig-u-x"))}, recs[0]["recovery"])
 	assert.Equal(t, []string{clierr.MarkRemedy(v3DeleteCommand("kubeconfig-u-y"))}, recs[1]["recovery"])
 	assert.Equal(t, []string{clierr.MarkRemedy(v3DeleteCommand("kubeconfig-u-cur"))}, prod["currentToken"].(map[string]any)["recovery"])
-	out := servers["out"].(map[string]any)
+	out := res.Data.(map[string]any)["profiles"].(map[string]any)["out"].(map[string]any)
 	assert.Equal(t, []string{clierr.MarkRemedy(v3DeleteCommand("kubeconfig-u-out"))}, out["currentToken"].(map[string]any)["recovery"], "a logged-out entry's token")
 
 	assert.Contains(t, text, "        recovery:\n          an administrator logged in to https://old.ex can delete it; run: "+v3DeleteCommand("kubeconfig-u-x")+"\n")

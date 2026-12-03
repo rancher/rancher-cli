@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ type loginCmd struct {
 	// RANCHER_CLI_PROFILE; zero for none.
 	selection config.Selection
 	// byProfile is set for a login whose entry came from the selection with no
-	// name typed: it may renew the entry as the same user only.
+	// name typed: it may log in to that profile again as the same user only.
 	byProfile bool
 	// newStore opens the store the credential commits to, from the BACKEND
 	// RESOLVED UNDER THE LOCK - a physical value, never a policy.
@@ -96,8 +97,8 @@ type loginVerifyFunc func(ctx context.Context, eff config.Effective) (string, er
 // the server as the preflight named it). The preflight words its message
 // for a command that takes --url and --cacert; a plain login takes
 // neither, so the message is rebuilt with the wording of the login's own
-// verify step: the server URL saved for the entry, a different CA, and
-// config update-server for an unknown authority. The new CA path is
+// verify step: the server URL saved for the profile, a different CA, and
+// auth set-server-ca for an unknown authority. The new CA path is
 // unknown to the CLI, so no hint is emitted, per the executable-hint
 // contract. Non-TLS_TRUST errors (including nil) pass through unchanged.
 func pinnedTrustFailure(err error, name, host string) error {
@@ -107,7 +108,7 @@ func pinnedTrustFailure(err error, name, host string) error {
 	}
 	msg := ce.Message
 	if d, ok := ce.Details.(tlstrust.Details); ok {
-		msg = tlstrust.Message(d, host, verifyTLSRemedy(false, false, name))
+		msg = clierr.NoteOnce(tlstrust.Message(d, host, verifyTLSRemedy(false, false, name)))
 	}
 	return ce.WithMessage(msg).WithHint("")
 }
@@ -123,16 +124,16 @@ func loginVariableRemedy(urlPath bool, name string) string {
 			config.EnvCACert + ", or set it to the server's CA; " + config.CAFileMeaning
 	}
 	return clierr.Text("the CA came from "+config.EnvCACert+" - unset it, or set it to the server's CA; "+config.CAFileMeaning,
-		clierr.Lead("; to save a CA for this entry, run: "),
-		clierr.NewCommand("config update-server").Arg(name).FlagText(config.CAFileFlag))
+		clierr.Lead("; to save a CA for the profiles at this server, run: "),
+		clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagText(config.CAFileFlag))
 }
 
 // loginSaveCARemedy is the remedy of an unknown-authority failure of a
-// plain login's verify step: the CA is the one the entry saves, so the
-// entry is where to change it.
+// plain login's verify step: the CA is the one the profiles at the server
+// save, so that is where to change it.
 func loginSaveCARemedy(name string) string {
-	return clierr.Text(config.CAFileMeaning, clierr.Lead("; save it for this entry with: "),
-		clierr.NewCommand("config update-server").Arg(name).FlagText(config.CAFileFlag))
+	return clierr.Text(config.CAFileMeaning, clierr.Lead("; save it for the profiles at this server with: "),
+		clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagText(config.CAFileFlag))
 }
 
 // verifyTLSRemedy words a certificate failure of the verify step. The
@@ -146,7 +147,7 @@ func verifyTLSRemedy(delegated, viaVariable bool, name string) tlstrust.Remedy {
 		}
 		return tlstrust.Remedy{}
 	}
-	r := tlstrust.Remedy{URL: "the server URL saved for entry " + clierr.ShellQuote(name), Fix: "a different CA"}
+	r := tlstrust.Remedy{URL: "the server URL saved for profile " + clierr.ShellQuote(name), Fix: "a different CA"}
 	if viaVariable {
 		r.CA = "; " + loginVariableRemedy(false, name)
 	} else {
@@ -176,8 +177,8 @@ func variableTrustFailure(err error, remedy string) error {
 // connectionCA is the CA a login connects with when it is not the CA the
 // entry saves. On the plain path variable is the selector of
 // RANCHER_CLI_CACERT where it applies to the entry's URL, resolved there
-// after the saved CA. On the --url path the registration already resolved
-// it: bytes is what the preflight connected with and fromEnvironment says
+// after the saved CA. On the --url path the probe before the sign-in already
+// resolved it: bytes is what the preflight connected with and fromEnvironment says
 // the variable supplied it.
 type connectionCA struct {
 	variable        string
@@ -186,64 +187,98 @@ type connectionCA struct {
 }
 
 // variableNotice is the warning of a login that connected with
-// RANCHER_CLI_CACERT and leaves an entry whose saved CA is not that CA:
-// the variable is never saved, so a command run without it connects with
-// the saved CA, or with none.
+// RANCHER_CLI_CACERT and leaves a profile whose saved CA is not that CA: the
+// variable is never saved, and a command run without it connects with the CA
+// saved for the profiles at the server, or with none.
 func variableNotice(name, savedSelector string) string {
 	q := clierr.ShellQuote(name)
-	save := clierr.NewCommand("config update-server").Arg(name).FlagText(config.CAFileFlag)
-	lead := "server entry " + q + " keeps its saved CA, which differs from " + config.EnvCACert +
-		" that this login used; commands run without that variable, and logout, use the saved CA, and fail if it does not fit the server; "
-	action := clierr.Lead("; to replace it, run: ")
+	save := clierr.NewCommand(config.SetServerCAWords).Arg(name).FlagText(config.CAFileFlag)
+	lead := "profile " + q + " keeps the CA saved for the profiles at its server, which differs from the CA in " + config.EnvCACert +
+		" that this login used; commands run without that variable, and logout, use the saved CA and fail when it does not verify the server; "
+	action := clierr.Lead("; to replace it for every profile at this server, run: ")
 	if savedSelector == "" {
-		lead = "server entry " + q + " has no saved CA and this login used " + config.EnvCACert +
-			"; commands run without that variable will not trust the server (logout uses the variable for this entry); "
-		action = "; to save the CA, run: "
+		lead = "profile " + q + " has no saved CA and this login used " + config.EnvCACert +
+			"; commands run without that variable will not trust the server (logout uses the variable for this profile); "
+		action = "; to save the CA for every profile at this server, run: "
 	}
 	return clierr.Text(lead+config.CAFileMeaning, action, save)
 }
 
-// selectedLoginUserError is the refusal of a login whose entry came from
-// --profile or RANCHER_CLI_PROFILE, with no name typed, onto an entry that
-// records a user: another user's login, or one whose user is not known, would
-// replace it. It is nil for an entry with no recorded user and for the same
-// user.
-func selectedLoginUserError(sel config.Selection, name, serverURL, was, now string) error {
-	if was == "" || was == now {
-		return nil
+// profileIdentityError is the refusal of a login onto the existing profile
+// name, whose record is rec, by a login of user and authConfig ("" when not
+// known) holding a credential of kind: a profile's user never changes, a
+// login whose user is not known cannot be stored on a profile that records one, a
+// profile's auth config never changes, and a credential of another kind
+// replaces the stored one only when the name was typed. A profile that
+// records no user or auth config gains this login's. origin says where a
+// name that was not typed came from ("" for a typed one). It is nil when the
+// login may be stored on the profile.
+func profileIdentityError(name, serverURL, origin string, typed bool, rec config.Server, user, authConfig string, kind clierr.Provenance) error {
+	given := ""
+	if origin != "" {
+		given = " (" + origin + ")"
 	}
-	who := "the user of this login is not known, but"
-	if now != "" {
-		who = "this login is for Rancher user " + clierr.IDText(now) + ", but"
+	keepBoth := func(head string) error {
+		login := clierr.NewCommand(config.LoginWords).Placeholder("<new-name>").FlagValue("--url", serverURL)
+		return clierr.New(clierr.CodeAuth, clierr.Text(head+"; nothing was stored; <new-name> stands for a name of your choice",
+			clierr.Lead("; to keep both, log in under another name with: "), login)).WithCause(errProfileIdentityChange)
 	}
-	login := clierr.NewCommand("auth login").Placeholder("<new-name>").FlagValue("--url", serverURL)
-	return clierr.New(clierr.CodeAuth, clierr.Text(who+" profile "+clierr.ShellQuote(name)+" (given with "+sel.Where()+
-		") is logged in as user "+clierr.IDText(was)+" and a login cannot change a profile's user; nothing was stored; <new-name> stands for a name of your choice",
-		clierr.Lead("; to keep both, log in under another name with: "), login))
+	switch recorded := rec.User.ID; {
+	case recorded != "" && user == "":
+		// The user may well be the profile's own: a login that asks the server
+		// whose the credential is logs in to the profile again.
+		head := "the user of this login is not known, but profile " + clierr.ShellQuote(name) + given +
+			" records Rancher user " + clierr.IDText(recorded) + " and a login whose user is not known cannot be stored on it; nothing was stored"
+		login := clierr.NewCommand(config.LoginWords).Arg(name)
+		if kind == clierr.ProvenanceUserSupplied {
+			return clierr.New(clierr.CodeAuth, clierr.Text(head,
+				clierr.Lead("; to let the server name the user, log in without --no-verify: "), login.Flag("--token-stdin")))
+		}
+		return clierr.New(clierr.CodeAuth, clierr.Text(head, clierr.Lead("; log in again with: "), login))
+	case recorded != "" && user != recorded:
+		return keepBoth("this login is for Rancher user " + clierr.IDText(user) + ", but profile " + clierr.ShellQuote(name) + given +
+			" records Rancher user " + clierr.IDText(recorded) + " and a login cannot change a profile's user")
+	case rec.AuthConfig != "" && authConfig != "" && authConfig != rec.AuthConfig:
+		return keepBoth("this login signed in through auth config " + clierr.ShellQuote(clierr.IDText(authConfig)) + ", but profile " +
+			clierr.ShellQuote(name) + given + " records auth config " + clierr.ShellQuote(clierr.IDText(rec.AuthConfig)) +
+			" and a login cannot change a profile's auth config")
+	case !typed && rec.LoggedOutAt == "" && credentialKind(rec.Provenance) != "" && credentialKind(kind) != credentialKind(rec.Provenance):
+		return clierr.New(clierr.CodeValidation, clierr.Text("this login has "+credentialKind(kind)+", but profile "+clierr.ShellQuote(name)+given+
+			" has "+credentialKind(rec.Provenance)+"; a different kind of credential replaces it only when the profile name is the argument of the command; nothing was stored",
+			clierr.Lead("; give it as the argument with: "), clierr.NewCommand(config.LoginWords).Arg(name)))
+	}
+	return nil
 }
 
-// replacedUserWarning is the warning of a login that leaves a server entry
-// logged in as another user than the one its stored login recorded: the
-// two user ids, in a list of one. Nothing is said for an entry that had no
-// stored login, for the same user, or when either id is unknown.
-func replacedUserWarning(name, was, now string) []string {
-	if was == "" || now == "" || was == now {
-		return nil
+// errProfileIdentityChange marks the refusal of a login that would change a
+// profile's user or auth config: the same login is refused again, and its
+// recovery never names it.
+var errProfileIdentityChange = errors.New("a login cannot change a profile's user or auth config")
+
+// credentialKind names the kind of credential a login of provenance p
+// has: a derived token or a pasted API token; "" for a record with no
+// credential of either kind.
+func credentialKind(p clierr.Provenance) string {
+	switch p {
+	case clierr.ProvenanceDerived, clierr.ProvenanceLegacySession:
+		return "a derived token"
+	case clierr.ProvenanceUserSupplied:
+		return "a pasted API token"
 	}
-	return []string{"server entry " + name + " is now logged in as user " + clierr.IDText(now) + "; it was logged in as user " + clierr.IDText(was)}
+	return ""
 }
 
-// replacedAuthConfigWarning is the warning of a login that leaves a server
-// entry logged in through another auth config than the one its stored login
-// recorded: the two auth config names, in a list of one. Nothing is said for
-// an entry that had no stored login, for the same auth config, or when
-// either is unknown (a pasted token records none). A login that changes the
-// user too gets both warnings, one line each.
-func replacedAuthConfigWarning(name, was, now string) []string {
-	if was == "" || now == "" || was == now {
-		return nil
+// renewalNotice is the line a login with no name typed prints before its
+// sign-in asks for anything: the profile it logs in to and that profile's user,
+// and how to log in as another user instead.
+func renewalNotice(name, user, serverURL string) string {
+	whose := "its Rancher user is not known"
+	if user != "" {
+		whose = "Rancher user " + clierr.IDText(user)
 	}
-	return []string{"server entry " + name + " is now logged in through auth config " + now + "; it was logged in through auth config " + was}
+	return clierr.Text("logging in again to profile "+clierr.ShellQuote(name)+" ("+whose+"); a login as another user is refused; <new-name> stands for a name of your choice",
+		clierr.Lead("; to log in as another user, run: "),
+		clierr.NewCommand(config.LoginWords).Placeholder("<new-name>").FlagValue("--url", serverURL))
 }
 
 func (loginCmd) Describe() runtime.Descriptor {
@@ -252,17 +287,19 @@ func (loginCmd) Describe() runtime.Descriptor {
 		Usage:        "Login to a Rancher server",
 		CommandType:  runtime.Local,
 		ServerAccess: runtime.ServerAccessWrite,
-		Args:         []runtime.ArgSpec{{Name: "name", Type: "string", Desc: "server entry `name`"}},
+		Args:         []runtime.ArgSpec{{Name: "name", Type: "string", Desc: "profile `name`; with --url, a name no profile has creates one"}},
 		Flags: []runtime.ArgSpec{
-			{Name: "url", Type: "string", Desc: "Rancher server `url` to add and log into; when name is omitted, the server's hostname becomes the entry name"},
+			{Name: "url", Type: "string", Desc: "Rancher server `url` to log into; with a name no profile has, the profile is created; when name is omitted, the server's hostname becomes the profile name"},
 			{Name: "token-stdin", Type: "bool", Desc: "read the API token (id:secret) from stdin"},
-			{Name: "cacert", Type: "string", Desc: "PEM CA bundle, a `path` or the literal PEM, saved with the entry (requires --url); when absent, RANCHER_CLI_CACERT connects the login with or without --url, and is never saved", Env: []string{config.EnvCACert}},
+			{Name: "cacert", Type: "string", Desc: "PEM CA bundle, a `path` or the literal PEM, saved with the profile (requires --url); when absent, RANCHER_CLI_CACERT connects the login with or without --url, and is never saved", Env: []string{config.EnvCACert}},
 			{Name: "auth-provider", Type: "string", Desc: "auth config `name` to sign in with (for example corp-ldap); a provider name or type such as openldap also works; with several matches the CLI asks, or lists them in the error"},
 			{Name: "auth-flow", Type: "string", Enum: token.AuthFlowValues(), Desc: "identity-provider `flow`", Env: []string{config.EnvOAuthAuthFlow, config.EnvLegacyOAuthAuthFlow}},
 			{Name: "ttl", Type: "string", Desc: "session-token lifetime `duration`, e.g. 90d"},
-			{Name: "default", Type: "bool", Desc: "make this entry (profile) the default for runs that name none with --profile or RANCHER_CLI_PROFILE"},
+			{Name: "default", Type: "bool", Desc: "make this profile the default for runs that name none with --profile or RANCHER_CLI_PROFILE"},
 			{Name: "no-verify", Type: "bool", Desc: "store the token without an authenticated round-trip against the server"},
-			{Name: "credential-store", Type: "string", Desc: "credential `store` this directory keeps its credentials in: auto, keychain, file or exec:<name>; a change of store takes only this entry's credential and needs the other entries logged out of the store being left first"},
+			{Name: "credential-store", Type: "string", Desc: "credential `store` this directory keeps its credentials in: auto, keychain, file or exec:<name>; a change of store takes only this profile's credential and needs the other profiles and kubectl logins logged out of the store being left first"},
+			{Name: "from-helper", Type: "bool", Desc: "for a credential helper that cannot store: record the Rancher user of the credential the helper has for " +
+				"the profile, and store nothing; needs the name as an argument, and takes no sign-in flag and no --credential-store"},
 		},
 		Examples: []string{
 			"rancher auth login prod",
@@ -285,11 +322,11 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 		name = a[0]
 		// An explicitly passed empty string is a caller bug (usually an
 		// unset shell variable), never a request to derive - deriving
-		// here would silently register under a name the caller cannot
-		// predict.
+		// here would silently create a profile under a name the caller
+		// cannot predict.
 		if name == "" {
 			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				"the server name must not be empty; pass a real name, or omit the argument to derive it from --url's host")
+				"the profile name must not be empty; pass a real name, or omit the argument to derive it from --url's host")
 		}
 	}
 	if name != "" && l.selection.Source == config.SelectedByFlag && l.selection.Name != name {
@@ -305,67 +342,145 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 	// Names in the reserved namespaces - the legacy token shim's cache
 	// slots (legacy:), the exec plugin's cache slots of calls with
 	// --user-id (user-id:) and its own login entries (exec-login-) - are
-	// refused unconditionally: none can be a real entry, and add-server
-	// refuses them the same way at creation.
+	// refused unconditionally: none can be a profile.
 	if name != "" && (!l.byProfile || url != "") {
 		if ce := config.ValidateEntryName(name); ce != nil {
 			return runtime.Result{}, ce
 		}
 	}
+	fromHelper := in.Bool("from-helper")
+	if fromHelper {
+		if err := fromHelperFlagError(in); err != nil {
+			return runtime.Result{}, err
+		}
+	}
 
 	cfg0, err := config.Load(config.FilePath(l.dir))
 	if err != nil {
-		return runtime.Result{}, clierr.New(clierr.CodeGeneric, "reading config: "+err.Error())
+		return runtime.Result{}, loginConfigLoadError(err)
 	}
 
 	// A store this release does not know, or one the variable disagrees
-	// with, is refused before anything is registered or written: it is an
-	// answer about the input alone. A refusal that depends on the
-	// directory's state - its other entries, an unfinished change, the
-	// keychain probe - comes later, after a `--url` login has registered
-	// its entry, and leaves that entry behind.
-	if _, _, perr := config.LoginPolicy(in.String("credential-store"), cfg0.CredentialStore); perr != nil {
+	// with, is refused here: it is an answer about the input alone. A
+	// refusal that depends on the directory's state - its other entries, an
+	// unfinished change, the keychain probe - comes later, before the
+	// sign-in, and writes nothing either: no login writes a profile before
+	// its sign-in succeeded.
+	policy, _, perr := config.LoginPolicy(in.String("credential-store"), cfg0.CredentialStore)
+	if perr != nil {
 		return runtime.Result{}, perr
 	}
 
 	if l.byProfile && url == "" && !cfg0.HasProfile(name) {
 		return runtime.Result{}, cfg0.ErrUnknownProfile(l.selection)
 	}
+	// A name is typed when it is the command's argument. One from --profile,
+	// RANCHER_CLI_PROFILE, the default profile or the host of --url was not,
+	// and the refusals say where it came from.
+	typed, origin := name != "" && !l.byProfile, ""
+	switch {
+	case l.byProfile:
+		origin = "given with " + l.selection.Where()
+	case name == "" && url != "":
+		origin = "derived from the host of --url"
+	case name == "":
+		origin = "the default profile"
+	}
+	if fromHelper {
+		if err := fromHelperStateError(typed, policy); err != nil {
+			return runtime.Result{}, err
+		}
+	}
 	target, err := resolveLoginTarget(cfg0, name, url, cacert)
 	if err != nil {
 		return runtime.Result{}, err
 	}
+	run := loginRun{name: target.name, serverURL: target.server, caSelector: target.caSelector, caFingerprint: target.caFingerprint,
+		typed: typed, origin: origin, recorded: target.existing, fromHelper: fromHelper}
 	if url != "" {
-		return l.executeRegisterAndLogin(ctx, in, p, target, cacert)
+		return l.executeURLLogin(ctx, in, p, target, cacert, run)
 	}
-	return l.authenticatePlain(ctx, in, p, target.name, target.server, target.caSelector, target.caFingerprint)
+	run.conn = connectionCA{variable: config.EnvCACertFor(target.server)}
+	return l.authenticateAndStore(ctx, in, p, run)
 }
 
-// nameCollisionError is the refusal for a registration name already taken
-// by an entry at a different URL. A derived name gets no hint: the name was
-// chosen by this command, not the caller, so a suggested update-server
-// command would re-point an entry the caller never named, and no single
-// alternate name can be suggested with certainty - the remediation lives in
-// the message body instead. existingURL is the entry's stored URL; a URL that
+// fromHelperInputs are the flags auth login --from-helper refuses, before
+// any request or write: the sign-in inputs, since it signs in with nothing,
+// and --credential-store, since a declaration that moves credentials runs
+// the helper's store.
+var fromHelperInputs = []string{"token-stdin", "auth-provider", "auth-flow", "ttl", "no-verify", "credential-store"}
+
+// fromHelperFlagError refuses --from-helper with any flag of
+// fromHelperInputs; nil when none was given. --auth-flow counts only when
+// typed: RANCHER_CLI_OAUTH_AUTH_FLOW sets it for every login.
+func fromHelperFlagError(in runtime.Input) error {
+	for _, f := range fromHelperInputs {
+		given := in.IsSet(f)
+		switch f {
+		case "token-stdin", "no-verify":
+			given = given || in.Bool(f)
+		case "auth-flow":
+		default:
+			given = given || in.String(f) != ""
+		}
+		if !given {
+			continue
+		}
+		why := "it reads the credential the credential helper has and signs in with nothing"
+		if f == "credential-store" {
+			why = "it stores nothing and changes no credential store; it uses the credential helper this directory declares or " +
+				config.EnvCredentialStore + " names"
+		}
+		return clierr.New(clierr.CodeValidation, "--from-helper takes no --"+f+": "+why+"; remove --"+f)
+	}
+	return nil
+}
+
+// fromHelperStateError refuses --from-helper without a typed profile name,
+// or in a directory whose credential store, policy, is not a credential
+// helper; nil otherwise.
+func fromHelperStateError(typed bool, policy string) error {
+	if !typed {
+		return clierr.New(clierr.CodeValidation, clierr.Text(
+			"--from-helper needs the profile name as the argument: it records the user of the credential the helper has under that name",
+			clierr.Lead("; run: "), clierr.NewCommand(config.LoginWords).Placeholder("<name>").FlagText(" --url <url>").Flag("--from-helper")))
+	}
+	if _, ok := config.HelperExecutable(policy); !ok {
+		return clierr.New(clierr.CodeValidation, fmt.Sprintf(
+			"--from-helper reads the credential of a credential helper, and this directory keeps credentials in %s; "+
+				"it works where config.yaml declares credentialStore exec:<name> or %s names one", clierr.ShellQuote(policy), config.EnvCredentialStore))
+	}
+	return nil
+}
+
+// nameCollisionError is the refusal for a login name already taken by a
+// profile at a different URL. No command changes a profile's URL: the
+// remedy removes the profile and logs in again under the same name, in the
+// message body, with no hint, since the removal revokes the profile's tokens.
+// A derived name gets no command at all: the name was chosen by this
+// command, not the caller, and a suggested removal would delete a profile the
+// caller never named. existingURL is the profile's stored URL; a URL that
 // cannot be used is never shown, and the refusal says so instead.
 func nameCollisionError(name, existingURL, canonical string, derived bool) *clierr.Error {
-	update := clierr.NewCommand("config update-server").Arg(name).FlagValue("--url", canonical)
+	move := clierr.NewSequence().
+		Then("", clierr.NewCommand(config.DeleteProfileWords).Arg(name)).
+		Then("then ", clierr.NewCommand(config.LoginWords).Arg(name).FlagValue("--url", canonical))
 	if problem := config.CheckServerURL(existingURL); problem != nil {
 		if derived {
 			return clierr.New(clierr.CodeValidation, fmt.Sprintf(
-				"the server URL in server entry %s cannot be used: %s; the name was derived from the host of --url; change that entry's URL before a login, or pass an explicit name to add this server as a separate entry",
+				"the server URL of profile %s cannot be used: %s; the name was derived from the host of --url; remove that profile before a login, or pass an explicit name to create a separate profile for this server",
 				clierr.ShellQuote(name), problem))
 		}
-		return clierr.New(clierr.CodeValidation, config.EntryOrigin(name).Text(problem)).WithHintCommand(update)
+		return clierr.New(clierr.CodeValidation, config.EntryOrigin(name).Text(problem))
 	}
 	if derived {
 		return clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("the name %s, derived from the host of --url, is already registered at %s; pass an explicit name to add this server as a separate entry",
+			fmt.Sprintf("the name %s, derived from the host of --url, is already a profile at %s; pass an explicit name to create a separate profile for this server",
 				clierr.ShellQuote(name), config.DisplayServerURL(existingURL)))
 	}
 	return clierr.New(clierr.CodeValidation,
-		fmt.Sprintf("server %s is registered at %s", name, config.DisplayServerURL(existingURL))).
-		WithHintCommand(update)
+		clierr.Text(fmt.Sprintf("profile %s is at %s; pass another name to create a separate profile for this server, or move %s to the new URL",
+			clierr.ShellQuote(name), config.DisplayServerURL(existingURL), clierr.ShellQuote(name)), clierr.Lead(" with: "), move))
 }
 
 // loginUnknownNameError builds NOT_FOUND for an explicit name absent from
@@ -373,138 +488,188 @@ func nameCollisionError(name, existingURL, canonical string, derived bool) *clie
 // registering spelling. No machine hint - the URL isn't known here.
 func loginUnknownNameError(cfg *config.Config, name string) *clierr.Error {
 	ce := register.ServerNotFound(cfg, name)
-	return ce.WithMessage(ce.Message + "; re-run with --url <url> to add it")
+	return ce.WithMessage(ce.Message + "; run this command again with --url <url> to create the profile")
 }
 
-// executeRegisterAndLogin is the `--url` path: register (add-if-missing,
-// same shared commit seam add-server uses) THEN authenticate against the
-// persisted entry - registration completes, atomic, before any auth flow
-// starts. A failed auth after this leaves a valid registered entry, a
-// first-class state, not a bug to roll back.
-func (l loginCmd) executeRegisterAndLogin(ctx context.Context, in runtime.Input, p runtime.Prompter, target loginTarget, cacert string) (runtime.Result, error) {
-	name, canonical, known := target.name, target.server, target.known
+// loginRun is one auth login: the profile, the server and the CA it
+// connects with, and what the --url path decided before the sign-in.
+type loginRun struct {
+	name, serverURL string
+	// caSelector is the CA the profile saves, or the one a profile this
+	// login creates will save; caBytes is its PEM as the --url path resolved
+	// it, which the write is bound to.
+	caSelector, caBytes, caFingerprint string
+	conn                               connectionCA
+	early                              []string
+	// urlPath says the login was given --url: the preflight already ran and
+	// caBytes is resolved.
+	urlPath bool
+	// created says no profile has the name: the login creates it after its
+	// sign-in, never before.
+	created bool
+	// savesCA says caSelector is a CA this login was given (--cacert, or a
+	// certificate accepted at the trust prompt) for a profile it creates:
+	// it is saved for every profile at the server only once the credential
+	// is stored.
+	savesCA bool
+	// typedCA is --cacert as typed: the remedy of a failed first login
+	// repeats it.
+	typedCA string
+	// serverTrust and serverKnown are register.AuthSnapshot's.
+	serverTrust, serverKnown bool
+	// recorded is the profile as the login found it; zero for a new one.
+	recorded config.Server
+	// typed says the profile name was typed; origin says where it came from
+	// when it was not.
+	typed  bool
+	origin string
+	// fromHelper is --from-helper: the login reads the credential helper's
+	// credential instead of signing in, and stores nothing.
+	fromHelper bool
+}
+
+// again is the login a failure of a first login names to try again: no
+// profile is left, so it carries --url and the --cacert it was given. Zero
+// for a login to an existing profile, whose failure names the plain login.
+func (r loginRun) again() clierr.Command {
+	if !r.created {
+		return clierr.Command{}
+	}
+	c := clierr.NewCommand(config.LoginWords).Arg(r.name).FlagValue("--url", r.serverURL)
+	if r.typedCA != "" {
+		c = c.FlagValue("--cacert", r.typedCA)
+	}
+	return c
+}
+
+// knownServerTrustFailure rewrites a TLS_TRUST error of a --url login that
+// connected with the CA saved for the profiles at its server: that CA no
+// longer verifies the server, and auth set-server-ca changes it for every
+// profile there, named through profile. A login never replaces it: the trust
+// prompt is offered only for a server no profile uses. Any other error
+// passes through unchanged.
+func knownServerTrustFailure(err error, profile, host string) error {
+	ce, ok := errors.AsType[*clierr.Error](err)
+	if !ok || ce.Code != clierr.CodeTLSTrust {
+		return err
+	}
+	msg := ce.Message
+	if d, ok := ce.Details.(tlstrust.Details); ok {
+		msg = clierr.NoteOnce(tlstrust.Message(d, host, tlstrust.Remedy{CA: "; " + loginSaveCARemedy(profile)}))
+	}
+	return ce.WithMessage(msg).WithHint("")
+}
+
+// executeURLLogin is the --url path: the URL, the name and the CA are
+// checked and the server is probed before the sign-in, with nothing written;
+// the profile is created, or logged in to again, only by the write that stores the
+// credential the sign-in produced. A failed sign-in leaves no profile.
+func (l loginCmd) executeURLLogin(ctx context.Context, in runtime.Input, p runtime.Prompter, target loginTarget, cacert string, run loginRun) (runtime.Result, error) {
+	name, canonical := target.name, target.server
 	caSelector, variableCA := target.caSelector, target.variable
 	viaVariable := variableCA != "" && strings.HasPrefix(canonical, "https://")
 
 	probe, err := register.PrepareConnecting(ctx, l.tlsPreflight, canonical, caSelector, variableCA)
+	accepted := false
 	switch {
 	case err != nil && viaVariable:
-		// The "is already registered; sign in to it directly" pointer is
-		// dropped for every kind of failure here, a known entry included:
-		// it points at the plain login, which connects with the same
-		// variable and fails the same way.
+		// The failure is the variable's: no trust prompt, and no statement
+		// about the CA saved for the server.
 		err = variableTrustFailure(err, loginVariableRemedy(true, name))
-	case err != nil && !known && cacert == "":
-		// Guided trust on the delegated path applies only to a genuinely new
-		// entry with no explicit --cacert: an already-registered entry's
-		// rotated CA is a plain-login concern (authenticateAndStore runs the
-		// same offerGuidedTrust against the STORED selector, with the
-		// combined token+CA commit protocol that entry's re-prompt needs),
-		// and an explicit --cacert failure is never eligible for guided
-		// replacement - the user made an explicit trust statement. A new
-		// entry has no prior recorded identity, so there is never a
+	case err != nil && cacert == "" && target.serverProfile == "":
+		// The trust prompt is offered only for a server no profile uses yet
+		// and no explicit --cacert: an explicit --cacert failure is never
+		// eligible for guided replacement, and a CA saved for other
+		// profiles is changed only by auth set-server-ca. A server no
+		// profile uses has no prior recorded identity, so there is never a
 		// changed-identity warning to show here.
-		accepted, version, _, gerr := offerGuidedTrust(ctx, err, p, l.tlsPreflight, canonical, "")
-		if accepted == nil {
+		cand, version, _, gerr := offerGuidedTrust(ctx, err, p, l.tlsPreflight, canonical, "")
+		if cand == nil {
 			err = gerr
 			break
 		}
 		// offerGuidedTrust already proved the candidate re-verifies; building
-		// the probe directly (rather than calling register.Prepare again
-		// with accepted.pem) skips a second, redundant network round trip
-		// against the exact same candidate. caBytes equals caSelector here
-		// because an inline PEM selector resolves to itself unchanged
-		// (register.ResolveCA/config.ResolveCA).
+		// the probe directly skips a second network round trip against the
+		// same candidate. An inline PEM selector resolves to itself.
 		warning := config.UnknownServerVersionWarning
 		if version != "" {
 			_, warning = config.EvalMinVersionSupport(version)
 		}
 		probe = register.Probe{
 			CanonicalURL:    canonical,
-			CASelector:      accepted.pem,
-			CABytes:         accepted.pem,
-			ConnectionBytes: accepted.pem,
+			CASelector:      cand.pem,
+			CABytes:         cand.pem,
+			ConnectionBytes: cand.pem,
 			VersionWarning:  warning,
-			CAFingerprint:   accepted.fingerprint,
+			CAFingerprint:   cand.fingerprint,
 		}
-		err = nil
-	case err != nil && known && cacert == "":
-		// A known entry's rotated CA is a plain-login concern (see above);
-		// point there instead of leaving the operator retrying the --url
-		// spelling, which can never itself re-establish trust for an
-		// existing entry.
-		if ce, ok := errors.AsType[*clierr.Error](err); ok && ce.Code == clierr.CodeTLSTrust {
-			out := ce.WithMessage(clierr.Text(ce.Message+fmt.Sprintf("; %s is already registered", clierr.ShellQuote(name)),
-				clierr.Lead("; sign in to it directly: "), clierr.NewCommand(config.LoginWords).Arg(name))).WithHint("")
-			if login, ok := config.LoginHintFor(name); ok {
-				out = out.WithHintCommand(login)
-			}
-			err = out
-		}
+		accepted, err = true, nil
+	case err != nil && cacert == "":
+		err = knownServerTrustFailure(err, target.serverProfile, register.ServerLabel(canonical))
 	}
 	if err != nil {
 		return runtime.Result{}, err
 	}
-
-	out, err := register.CommitCreateUnderLock(ctx, l.dir, name, probe)
-	if err != nil {
-		return runtime.Result{}, err
+	// The CA a new name took from the profiles at its server keeps their
+	// fingerprint: saving it changes none of them.
+	if probe.CAFingerprint == "" && probe.CASelector == caSelector && caSelector != "" {
+		probe.CAFingerprint = target.caFingerprint
 	}
 
-	var early []string
+	run.urlPath, run.created, run.typedCA = true, !target.known, cacert
+	run.caSelector, run.caBytes, run.caFingerprint = probe.CASelector, probe.CABytes, probe.CAFingerprint
+	run.conn = connectionCA{bytes: probe.ConnectionBytes, fromEnvironment: probe.FromEnvironment}
 	if probe.VersionWarning != "" {
-		early = append(early, probe.VersionWarning)
+		run.early = append(run.early, probe.VersionWarning)
 	}
-	if out.KeptSavedCA {
-		early = append(early, register.KeptSavedCAWarning(out.Name))
+	if target.known {
+		given, gerr := register.CheckGivenCA(name, target.existing, probe)
+		if gerr != nil {
+			return runtime.Result{}, gerr
+		}
+		if given.Kept {
+			run.early = append(run.early, register.KeptSavedCAWarning(name))
+		}
+		run.caSelector, run.caBytes = given.Selector, given.Bytes
+	} else {
+		// A new profile's CA is the server's when no CA was given: the write
+		// is bound to that trust still being the server's. A CA given with
+		// --cacert or accepted at the prompt is saved for every profile at
+		// the server once the credential is stored.
+		run.savesCA = (cacert != "" || accepted) && probe.CASelector != ""
+		run.serverTrust = cacert == "" && !accepted
+		run.serverKnown = target.serverProfile != ""
 	}
-	early = append(early, out.Notices...)
-	return l.authenticateDelegated(ctx, in, p, out.Name, out.CanonicalURL, out.CASelector, out.CABytes,
-		connectionCA{bytes: probe.ConnectionBytes, fromEnvironment: probe.FromEnvironment}, early, out.Created)
+	return l.authenticateAndStore(ctx, in, p, run)
 }
 
-// authenticatePlain authenticates an already-registered entry: no
-// registration ran for this call, so it re-verifies the pinned-trust
-// preflight itself, and an auth failure is final - there is no unlocked
-// registration window behind it to recheck for staleness.
-func (l loginCmd) authenticatePlain(ctx context.Context, in runtime.Input, p runtime.Prompter, name, serverURL, caSelector, caFingerprint string) (runtime.Result, error) {
-	return l.authenticateAndStore(ctx, in, p, name, serverURL, caSelector, "",
-		connectionCA{variable: config.EnvCACertFor(serverURL)}, nil, caFingerprint, false, false)
+// loginConfigLoadError is the error of a login whose config load failed. A
+// refusal Load builds itself (CONFIG_VERSION, or VALIDATION for a version
+// that is not an integer) keeps its code: another build can rewrite
+// config.yaml while the login runs, and the refusal is the same one every
+// command gives for that file. Any other load error is GENERIC.
+func loginConfigLoadError(err error) error {
+	if ce, ok := errors.AsType[*clierr.Error](err); ok {
+		return ce
+	}
+	return clierr.New(clierr.CodeGeneric, "reading config: "+err.Error())
 }
 
-// authenticateDelegated authenticates immediately after this login's own
-// delegated registration committed: caBytes (the saved selector's bytes),
-// conn and the warnings (the probe's
-// version warning, and any credential the registration removed from under
-// the new name) are already known from that registration (re-running the
-// preflight would repeat the same network round trip, and dropping the
-// warnings here would silently lose them - registration produced them,
-// login must still surface them), and a failure gets the stale-hint recheck scoped to the
-// just-closed unlocked registration window. added is threaded straight
-// into LoginResult.
-func (l loginCmd) authenticateDelegated(ctx context.Context, in runtime.Input, p runtime.Prompter, name, serverURL, caSelector, caBytes string, conn connectionCA, warnings []string, added bool) (runtime.Result, error) {
-	return l.authenticateAndStore(ctx, in, p, name, serverURL, caSelector, caBytes, conn, warnings, "", true, added)
-}
-
-// authenticateAndStore runs the auth flow against (name, serverURL,
-// caSelector) and, on success, commits the credential under a fresh
-// config.WithLock acquisition. Only reached through authenticatePlain/
-// authenticateDelegated, which each fix delegated to the right constant
-// for their caller - no call site passes a bare bool literal.
-func (l loginCmd) authenticateAndStore(
-	ctx context.Context, in runtime.Input, p runtime.Prompter,
-	name, serverURL, caSelector, caBytes string, conn connectionCA, earlyWarnings []string, caFingerprint string,
-	delegated, added bool,
-) (runtime.Result, error) {
+// authenticateAndStore runs the auth flow for run and, on success, commits
+// the credential under a fresh config.WithLock acquisition: the profile is
+// written there, after the sign-in, never before it.
+func (l loginCmd) authenticateAndStore(ctx context.Context, in runtime.Input, p runtime.Prompter, run loginRun) (runtime.Result, error) {
+	name, serverURL, caSelector, caBytes := run.name, run.serverURL, run.caSelector, run.caBytes
+	earlyWarnings := run.early
 	// The credential store is resolved before the sign-in, not under the
 	// commit lock: the declaration the commit writes has to be the one this
 	// login resolved against, and a variable that disagrees with the
 	// directory must stop the login before it asks anyone to authenticate.
-	// Every refusal here keeps the early warnings: a registration that
-	// removed a credential left under the new name has already done so.
+	// Every refusal here keeps the early warnings: the warnings of the
+	// probe before the sign-in belong to a step that did happen.
 	declCfg, err := config.Load(config.FilePath(l.dir))
 	if err != nil {
-		return runtime.Result{}, config.WithNotices(clierr.New(clierr.CodeGeneric, "reading config: "+err.Error()), earlyWarnings)
+		return runtime.Result{}, config.WithNotices(loginConfigLoadError(err), earlyWarnings)
 	}
 	observedDeclaration := declCfg.CredentialStore
 	requested := in.String("credential-store")
@@ -516,21 +681,35 @@ func (l loginCmd) authenticateAndStore(
 	// answered before anyone is asked to authenticate: a change that
 	// cannot be made, or a change record that cannot be read, costs no
 	// server-issued token this way. Steps an earlier change left are
-	// replayed under the lock, which then decides; they are not refused
-	// here.
+	// replayed under the lock, which then decides; here only an identity
+	// record of another version that the replay or the plan after it would
+	// read refuses the login.
 	if _, serr := config.LoginStoreChange(l.dir, declCfg, name,
 		policy, config.DeclarationFor(observedDeclaration, requested, policy)); serr != nil {
 		return runtime.Result{}, config.WithNotices(serr, earlyWarnings)
 	}
+	if run.fromHelper {
+		if serr := config.HelperLoginStore(l.dir, declCfg, name, policy, config.DeclarationFor(observedDeclaration, "", policy)); serr != nil {
+			return runtime.Result{}, config.WithNotices(serr, earlyWarnings)
+		}
+	}
+	// A credentials.yaml another version wrote, or one whose version is not
+	// an integer, refuses the login before the sign-in when the store the
+	// login stores into is the file store: the commit would refuse it only
+	// after the server created a token.
+	storeCfg := *declCfg
+	storeCfg.CredentialStore = cmp.Or(requested, observedDeclaration)
+	if cerr := config.CheckCredentialsFileVersion(l.dir, &storeCfg); cerr != nil {
+		return runtime.Result{}, config.WithNotices(cerr, earlyWarnings)
+	}
 
 	isHTTPS := strings.HasPrefix(serverURL, "https://")
-	var pendingTrust *trustCandidate
 	// caBytes is the saved selector's bytes, which the snapshot below binds
 	// the commit to; connBytes is what every request of this login is
 	// verified against: the same bytes, unless RANCHER_CLI_CACERT supplied
 	// the CA.
-	connBytes, viaVariable := conn.bytes, conn.fromEnvironment
-	if !delegated {
+	connBytes, viaVariable := run.conn.bytes, run.conn.fromEnvironment
+	if !run.urlPath {
 		// register.ResolveCA is the one place "resolve CA bytes only
 		// under https, and only when the selector names something" is
 		// encoded - sharing it here keeps this gate from drifting against
@@ -538,12 +717,12 @@ func (l loginCmd) authenticateAndStore(
 		b, raerr := register.ResolveCA(serverURL, caSelector)
 		if raerr != nil {
 			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				clierr.Text(fmt.Sprintf("reading stored CA for server entry %q: %s; restore the file", name, config.CAFileProblem(raerr)),
-					clierr.Lead(", or run: "), clierr.NewCommand(config.DeleteServerWords).Arg(name)))
+				fmt.Sprintf("reading the CA saved for profile %s: %s; restore the file, or replace the CA; ", clierr.ShellQuote(name), config.CAFileProblem(raerr))+
+					loginSaveCARemedy(name))
 		}
 		caBytes, connBytes = b, b
-		if conn.variable != "" {
-			vb, verr := register.ResolveCA(serverURL, conn.variable)
+		if run.conn.variable != "" {
+			vb, verr := register.ResolveCA(serverURL, run.conn.variable)
 			if verr != nil {
 				return runtime.Result{}, clierr.New(clierr.CodeValidation, "reading "+config.EnvCACert+": "+config.CAFileProblem(verr))
 			}
@@ -552,23 +731,14 @@ func (l loginCmd) authenticateAndStore(
 		if isHTTPS && l.tlsPreflight != nil {
 			if _, perr := l.tlsPreflight(ctx, serverURL, connBytes); perr != nil {
 				if viaVariable {
-					// The failure is the variable's: no trust prompt, and no
-					// statement about trust the entry pinned.
+					// The failure is the variable's: no statement about the
+					// CA saved for the server.
 					return runtime.Result{}, variableTrustFailure(perr, loginVariableRemedy(false, name))
 				}
-				accepted, _, declined, gerr := offerGuidedTrust(ctx, perr, p, l.tlsPreflight, serverURL, caFingerprint)
-				if accepted == nil {
-					if declined {
-						return runtime.Result{}, pinnedTrustFailure(gerr, name, register.ServerLabel(serverURL))
-					}
-					// A consent was given but the candidate itself then
-					// failed to re-verify: gerr already describes THAT
-					// candidate, never the entry's still-failing stored
-					// trust - pinnedTrustFailure's message about the entry's
-					// saved CA would misdescribe it.
-					return runtime.Result{}, gerr
-				}
-				pendingTrust = accepted
+				// A login never replaces the CA saved for the profiles at a
+				// server: no trust prompt, and the refusal names the command
+				// that changes it for every profile there.
+				return runtime.Result{}, pinnedTrustFailure(perr, name, register.ServerLabel(serverURL))
 			}
 		}
 	}
@@ -578,31 +748,33 @@ func (l loginCmd) authenticateAndStore(
 		earlyWarnings = append(slices.Clone(earlyWarnings), variableNotice(name, caSelector))
 	}
 
-	// snap binds the commit below to the entry state THIS preflight verified
-	// against - caSelector/caBytes here are always the pre-consent, stored
-	// values (a guided-trust replacement never appears in the snapshot), so
-	// a concurrent writer that changed the entry between this preflight and
-	// the commit is still caught as drift, exactly as an unmodified plain
-	// login already is.
-	snap := register.AuthSnapshot{Name: name, CanonicalURL: serverURL, CASelector: caSelector, CABytes: caBytes}
-	if pendingTrust != nil {
-		// The rest of THIS operation (token acquisition, verify) authenticates
-		// against the just-accepted candidate, never the still-failing stored
-		// CA.
-		connBytes = pendingTrust.pem
+	// snap binds the commit below to what this preflight verified against: a
+	// concurrent writer that changed the profile, created one of the same
+	// name or changed the CA of the server between this preflight and the
+	// commit is caught as drift.
+	snap := register.AuthSnapshot{Name: name, CanonicalURL: serverURL, CASelector: caSelector, CABytes: caBytes,
+		New: run.created, ServerTrust: run.serverTrust, ServerKnown: run.serverKnown}
+	// A login to a profile it was not told the name of says which
+	// one, and whose, before it asks for anything.
+	if !run.created && !run.typed && p.CanPrompt() && !in.Bool("token-stdin") {
+		p.Notice(renewalNotice(name, run.recorded.User.ID, serverURL))
+	}
+	if run.fromHelper {
+		return l.recordFromHelper(ctx, in, run, declCfg, policy, observedDeclaration,
+			connectionCA{bytes: connBytes, fromEnvironment: viaVariable}, snap, earlyWarnings)
 	}
 
 	// st accumulates what each persistence system holds as the login
 	// proceeds, plus every advisory learned so far, so any failure reports
 	// the state reached and keeps the warnings that belong to steps that
 	// did happen.
-	st := token.LoginStates{Config: clierr.ConfigNotWritten}
+	st := token.LoginStates{Config: clierr.ConfigNotWritten, Again: run.again()}
 	st.Warnings = append(st.Warnings, earlyWarnings...)
 	cred, authErr := resolveLoginToken(ctx, serverURL, connBytes, l.idpClient, in, p)
 	bearer := cred.Token
 	viaProvider := cred.Provenance != token.ProvenanceUserSupplied
 	if ae, ok := errors.AsType[*token.AcquireError](authErr); ok {
-		authErr = token.FailAcquire(ae, name)
+		authErr = token.FailAcquireAgain(ae, name, run.again())
 	}
 	// carriesWarnings is set when authErr is built from st, whose warnings
 	// already hold the early ones; any other failure of the sign-in has
@@ -624,15 +796,13 @@ func (l loginCmd) authenticateAndStore(
 		if !carriesWarnings {
 			authErr = config.WithNotices(authErr, earlyWarnings)
 		}
-		// The remedy is a piped login for the entry, which names the entry's
-		// own CA or none (never RANCHER_CLI_CACERT's), since the entry is
-		// registered at this URL by now. A delegated login adds it only if
-		// its recheck finds the entry as registered: for an entry that
-		// changed since, no command is valid, and the decoration says to
-		// check the entry.
-		if delegated {
-			remedy, _ := token.AuthLoginRemedyOf(authErr, declCfg, name, serverURL, caSelector)
-			return runtime.Result{}, decorateDelegatedAuthFailure(ctx, l.dir, authErr, snap, remedy)
+		// The remedy is a piped login for the profile, which names the
+		// profile's own CA or none (never RANCHER_CLI_CACERT's). A failed
+		// first login left no profile: its piped login carries --url and the
+		// --cacert it was given, and a certificate accepted at the prompt,
+		// which has no file, is asked for again.
+		if run.created {
+			return runtime.Result{}, token.AuthLoginRemedy(authErr, declCfg, name, serverURL, run.typedCA)
 		}
 		return runtime.Result{}, token.AuthLoginRemedy(authErr, declCfg, name, serverURL, caSelector)
 	}
@@ -647,21 +817,18 @@ func (l loginCmd) authenticateAndStore(
 	if !viaProvider && !noVerify && l.verify != nil {
 		owner, verr := l.verify(ctx, config.Effective{
 			URL: serverURL, CA: connBytes, Token: bearer, ServerName: name,
-			TLSRemedy: verifyTLSRemedy(delegated, viaVariable, name),
+			TLSRemedy: verifyTLSRemedy(run.urlPath, viaVariable, name),
 		})
 		if verr != nil {
 			// A token for a server whose certificate fails verification helps
 			// no later command, so a certificate failure never suggests
-			// storing it unchecked.
-			if ce, ok := errors.AsType[*clierr.Error](verr); ok && !delegated && ce.Code != clierr.CodeTLSTrust {
+			// storing it unchecked; neither does a failure onto a profile that
+			// records a user, which refuses a token whose user is not known.
+			if ce, ok := errors.AsType[*clierr.Error](verr); ok && ce.Code != clierr.CodeTLSTrust && run.recorded.User.ID == "" {
 				verr = ce.WithMessage(ce.Message + "; re-run with --no-verify to store the token without checking it").
 					WithHint("")
 			}
-			composed := token.FailLogin(verr, clierr.StageCommit, st, cred, name)
-			if delegated {
-				return runtime.Result{}, decorateDelegatedVerifyFailure(ctx, l.dir, composed, snap)
-			}
-			return runtime.Result{}, composed
+			return runtime.Result{}, token.FailLogin(verr, clierr.StageCommit, st, cred, name)
 		}
 		// The request that proved the token also named its owner, which
 		// the login records as a create response's owner is recorded.
@@ -669,42 +836,27 @@ func (l loginCmd) authenticateAndStore(
 		pastedTokenChecked = true
 	}
 
+	// A new profile's CA: the server's, written with the profile, or one this
+	// login was given, written for every profile at the server only once the
+	// credential is stored, so a failed login changes no other profile's CA.
+	var createCA, createFingerprint string
 	var pendingCA *config.PendingTrust
-	if pendingTrust != nil {
-		pendingCA = &config.PendingTrust{CA: pendingTrust.pem, Fingerprint: pendingTrust.fingerprint}
+	switch {
+	case run.created && run.savesCA:
+		pendingCA = &config.PendingTrust{CA: caSelector, Fingerprint: run.caFingerprint}
+	case run.created:
+		createCA, createFingerprint = caSelector, run.caFingerprint
 	}
 	out, perr := config.PersistLoginCredential(ctx, l.dir, config.PersistLoginInput{
 		Name: name, CanonicalURL: serverURL, CAFromEnvironment: viaVariable, MakeDefault: in.Bool("default"),
+		OwnsEntry: run.created, CA: createCA, CAFingerprint: createFingerprint,
 		Provenance: cred.Provenance, TokenRef: cred.Ref, TokenUserID: cred.UserID, TokenAuthConfig: cred.AuthConfig,
 		Bearer: bearer, ExpiresAt: cred.ExpiresAt,
 		Policy: policy, ObservedDeclaration: observedDeclaration,
 		Declaration:  config.DeclarationFor(observedDeclaration, requested, policy),
 		OpenStore:    l.newStore,
 		PendingTrust: pendingCA,
-		PreCheck: func(cfg *config.Config) error {
-			if l.beforeCommitHook != nil {
-				l.beforeCommitHook()
-				// The hook stands in for a writer that lands inside the lock
-				// window, after the primitive read the config: the drift check
-				// below must see what it wrote, so re-read it.
-				fresh, err := config.Load(config.FilePath(l.dir))
-				if err != nil {
-					return err
-				}
-				cfg = fresh
-			}
-			if !register.SnapshotMatchesCurrent(cfg, snap) {
-				ce := clierr.New(clierr.CodeConflict, fmt.Sprintf("server entry %q changed during login", name))
-				if login, ok := config.LoginHintFor(name); ok {
-					ce = ce.WithHintCommand(login)
-				}
-				return ce
-			}
-			if l.byProfile {
-				return selectedLoginUserError(l.selection, name, serverURL, cfg.Servers[name].TokenUserID, cred.UserID)
-			}
-			return nil
-		},
+		PreCheck:     l.commitPreCheck(run, snap, cred.UserID, cred.AuthConfig, cred.Provenance),
 	})
 	st.Warnings = append(st.Warnings, out.Warnings...)
 	st.Config, st.Commit, st.ConfigRecovery = out.ConfigState, out.Commit, out.ConfigRecovery
@@ -714,10 +866,6 @@ func (l loginCmd) authenticateAndStore(
 	}
 	residual := []clierr.TokenFate{}
 	persisted := perr == nil
-	if persisted {
-		st.Warnings = append(st.Warnings, replacedUserWarning(name, out.ReplacedUserID, cred.UserID)...)
-		st.Warnings = append(st.Warnings, replacedAuthConfigWarning(name, out.ReplacedAuthConfig, cred.AuthConfig)...)
-	}
 	// After the run the CLI may ask the server it reached for its install
 	// id with the token the store just took: a token the server issued in
 	// this run, or a pasted token the verify call accepted. A pasted token
@@ -731,32 +879,22 @@ func (l loginCmd) authenticateAndStore(
 		}
 	}
 	if perr != nil {
-		if !errors.Is(perr, config.ErrTokenStoreUnsupported) {
-			// A cancelled operation is reported as cancellation: the local
-			// symptom (a lock timeout, a half-read config) describes the
-			// cancellation, not a fault of its own.
-			primary := perr
-			if cerr := ctx.Err(); cerr != nil {
-				primary = cerr
-			}
-			return runtime.Result{}, token.FailLogin(primary, clierr.StageCommit, st, cred, name)
+		// A cancelled operation is reported as cancellation: the local
+		// symptom (a lock timeout, a half-read config) describes the
+		// cancellation, not a fault of its own.
+		primary := perr
+		if errors.Is(perr, config.ErrTokenStoreUnsupported) {
+			primary = helperCannotStoreError(perr, run, policy, requested, observedDeclaration)
 		}
-		residual = append(residual, token.FinishUnsupportedStore(cred, name, &st)...)
-		if out.ConfigState == clierr.ConfigRollbackFailed {
-			// A read-only store is warn-and-succeed only when the entry went
-			// back to what it was. One that still names the token this
-			// finalizer just revoked is a failure carrying its own recovery.
-			return runtime.Result{}, token.FailLogin(perr, clierr.StageCommit, st, cred, name)
+		if cerr := ctx.Err(); cerr != nil {
+			primary = cerr
 		}
+		st.NoLoginAgain = errors.Is(primary, errProfileIdentityChange)
+		return runtime.Result{}, token.FailLogin(primary, clierr.StageCommit, st, cred, name)
 	}
-	currentServer, currentValid := out.CurrentServer, out.CurrentServerValid
 	if in.Bool("default") && !out.DefaultSet {
-		if perr != nil {
-			st.Warnings = append(st.Warnings, "--default was not applied because nothing was stored")
-		} else {
-			st.Warnings = append(st.Warnings, clierr.Text("--default was not applied because the config file could not be written",
-				clierr.Lead("; make it the default with: "), clierr.NewCommand("auth set-default-profile").Arg(name)))
-		}
+		st.Warnings = append(st.Warnings, clierr.Text("--default was not applied because the config file could not be written",
+			clierr.Lead("; make it the default with: "), clierr.NewCommand("auth set-default-profile").Arg(name)))
 	}
 
 	// verified mirrors the headline choice below exactly: false only when
@@ -780,40 +918,18 @@ func (l loginCmd) authenticateAndStore(
 
 	var retired []clierr.TokenRef
 	if len(out.SupersededTokens) > 0 {
-		rep := token.RetireSuperseded(ctx, l.dir, name, serverURL, cred, out.SupersededTokens)
+		rep := token.RetireSuperseded(ctx, config.ReadStrict, l.dir, name, serverURL, cred, out.SupersededTokens)
 		retired = rep.Retired
 		st.Warnings = append(st.Warnings, rep.Warnings...)
 	}
 
 	res := runtime.Result{Kind: "LoginResult", Data: map[string]any{
-		"server": name, "url": config.DisplayServerURL(serverURL), "currentServer": currentServer, "default": out.DefaultSet, "added": added, "verified": verified,
+		"server": name, "url": config.DisplayServerURL(serverURL), "defaultProfile": out.CurrentServer, "madeDefault": out.DefaultSet, "added": run.created, "verified": verified,
 		"residualTokens": residual, "provenance": string(cred.Provenance), "tokenUserId": cred.UserID,
 		"tokenAuthConfig": cred.AuthConfig, "retiredTokens": retired,
 	}}
 	res.Warnings = st.Warnings
-	var lines []string
-	if added {
-		lines = append(lines, "server "+name+" added")
-	}
-	// Login makes its entry the default only with --default. Say what the
-	// default is after the login, or that there is none, and the ways to use
-	// this profile when it is not the default.
-	use := func(prefix string) string {
-		pass := ""
-		if frag, ok := clierr.FlagFragment("--profile", name); ok && !strings.HasPrefix(name, "-") {
-			pass = ", pass " + frag + " or set RANCHER_CLI_PROFILE"
-		}
-		return clierr.Text(prefix+" to use "+clierr.ShellQuote(name)+pass,
-			clierr.Lead(", or make it the default with: "), clierr.NewCommand("auth set-default-profile").Arg(name))
-	}
-	switch {
-	case out.DefaultSet:
-		lines = append(lines, "default profile set to "+name)
-	case !currentValid:
-		lines = append(lines, use("there is no default profile;"))
-	case currentServer != name:
-		lines = append(lines, use("the default profile is "+clierr.ShellQuote(currentServer)+";"))
-	}
+	lines := resultLines(name, run.created, out)
 	shownURL := config.DisplayServerURL(serverURL)
 	headline := fmt.Sprintf("logged in to %s (%s)", name, shownURL)
 	if !verified {
@@ -827,97 +943,188 @@ func (l loginCmd) authenticateAndStore(
 	return res, nil
 }
 
-// decorateDelegatedAuthFailure scopes a failed delegated login's retry hint
-// to CURRENT state, never historical success: registration and
-// authentication are separated by an unlocked window, so a concurrent
-// delete or repoint during that window must not produce a hint that
-// immediately fails NOT_FOUND or targets changed trust. This recheck is
-// read-only - it writes nothing - and never replaces authErr, which stays
-// the primary error either way. remedy is the piped login of a refusal that
-// has one (the zero value for any other failure): it is the alternative to
-// the undo while the entry is as registered, and its hint is the hint.
-func decorateDelegatedAuthFailure(ctx context.Context, dir string, authErr error, snap register.AuthSnapshot, remedy token.LoginRefusalRemedy) error {
-	return decorateDelegatedFailure(ctx, dir, authErr, snap, "", remedy)
+// resultLines are the lines a login's text output prints under its
+// headline: the profile it created, and what the default profile is after
+// the login, or that there is none, with the ways to use this profile when it
+// is not the default. A login makes its profile the default only with
+// --default.
+func resultLines(name string, created bool, out config.PersistLoginOutcome) []string {
+	var lines []string
+	if created {
+		lines = append(lines, "profile "+name+" created")
+	}
+	use := func(prefix string) string {
+		pass := ""
+		if frag, ok := clierr.FlagFragment("--profile", name); ok && !strings.HasPrefix(name, "-") {
+			pass = ", pass " + frag + " or set RANCHER_CLI_PROFILE"
+		}
+		return clierr.Text(prefix+" to use "+clierr.ShellQuote(name)+pass,
+			clierr.Lead(", or make it the default with: "), clierr.NewCommand("auth set-default-profile").Arg(name))
+	}
+	switch {
+	case out.DefaultSet:
+		lines = append(lines, "default profile set to "+name)
+	case !out.CurrentServerValid:
+		lines = append(lines, use("there is no default profile;"))
+	case out.CurrentServer != name:
+		lines = append(lines, use("the default profile is "+clierr.ShellQuote(out.CurrentServer)+";"))
+	}
+	return lines
 }
 
-// decorateDelegatedVerifyFailure is decorateDelegatedAuthFailure for the
-// verify round-trip specifically: an orphaned registration is the bigger
-// problem, so the undo-the-registration guidance still owns the hint, but
-// --no-verify is a real way out of a verify failure (unlike a plain auth
-// failure, where it would just fail again the same way), so the message names
-// it as the first alternative to the undo instead of fighting the undo
-// guidance for the one hint slot. A TLS_TRUST failure gets no --no-verify
-// option: a token stored for a server whose certificate fails helps no later
-// command.
-func decorateDelegatedVerifyFailure(ctx context.Context, dir string, verifyErr error, snap register.AuthSnapshot) error {
-	extra := "bypass verification with --no-verify"
-	if ce, ok := errors.AsType[*clierr.Error](verifyErr); ok && ce.Code == clierr.CodeTLSTrust {
-		extra = ""
+// helperCannotStoreError is the refusal of a login whose credential helper
+// answered store with unsupported: the token the login created is revoked
+// by the caller, and the remedy is the --from-helper login of the profile,
+// with the --cacert the login was given. A --credential-store the login
+// typed was undone with the rest of it: the remedy says how the helper store
+// gets recorded, and for a directory that declares another store, which no
+// command changes to that helper, it names a different --config. It never
+// sets the variable on the command line, a form some shells do not have.
+func helperCannotStoreError(cause error, run loginRun, policy, requested, declared string) error {
+	store := "the credential store"
+	if helper, ok := config.HelperExecutable(cmp.Or(requested, policy)); ok {
+		store = "credential helper " + clierr.ShellQuote(helper)
 	}
-	return decorateDelegatedFailure(ctx, dir, verifyErr, snap, extra, token.LoginRefusalRemedy{})
+	fromHelper := clierr.NewCommand(config.LoginWords).Arg(run.name).FlagValue("--url", run.serverURL)
+	if run.typedCA != "" {
+		fromHelper = fromHelper.FlagValue("--cacert", run.typedCA)
+	}
+	fromHelper = fromHelper.Flag("--from-helper")
+	head := store + " cannot store a credential: nothing was stored; " +
+		"to record the user of the credential the helper has for " + clierr.ShellQuote(run.name) + " instead"
+	switch {
+	case requested == "" || requested == declared:
+		return clierr.New(clierr.CodeHelperCannotStore, clierr.Text(head, clierr.Lead(", run: "), fromHelper)).
+			WithCause(cause).WithHintCommand(fromHelper)
+	case declared == "":
+		return clierr.New(clierr.CodeHelperCannotStore, clierr.Text(head+", set "+config.EnvCredentialStore+" to "+clierr.ShellQuote(requested)+
+			" for one login, which records it in config.yaml", clierr.Lead(", and run: "), fromHelper)).WithCause(cause)
+	default:
+		// No command changes the declaration to a helper that cannot store,
+		// and a command printed here would name this directory: the remedy
+		// is another directory, in words.
+		cacert := ""
+		if run.typedCA != "" {
+			cacert = ", --cacert " + clierr.ShellQuote(run.typedCA)
+		}
+		return clierr.New(clierr.CodeHelperCannotStore, head+", use a --config directory that is new or declares no credential store. This directory declares "+clierr.ShellQuote(declared)+
+			", and neither --credential-store nor --from-helper changes that. In the other directory, set "+
+			config.EnvCredentialStore+" to "+clierr.ShellQuote(requested)+" for its first login, which records it in that directory's config.yaml. "+
+			"Then log in to "+clierr.ShellQuote(run.name)+" there with --url "+clierr.ShellQuote(config.DisplayServerURL(run.serverURL))+cacert+
+			" and --from-helper, without the sign-in flags and without --credential-store").WithCause(cause)
+	}
 }
 
-// decorateDelegatedFailure is the shared body behind decorateDelegatedAuthFailure
-// and decorateDelegatedVerifyFailure: it rechecks CURRENT state before
-// deciding whether the retry hint is still the undo-the-registration command
-// (entry unchanged) or has to fall back to a plain "check it" pointer (entry
-// changed or vanished since registration). The message is the failure's own
-// text, then extra - a caller's own clause, or "" when there is none - then
-// the remedy, and the undo command or the "check it" pointer last. While the
-// entry is as registered, the remedy (a piped login) adds its command as one
-// more alternative to the undo, and its hint is the hint; once the entry
-// changed it adds only its command-free part, since the command would name
-// the entry as it was. A failure that is not a structured error, or a
-// context already cancelled, skips the recheck and returns failure
-// unchanged, its own hint included, with no remedy.
-func decorateDelegatedFailure(ctx context.Context, dir string, failure error, snap register.AuthSnapshot, extra string, remedy token.LoginRefusalRemedy) error {
-	ce, ok := errors.AsType[*clierr.Error](failure)
-	if !ok || ctx.Err() != nil {
-		// Not a structured error, or cancellation preempts the recheck:
-		// preserve the original error verbatim, its own hint included.
-		return failure
+// recordFromHelper is auth login --from-helper after the trust step: it
+// reads the credential the directory's credential helper holds for the
+// profile, asks the server whose it is, and records that user, storing
+// nothing; a profile it creates is written only then. The credential is the
+// helper's, and no failure revokes it.
+func (l loginCmd) recordFromHelper(ctx context.Context, in runtime.Input, run loginRun, declCfg *config.Config, policy, observed string,
+	conn connectionCA, snap register.AuthSnapshot, early []string) (runtime.Result, error) {
+	name, serverURL := run.name, run.serverURL
+	bearer, err := config.ReadHelperCredential(declCfg, l.dir, config.ServerRef{Name: name, URL: serverURL})
+	if errors.Is(err, config.ErrNoToken) {
+		helper, _ := config.HelperExecutable(policy)
+		again := clierr.NewCommand(config.LoginWords).Arg(name)
+		if run.urlPath {
+			again = again.FlagValue("--url", serverURL)
+			if run.typedCA != "" {
+				again = again.FlagValue("--cacert", run.typedCA)
+			}
+		}
+		err = clierr.New(clierr.CodeHelperHasNoCredential, clierr.Text(fmt.Sprintf(
+			"credential helper %s has no credential for profile %s at %s: the helper must have one for that name and server, or create one; nothing was stored or recorded",
+			clierr.ShellQuote(helper), clierr.ShellQuote(name), config.DisplayServerURL(serverURL)),
+			clierr.Lead("; once it does, run: "), again.Flag("--from-helper")))
 	}
-
-	var current bool
-	lockErr := config.WithLock(ctx, dir, func() error {
-		cfg, err := config.Load(config.FilePath(dir))
+	if err != nil {
+		return runtime.Result{}, config.WithNotices(err, early)
+	}
+	owner := ""
+	if l.verify != nil {
+		owner, err = l.verify(ctx, config.Effective{
+			URL: serverURL, CA: conn.bytes, Token: bearer, ServerName: name,
+			TLSRemedy: verifyTLSRemedy(run.urlPath, conn.fromEnvironment, name),
+		})
 		if err != nil {
-			return err
+			return runtime.Result{}, config.WithNotices(err, early)
 		}
-		current = register.SnapshotMatchesCurrent(cfg, snap)
-		return nil
+	}
+	var createCA, createFingerprint string
+	var pendingCA *config.PendingTrust
+	switch {
+	case run.created && run.savesCA:
+		pendingCA = &config.PendingTrust{CA: run.caSelector, Fingerprint: run.caFingerprint}
+	case run.created:
+		createCA, createFingerprint = run.caSelector, run.caFingerprint
+	}
+	out, perr := config.PersistLoginCredential(ctx, l.dir, config.PersistLoginInput{
+		Name: name, CanonicalURL: serverURL, CAFromEnvironment: conn.fromEnvironment, MakeDefault: in.Bool("default"),
+		OwnsEntry: run.created, CA: createCA, CAFingerprint: createFingerprint, PendingTrust: pendingCA,
+		Provenance: token.ProvenanceUserSupplied, TokenUserID: owner, RecordOnly: true,
+		Policy: policy, ObservedDeclaration: observed, Declaration: config.DeclarationFor(observed, "", policy),
+		OpenStore: l.newStore,
+		PreCheck:  l.commitPreCheck(run, snap, owner, "", token.ProvenanceUserSupplied),
 	})
-	if lockErr != nil || !current {
-		if remedy.Instruction != "" {
-			extra = joinClauses(extra, remedy.Fallback)
+	warnings := append(slices.Clone(early), out.Warnings...)
+	if perr != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			perr = cerr
 		}
-		if extra != "" {
-			extra = "; " + extra
-		}
-		return ce.WithMessage(ce.Message + extra +
-			fmt.Sprintf("; server entry %q may have changed since registration; check it with: ", snap.Name) + clierr.Rancher + " config list-servers").
-			WithHint("")
+		return runtime.Result{}, config.WithNotices(perr, warnings)
 	}
-	if remedy.Instruction != "" {
-		extra = joinClauses(extra, remedy.Instruction)
+	if in.Bool("default") && !out.DefaultSet {
+		warnings = append(warnings, clierr.Text("--default was not applied because the config file could not be written",
+			clierr.Lead("; make it the default with: "), clierr.NewCommand("auth set-default-profile").Arg(name)))
 	}
-	undo := "; undo the registration"
-	if extra != "" {
-		undo = "; " + extra + "; or undo the registration"
-	}
-	out := ce.WithMessage(clierr.Text(ce.Message+undo, clierr.Lead(" with: "), clierr.NewCommand(config.DeleteServerWords).Arg(snap.Name)))
-	switch login, ok := config.LoginHintFor(snap.Name); {
-	case remedy.Instruction != "":
-		return out.WithHint(remedy.Hint)
-	case ok:
-		return out.WithHintCommand(login)
-	}
-	return out.WithHint("")
+	res := runtime.Result{Kind: "LoginResult", Data: map[string]any{
+		"server": name, "url": config.DisplayServerURL(serverURL), "defaultProfile": out.CurrentServer, "madeDefault": out.DefaultSet,
+		"added": run.created, "verified": l.verify != nil, "residualTokens": []clierr.TokenFate{},
+		"provenance": string(token.ProvenanceUserSupplied), "tokenUserId": owner, "tokenAuthConfig": "", "retiredTokens": []clierr.TokenRef(nil),
+	}}
+	res.Warnings = warnings
+	tr := runtime.TextLines(fmt.Sprintf("logged in to %s (%s) with the credential the credential helper has; nothing was stored",
+		name, config.DisplayServerURL(serverURL)), resultLines(name, run.created, out)...)
+	res.Text, res.StyledText = tr.Text, tr.StyledText
+	return res, nil
 }
 
-// joinClauses joins the clauses that are not empty with "; ".
-func joinClauses(clauses ...string) string {
-	return strings.Join(slices.DeleteFunc(clauses, func(c string) bool { return c == "" }), "; ")
+// commitPreCheck is the check under the config lock before a login writes:
+// the profile and the CA of its server are still what the login verified
+// against (snap), and the profile accepts a login of user through authConfig
+// with a credential of kind.
+func (l loginCmd) commitPreCheck(run loginRun, snap register.AuthSnapshot, user, authConfig string, kind clierr.Provenance) func(*config.Config) error {
+	name, serverURL := run.name, run.serverURL
+	return func(cfg *config.Config) error {
+		if l.beforeCommitHook != nil {
+			l.beforeCommitHook()
+			// The hook stands in for a writer that lands inside the lock
+			// window, after the primitive read the config: the drift check
+			// below must see what it wrote, so re-read it.
+			fresh, err := config.Load(config.FilePath(l.dir))
+			if err != nil {
+				return err
+			}
+			cfg = fresh
+		}
+		if !register.SnapshotMatchesCurrent(cfg, snap) {
+			if run.created {
+				return clierr.New(clierr.CodeConflict, fmt.Sprintf(
+					"a profile named %s was created, or the CA of the profiles at %s changed, during this login; nothing was stored; run the command again",
+					clierr.ShellQuote(name), config.DisplayServerURL(serverURL))).WithRetryable(true)
+			}
+			ce := clierr.New(clierr.CodeConflict, fmt.Sprintf("profile %q changed during login", name))
+			if login, ok := config.LoginHintFor(name); ok {
+				ce = ce.WithHintCommand(login)
+			}
+			return ce
+		}
+		if run.created {
+			return nil
+		}
+		return profileIdentityError(name, serverURL, run.origin, run.typed, cfg.Entry(name), user, authConfig, kind)
+	}
 }
 
 // resolveLoginToken returns the credential to store. Its provenance says

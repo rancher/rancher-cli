@@ -30,8 +30,8 @@ func TestBuilderCommandsParseAsArguments(t *testing.T) {
 		setOn  []string
 		values func(v string) []string
 	}{
-		{"a leaf with trailing flags", "config update-server", " --url https://a.invalid", []string{"--url"}, func(v string) []string { return []string{v} }},
-		{"a leaf with the value last", "config delete-server", "", nil, func(v string) []string { return []string{v} }},
+		{"a leaf with trailing flags", "auth set-server-ca", " --cacert ca.pem", []string{"--cacert"}, func(v string) []string { return []string{v} }},
+		{"a leaf with the value last", "auth delete-profile", "", nil, func(v string) []string { return []string{v} }},
 		{"a leaf with two values, the first hostile", "oidc-client rotate-secret", " --timeout 1m", []string{"--timeout"}, func(v string) []string { return []string{v, "client-secret-1"} }},
 		{"a leaf with two values, the second hostile", "oidc-client rotate-secret", " --timeout 1m", []string{"--timeout"}, func(v string) []string { return []string{"my-app", v} }},
 	} {

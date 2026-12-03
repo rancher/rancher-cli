@@ -50,24 +50,27 @@ stdout default
 # request when its --name identifies it, and is no candidate otherwise.
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name e2e-c-test --user-id e2e-admin --auth-provider corp-ldap -o json
 jsonquery stderr data.error.code AUTH
-stderr 'server entry ''e2e'' holds a login made through auth config ''local'', and this exec block names --auth-provider ''corp-ldap'''
+stderr 'profile ''e2e'' has a login made through auth config ''local'', and this exec block names --auth-provider ''corp-ldap'''
 stderr 'rancher --config'
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --user-id e2e-admin --auth-provider corp-ldap -o json
 jsonquery stderr data.error.code NOT_FOUND
 stderr '--auth-provider corp-ldap names no enabled auth config on this server'
 ! stderr 'rancher --config'
 
-# A login that recorded none is checked on the create: the token was made
-# through local, not corp-ldap, so it is revoked and the call fails, and the
-# entry records local, which later calls that identify it are refused for.
+# A login that recorded none is checked on the create. A pasted token
+# records no auth config and a profile's auth config never changes: the
+# pasted login creates its own profile, pasted. Its token was made through
+# local, not corp-ldap, so it is revoked and the call fails, and the profile
+# records local, which later calls that identify it are refused for.
 stdin token.txt
-exec rancher auth login e2e --token-stdin -o json
-! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name e2e-c-test --user-id e2e-admin --auth-provider corp-ldap -o json
+exec rancher auth login pasted --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin -o json
+jsonquery stdout data.tokenAuthConfig ''
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name pasted-c-test --user-id e2e-admin --auth-provider corp-ldap -o json
 jsonquery stderr data.error.code AUTH
 stderr 'was made through auth config ''local'', not ''corp-ldap'''
 stderr 'the token was revoked'
-! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name e2e-c-test --user-id e2e-admin --auth-provider corp-ldap -o json
-stderr 'server entry ''e2e'' holds a login made through auth config ''local'''
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name pasted-c-test --user-id e2e-admin --auth-provider corp-ldap -o json
+stderr 'profile ''pasted'' has a login made through auth config ''local'''
 
 -- token.txt --
 e2e:secret

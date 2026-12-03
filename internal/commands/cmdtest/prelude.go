@@ -1,8 +1,6 @@
 package cmdtest
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -30,8 +28,8 @@ func PreludeDir(t *testing.T) string {
 	t.Setenv(config.EnvCredentialStore, "")
 	keyring.MockInit()
 	dir := t.TempDir()
-	cfg := &config.Config{CredentialStore: "file", CurrentServer: "prod",
-		Servers: map[string]config.Server{"prod": {URL: "https://prod.ex"}}}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod",
+		Profiles: map[string]config.Server{"prod": {URL: "https://prod.ex"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: "https://prod.ex"}, "prod-tok"))
@@ -169,9 +167,14 @@ func RunPreludeRows(t *testing.T, run func(t *testing.T, dir string) ([]string, 
 		{name: "a keychain delete of the command's own entry is retried, and the command's own delete comes after", keychain: true,
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
-				prodAccount = KeychainCopy(t, dir, "prod", "prod-old")
+				id := KeychainCopy(t, dir, "prod", "prod-old")
+				prodAccount = IdentityRecordAccount(t, dir, "prod")
+				require.Equal(t, "profile:"+id+":prod", prodAccount)
+				stored, err := keyring.Get("cli.rancher.io", prodAccount)
+				require.NoError(t, err, "the old copy is in the keychain before the command")
+				require.Equal(t, "prod-old", stored)
 				WriteChangeRecord(t, dir, true, ChangeStep{Kind: "delete", Entry: "prod", Source: "keychain", Token: "prod-old",
-					SourceAccountID: prodAccount})
+					SourceAccountID: id})
 				recordAtFirstWrite = true
 				t.Cleanup(config.SetPersistWriteHookForTest(func(step string) error {
 					if step == "cachebinding" {
@@ -186,7 +189,7 @@ func RunPreludeRows(t *testing.T, run func(t *testing.T, dir string) ([]string, 
 				assert.NoFileExists(t, config.TransitionPath(dir), "the change is finished")
 				assert.False(t, recordAtFirstWrite, "the replay retired prod's identity record before the command's first write")
 				assert.NoFileExists(t, identityRecordPath(dir, "prod"), "and it is gone")
-				_, err := keyring.Get("cli.rancher.io", prodAccount+":prod")
+				_, err := keyring.Get("cli.rancher.io", prodAccount)
 				assert.ErrorIs(t, err, keyring.ErrNotFound, "and so is the old copy")
 			}},
 		{name: "a pin step that moves readers is written, and the command's last write resumes the pauses it held",
@@ -195,7 +198,7 @@ func RunPreludeRows(t *testing.T, run func(t *testing.T, dir string) ([]string, 
 				cfg, err := config.Load(config.FilePath(dir))
 				require.NoError(t, err)
 				cfg.CredentialStore = "auto"
-				cfg.Servers["other"] = config.Server{URL: "https://other.ex", CacheWritesPaused: config.PauseLocked}
+				cfg.SetEntry("other", config.Server{URL: "https://other.ex", CacheWritesPaused: config.PauseLocked})
 				require.NoError(t, cfg.Write())
 				require.NoError(t, config.WritePin(dir, "file"))
 				WriteChangeRecord(t, dir, true, ChangeStep{Kind: "pin", Target: "keychain"})
@@ -353,12 +356,8 @@ func KeychainCopy(t *testing.T, dir, entry, token string) string {
 	return rec.ID
 }
 
-// identityRecordPath is where an entry's keychain identity record lives:
-// credstore-id/, under the SHA-256 of the entry name.
-func identityRecordPath(dir, entry string) string {
-	sum := sha256.Sum256([]byte(entry))
-	return filepath.Join(dir, "credstore-id", hex.EncodeToString(sum[:]))
-}
+// identityRecordPath is where an entry's keychain identity record lives.
+func identityRecordPath(dir, entry string) string { return config.IdentityRecordPath(dir, entry) }
 
 // errCrash stands for the process ending: a write hook panics with it and
 // the test recovers it, so nothing after that write runs.

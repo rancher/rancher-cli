@@ -24,9 +24,9 @@ func TestAMissLeavesAPauseMadeWithoutTheLock(t *testing.T) {
 	dir := pausedPlugin(t, m.URL)
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	e := cfg.Servers["prod"]
+	e := cfg.Entry("prod")
 	e.CacheWritesPaused = config.PauseNoLock
-	cfg.Servers["prod"] = e
+	setEntry(cfg, "prod", e)
 	require.NoError(t, cfg.Write())
 
 	var notices bytes.Buffer
@@ -36,7 +36,7 @@ func TestAMissLeavesAPauseMadeWithoutTheLock(t *testing.T) {
 	assert.Empty(t, served(t, dir, m.URL), "and no record was written for it")
 	after, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
-	assert.Equal(t, config.PauseNoLock, after.Servers["prod"].CacheWritesPaused, "the pause stays for the change that made it")
+	assert.Equal(t, config.PauseNoLock, after.Entry("prod").CacheWritesPaused, "the pause stays for the change that made it")
 	assert.Contains(t, notices.String(), "not caching: a credential change for prod has not finished (see `"+clierr.Rancher+" config status`)",
 		"config status names the reason and what clears it")
 }

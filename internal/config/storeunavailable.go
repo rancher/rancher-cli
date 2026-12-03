@@ -101,7 +101,7 @@ func fileStoreAlternative(cfg *Config, entry string) string {
 	if IsExecLoginEntryName(entry) {
 		return ""
 	}
-	if _, ok := cfg.Servers[entry]; !ok {
+	if _, ok := cfg.LookupEntry(entry); !ok {
 		return ""
 	}
 	login := clierr.NewCommand(LoginWords).Arg(entry).FlagText(" --credential-store file")

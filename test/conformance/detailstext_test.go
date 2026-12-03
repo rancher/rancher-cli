@@ -113,6 +113,20 @@ func TestDetailsTextOfFeatureGates(t *testing.T) {
 	})
 }
 
+// TestDetailsTextOfConfigVersion asserts the default-format text of the
+// CONFIG_VERSION payload, for a file with no version and for one with a
+// version.
+func TestDetailsTextOfConfigVersion(t *testing.T) {
+	t.Parallel()
+	three := int64(3)
+	assertDetailsText(t, []detailsTextCase{
+		{"no version", clierr.ConfigVersionDetails{File: "/d/config.yaml", ExpectedVersion: 2},
+			"error (GENERIC): m\n  file: /d/config.yaml (no version; this release writes 2)\n"},
+		{"a newer version", clierr.ConfigVersionDetails{File: "/d/config.yaml", FoundVersion: &three, ExpectedVersion: 2},
+			"error (GENERIC): m\n  file: /d/config.yaml (version 3; this release writes 2)\n"},
+	})
+}
+
 // TestDetailsTextOfCommittedContext asserts the default-format text of the
 // committed-context payload with safe values, with and without partial
 // output, with an invalid byte, and with a single quote and a hidden
@@ -196,8 +210,8 @@ func TestDetailsTextOfLoginFailure(t *testing.T) {
 			"  session token ext/tok-s: known, marked; cleanup failed: cleanup boom\n" +
 			"  derived token: unknown (kind unknown); cleanup: notAttempted\n" +
 			"  cluster token: known (v3); cleanup: revoked\n" +
-			"  config entry e1 could not be restored; remove it with: rancher config remove e1\n" +
-			"    prior entry: https://old.example, CA inline PEM (12 bytes) fingerprint FP2, last login connected with RANCHER_CLI_CACERT, provenance derived, token ext/tok-p (user u-1, expires 2027-01-01T00:00:00Z), 2 superseded tokens\n" +
+			"  profile or kubectl login e1 could not be restored; remove it with: rancher config remove e1\n" +
+			"    prior state: https://old.example, CA inline PEM (12 bytes) fingerprint FP2, last login connected with RANCHER_CLI_CACERT, provenance derived, token ext/tok-p (user u-1, expires 2027-01-01T00:00:00Z), 2 superseded tokens\n" +
 			"  recover: run it again\n"},
 		{"minimal", clierr.LoginFailureDetails{
 			Primary:         clierr.PrimaryFailure{Message: "m1", Code: "VALIDATION"},
@@ -217,8 +231,8 @@ func TestDetailsTextOfLoginFailure(t *testing.T) {
 			"  stage: authentication\n" +
 			"  credential store: committed\n" +
 			"  kubeconfig token: notCreated\n" +
-			"  config entry e2 could not be restored\n" +
-			"    prior entry: https://o2, CA path /p/ca.pem, token ext/t (expires x), 1 superseded token\n" +
+			"  profile or kubectl login e2 could not be restored\n" +
+			"    prior state: https://o2, CA path /p/ca.pem, token ext/t (expires x), 1 superseded token\n" +
 			"  recover: r2\n"},
 		{"prior with a user only", clierr.LoginFailureDetails{
 			Primary: clierr.PrimaryFailure{Message: "m3", Code: "GENERIC"},
@@ -234,8 +248,8 @@ func TestDetailsTextOfLoginFailure(t *testing.T) {
 			"  failed: m3 (GENERIC)\n" +
 			"  stage: clusterToken\n" +
 			"  cluster token ext/c: known\n" +
-			"  config entry e3 could not be restored\n" +
-			"    prior entry: https://o3, CA system roots, token v3/t3 (user u3)\n" +
+			"  profile or kubectl login e3 could not be restored\n" +
+			"    prior state: https://o3, CA system roots, token v3/t3 (user u3)\n" +
 			"  recover: r3\n"},
 		{"unidentified token and a prior with no token", clierr.LoginFailureDetails{
 			Primary:      clierr.PrimaryFailure{Message: "m4", Code: "GENERIC"},
@@ -249,8 +263,8 @@ func TestDetailsTextOfLoginFailure(t *testing.T) {
 			"  failed: m4 (GENERIC)\n" +
 			"  stage: commit\n" +
 			"  derived token: unidentified (ext), marked\n" +
-			"  config entry e4 could not be restored\n" +
-			"    prior entry: https://o4, CA system roots, provenance userSupplied\n" +
+			"  profile or kubectl login e4 could not be restored\n" +
+			"    prior state: https://o4, CA system roots, provenance userSupplied\n" +
 			"  recover: r4\n"},
 	})
 }
@@ -618,6 +632,7 @@ var detailsRows = map[string]detailsRow{
 	},
 	"internal/clierr PrimeRequiredDetails":         {typ: reflect.TypeFor[clierr.PrimeRequiredDetails](), variants: []detailsVariant{{name: "default"}}},
 	"internal/clierr CapabilityUnsupportedDetails": {typ: reflect.TypeFor[clierr.CapabilityUnsupportedDetails](), variants: []detailsVariant{{name: "default"}}},
+	"internal/clierr ConfigVersionDetails":         {typ: reflect.TypeFor[clierr.ConfigVersionDetails](), variants: []detailsVariant{{name: "default"}}},
 	"internal/clierr CommittedContextDetails": {
 		typ: reflect.TypeFor[clierr.CommittedContextDetails](),
 		variants: []detailsVariant{
@@ -886,7 +901,7 @@ func TestEveryDetailsPayloadShowsItsValuesAsEscapes(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	require.Len(t, keys, 13, "the scan found the 13 payload types: %v", keys)
+	require.Len(t, keys, 14, "the scan found the 14 payload types: %v", keys)
 	for _, key := range keys {
 		assert.Contains(t, detailsRows, key, "%s has no row in detailsRows", key)
 	}
@@ -1266,7 +1281,7 @@ func TestNoDetailsBodyEscapesOrFiltersAValue(t *testing.T) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(loads)) {
 		findings, roots, labels := scanDetailsText(loads[name])
-		assert.Equal(t, 14, roots, "%s: the scan started from every TextDetails method of the production tree", name)
+		assert.Equal(t, 15, roots, "%s: the scan started from every TextDetails method of the production tree", name)
 		assert.Positive(t, labels, "%s: the scan read labels", name)
 		for _, f := range findings {
 			t.Errorf("%s: %s", name, f)
