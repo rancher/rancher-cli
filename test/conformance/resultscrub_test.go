@@ -78,8 +78,6 @@ var resultDataAllowlist = map[string]string{
 	"internal/engine/inspect/pod.go:podCmd.Execute":                     "inspect pod is a read; the object it shows is one a caller may read",
 	"internal/engine/inspect/user.go:userCmd.Execute":                   "inspect user is a read that copies named fields of the objects it reads",
 	"internal/engine/inspect/project.go:projectCmd.Execute":             "inspect project is a read that copies named fields of the objects it reads",
-	"internal/engine/access/clusters.go:clustersCmd.Execute":            "access clusters is a read that copies named fields of the objects it reads",
-	"internal/engine/access/projects.go:projectsCmd.Execute":            "access projects is a read that copies named fields of the objects it reads",
 	"internal/engine/observe/logs.go:logsCmd.Execute":                   "logs reads pods for their names; the result holds names and log lines only",
 }
 

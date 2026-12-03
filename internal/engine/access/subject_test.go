@@ -99,7 +99,7 @@ func TestResolveSubjectRancherUser(t *testing.T) {
 			t.Parallel()
 			p, err := ParseSubject(as, "")
 			require.NoError(t, err)
-			got, err := ResolveSubject(t.Context(), local, attrsFor(local), p)
+			got, err := ResolveSubject(t.Context(), local, attrsFor(local), p, "")
 			require.NoError(t, err)
 			assert.True(t, got.IsRancherUser)
 			assert.Equal(t, AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice A"}, got.Subject)
@@ -131,7 +131,7 @@ func TestResolveSubjectSpecialIdentities(t *testing.T) {
 			t.Parallel()
 			p, err := ParseSubject(c.as, c.typ)
 			require.NoError(t, err)
-			got, err := ResolveSubject(t.Context(), local, attrsFor(local), p)
+			got, err := ResolveSubject(t.Context(), local, attrsFor(local), p, "")
 			require.NoError(t, err)
 			assert.False(t, got.IsRancherUser)
 			assert.Equal(t, c.kind, got.Subject.Kind)
@@ -151,7 +151,7 @@ func TestResolveSubjectUnknownUserIsNotFound(t *testing.T) {
 	for _, as := range []string{"nobody", "github_user://404"} {
 		p, err := ParseSubject(as, "")
 		require.NoError(t, err)
-		_, err = ResolveSubject(t.Context(), local, attrsFor(local), p)
+		_, err = ResolveSubject(t.Context(), local, attrsFor(local), p, "")
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok)
 		assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -190,7 +190,7 @@ func candidateIDs(cands []clierr.Candidate) []string {
 
 func findUserError(t *testing.T, local *fakeClient, raw string) *clierr.Error {
 	t.Helper()
-	_, err := findRancherUser(t.Context(), local, raw)
+	_, err := findRancherUser(t.Context(), local, raw, "")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "want a *clierr.Error, got %v", err)
 	assert.Equal(t, clierr.Rancher+" get users", ce.Hint)
@@ -260,7 +260,7 @@ func TestResolveSubjectBareNameMissListsCandidates(t *testing.T) {
 	local := usersClient(userObj("u-1", "alice", "Alice A", "local://u-1"))
 	p, err := ParseSubject("alic", "")
 	require.NoError(t, err)
-	_, err = ResolveSubject(t.Context(), local, attrsFor(local), p)
+	_, err = ResolveSubject(t.Context(), local, attrsFor(local), p, "")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -367,7 +367,7 @@ func TestResolveSubjectUserAttributeOutcomes(t *testing.T) {
 			tc.setup(local)
 			p, err := ParseSubject("u-abc12", "")
 			require.NoError(t, err)
-			got, err := ResolveSubject(t.Context(), local, attrsFor(local), p)
+			got, err := ResolveSubject(t.Context(), local, attrsFor(local), p, "")
 			if tc.errCode != "" {
 				ce, ok := errors.AsType[*clierr.Error](err)
 				require.True(t, ok, "%v", err)

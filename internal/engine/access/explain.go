@@ -161,7 +161,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 		if groupsIssue != nil {
 			out.Chain, out.ChainIssues = chainPartial, []chainIssue{*groupsIssue}
 		}
-		res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitDenied, Text: explainText(out).Marked()}
+		res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitDenied, Text: explainText(out).Marked(), Warnings: slices.Clone(plan.Warnings)}
 		return withDiscoveryWarning(res, discoveryWarning), nil
 	}
 	var r reviewResult

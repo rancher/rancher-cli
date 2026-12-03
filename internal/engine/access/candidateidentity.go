@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -10,7 +11,6 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
-	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 )
@@ -21,6 +21,12 @@ type candidateIdentity struct {
 	Subject    AccessSubject
 	GroupsFrom GroupsFrom
 	Groups     []string
+	// UserUnread is set when Rancher refused the read of the user whose id
+	// is the binding name: the name is asked about as for a name no user has.
+	UserUnread bool
+	// GroupsUnavailable is set when Rancher refused the read of a Rancher
+	// user's cached groups: Groups holds the two system groups only.
+	GroupsUnavailable *Issue
 }
 
 // groupsCacheWarning states the limit of every group row's knownMembers.
@@ -31,11 +37,14 @@ const groupsCacheWarning = "group rows list only the members Rancher has cached 
 // the fixed identity tables; system:anonymous and other system: usernames
 // need no server. Any other username is looked up with ONE exact GET
 // users/<name> on the management cluster: a hit attaches the display name
-// and the same-named UserAttribute's groups; NOT_FOUND keeps the name
-// under the arbitrary-user rule (system:authenticated only, so a denied
-// answer is unknown); any other error is returned for the caller to turn
-// into the candidate's request issue. The --as resolver is never used: a
-// binding name is never matched against usernames or principal ids.
+// and the same-named UserAttribute's groups; NOT_FOUND and a refused read
+// keep the name under the arbitrary-user rule (system:authenticated only:
+// a denied answer is unknown); a refused UserAttribute read keeps the
+// Rancher user with the two system groups and GroupsUnavailable (a denied
+// answer is unknown too); any other error is returned for the caller to
+// turn into the candidate's request issue. The --as resolver is never used:
+// a binding name is never matched against usernames or principal ids, and
+// the name the review carries is always the binding's.
 func resolveCandidate(ctx context.Context, local engine.ClusterClient, attrs *steve.UserAttributes, c candidate) (candidateIdentity, error) {
 	switch c.Kind {
 	case KindGroup:
@@ -55,30 +64,48 @@ func resolveCandidate(ctx context.Context, local engine.ClusterClient, attrs *st
 	if strings.HasPrefix(c.Name, "system:") {
 		return arbitrary, nil
 	}
-	userKind, _ := kinds.Lookup("user")
-	u, err := local.Get(ctx, userKind.GVR, "", c.Name)
-	if err != nil {
-		if ce, ok := errors.AsType[*clierr.Error](err); ok && ce.Code == clierr.CodeNotFound {
-			return arbitrary, nil
-		}
+	u, read, err := readCandidateUser(ctx, local, c.Name)
+	switch {
+	case err != nil:
 		return candidateIdentity{}, err
+	case read == candidateUserNotFound:
+		return arbitrary, nil
+	case read == candidateUserRefused:
+		arbitrary.UserUnread = true
+		return arbitrary, nil
 	}
 	cached, err := userGroups(ctx, attrs, u.GetName())
 	if err != nil {
 		return candidateIdentity{}, err
 	}
-	if cached.Unavailable != nil {
-		// A review without the cached groups would answer a different
-		// question: the candidate's rows are unknown, with the refusal as
-		// their issue.
-		return candidateIdentity{}, clierr.New(cached.Unavailable.Code, cached.Unavailable.Message).WithRetryable(cached.Unavailable.Retryable)
-	}
 	display, _, _ := unstructured.NestedString(u.Object, "displayName")
 	return candidateIdentity{
-		Subject:    AccessSubject{Kind: KindUser, Name: c.Name, ID: u.GetName(), DisplayName: display},
-		GroupsFrom: GroupsRancherUserAttribute,
-		Groups:     cached.Groups,
+		Subject:           AccessSubject{Kind: KindUser, Name: c.Name, ID: u.GetName(), DisplayName: display},
+		GroupsFrom:        GroupsRancherUserAttribute,
+		Groups:            cached.Groups,
+		GroupsUnavailable: cached.Unavailable,
 	}, nil
+}
+
+// groupsUnknown reports whether a denied answer about the candidate proves
+// nothing: the review was asked without the groups the subject has.
+func (c candidateIdentity) groupsUnknown() bool {
+	return c.GroupsFrom == GroupsAuthenticatedOnly || c.GroupsUnavailable != nil
+}
+
+// unreadUsersWarning is the one warning of a run in which Rancher refused
+// the read of n binding users.
+func unreadUsersWarning(n int) string {
+	return fmt.Sprintf("cannot read Rancher users (Rancher refused the read of %d binding user(s)); each is asked about by the name its binding gives, with %s only: "+
+		"an allowed answer stands, a denied one is reported unknown (%s), and no display name is shown", n, authenticatedGroup, groupsUnknownNote)
+}
+
+// unreadGroupsWarning is the one warning of a run in which Rancher refused
+// the read of the cached groups of n Rancher users; message is the first
+// refusal, in candidate order.
+func unreadGroupsWarning(n int, message string) string {
+	return fmt.Sprintf("the groups Rancher has cached for %d Rancher user(s) were not read: %s; each is asked about with %s and %s only: "+
+		"an allowed answer stands, a denied one is reported unknown (%s)", n, message, authenticatedGroup, cattleAuthenticated, groupsUnknownNote)
 }
 
 // groupMembers reads every UserAttribute once and indexes the user ids by

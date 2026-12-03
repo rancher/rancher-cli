@@ -354,27 +354,40 @@ func TestWhoCanIdentityReadFailureIsTheRowsIssue(t *testing.T) {
 	}
 }
 
-// TestWhoCanRefusedUserAttributeIsTheRowsIssue asserts a Rancher-user
-// candidate whose UserAttribute steve refuses keeps today's row: unknown,
-// source request, the refusal as its issue, no review posted for it, and
-// exit 13; the other candidates are answered.
-func TestWhoCanRefusedUserAttributeIsTheRowsIssue(t *testing.T) {
+// TestWhoCanRefusedUserAttributeAsksWithTheSystemGroups asserts a
+// Rancher-user candidate whose UserAttribute steve refuses is still asked
+// about, with the two system groups: a denied answer is unknown with the
+// note "groups unknown", the row has no issue, the run gives one warning
+// for all such users, and the exit stays 0.
+func TestWhoCanRefusedUserAttributeAsksWithTheSystemGroups(t *testing.T) {
 	serialFanOut(t)
-	f := whoCanFactory(sarAnswer(false, ""), mastersAnswer(), sarAnswer(false, ""))
+	f := whoCanFactory(sarAnswer(false, ""), mastersAnswer(), sarAnswer(false, ""), sarAnswer(true, aliceReason), sarAnswer(false, ""))
 	f.caller.AttrRefusal = attrNoRight
 	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a"}, "get", "pods"), nil)
 	require.NoError(t, err)
 	out := decodeSubjects(t, res)
-	for _, c := range []struct{ name, id string }{{"u-abc12", "u-abc12"}, {"user-vwq4j", "user-vwq4j"}} {
-		row := rowByName(t, out, c.name)
-		assert.Equal(t, MemberRequest, row.Source, c.name)
-		assert.Equal(t, DecisionUnknown, row.Decision, c.name)
-		require.NotNil(t, row.Issue, c.name)
-		assert.Equal(t, clierr.CodeRBAC, row.Issue.Code)
-		assert.Equal(t, "you cannot read userattributes (GET /v1/management.cattle.io.userattributes/"+c.id+" answered 404); Rancher's API shows you no userattributes type"+userAttributesRemedyText, row.Issue.Message)
+	alice := rowByName(t, out, "u-abc12")
+	assert.Equal(t, MemberAuthorizer, alice.Source)
+	assert.Equal(t, DecisionAllowed, alice.Decision, "an allowed answer stands")
+	assert.Nil(t, alice.Issue)
+	admin := rowByName(t, out, "user-vwq4j")
+	assert.Equal(t, MemberAuthorizer, admin.Source)
+	assert.Equal(t, DecisionUnknown, admin.Decision)
+	assert.Equal(t, groupsUnknownNote, admin.Note)
+	assert.Nil(t, admin.Issue)
+	assert.Equal(t, GroupsRancherUserAttribute, admin.GroupsFrom)
+	assert.Equal(t, "Admin", admin.DisplayName, "the user was read")
+	require.Len(t, f.caller.Reviews, 6, "whoami plus one review per candidate")
+	for _, req := range f.caller.Reviews[4:] {
+		groups, _, _ := unstructured.NestedStringSlice(req.Object.Object, "spec", "groups")
+		assert.Equal(t, []string{"system:authenticated", "system:cattle:authenticated"}, groups)
 	}
-	assert.Equal(t, exitUnknown, res.ExitStatus)
-	assert.Len(t, f.caller.Reviews, 4, "whoami plus a review for each candidate whose identity resolved: the two Rancher users have none")
+	assert.Contains(t, res.Warnings, unreadGroupsWarning(2,
+		"you cannot read userattributes (GET /v1/management.cattle.io.userattributes/u-abc12 answered 404); Rancher's API shows you no userattributes type"+userAttributesRemedyText))
+	assert.Zero(t, out.Rollup.Issues)
+	assert.Equal(t, 1, out.Rollup.GroupsUnknown)
+	assert.Equal(t, 0, res.ExitStatus)
+	assert.Contains(t, res.Text, "1 subject(s) with unknown groups could not be ruled out: user-vwq4j")
 }
 
 // TestWhoCanGroupMembersFailureIsAWarning asserts a failed UserAttribute

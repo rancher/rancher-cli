@@ -231,6 +231,28 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	if failure != nil {
 		return runtime.Result{}, failure.Err
 	}
+	// A refused read of users or of cached groups is the same for every
+	// candidate it touches: one warning for each of the two, never one per
+	// row.
+	unreadUsers, unreadGroups, groupsRefusal := 0, 0, ""
+	for _, id := range identities {
+		switch {
+		case id.Issue != nil:
+		case id.Value.UserUnread:
+			unreadUsers++
+		case id.Value.GroupsUnavailable != nil:
+			if unreadGroups == 0 {
+				groupsRefusal = id.Value.GroupsUnavailable.Message
+			}
+			unreadGroups++
+		}
+	}
+	if unreadUsers > 0 {
+		warnings = append(warnings, unreadUsersWarning(unreadUsers))
+	}
+	if unreadGroups > 0 {
+		warnings = append(warnings, unreadGroupsWarning(unreadGroups, groupsRefusal))
+	}
 	var groupCands []candidate
 	for _, cand := range cands {
 		if cachedGroup(cand) {
@@ -275,7 +297,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 			return Outcome{}, r
 		}
 		outcome := classifyAccess(r.resp.Object)
-		if id.Value.GroupsFrom == GroupsAuthenticatedOnly && outcome.Decision == DecisionDenied {
+		if id.Value.groupsUnknown() && outcome.Decision == DecisionDenied {
 			outcome.Decision, outcome.Note = DecisionUnknown, groupsUnknownNote
 		}
 		return outcome, r

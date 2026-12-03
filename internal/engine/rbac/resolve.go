@@ -46,20 +46,21 @@ type ResolvedSubject struct {
 // which the warning says; a refusal is recovered by passing local://<id>.
 var userIDShape = regexp.MustCompile(`^(u|user|m)-[bcdfghjklmnpqrstvwxz2456789]{5,}$`)
 
-// continuesUnread reports whether a user whose read was refused is used as
+// ContinuesUnread reports whether a user whose read was refused is used as
 // typed. id must be a valid object name; a local:// principal always
 // continues, a value without local:// only when it looks like u-lpnxw
-// (userIDShape).
-func continuesUnread(id string, isLocal bool) bool {
+// (userIDShape). Every command that uses a user id unread decides with it.
+func ContinuesUnread(id string, isLocal bool) bool {
 	if len(validation.IsDNS1123Subdomain(id)) > 0 {
 		return false
 	}
 	return isLocal || userIDShape.MatchString(id)
 }
 
-// isRefusedRead reports whether err is the structured RBAC error of a
-// refused read.
-func isRefusedRead(err error) bool {
+// IsRefusedRead reports whether err is the structured RBAC error of a
+// refused read. Every command that continues after a refused read of users
+// decides with it.
+func IsRefusedRead(err error) bool {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	return ok && ce.Code == clierr.CodeRBAC
 }
@@ -72,18 +73,30 @@ func userReadRefusedWarning(rs ResolvedSubject) string {
 		"the CLI does not find bindings made with another principal of the same user", rs.UserID)
 }
 
-// unreadableUserError is the error for a refused read of users when the
-// subject cannot be used as typed: the server's own error with one added
-// sentence that says to pass the user id as local://<id>. Any other error is
-// returned as it is.
-func unreadableUserError(err error, subject string) error {
+// UserIDList is a command whose output shows user ids, and the clause
+// before it that says who may run it and what it shows.
+type UserIDList struct {
+	Clause  string
+	Command clierr.Command
+}
+
+// UnreadableUserError is the error for a refused read of users when the
+// subject cannot be used as typed: the server's own error with the sentence
+// that says to pass the user id as local://<id>, then each list a caller
+// without the read of users may read user ids from, then the command an
+// administrator lists ids with. grant and revoke pass no list. Every command
+// that refuses a subject after a refused read of users words the remedy
+// with it. Any other error is returned as it is.
+func UnreadableUserError(err error, subject string, lists ...UserIDList) error {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	if !ok || ce.Code != clierr.CodeRBAC {
 		return err
 	}
-	return ce.WithMessage(clierr.Text(
-		fmt.Sprintf("%s; the CLI could not read users to find %q; pass the user id as local://<id> (the id is the name of the User object, for example u-lpnxw); an administrator can list ids", ce.Message, subject),
-		clierr.Lead(" with: "), clierr.NewCommand("get users")))
+	text := fmt.Sprintf("%s; the CLI could not read users to find %q; pass the user id as local://<id> (the id is the name of the User object, for example u-lpnxw)", ce.Message, subject)
+	for _, l := range lists {
+		text = clierr.Text(text+l.Clause, clierr.Lead(": "), l.Command)
+	}
+	return ce.WithMessage(clierr.Text(text+"; an administrator can list ids", clierr.Lead(" with: "), clierr.NewCommand("get users")))
 }
 
 // IsSystemUser reports whether u is a system user. It mirrors rancher's
@@ -133,10 +146,10 @@ func ResolveSubject(ctx context.Context, clients engine.ClusterClientFactory, su
 		}
 		obj, err := client.Get(ctx, userKind.GVR, "", id)
 		if err != nil && !clierr.IsNotFound(err) {
-			if isLocal && isRefusedRead(err) && continuesUnread(id, true) {
+			if isLocal && IsRefusedRead(err) && ContinuesUnread(id, true) {
 				return ResolvedSubject{UserID: id, Principal: sub.Principal, UserReadRefused: true}, nil
 			}
-			return ResolvedSubject{}, unreadableUserError(err, sub.Principal)
+			return ResolvedSubject{}, UnreadableUserError(err, sub.Principal)
 		}
 		if err == nil {
 			// A successful Get hit on a system user is TERMINAL for both
@@ -176,7 +189,7 @@ func ResolveSubject(ctx context.Context, clients engine.ClusterClientFactory, su
 
 		list, lerr := client.List(ctx, userKind.GVR, "", "")
 		if lerr != nil {
-			return ResolvedSubject{}, unreadableUserError(lerr, sub.Principal)
+			return ResolvedSubject{}, UnreadableUserError(lerr, sub.Principal)
 		}
 		var owners []*unstructured.Unstructured
 		for i := range list.Items {
@@ -231,15 +244,15 @@ func ResolveSubject(ctx context.Context, clients engine.ClusterClientFactory, su
 		return resolvedFromUser(obj)
 	}
 	if !clierr.IsNotFound(err) {
-		if isRefusedRead(err) && continuesUnread(sub.Bare, false) {
+		if IsRefusedRead(err) && ContinuesUnread(sub.Bare, false) {
 			return ResolvedSubject{UserID: sub.Bare, UserReadRefused: true}, nil
 		}
-		return ResolvedSubject{}, unreadableUserError(err, sub.Bare)
+		return ResolvedSubject{}, UnreadableUserError(err, sub.Bare)
 	}
 
 	list, err := client.List(ctx, userKind.GVR, "", "")
 	if err != nil {
-		return ResolvedSubject{}, unreadableUserError(err, sub.Bare)
+		return ResolvedSubject{}, UnreadableUserError(err, sub.Bare)
 	}
 	var usernameMatches, displayMatches, all []*unstructured.Unstructured
 	for i := range list.Items {

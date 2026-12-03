@@ -61,17 +61,17 @@ func TestSubjectCompletionOffersWhatTheAccessCommandsResolve(t *testing.T) {
 		}
 	}
 	for _, name := range got.Names {
-		u, err := findRancherUser(t.Context(), local, name)
+		u, err := findRancherUser(t.Context(), local, name, "")
 		require.NoError(t, err, "%s is offered, so the commands must resolve it", name)
-		assert.Equal(t, from[name], u.GetName(), "%s must resolve to the user it was offered for", name)
-		username, _, _ := unstructured.NestedString(u.Object, "username")
-		assert.True(t, name == u.GetName() || name == username, "%s is offered, so it must be the id or the username of the user it resolves to", name)
+		assert.Equal(t, from[name], u.ID, "%s must resolve to the user it was offered for", name)
+		username, _, _ := unstructured.NestedString(objects[u.ID].Object, "username")
+		assert.True(t, name == u.ID || name == username, "%s is offered: it must be the id or the username of the user it resolves to", name)
 	}
 	assert.NotContains(t, got.Names, "Jo Display", "a display name nobody has as username is never offered")
 	assert.Contains(t, got.Names, "frank", "a username another user has as display name is offered")
-	frank, err := findRancherUser(t.Context(), local, "frank")
+	frank, err := findRancherUser(t.Context(), local, "frank", "")
 	require.NoError(t, err)
-	assert.Equal(t, "u-frank", frank.GetName(), "frank resolves to the user with that username, never the one with that display name")
+	assert.Equal(t, "u-frank", frank.ID, "frank resolves to the user with that username, never the one with that display name")
 	for i := range list.Items {
 		if userKind.SystemFilter.Matches(list.Items[i].Object) {
 			username, _, _ := unstructured.NestedString(list.Items[i].Object, "username")

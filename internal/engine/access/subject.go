@@ -2,16 +2,11 @@ package access
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
-	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 )
@@ -39,6 +34,10 @@ type ResolvedSubject struct {
 	// cached groups: Groups then holds the two system groups only, and the
 	// issue carries the refusal.
 	GroupsUnavailable *Issue
+	// UserUnreadWarning is set when Rancher refused the read of users and
+	// the typed user id is used unread (findRancherUser): the warning
+	// every answer about the subject carries.
+	UserUnreadWarning string
 }
 
 const (
@@ -100,8 +99,10 @@ func ParseSubject(as, typeFlag string) (ParsedSubject, error) {
 // ResolveSubject turns a parsed subject into the identity Kubernetes
 // sees. Only Rancher users need the management cluster. Their cached groups
 // are read through attrs; a refused read leaves the subject with the two
-// system groups and GroupsUnavailable set, never an error.
-func ResolveSubject(ctx context.Context, local engine.ClusterClient, attrs *steve.UserAttributes, p ParsedSubject) (ResolvedSubject, error) {
+// system groups and GroupsUnavailable set, never an error. A refused read of
+// users continues only with a typed user id (UserUnreadWarning); clusterID
+// is the cluster the remedy of any other refusal names.
+func ResolveSubject(ctx context.Context, local engine.ClusterClient, attrs *steve.UserAttributes, p ParsedSubject, clusterID string) (ResolvedSubject, error) {
 	switch p.Kind {
 	case KindGroup:
 		return ResolvedSubject{Subject: AccessSubject{Kind: KindGroup, Name: p.Raw}, GroupsFrom: GroupsGroupOnly, Groups: []string{p.Raw}}, nil
@@ -119,78 +120,27 @@ func ResolveSubject(ctx context.Context, local engine.ClusterClient, attrs *stev
 	if strings.HasPrefix(p.Raw, "system:") {
 		return ResolvedSubject{Subject: AccessSubject{Kind: KindUser, Name: p.Raw}, GroupsFrom: GroupsAuthenticatedOnly, Groups: []string{authenticatedGroup}}, nil
 	}
-	user, err := findRancherUser(ctx, local, p.Raw)
+	user, err := findRancherUser(ctx, local, p.Raw, clusterID)
 	if err != nil {
 		return ResolvedSubject{}, err
 	}
-	id := user.GetName()
-	display, _, _ := unstructured.NestedString(user.Object, "displayName")
-	principals, _, _ := unstructured.NestedStringSlice(user.Object, "principalIds")
-	cached, err := userGroups(ctx, attrs, id)
+	cached, err := userGroups(ctx, attrs, user.ID)
 	if err != nil {
 		return ResolvedSubject{}, err
 	}
-	return ResolvedSubject{
-		Subject:           AccessSubject{Kind: KindUser, Name: id, ID: id, DisplayName: display},
-		IsRancherUser:     true,
-		PrincipalIDs:      principals,
+	out := ResolvedSubject{
+		Subject:           user.subject(),
+		IsRancherUser:     !user.Unread,
+		PrincipalIDs:      user.PrincipalIDs,
 		GroupsFrom:        GroupsRancherUserAttribute,
 		Groups:            cached.Groups,
 		GroupAliases:      cached.aliases(),
 		GroupsUnavailable: cached.Unavailable,
-	}, nil
-}
-
-// findRancherUser resolves a user by exact id, then username, then
-// principal id. It never provisions and never guesses an id.
-func findRancherUser(ctx context.Context, local engine.ClusterClient, raw string) (*unstructured.Unstructured, error) {
-	userKind, _ := kinds.Lookup("user")
-	if !strings.Contains(raw, "://") {
-		if u, err := local.Get(ctx, userKind.GVR, "", raw); err == nil {
-			return u, nil
-		} else if ce, ok := errors.AsType[*clierr.Error](err); !ok || ce.Code != clierr.CodeNotFound {
-			return nil, err
-		}
 	}
-	list, err := local.List(ctx, userKind.GVR, "", "")
-	if err != nil {
-		return nil, err
+	if user.Unread {
+		out.UserUnreadWarning = unreadUserWarning(user)
 	}
-	var matches []*unstructured.Unstructured
-	for i := range list.Items {
-		u := &list.Items[i]
-		username, _, _ := unstructured.NestedString(u.Object, "username")
-		principals, _, _ := unstructured.NestedStringSlice(u.Object, "principalIds")
-		if username == raw || slices.Contains(principals, raw) {
-			matches = append(matches, u)
-		}
-	}
-	switch len(matches) {
-	case 1:
-		return matches[0], nil
-	case 0:
-		e := clierr.New(clierr.CodeNotFound, fmt.Sprintf("user %s not found", clierr.IDText(raw))).WithHintCommand(clierr.NewCommand("get users"))
-		// A principal or a system: value has no name to match near.
-		if !strings.Contains(raw, "://") && !strings.HasPrefix(raw, "system:") {
-			var nonSystem []*unstructured.Unstructured
-			for i := range list.Items {
-				if !rbac.IsSystemUser(&list.Items[i]) {
-					nonSystem = append(nonSystem, &list.Items[i])
-				}
-			}
-			e = e.WithCandidatesCut(rbac.SubjectCandidates(nonSystem, raw), clierr.CandidateLimit)
-		}
-		return nil, e
-	default:
-		cands := make([]clierr.Candidate, 0, len(matches))
-		for _, u := range matches {
-			cands = append(cands, rbac.UserCandidate(u))
-		}
-		return nil, clierr.New(clierr.CodeAmbiguousSelection,
-			fmt.Sprintf("%d users match %s; pass the user id", len(matches), clierr.IDText(raw))).
-			WithHintCommand(clierr.NewCommand("get users")).
-			WithCandidates(cands)
-	}
+	return out, nil
 }
 
 // cachedGroups is what userGroups read: the groups a SubjectAccessReview

@@ -53,7 +53,6 @@ var errorCopies = []struct {
 	{"internal/engine/resources/deleteproject.go", "deleteProjectCmd.projectFailed", fieldsAssigned, "keeps OutcomeUnknown on the error it returns, the project delete's own; the project's outcome copies the code and message only"},
 	{"internal/engine/resources/deleteproject.go", "deleteProjectCmd.projectChanged", fieldsAssigned, "drops OutcomeUnknown; it follows a 409 of the project delete, a response that says the server did not apply it"},
 	{"internal/engine/rbac/revoke.go", "partialFailure", fieldsAssigned, "drops OutcomeUnknown: the partial-failure error of revoke does not carry it yet, and REFERENCE.md says so"},
-	{"internal/engine/access/candidateidentity.go", "resolveCandidate", rebuiltError, "drops OutcomeUnknown; it rebuilds the error of a read of the candidate's cached groups, never a write"},
 	{"internal/engine/access/whocan.go", "whoCanCmd.Execute", rebuiltError, "drops OutcomeUnknown; it rebuilds the issue of a candidate's identity, which comes from reads, never a write"},
 	{"internal/commands/skill/skill.go", "skillStatusCmd.Execute", fieldsInCallChain, "drops OutcomeUnknown; it rebuilds an error of the local skill status check, which sends no request"},
 	{"internal/engine/access/types.go", "issueFrom", fieldsInLiteral, "drops OutcomeUnknown: access.Issue has no such field; it copies errors of reads and reviews, never a write"},

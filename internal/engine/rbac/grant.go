@@ -140,7 +140,7 @@ func (c grantCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, ru
 		if ctx.Err() != nil {
 			return safety.Effect{}, nil, ctx.Err()
 		}
-		if !isRefusedRead(err) {
+		if !IsRefusedRead(err) {
 			return safety.Effect{}, nil, err
 		}
 		warnings = append(warnings, bindingListRefusedWarning)

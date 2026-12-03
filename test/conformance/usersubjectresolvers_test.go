@@ -33,9 +33,7 @@ var userLookups = map[string]string{
 	"internal/engine/rbac.revokeCmd.Plan":     userLookupResolverRow,
 	"internal/engine/access.findRancherUser":  userLookupAccessRow,
 
-	"internal/engine/access.enrichCaller":            userLookupReadsByID + "gets the caller's User by the username the server reports, which is the user id",
-	"internal/engine/access.readProvenance":          userLookupReadsByID + "gets the User by the name of a subject already resolved, which is the user id",
-	"internal/engine/access.resolveCandidate":        userLookupReadsByID + "gets the User by the name a binding names, which is the user id",
+	"internal/engine/access.getUser":                 userLookupReadsByID + "gets the User whose id is the name given: the --as value in findRancherUser, a binding name in readCandidateUser, the username the server reports for the caller in enrichCaller and readProvenance",
 	"internal/engine/inspect.systemPrincipalPrefix":  userLookupReadsByID + "reads the user kind row's system filter prefix, no user objects",
 	"internal/engine/inspect.userCmd.Describe":       userLookupReadsByID + "reads the user kind row's aliases for the command description",
 	"internal/engine/inspect.userCmd.Execute":        userLookupReadsByID + "resolves its argument through rbac.ResolveInspectUser, which has a row, then gets the User by the resolved id",

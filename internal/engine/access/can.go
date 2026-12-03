@@ -392,7 +392,7 @@ func (c *canCmd) renderDenial(out canResult, scope Scope, plan identityPlan, clu
 		}
 		out.Rollup = &rollup
 	}
-	return runtime.Result{Kind: "AccessDecision", Data: out, ExitStatus: exitDenied, Text: canText(out, false).Marked()}
+	return runtime.Result{Kind: "AccessDecision", Data: out, ExitStatus: exitDenied, Text: canText(out, false).Marked(), Warnings: slices.Clone(plan.Warnings)}
 }
 
 // sarUser is the SubjectAccessReview's spec.user for a subject: empty for

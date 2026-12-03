@@ -675,17 +675,17 @@ func TestResolveSubjectRefusedLocalInvalidNameFails(t *testing.T) {
 func TestContinuesUnreadShape(t *testing.T) {
 	t.Parallel()
 	for _, id := range []string{"u-lpnxw", "u-ksjbl", "u-ghbw5", "m-bcdfg", "user-bcdfg", "u-bcdfghjklm"} {
-		assert.True(t, continuesUnread(id, false), id)
+		assert.True(t, ContinuesUnread(id, false), id)
 	}
 	for _, id := range []string{"u-abcde", "u-abc", "user-a", "user-b", "user-alice", "u-admin", "m-smith", "jane",
 		"Jane", "u-LPNXW", "u-lpn/xw", "", strings.Repeat("u", 300),
 		"u-wx3sx2pm3y", "u-ffq6mgr5je", "u-" + strings.Repeat("b", 300)} {
-		assert.False(t, continuesUnread(id, false), id)
+		assert.False(t, ContinuesUnread(id, false), id)
 	}
-	assert.True(t, continuesUnread("jane", true), "a local:// principal continues with any valid object name")
-	assert.True(t, continuesUnread("u-abc", true))
+	assert.True(t, ContinuesUnread("jane", true), "a local:// principal continues with any valid object name")
+	assert.True(t, ContinuesUnread("u-abc", true))
 	for _, id := range []string{"Jane", "a/b", "", strings.Repeat("u", 300)} {
-		assert.False(t, continuesUnread(id, true), id)
+		assert.False(t, ContinuesUnread(id, true), id)
 	}
 }
 

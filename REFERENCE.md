@@ -3576,6 +3576,35 @@ source (`authorizer`, `rancherProxy`, `scopeDiscovery`, `request`,
 `mixed`) and identity (`caller`, `impersonated`,
 `subjectAccessReview`).
 
+`access can`, `explain`, `list`, `clusters` and `projects` find a `--as`
+user by reading Rancher's users: `get` on `users.management.cattle.io` for
+a user id, bare or as `local://<id>`, and `list` for a username or a
+principal, and for `local://<id>` when the `get` is refused. Rancher's
+cluster-owner role grants neither. When Rancher refuses the read, the
+command uses the id exactly as typed if the value is `local://<id>`, or an
+id that looks like `u-lpnxw` without `local://` (the rule `grant` follows;
+pass an id Rancher derived from an external principal, which may not look
+like that, as `local://<id>`). An id whose `get` Rancher answers with not
+found never goes on as typed: `local://<id>` fails with NOT_FOUND, and a
+bare id is then looked up as a username. The command then asks with the
+groups Rancher has cached for the id, when it can read them, and
+`system:authenticated` and `system:cattle:authenticated`, the groups
+Rancher gives every user, and warns that the CLI could not check that a
+user with this id exists: an id no user has is answered as a Rancher user
+with no bindings of its own. A username, an id that does not look like
+`u-lpnxw`, or a principal other than `local://<id>` fails with Rancher's
+refusal (RBAC, exit 6) and advice to pass the user id as `local://<id>`:
+a cluster member can read user ids, not usernames, in the MEMBER column
+of `rancher get clusterroletemplatebindings --cluster <cluster>`, a
+project member in the MEMBER column of `rancher get
+projectroletemplatebindings --project <project> --cluster <cluster>`, and
+an administrator can list ids with `rancher get users`. An id picked from
+those lists for a username is a guess; ask for the id instead.
+The CLI sends only a user id it read, the id of a typed `local://<id>`,
+or a value that looks like `u-lpnxw`:
+Rancher's proxy takes the impersonated user as a user id, and the
+cluster's bindings name users by id.
+
 Every `access` command runs under one time limit for the whole command:
 discovery, identity reads and every review share it, at most five
 reviews in flight at once. The default is 60 s; `--timeout <duration>`
@@ -3604,18 +3633,27 @@ namespace with `--project` or `--all-namespaces`), and lists who is
 allowed; denied subjects are listed with `--show-denied`. A binding user
 that is a Rancher user is asked with the group principals Rancher has
 cached for it, read through Rancher's `/v1` API (when Rancher refuses the
-read, that user's rows are `unknown`, each with the refusal as its issue);
+read, the user is asked with `system:authenticated` and
+`system:cattle:authenticated` only: an allowed answer stands, a denied one
+is reported as `unknown` with the note "groups unknown" as below, and one
+warning for the run says so);
 a group is asked as itself and lists, under
 `knownMembers`, the users Rancher has cached in it (users who have logged
 in - groups are not expanded further). The members come from listing every
 UserAttribute through `/v1`, which needs `list` on
 `userattributes.management.cattle.io`; without it a warning says so and no
-`knownMembers` are claimed; a username with no Rancher User is
-asked with `system:authenticated` only, so an allowed answer is definite
-and a denied one is reported as `unknown` ("groups unknown"), folded into
-one text line and counted in `rollup.groupsUnknown`. Every Kubernetes
-cluster binds such users (`system:kube-scheduler`, ...), which is why
-they never affect the exit code. With several namespaces there is one row
+`knownMembers` are claimed; a username with no Rancher User, and a
+binding user the CLI cannot look up because Rancher refuses the read
+(`get` on `users.management.cattle.io`, which Rancher's cluster-owner role
+does not grant), are asked by their binding name with `system:authenticated`
+only: an allowed answer is definite and a denied one is reported as
+`unknown` ("groups unknown"), folded into one text line and counted in
+`rollup.groupsUnknown`. Every Kubernetes cluster binds users with no
+Rancher User (`system:kube-scheduler`, ...), which is why they never
+affect the exit code; a refused read of users or of their cached groups
+gives one warning for the run instead. Exit 0 therefore does not mean
+every row was answered: rows reported `unknown` with the note "groups
+unknown" are counted in `rollup.groupsUnknown`. With several namespaces there is one row
 per subject per namespace; rows the server attributes to the same
 ClusterRoleBinding in every namespace collapse to `namespace: "*"`. Exit
 13 when a row has a request issue or is unknown because the authorizer
@@ -3705,7 +3743,10 @@ visible project with a ProjectRoleTemplateBinding naming the subject is in
 own `complete` is true only when every read the match depends on
 succeeded: the ProjectRoleTemplateBinding LIST, the UserAttribute (the
 cached group principals, read through Rancher's `/v1` API) and, when you ask about yourself, your own User
-(its principal ids; a `--as` user arrives resolved with them). When one of
+(its principal ids; a `--as` user arrives resolved with them, but a
+`--as` user id that Rancher refused to read carries no principal ids read
+from Rancher (a typed `local://<id>` carries only itself): `complete` is
+then false and `inheritedAccess` is `null`). When one of
 those failed, proven memberships stay, `complete` is false and their
 `grants` are `null`. `memberOf` itself is `null` only when the
 ProjectRoleTemplateBinding read failed ("membership not determined"). A

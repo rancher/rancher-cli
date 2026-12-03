@@ -24,6 +24,21 @@ each; `--project` and `-A` give one row per subject per namespace). Read
 subject Rancher knows no groups for - "could not be ruled out", never
 "no" - and does not change the exit code; `data.rollup.outsideCandidateSet`
 names what the answer cannot see.
+`--as` reads Rancher users to find the user (`get` on
+`users.management.cattle.io` for a user id, `list` for a username), and a
+cluster owner may do neither. When Rancher refuses the read, pass
+`local://<id>`; an id that looks like `u-7q9kc` also works bare. The
+command continues and warns that the user was not checked (an id no user
+has is answered as a Rancher user with no bindings of its own; relay the
+warning). A username then fails with RBAC (exit 6). The MEMBER column of
+`rancher get clusterroletemplatebindings --cluster <c>` (and of
+`rancher get projectroletemplatebindings --project <p> --cluster <c>`)
+lists user ids, not usernames: never pick an id from it for a username;
+ask the user for the id. `who-can` asks about a binding user it cannot
+read under the name the binding gives, and about a user whose cached
+groups it cannot read with the two system groups, with one warning for
+each: an allowed row stands, a denied one is `unknown` with note `groups
+unknown`, as above, and exit 0 does not mean every row was answered.
 `rancher access explain <verb> <resource> --cluster <c> [-n <ns>] [--as <subject>]`
 says why: read `data.decision` and `data.reason` first, then `data.tree`
 (the binding the server accepted, its role's covering rules, and the

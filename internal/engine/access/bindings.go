@@ -162,9 +162,8 @@ func readProvenance(ctx context.Context, local engine.ClusterClient, attrs *stev
 		return nil
 	}
 
-	userKind, _ := kinds.Lookup("user")
 	if !in.Resolved {
-		u, err := local.Get(ctx, userKind.GVR, "", in.Subject.Name)
+		u, err := getUser(ctx, local, in.Subject.Name)
 		switch {
 		case err == nil:
 			out.Subject.ID = u.GetName()

@@ -8,8 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
@@ -219,18 +217,22 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	subject := AccessSubject{Kind: KindUser, Name: caller.Username}
 	identity := IdentityCaller
 	pin := provenanceInput{Subject: subject}
+	var warnings []string
 	if as.Raw != "" {
-		u, err := findRancherUser(ctx, local, as.Raw)
+		u, err := findRancherUser(ctx, local, as.Raw, "")
 		if err != nil {
 			return runtime.Result{}, budgetError(ctx, err, "subject resolution")
 		}
-		display, _, _ := unstructured.NestedString(u.Object, "displayName")
-		principals, _, _ := unstructured.NestedStringSlice(u.Object, "principalIds")
-		resolved := AccessSubject{Kind: KindUser, Name: u.GetName(), ID: u.GetName(), DisplayName: display}
-		pin = provenanceInput{Subject: resolved, PrincipalIDs: principals, Resolved: true}
+		resolved := u.subject()
+		pin = provenanceInput{Subject: resolved, PrincipalIDs: u.PrincipalIDs, Resolved: true}
 		subject = resolved
 		if resolved.Name != caller.Username {
 			identity = IdentityImpersonated
+			if u.Unread {
+				// The caller's own answer needs no warning: the identity
+				// review reported that user id for the caller.
+				warnings = append(warnings, unreadUserWarning(u))
+			}
 		}
 	}
 
@@ -271,7 +273,7 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	if !out.Rollup.Complete {
 		exit = exitUnknown
 	}
-	return runtime.Result{Kind: "AccessClusters", Data: out, ExitStatus: exit,
+	return runtime.Result{Kind: "AccessClusters", Data: out, ExitStatus: exit, Warnings: warnings,
 		Text: clustersText(out, false).Marked(), WideText: clustersText(out, true).Marked()}, nil
 }
 

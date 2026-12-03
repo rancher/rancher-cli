@@ -120,9 +120,15 @@ func planIdentity(ctx context.Context, clients engine.ClusterClientFactory, call
 	if as.Raw == "" {
 		return identityPlan{Subject: callerSubject, Identity: IdentityCaller, Client: callerClient, AsCaller: true, PrincipalIDs: callerPrincipals}, nil
 	}
-	resolved, err := ResolveSubject(ctx, local, attrs, as)
+	resolved, err := ResolveSubject(ctx, local, attrs, as, clusterID)
 	if err != nil {
 		return identityPlan{}, err
+	}
+	// The caller's own review needs no warning about an unread user: the
+	// server's SelfSubjectReview reported that user id for the caller.
+	var warnings []string
+	if resolved.UserUnreadWarning != "" {
+		warnings = []string{resolved.UserUnreadWarning}
 	}
 	if isCallerSubject(resolved.Subject, caller) {
 		groups := resolved.Groups
@@ -134,9 +140,9 @@ func planIdentity(ctx context.Context, clients engine.ClusterClientFactory, call
 		return identityPlan{Subject: resolved.Subject, Identity: IdentityCaller, Client: callerClient, AsCaller: true, Groups: groups, PrincipalIDs: resolved.PrincipalIDs}, nil
 	}
 	sarPlan := identityPlan{Subject: resolved.Subject, Identity: IdentitySAR, GroupsFrom: resolved.GroupsFrom, Groups: resolved.Groups, PrincipalIDs: resolved.PrincipalIDs, Client: callerClient,
-		GroupAliases: resolved.GroupAliases, GroupsUnavailable: resolved.GroupsUnavailable}
+		GroupAliases: resolved.GroupAliases, GroupsUnavailable: resolved.GroupsUnavailable, Warnings: slices.Clone(warnings)}
 	if resolved.GroupsUnavailable != nil {
-		sarPlan.Warnings = []string{groupsUnavailableWarning(resolved)}
+		sarPlan.Warnings = append(sarPlan.Warnings, groupsUnavailableWarning(resolved))
 	}
 	if resolved.Subject.Kind == KindGroup || resolved.GroupsFrom == GroupsAnonymousIdentity {
 		// Nothing to impersonate: a group is not an identity and the
@@ -163,7 +169,7 @@ func planIdentity(ctx context.Context, clients engine.ClusterClientFactory, call
 			return sarFallback(sarPlan, forList, resolved, clusterID)
 		}
 		return identityPlan{Subject: resolved.Subject, Identity: IdentityImpersonated, Client: impersonated, Groups: resolved.Groups, PrincipalIDs: resolved.PrincipalIDs,
-			GroupsUnavailable: resolved.GroupsUnavailable}, nil
+			GroupsUnavailable: resolved.GroupsUnavailable, Warnings: warnings}, nil
 	case outcomeImpersonationRefused:
 		return sarFallback(sarPlan, forList, resolved, clusterID)
 	case outcomeNoClusterAccess:
@@ -172,7 +178,7 @@ func planIdentity(ctx context.Context, clients engine.ClusterClientFactory, call
 			note += " (no ClusterRoleTemplateBinding or ProjectRoleTemplateBinding grants it)"
 		}
 		return identityPlan{Subject: resolved.Subject, Identity: IdentityImpersonated, Client: impersonated, Groups: resolved.Groups, PrincipalIDs: resolved.PrincipalIDs, Denied: &proxyDenial{Note: note},
-			GroupsUnavailable: resolved.GroupsUnavailable}, nil
+			GroupsUnavailable: resolved.GroupsUnavailable, Warnings: warnings}, nil
 	case outcomeSubjectNotFound:
 		// The proxy could not impersonate the service account because it
 		// (or its namespace) does not exist on the cluster: a refusal
@@ -210,8 +216,7 @@ func isCallerSubject(subject AccessSubject, caller callerIdentity) bool {
 // bare name (best-effort, never an error).
 func enrichCaller(ctx context.Context, local engine.ClusterClient, username string) (AccessSubject, []string) {
 	subject := AccessSubject{Kind: KindUser, Name: username}
-	userKind, _ := kinds.Lookup("user")
-	u, err := local.Get(ctx, userKind.GVR, "", username)
+	u, err := getUser(ctx, local, username)
 	if err != nil {
 		return subject, nil
 	}

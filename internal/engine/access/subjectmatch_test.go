@@ -68,13 +68,13 @@ func TestAccessUserLookupMatchesNoDisplayName(t *testing.T) {
 				objects[u.GetName()] = u
 			}
 			local := &fakeClient{Objects: objects, Lists: map[string]*unstructured.UnstructuredList{"users||": list}}
-			u, err := findRancherUser(t.Context(), local, tc.value)
+			u, err := findRancherUser(t.Context(), local, tc.value, "")
 			if tc.resolvesTo == "" {
 				require.Error(t, err, "findRancherUser resolved %q, which only a display name matches", tc.value)
 				return
 			}
 			require.NoError(t, err, "findRancherUser must resolve %q", tc.value)
-			assert.Equal(t, tc.resolvesTo, u.GetName(), "findRancherUser resolved %q to the wrong user", tc.value)
+			assert.Equal(t, tc.resolvesTo, u.ID, "findRancherUser resolved %q to the wrong user", tc.value)
 		})
 	}
 }

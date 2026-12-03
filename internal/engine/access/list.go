@@ -173,7 +173,7 @@ func (c *listCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Promp
 		out.Note = plan.Denied.Note
 		out.ResultSource = SourceRancherProxy
 		out.Rollup = listRollup{Namespaces: len(scope.targets)}
-		return runtime.Result{Kind: "AccessRules", Data: out, ExitStatus: exitUnknown, Text: listText(out, implicitDefault).Marked(), WideText: listWideText(out).Marked()}, nil
+		return runtime.Result{Kind: "AccessRules", Data: out, ExitStatus: exitUnknown, Text: listText(out, implicitDefault).Marked(), WideText: listWideText(out).Marked(), Warnings: slices.Clone(plan.Warnings)}, nil
 	}
 	ask := func(ctx context.Context, ns string) (listNamespace, reviewResult) {
 		r := postReview(ctx, plan.Client, engine.ReviewSelfSubjectRules, rulesReviewObject(ns))
@@ -214,7 +214,7 @@ func (c *listCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Promp
 	if !out.Rollup.Complete {
 		exit = exitUnknown
 	}
-	return runtime.Result{Kind: "AccessRules", Data: out, ExitStatus: exit, Text: listText(out, implicitDefault).Marked(), WideText: listWideText(out).Marked()}, nil
+	return runtime.Result{Kind: "AccessRules", Data: out, ExitStatus: exit, Text: listText(out, implicitDefault).Marked(), WideText: listWideText(out).Marked(), Warnings: slices.Clone(plan.Warnings)}, nil
 }
 
 // rulesFrom canonicalizes one SelfSubjectRulesReview status.

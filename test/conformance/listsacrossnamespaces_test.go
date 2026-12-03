@@ -29,7 +29,7 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/access/chain.go:aggregatedRoles":                        reasonAcrossTheCluster,
 	"internal/engine/access/identity.go:noRancherBindingsFor":                reasonAcrossTheCluster,
 	"internal/engine/access/scope.go:resolveScope":                           "lists the namespaces of the cluster for access --all-namespaces; a caller who cannot list them is refused",
-	"internal/engine/access/subject.go:findRancherUser":                      reasonAcrossTheCluster,
+	"internal/engine/access/userread.go:findRancherUser":                     reasonAcrossTheCluster,
 	"internal/engine/catalog/charts.go:enabledRepos":                         reasonAcrossTheCluster,
 	"internal/engine/catalog/extensionadd.go:Plan":                           reasonAcrossTheCluster,
 	"internal/engine/catalog/extensionlist.go:listUIPlugins":                 reasonAcrossTheCluster,

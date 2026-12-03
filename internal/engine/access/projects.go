@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/access/complete"
@@ -271,18 +269,24 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	subject := AccessSubject{Kind: KindUser, Name: caller.Username}
 	identity := IdentityCaller
 	pin := provenanceInput{Subject: subject}
+	var warnings []string
+	unread := false
 	if as.Raw != "" {
-		u, err := findRancherUser(ctx, local, as.Raw)
+		u, err := findRancherUser(ctx, local, as.Raw, clusterArg)
 		if err != nil {
 			return runtime.Result{}, budgetError(ctx, err, "subject resolution")
 		}
-		display, _, _ := unstructured.NestedString(u.Object, "displayName")
-		principals, _, _ := unstructured.NestedStringSlice(u.Object, "principalIds")
-		resolved := AccessSubject{Kind: KindUser, Name: u.GetName(), ID: u.GetName(), DisplayName: display}
-		pin = provenanceInput{Subject: resolved, PrincipalIDs: principals, Resolved: true}
+		resolved := u.subject()
+		pin = provenanceInput{Subject: resolved, PrincipalIDs: u.PrincipalIDs, Resolved: true}
+		unread = u.Unread
 		subject = resolved
 		if resolved.Name != caller.Username {
 			identity = IdentityImpersonated
+			if u.Unread {
+				// The caller's own answer needs no warning: the identity
+				// review reported that user id for the caller.
+				warnings = append(warnings, unreadUserWarning(u))
+			}
 		}
 	}
 
@@ -335,15 +339,15 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		BindingsDiscovery: prov.Discovery, GroupAliases: prov.GroupAliases,
 		Clusters: rows, VisibleProjects: []visibleProject{}, InheritedAccess: []inheritedAccess{},
 	}
-	out.assemble(prov, pin.Resolved)
+	out.assemble(prov, pin.Resolved, unread)
 	exit := 0
 	if !out.Rollup.Complete {
 		exit = exitUnknown
 	}
-	res := runtime.Result{Kind: "AccessProjects", Data: out, ExitStatus: exit,
+	res := runtime.Result{Kind: "AccessProjects", Data: out, ExitStatus: exit, Warnings: warnings,
 		Text: projectsText(out, false).Marked(), WideText: projectsText(out, true).Marked()}
 	if warning != "" {
-		res.Warnings = []string{warning}
+		res.Warnings = append([]string{warning}, res.Warnings...)
 	}
 	return res, nil
 }
@@ -444,7 +448,9 @@ func bindingsForProject(all []bindingRecord, clusterID, project string) []bindin
 
 // assemble fills the per-project bindings, the compact lists, the rollup and
 // the result source from the reviewed rows and the provenance read.
-func (out *projectsResult) assemble(prov provenance, resolved bool) {
+// resolved says the subject came from --as, unread that it is a user id
+// used as typed after Rancher refused the read of users.
+func (out *projectsResult) assemble(prov provenance, resolved, unread bool) {
 	memberships := []membership{}
 	failed := map[string]bool{}
 	for _, si := range prov.Discovery.Issues {
@@ -453,9 +459,15 @@ func (out *projectsResult) assemble(prov provenance, resolved bool) {
 	prtbReadFailed := failed["prtb"]
 	// Membership evidence is complete when every alias input the PRTB match
 	// needs was read: the PRTBs themselves, the cached group principals,
-	// and the caller's own principal ids (skipped when the subject was
-	// resolved by name, which already carried them).
-	membershipComplete := !prtbReadFailed && !failed["userattribute"] && (resolved || !failed["user"]) && prov.GroupAliases.Status == "available"
+	// and the subject's principal ids. A --as subject's principal ids come
+	// from the read of its User; a user id used unread was not read and
+	// carries only what was typed. The caller's come from the read of its
+	// own User.
+	principalsRead := !failed["user"]
+	if resolved {
+		principalsRead = !unread
+	}
+	membershipComplete := !prtbReadFailed && !failed["userattribute"] && principalsRead && prov.GroupAliases.Status == "available"
 	// Inherited access is an exclusive classification too: it needs the
 	// membership evidence (no hidden PRTB) and the two inherited-binding
 	// reads (no hidden CRTB or GRB). Its grants also need the GlobalRole
