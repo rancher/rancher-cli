@@ -63,7 +63,9 @@ means every object that the command's argument can name. `--force` is used only 
 Kept on purpose: `--scope` on `create oidc-client` (Rancher's OIDC client field is `scopes`) and on the `skill`
 commands (the install location, which coding-agent harnesses call a scope); `--force` on `app upgrade` (Helm) and on
 `node drain` (kubectl drain); `--profile` names a profile, not kubectl's `--profile` (the profile to
-capture) or the `--profile` of `kubectl debug`.
+capture) or the `--profile` of `kubectl debug`; `--from-file` takes `<field>=<path>` on `create cloud-credential` and `patch
+cloud-credential` (the field of the credential) and `[key=]path` on `create secret` (the form of `kubectl create
+secret generic`), and `-` as the path reads stdin.
 
 Not checked yet: a test is added with one shared description per flag name used on two or more commands.
 
@@ -82,6 +84,10 @@ A list of identifiers or of `key=value` pairs is a repeatable flag, one value pe
 comma list is allowed only for a grammar Kubernetes defines (the label selector of `--selector` and `-l`). A repeatable
 flag has a singular name; Helm's `--values` keeps its name. The test fails on a string flag whose description contains
 `key=value`, "comma-separated" or "separated by".
+
+Kept on purpose: `--from-file` on `create secret`, `create cloud-credential` and `patch cloud-credential` is repeatable and keeps the
+name of the flag of `kubectl create secret generic`; a comma in its value is part of a path, where kubectl splits
+the value at commas.
 
 Checked by: `TestEveryListFlagIsRepeatable` (internal/cli/surfaceconventions_test.go)
 

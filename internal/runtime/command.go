@@ -369,6 +369,14 @@ type stdinInput struct {
 
 func (i stdinInput) StdinTerminal() bool { return i.terminal }
 
+// StdinIsTerminal reports whether in carries the pipeline's stdin flag and
+// the flag says stdin is a terminal; an Input that does not carry it is not a
+// terminal.
+func StdinIsTerminal(in Input) bool {
+	si, ok := in.(StdinInput)
+	return ok && si.StdinTerminal()
+}
+
 // BoolValue is a positional argument typed after a bool flag: its index
 // among the positional arguments and the flag as typed. A bool flag takes
 // its value only joined with "=", so `--force false` is the flag (true) and

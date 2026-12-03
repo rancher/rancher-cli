@@ -499,7 +499,8 @@ jobs:
       - run: go test -count=1 -run 'TestOneRelativeSpelling|TestOneDirectoryReachedBy|TestCopiedDirectory|TestHotPathOperationCounts|TestACrashBetweenTheTwoHalves|TestEveryExecPluginRemedyIsWrittenForTheInvocation|TestLookupStoredLoginOutcomes|TestNoTerminalLoginNamesTheEntryTheKubeconfigIdentifies|TestGetTokenStoreConflictNamesTheRegenerateSteps|TestTheExecPluginNamesTheRemediesWithoutATerminal' ./internal/token/
       - run: go test -count=1 -run 'TestExecCommand|TestKubeconfigRecords|TestKubeconfigNotices|TestKubeconfigInstallHint|TestKubeconfigLookup|TestKubeconfigReuses|TestKubeconfigEntryName' ./internal/engine/kubeconfig/
       - run: go test -count=1 -run '^Test(WatchObject|ListObject|WaitObject)' ./internal/client/provider/
-      - run: go test -count=1 -run 'TestCloudCredentialClient|TestCloudCredentialFromFile|TestCloudCredentialCommandsNeverShowASecretValue|TestEveryFromFileFieldDropsLeadingByteOrderMarks|TestPatchCloudCredentialRefusesPatchFlags' ./internal/cli/
+      - run: go test -count=1 -run 'TestCloudCredentialClient|TestCloudCredentialFromFile|TestCloudCredentialCommandsNeverShowASecretValue|TestEveryFromFileFieldDropsLeadingByteOrderMarks|TestPatchCloudCredentialRefusesPatchFlags|TestCreateSecretFromFile' ./internal/cli/
+      - run: go test -count=1 -run 'TestSplitFileWord|TestCreateSecretFromFile' ./internal/engine/projects/
       - run: go test -count=1 -run 'TestCloudCredentialBodyPrintsHiddenInEveryFormat|TestTextFilter|TestDropLeadingByteOrderMarks' ./internal/engine/
       - run: go test -count=1 ./internal/engine/provisioning/cloudcredfields/
       - run: go test -count=1 -run 'TestCloudCredentialValueWhiteSpace|TestCloudCredentialSetValueWhiteSpace|TestCloudCredentialPostBody|TestCloudCredentialDriverAnnotation|TestCloudCredentialCommandsNeverShowASecretValue|TestCloudCredentialRefusalsNeverShowASecretValue|TestCloudCredentialUpdateBody' ./internal/engine/provisioning/
@@ -679,7 +680,8 @@ jobs:
       # --exec-command, and the remedies naming a quoted Windows path.
       - run: go test -race -count=1 -run 'TestExecCommand|TestKubeconfigRecords|TestKubeconfigNotices|TestKubeconfigInstallHint|TestKubeconfigLookup|TestKubeconfigReuses|TestKubeconfigEntryName' ./internal/engine/kubeconfig/
       - run: go test -race -count=1 -run '^Test(WatchObject|ListObject|WaitObject)' ./internal/client/provider/
-      - run: go test -race -count=1 -run 'TestCloudCredentialClient|TestCloudCredentialFromFile|TestCloudCredentialCommandsNeverShowASecretValue|TestEveryFromFileFieldDropsLeadingByteOrderMarks|TestPatchCloudCredentialRefusesPatchFlags' ./internal/cli/
+      - run: go test -race -count=1 -run 'TestCloudCredentialClient|TestCloudCredentialFromFile|TestCloudCredentialCommandsNeverShowASecretValue|TestEveryFromFileFieldDropsLeadingByteOrderMarks|TestPatchCloudCredentialRefusesPatchFlags|TestCreateSecretFromFile' ./internal/cli/
+      - run: go test -race -count=1 -run 'TestSplitFileWord|TestCreateSecretFromFile' ./internal/engine/projects/
       - run: go test -race -count=1 -run 'TestCloudCredentialBodyPrintsHiddenInEveryFormat|TestTextFilter|TestDropLeadingByteOrderMarks' ./internal/engine/
       - run: go test -race -count=1 ./internal/engine/provisioning/cloudcredfields/
       - run: go test -race -count=1 -run 'TestCloudCredentialValueWhiteSpace|TestCloudCredentialSetValueWhiteSpace|TestCloudCredentialPostBody|TestCloudCredentialDriverAnnotation|TestCloudCredentialCommandsNeverShowASecretValue|TestCloudCredentialRefusalsNeverShowASecretValue|TestCloudCredentialUpdateBody' ./internal/engine/provisioning/

@@ -78,6 +78,16 @@
   every project namespace; a `warnings` entry means propagation isn't
   guaranteed on this server (requires Rancher >= 2.14, the supported
   minimum) and it won't propagate.
+- A value that is a credential, has a comma or has several lines goes in a
+  file, not in `--from-literal`, which puts it on the command line:
+  `--from-file [key=]path`, repeatable, as in `kubectl create secret generic`
+  (the key is the file name when left out; a directory is refused).
+  `--from-file key=-` reads stdin, once. The bytes are stored as they are,
+  a final newline and a byte order mark of a file included (the preview warns
+  of the mark); a key and a path cannot contain `=`; a refusal names the
+  argument by its position, never its text, and what a file holds is in no
+  refusal the CLI writes; a refusal of the server is shown as the server wrote
+  it; the preview shows `<redacted>`.
 
 ### OIDC clients
 

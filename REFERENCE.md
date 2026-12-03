@@ -1419,6 +1419,37 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
   token` and `create kubeconfig` create those and show the value once. A
   manifest of a kind where Rancher acts on the object as soon as it exists
   (ManagedChart) gets a warning in the preview that says what Rancher does.
+- `create secret` takes values from `--from-literal key=value` pairs, which are
+  on the command line and comma-separated (a value with a comma is refused), and
+  from `--from-file [key=]path`, which can be repeated and keeps them off the
+  command line. `--from-file` is kubectl's flag of `create secret generic`: the
+  key is the last element of the path when you leave out `key=`, a key must be
+  one a Secret can hold, a key and a path cannot contain `=` (give such a file
+  on stdin), and the Secret keeps the bytes of the file as they are in `data`,
+  a final newline and a byte order mark included; the preview warns of a file
+  that starts with a UTF-8 or a UTF-16 mark (Windows PowerShell 5.1 writes a
+  UTF-16 file with `>`), and the value of a UTF-16 file is its UTF-16 bytes.
+  `--from-file key=-` reads stdin once, with every UTF-8 byte order mark at the
+  start of stdin dropped, and a UTF-16 mark kept and warned of as in a file; it
+  is refused when stdin is a terminal, or is empty once the UTF-8 marks are
+  dropped, and it needs a key. A path that is the stdin of the command (such as
+  `/dev/stdin`, or the file stdin was redirected from; on Windows only that
+  file) is read as stdin is, once; a device such as `/dev/null` is read as a
+  file, even when stdin is that device. A file that is a terminal is
+  refused, and so is a file or stdin of more than 1 MiB, the size limit of a
+  Secret; the CLI reads no more than that. Unlike kubectl, a directory is
+  refused, a comma is part of a path, and there is no `--from-env-file`. Unlike
+  `create cloud-credential`, which splits at the first `=`, `create secret`
+  refuses a second one, as kubectl does. A refusal names the argument by its
+  position and never repeats it, and a file that cannot be read is named by
+  its position and the reason the operating system gives (the reason differs by
+  platform), never by its path: the argument may be a pasted secret. What a
+  file holds is in no refusal the CLI writes; a refusal of the server is shown
+  as the server wrote it, and the server can quote a character of a value it
+  finds invalid (a `kubernetes.io/dockerconfigjson` Secret whose file is not
+  JSON). A key given twice, by two files or by a file and `--from-literal`, is
+  refused. The files are read after the cluster and the project are found. The
+  preview shows `<redacted>` for every value.
 - Rancher role bindings (`projectroletemplatebinding`,
   `clusterroletemplatebinding`, `globalrolebinding`): prefer `grant`/`revoke`,
   which resolve the subject, detect duplicates and report partial failures. The

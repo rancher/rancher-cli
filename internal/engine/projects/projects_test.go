@@ -389,7 +389,7 @@ func TestKeyValueFlagsRefuseARepeatedKey(t *testing.T) {
 	t.Run("create secret --from-literal", func(t *testing.T) {
 		t.Parallel()
 		client := &memberClient{}
-		_, _, err := planMember(t, t.Context(), NewCreateSecret(stubFactory{c: client}), memberIn{
+		_, _, err := planMember(t, t.Context(), NewCreateSecret(stubFactory{c: client}, nil), memberIn{
 			s: map[string]string{"namespace": "team-a", "cluster": "c-x", "from-literal": "token=a,other=,token=b"},
 			a: []string{"app-secret"},
 		})

@@ -83,7 +83,8 @@ func machineConfigPrefixes(spelling string) []string {
 // <credential>; patch cloud-credential's <credential>, --set and --from-file
 // (the fields of the driver the typed credential stores, by id and by display
 // name, with the credential and the node drivers read once each); delete
-// cloud-credential's <credential> and its --timeout ladder. Each row asserts the exact
+// cloud-credential's <credential> and its --timeout ladder; create secret's --from-file,
+// which offers nothing for a value. Each row asserts the exact
 // candidates and the exact requests per path. NOT parallel: t.Setenv
 // mutates env globals, setStoredConfig mutates storedConfig.
 func TestCommandSitesFullCallback(t *testing.T) {
@@ -136,6 +137,9 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "create cloud-credential --from-file", words: []string{"create", "cloud-credential", "amazonec2", "--from-file"}, want: []string{"secretKey="}, hits: map[string]int{nodeDriversPath: 1}},
 		{name: "create cloud-credential --from-file offers nothing for a value", words: []string{"create", "cloud-credential", "amazonec2", "--from-file"}, cur: "secretKey=", hits: map[string]int{}},
 		{name: "create cloud-credential --from-file of s3 makes no request", words: []string{"create", "cloud-credential", "s3", "--from-file"}, want: []string{"defaultEndpointCA=", "secretKey="}, hits: map[string]int{}},
+		{name: "create secret --from-file offers nothing for an empty value", words: []string{"create", "secret", "s", "--from-file"}, hits: map[string]int{}},
+		{name: "create secret --from-file offers nothing for a path", words: []string{"create", "secret", "s", "--from-file"}, cur: "./a", hits: map[string]int{}},
+		{name: "create secret --from-file offers nothing for a key and a path", words: []string{"create", "secret", "s", "--from-file"}, cur: "k=./a", hits: map[string]int{}},
 		{name: "create cloud-credential --set of an inactive driver", words: []string{"create", "cloud-credential", "linode", "--set"}, hits: map[string]int{nodeDriversPath: 1}},
 		{name: "create cloud-credential --set before a driver", words: []string{"create", "cloud-credential", "--set"}, hits: map[string]int{}},
 		{name: "create cloud-credential --set with the network off", words: []string{"create", "cloud-credential", "amazonec2", "--set"}, noNet: true, hits: map[string]int{}},

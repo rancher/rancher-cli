@@ -113,6 +113,8 @@ var stdinDocUseAllowlist = map[string]stdinDocUseEntry{
 		"internal/engine/resources/create.go:createCmd.readAndResolve", "a manifest; a Secret's data is hidden by the kind's redaction"},
 	"internal/engine/provisioning/cloudcredwrite.go:readWords": {1, "reads every --from-file file of create cloud-credential and patch cloud-credential, stdin included", stdinDocTableTest,
 		"internal/engine/provisioning/cloudcredwrite.go:cleanValue", stdinDocValue},
+	"internal/engine/projects/secretfile.go:createSecretCmd.readFiles": {1, "reads every --from-file file of create secret, stdin included", stdinDocTableTest,
+		"internal/engine/projects/secretfile.go:encodeValue", stdinDocValue},
 }
 
 // stdinDocDeclAllowlist maps "<file>:<Type>.<Method>" to why a declaration of
@@ -121,6 +123,7 @@ var stdinDocUseAllowlist = map[string]stdinDocUseEntry{
 var stdinDocDeclAllowlist = map[string]string{
 	"internal/engine/client.go:FileSource.Read":  "the port; its one implementation is internal/cli/filesource.go",
 	"internal/cli/filesource.go:fileSource.Read": "the one stdin source; the readers drop the marks",
+	"internal/cli/filesource.go:valueFile.Read":  "the same source, bound in size, for the files of create secret; readFiles drops the UTF-8 marks of stdin",
 	"internal/telemetry/store.go:Store.readFile": stdinDocNotStdinText,
 	"internal/telemetry/fsroot.go:root.ReadFile": stdinDocNotStdinText,
 }

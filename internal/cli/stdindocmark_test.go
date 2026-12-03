@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,9 @@ import (
 // server received, and the texts of the document the row pipes.
 type stdinDocRow struct {
 	flag string
+	// command names the command the row runs when another row has the same flag
+	// name: a flag name of two readers has one row for each.
+	command string
 	// document returns the document the row pipes, with CRLF line ends and
 	// at least three top-level keys. inside puts a byte order mark inside one
 	// value.
@@ -47,6 +51,10 @@ type stdinDocRun struct {
 // name alone, because the four flags are one reader each whatever command
 // carries them.
 func stdinDocKey(flag string) string { return flag }
+
+// stdinDocRowName is the name of a row in the failure of a test: its flag, and
+// its command when it has one.
+func stdinDocRowName(row stdinDocRow) string { return strings.TrimSpace(row.flag + " " + row.command) }
 
 // stdinDocGaps returns one problem per flag of cmds whose description names
 // stdin and whose name does not end in -stdin and has no row in rows, and one
@@ -167,7 +175,38 @@ func stdinDocFailure(t *testing.T, stderr string, code int) stdinDocRun {
 	return stdinDocRun{code: string(ce.Code), message: ce.Message}
 }
 
-// stdinDocRows is the table: one row for every flag that reads a document from
+// secretCreateStub answers the create of a Secret with the object it received
+// (with a resource version) and records each create.
+func secretCreateStub(seen *docSeen) secretStub {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/secrets") {
+			return false
+		}
+		var obj map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&obj); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return true
+		}
+		seen.mu.Lock()
+		seen.writes = append(seen.writes, docWrite{dry: r.URL.Query().Get("dryRun") != "", obj: obj})
+		seen.mu.Unlock()
+		meta, _ := obj["metadata"].(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+			obj["metadata"] = meta
+		}
+		meta["resourceVersion"] = "8"
+		out, err := json.Marshal(obj)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return true
+		}
+		writeKubeJSON(w, http.StatusCreated, string(out))
+		return true
+	}
+}
+
+// stdinDocRows is the table: one row for every reader of a document from
 // stdin, each running the real command against a stub server that records the
 // document it receives.
 func stdinDocRows() []stdinDocRow {
@@ -178,6 +217,13 @@ func stdinDocRows() []stdinDocRow {
 			cur = m[p]
 		}
 		return cur
+	}
+	secretValue := func(inside bool) string {
+		tail := "z"
+		if inside {
+			tail = "z" + byteOrderMark + "y"
+		}
+		return "first line\r\nsecond line\r\nthird " + tail + "\r\n"
 	}
 	return []stdinDocRow{
 		{
@@ -320,6 +366,27 @@ func stdinDocRows() []stdinDocRow {
 				return stdinDocRun{received: map[string]any{"kubeconfigContent": config["kubeconfigContent"]}}
 			},
 		},
+		{
+			flag:     "from-file",
+			command:  "create secret",
+			document: secretValue,
+			received: func(inside bool) map[string]any { return map[string]any{"data.k": secretValue(inside)} },
+			empty:    "is empty; pipe a non-empty value on stdin",
+			run: func(t *testing.T, stdin string) stdinDocRun {
+				t.Helper()
+				seen := &docSeen{}
+				secretServer(t, secretCreateStub(seen), secretBearer)
+				_, stderr, code := runWithStdin(t, []string{"-o", "json", "create", "secret", "s", "--cluster", "c-x", "--namespace", "d",
+					"--from-file", "k=-", "--apply", "--yes"}, stdin)
+				if code != 0 {
+					return stdinDocFailure(t, stderr, code)
+				}
+				encoded, _ := dig(seen.committed(t), "data", "k").(string)
+				value, err := base64.StdEncoding.DecodeString(encoded)
+				require.NoError(t, err)
+				return stdinDocRun{received: map[string]any{"data.k": string(value)}}
+			},
+		},
 	}
 }
 
@@ -339,10 +406,11 @@ func TestEveryStdinDocumentFlagHasAByteOrderMarkRow(t *testing.T) {
 		descriptors = append(descriptors, c.Describe())
 	}
 	rows := map[string]bool{}
+	named := map[string]bool{}
 	for _, row := range stdinDocRows() {
-		key := stdinDocKey(row.flag)
-		assert.False(t, rows[key], "two rows for %s", key)
-		rows[key] = true
+		assert.False(t, named[stdinDocRowName(row)], "two rows for %s", stdinDocRowName(row))
+		named[stdinDocRowName(row)] = true
+		rows[stdinDocKey(row.flag)] = true
 	}
 	assert.Empty(t, stdinDocGaps(descriptors, rows))
 	assert.Equal(t, []string{"filename", "from-file", "patch-file", "values"}, slices.Sorted(maps.Keys(rows)))
@@ -385,7 +453,7 @@ func TestStdinDocGapsNamesAFlagWithNoRowAndARowWithNoFlag(t *testing.T) {
 func TestEveryStdinDocumentDropsLeadingByteOrderMarks(t *testing.T) {
 	restoreRawArgv(t)
 	for _, row := range stdinDocRows() {
-		t.Run(stdinDocKey(row.flag), func(t *testing.T) {
+		t.Run(stdinDocRowName(row), func(t *testing.T) {
 			for marks := range 4 {
 				t.Run(fmt.Sprintf("%d marks", marks), func(t *testing.T) {
 					got := row.run(t, strings.Repeat(byteOrderMark, marks)+row.document(false))

@@ -20,28 +20,29 @@ const projectScopedSecretLabel = "management.cattle.io/project-scoped-secret"
 // parseLiteralPairs parses a comma-separated k=v list for --from-literal.
 // Unlike quota pairs, an empty value is valid (e.g. an intentionally blank
 // secret entry). Values containing a comma can't be expressed this way -
-// the VALIDATION message points at create resource -f instead. The message
-// never quotes the pair: it may be, or hold the second half of, a secret
-// value.
+// the VALIDATION message points at --from-file instead. The message never
+// quotes the pair: it may be, or hold the second half of, a secret value.
 func parseLiteralPairs(s string) (map[string]any, error) {
 	return parsePairs(s, "from-literal", true, func(string) error {
 		return clierr.New(clierr.CodeValidation,
-			"malformed --from-literal value; pass key=value pairs separated by commas; a value containing a comma goes in a manifest file, <file> is that file; add --apply after reading the preview: "+clierr.Rancher+" create resource -f <file> --dry-run")
+			"malformed --from-literal value; pass key=value pairs separated by commas; a value containing a comma goes in a file: give it with --from-file <key>=<path>, where a <path> of - reads stdin")
 	})
 }
 
 type createSecretCmd struct {
 	clients engine.ClusterClientFactory
+	src     engine.FileSource
 }
 
 // NewCreateSecret builds `create secret <name> [--from-literal k=v[,k=v...]]
-// [--type <t>]` (mutating) with two routing modes, exactly one of which the
-// flags select: --namespace (an ordinary namespaced Secret on the target
-// cluster) and --project (a project-scoped Secret, written on the management
-// cluster into the project's backing namespace - Rancher's own
-// GetProjectBackingNamespace fallback semantics).
-func NewCreateSecret(clients engine.ClusterClientFactory) runtime.Command {
-	return &createSecretCmd{clients: clients}
+// [--from-file [key=]path]... [--type <t>]` (mutating) with two routing modes,
+// exactly one of which the flags select: --namespace (an ordinary namespaced
+// Secret on the target cluster) and --project (a project-scoped Secret,
+// written on the management cluster into the project's backing namespace -
+// Rancher's own GetProjectBackingNamespace fallback semantics). src reads the
+// files and stdin of --from-file.
+func NewCreateSecret(clients engine.ClusterClientFactory, src engine.FileSource) runtime.Command {
+	return &createSecretCmd{clients: clients, src: src}
 }
 
 func (createSecretCmd) Describe() runtime.Descriptor {
@@ -51,17 +52,29 @@ func (createSecretCmd) Describe() runtime.Descriptor {
 		Name:        "create secret",
 		Usage:       "Create a secret, optionally project-scoped",
 		CommandType: runtime.Mutating,
-		Args:        []runtime.ArgSpec{{Name: "name", Type: "string", Required: true}},
+		Desc: "Creates a Secret in --namespace, or a project-scoped Secret in the backing namespace of --project. " +
+			"--from-literal gives key=value pairs on the command line, separated by commas; a value with a comma is refused. " +
+			"--from-file [key=]path reads a value from a file and can be repeated. As in kubectl create secret generic, " +
+			"the key is the last element of the path when left out, a key and a path cannot contain \"=\" and the Secret keeps the bytes of the file as they are in data; " +
+			"unlike kubectl, a directory is refused, a comma is part of a path and --from-env-file does not exist. " +
+			"--from-file key=- reads stdin, once, with every UTF-8 byte order mark at its start dropped and a UTF-16 mark kept; stdin must not be a terminal or empty, and a path that names stdin, such as /dev/stdin, is read the same way. " +
+			"The preview warns of a file that starts with a UTF-8 or a UTF-16 byte order mark, and of stdin that starts with a UTF-16 mark. " +
+			"A file that is a terminal is refused, and so is a value of more than 1 MiB, the size limit of a Secret. " +
+			"A refusal names a --from-file argument by its position and never repeats its text: a pasted secret stays out of the error; a refusal of the server is shown as the server wrote it. " +
+			"The preview hides every value.",
+		Args: []runtime.ArgSpec{{Name: "name", Type: "string", Required: true}},
 		Flags: []runtime.ArgSpec{
 			namespace,
 			engine.ClusterFlag(true, true),
 			runtime.ProjectFlag(false, "create a project-scoped secret in this project's backing namespace; Rancher copies it into every namespace of the project (not with --namespace)"),
-			{Name: "from-literal", Type: "string", Once: true, Desc: "secret data as `key=value` pairs (comma-separated)"},
+			{Name: "from-literal", Type: "string", Once: true, Desc: "secret data as `key=value` pairs (comma-separated); give a credential with --from-file"},
+			{Name: flagFromFile, Type: "stringSlice", Secret: true, Desc: "a secret value read from a file, as `[key=]path`; key=- reads stdin once"},
 			{Name: "type", Type: "string", Desc: "secret `type` (default Opaque)"},
 		},
 		Examples: []string{
 			"rancher create secret app-secret --namespace team-a --cluster c-x --from-literal key=v1,other=v2 --apply --yes",
-			"rancher create secret shared-cred --project p-x --cluster c-x --from-literal token=abc --apply --yes",
+			"rancher create secret registry-auth --namespace tools --cluster c-x --type kubernetes.io/dockerconfigjson --from-file .dockerconfigjson=./config.json --apply --yes",
+			"rancher create secret shared-cred --project p-x --cluster c-x --from-file token=- --apply --yes < token.txt",
 		},
 		Destructive: "true",
 		Auth:        true,
@@ -100,6 +113,10 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 			return safety.Effect{}, nil, err
 		}
 	}
+	words, err := fileWords(in, stringData)
+	if err != nil {
+		return safety.Effect{}, nil, err
+	}
 	secretType := in.String("type")
 	if secretType == "" {
 		secretType = "Opaque"
@@ -123,6 +140,10 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 		if err != nil {
 			return safety.Effect{}, nil, err
 		}
+		data, fileWarnings, err := c.readFiles(words)
+		if err != nil {
+			return safety.Effect{}, nil, err
+		}
 
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "v1",
@@ -134,9 +155,7 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 			},
 			"type": secretType,
 		}}
-		if stringData != nil {
-			_ = unstructured.SetNestedMap(obj.Object, stringData, "stringData")
-		}
+		setSecretData(obj, stringData, data)
 
 		client, err := c.clients.Cluster(ctx, engine.LocalCluster)
 		if err != nil {
@@ -146,6 +165,7 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 		if err != nil {
 			return safety.Effect{}, nil, err
 		}
+		eff.Warnings = append(eff.Warnings, fileWarnings...)
 		if statusEmpty {
 			// status.backingNamespace was absent/empty; the fallback still
 			// writes to a namespace, but Rancher might not copy the secret
@@ -167,15 +187,17 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
+	data, fileWarnings, err := c.readFiles(words)
+	if err != nil {
+		return safety.Effect{}, nil, err
+	}
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Secret",
 		"metadata":   map[string]any{"name": name, "namespace": nsFlag},
 		"type":       secretType,
 	}}
-	if stringData != nil {
-		_ = unstructured.SetNestedMap(obj.Object, stringData, "stringData")
-	}
+	setSecretData(obj, stringData, data)
 	client, err := c.clients.Cluster(ctx, cluster)
 	if err != nil {
 		return safety.Effect{}, nil, err
@@ -184,5 +206,17 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
+	eff.Warnings = append(eff.Warnings, fileWarnings...)
 	return eff, exec, nil
+}
+
+// setSecretData puts the --from-literal pairs in the stringData field of obj
+// and the --from-file values in its data field, each only when it has a pair.
+func setSecretData(obj *unstructured.Unstructured, stringData, data map[string]any) {
+	if stringData != nil {
+		_ = unstructured.SetNestedMap(obj.Object, stringData, "stringData")
+	}
+	if len(data) > 0 {
+		_ = unstructured.SetNestedMap(obj.Object, data, "data")
+	}
 }

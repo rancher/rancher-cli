@@ -264,7 +264,7 @@ func createPreviewRows(t *testing.T) []createPreviewRow {
 					args:   []string{"app-secret"},
 					values: map[string]string{"cluster": "c-x", "namespace": "team-a", "type": "kubernetes.io/basic-auth", "from-literal": "username=admin,password=s3cret"},
 				}
-				return planPreview(t, t.Context(), projects.NewCreateSecret(&fieldRecorder{}), in)
+				return planPreview(t, t.Context(), projects.NewCreateSecret(&fieldRecorder{}, nil), in)
 			},
 			present: map[string]any{
 				"/metadata/namespace":  "team-a",
@@ -281,7 +281,7 @@ func createPreviewRows(t *testing.T) []createPreviewRow {
 					args:   []string{"app-secret"},
 					values: map[string]string{"cluster": "c-x", "project": "web", "from-literal": "token=abc"},
 				}
-				return planPreview(t, projectContext(t), projects.NewCreateSecret(&fieldRecorder{}), in)
+				return planPreview(t, projectContext(t), projects.NewCreateSecret(&fieldRecorder{}, nil), in)
 			},
 			present: map[string]any{
 				"/metadata/namespace": "c-x-p-1",
@@ -442,7 +442,7 @@ func TestCreatePreviewHidesSecretValues(t *testing.T) {
 		{"secret literal", func(t *testing.T) previewResult {
 			t.Helper()
 			in := fieldCoverageInput{args: []string{"s"}, values: map[string]string{"cluster": "c-x", "namespace": "team-a", "from-literal": "password=lit-secret-1"}}
-			return planPreview(t, t.Context(), projects.NewCreateSecret(&fieldRecorder{}), in)
+			return planPreview(t, t.Context(), projects.NewCreateSecret(&fieldRecorder{}, nil), in)
 		}, []string{"lit-secret-1"}, []string{"/stringData/password"}},
 		{"secret manifest", func(t *testing.T) previewResult {
 			t.Helper()

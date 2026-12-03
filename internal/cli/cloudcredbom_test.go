@@ -19,6 +19,7 @@ import (
 var fromFileCommandRows = map[string]string{
 	"create cloud-credential": "TestEveryFromFileFieldDropsLeadingByteOrderMarks",
 	"patch cloud-credential":  "TestEveryFromFileFieldDropsLeadingByteOrderMarks",
+	"create secret":           "TestEveryStdinDocumentDropsLeadingByteOrderMarks",
 }
 
 // ccSecretFieldRow is one secret field of the driver table with the other
@@ -221,7 +222,8 @@ func ccFromFileArgv(t *testing.T, row ccSecretFieldRow, source, content string) 
 
 // TestEveryCommandWithFromFileHasAByteOrderMarkRow asserts that every command
 // that declares --from-file has a row in fromFileCommandRows and that no row
-// names a command without the flag.
+// names a command without the flag, and that a command whose row names the
+// table of stdin documents has a row of its own in that table.
 func TestEveryCommandWithFromFileHasAByteOrderMarkRow(t *testing.T) {
 	t.Parallel()
 	wr, err := buildWiredRegistry("v-test")
@@ -237,4 +239,14 @@ func TestEveryCommandWithFromFileHasAByteOrderMarkRow(t *testing.T) {
 		rows = append(rows, name)
 	}
 	assert.ElementsMatch(t, rows, declaring)
+
+	inDocumentTable := map[string]bool{}
+	for _, row := range stdinDocRows() {
+		inDocumentTable[row.command] = true
+	}
+	for command, test := range fromFileCommandRows {
+		if test == "TestEveryStdinDocumentDropsLeadingByteOrderMarks" {
+			assert.True(t, inDocumentTable[command], "%s names the table of stdin documents and the table has no row that runs it", command)
+		}
+	}
 }

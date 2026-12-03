@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +93,8 @@ type secretRow struct {
 	stdin string
 	// files are written to the working directory before the run.
 	files map[string]string
+	// dirs are directories created in the working directory before the run.
+	dirs []string
 	// stub responds to the requests it takes; the stub Rancher responds to the rest.
 	stub secretStub
 	// canary is the secret the row asserts absent; empty means secretCanary.
@@ -301,6 +304,41 @@ func secretRows() []secretRow {
 		secretRow{flag: "from-file", name: "no equals, on patch cloud-credential", argv: line(patchCloudCredentialLine, "--from-file", c), code: validation, message: "the 1st --from-file must be <field>=<path>"},
 		secretRow{flag: "from-file", name: "empty field, on patch cloud-credential", argv: line(patchCloudCredentialLine, "--from-file", "="+c), code: validation, message: "the 1st --from-file has an empty field name"},
 		secretRow{flag: "from-file", name: "an extra argument, on patch cloud-credential", argv: line(patchCloudCredentialLine, "--from-file", "secretKey=f", c), code: validation, message: "unexpected argument at position 2"},
+	)
+
+	// The contents of a file or of stdin that a Secret takes are in no output:
+	// the preview and the result hide them, and a refusal does not hold them.
+	const createSecretApplyLine = "create secret s --cluster c-x --namespace d --apply --yes"
+	secretAlreadyExists := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/secrets") {
+			return false
+		}
+		writeKubeJSON(w, http.StatusConflict, `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"secrets \"s\" already exists","reason":"AlreadyExists","details":{"name":"s","kind":"secrets"},"code":409}`)
+		return true
+	}
+	add(
+		secretRow{flag: "from-file", name: "create secret: an empty key", argv: line(createSecretLine, "--from-file", "="+c), code: validation, message: "--from-file argument #1 has an empty key"},
+		secretRow{flag: "from-file", name: "create secret: an empty path", argv: line(createSecretLine, "--from-file", c+"="), code: validation, message: "--from-file argument #1 has an empty path"},
+		secretRow{flag: "from-file", name: "create secret: more than one equals", argv: line(createSecretLine, "--from-file", "a="+c+"=b"), code: validation, message: "--from-file argument #1 has more than one"},
+		secretRow{flag: "from-file", name: "create secret: the second argument is malformed", argv: line(createSecretLine, "--from-file", "a=b", "--from-file", "="+c), code: validation, message: "--from-file argument #2 has an empty key"},
+		secretRow{flag: "from-file", name: "create secret: a key given twice", argv: line(createSecretLine, "--from-file", "k=a", "--from-file", "k="+c), code: validation, message: "--from-file arguments #1 and #2 give the same key"},
+		secretRow{flag: "from-file", name: "create secret: a key that --from-literal has", argv: line(createSecretLine, "--from-literal", "k=v", "--from-file", "k="+c), code: validation, message: "--from-file argument #1 and --from-literal give the same key"},
+		secretRow{flag: "from-file", name: "create secret: stdin read twice", argv: line(createSecretLine, "--from-file", "a=-", "--from-file", "b=-"), stdin: c, code: validation, message: "stdin can be read once"},
+		secretRow{flag: "from-file", name: "create secret: an extra argument", argv: line(createSecretLine, "--from-file", "k=f", c), code: validation, message: "unexpected argument at position 2"},
+		secretRow{flag: "from-file", name: "create secret: a bool value refusal does not repeat the flag values", argv: line(createSecretLine, "--from-file", "k=f", "--dry-run", "false"), code: validation, message: "create secret: argument at position 2 was typed after the bool flag --dry-run", hint: "rancher create secret --help"},
+		secretRow{flag: "from-file", name: "create secret: a --color value that is the canary is not named", argv: line(createSecretLine, "--from-file", "k=f", "--color", c), code: validation, message: "--color value is not one of auto|always|never"},
+		secretRow{flag: "from-file", name: "create secret: a flag typed without its value is named, since the command defines it", argv: line(createSecretLine, "--from-file"), code: validation, message: "flag needs an argument: --from-file"},
+		secretRow{flag: "from-file", name: "create secret: an invalid key that is the canary", argv: line(createSecretLine, "--from-file", c+" x=f"), code: validation, message: "--from-file argument #1 has a key that a Secret cannot hold"},
+		secretRow{flag: "from-file", name: "create secret: a path alone that is the canary and has an invalid key", argv: line(createSecretLine, "--from-file", c+" y"), code: validation, message: "--from-file argument #1 has a key that a Secret cannot hold"},
+		secretRow{flag: "from-file", name: "create secret: a missing path that is the canary", argv: line(createSecretLine, "--from-file", c), stub: secretCreateStub(&docSeen{}), code: validation, message: "--from-file argument #1 cannot be read: "},
+		secretRow{flag: "from-file", name: "create secret: a missing path that is the canary, with a key", argv: line(createSecretLine, "--from-file", "k="+c), stub: secretCreateStub(&docSeen{}), code: validation, message: "--from-file argument #1 cannot be read: "},
+		secretRow{flag: "from-file", name: "create secret: a directory that is the canary, with a key", argv: line(createSecretLine, "--from-file", "k="+c), dirs: []string{c}, stub: secretCreateStub(&docSeen{}), code: validation, message: "--from-file argument #1 cannot be read: "},
+		secretRow{flag: "from-file", name: "create secret: a directory that is the canary, as a path alone", argv: line(createSecretLine, "--from-file", c), dirs: []string{c}, stub: secretCreateStub(&docSeen{}), code: validation, message: "--from-file argument #1 cannot be read: "},
+		secretRow{flag: "from-file", name: "create secret: a file that is the canary, in the preview", argv: line(createSecretLine, "--from-file", "k=v.txt"), files: map[string]string{"v.txt": c}, stub: secretCreateStub(&docSeen{}), noRefusal: true, instead: "<redacted>", reaches: true},
+		secretRow{flag: "from-file", name: "create secret: stdin that is the canary, in the preview", argv: line(createSecretLine, "--from-file", "k=-"), stdin: c, stub: secretCreateStub(&docSeen{}), noRefusal: true, instead: "<redacted>", reaches: true},
+		secretRow{flag: "from-file", name: "create secret: a file that is the canary, in the result of the create", argv: line(createSecretApplyLine, "--from-file", "k=v.txt"), files: map[string]string{"v.txt": c}, stub: secretCreateStub(&docSeen{}), noRefusal: true, instead: `"resourceVersion": "8"`, reaches: true},
+		secretRow{flag: "from-file", name: "create secret: stdin that is the canary, in the result of the create", argv: line(createSecretApplyLine, "--from-file", "k=-"), stdin: c, stub: secretCreateStub(&docSeen{}), noRefusal: true, instead: `"resourceVersion": "8"`, reaches: true},
+		secretRow{flag: "from-file", name: "create secret: stdin that is the canary, with a Secret that exists", argv: line(createSecretApplyLine, "--from-file", "k=-"), stdin: c, stub: secretAlreadyExists, code: "CONFLICT", message: "already exists"},
 	)
 
 	bad := map[string]string{
@@ -576,8 +614,8 @@ type secretValueFlag struct {
 // kubectl uses, public data (a path, a name, an id), or a value the command
 // refuses without printing it.
 var secretValueFlags = map[string]secretValueFlag{
-	"from-file":        {reason: "a field=path pair; the path is read as a file or as stdin and the secret never appears on the command line; a malformed argument is refused without echoing it"},
-	"from-literal":     {reason: "key=value pairs of Secret data in the form kubectl create secret --from-literal uses; a malformed value is refused without echoing it; to keep the data off the command line, use create resource -f - and send the Secret on stdin"},
+	"from-file":        {reason: "a field=path pair (a cloud credential) or a [key=]path (a Secret); the path is read as a file or as stdin and the secret never appears on the command line; a malformed argument is refused without echoing it; a path that cannot be read is named by the position of its argument on a Secret, whose argument may be a pasted secret, and as typed on a cloud credential, which is a known gap; what a file holds is in no refusal the CLI writes, and a refusal of the server is shown as the server wrote it"},
+	"from-literal":     {reason: "key=value pairs of Secret data in the form kubectl create secret --from-literal uses; a malformed value is refused without echoing it; to keep the data off the command line, use --from-file"},
 	"patch":            {reason: "a JSON patch given inline, as kubectl does; to keep it off the command line, use --patch-file - and send the patch on stdin"},
 	"set":              {reason: "a field=value pair; a credential field is refused"},
 	"url":              {reason: "a server URL; one that has a user name or password is refused", kind: secretKindPublic},
@@ -1312,6 +1350,13 @@ func secretServer(t *testing.T, stub secretStub, token string) *httptest.Server 
 // code.
 func runWithStdin(t *testing.T, argv []string, stdin string) (stdout, stderr string, code int) {
 	t.Helper()
+	return runWithReader(t, argv, strings.NewReader(stdin))
+}
+
+// runWithReader is runWithStdin with the reader the command takes as its
+// standard input given as it is, an *os.File included.
+func runWithReader(t *testing.T, argv []string, stdin io.Reader) (stdout, stderr string, code int) {
+	t.Helper()
 	root, err := BuildRoot("v-test")
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -1319,7 +1364,7 @@ func runWithStdin(t *testing.T, argv []string, stdin string) (stdout, stderr str
 	var out, errOut strings.Builder
 	root.Writer = &out
 	root.ErrWriter = &errOut
-	root.Reader = strings.NewReader(stdin)
+	root.Reader = stdin
 	code = Run(ctx, root, append([]string{"rancher"}, argv...))
 	return out.String(), errOut.String(), code
 }
@@ -1415,6 +1460,9 @@ func runSecretRow(t *testing.T, row secretRow) (stdout, stderr string, code int)
 	}
 	for name, content := range row.files {
 		require.NoError(t, os.WriteFile(filepath.Join(".", name), []byte(content), 0o600))
+	}
+	for _, name := range row.dirs {
+		require.NoError(t, os.Mkdir(filepath.Join(".", name), 0o700))
 	}
 	prepareSecretRow(t, srv, row, fill)
 	for _, line := range row.before {
@@ -1939,6 +1987,116 @@ func TestEverySecretFlagIsSecretOrListed(t *testing.T) {
 	wr, err := buildWiredRegistry("v-test")
 	require.NoError(t, err)
 	assert.Empty(t, secretStringFlagGaps(wr.reg.Commands(), rowFlags(secretRows()), secretValueFlags, secretStringFlags))
+}
+
+// secretFlagForm says how a flag that takes secret content keeps it off the
+// command line: flag is the flag of the same command that reads the content
+// from a file or from stdin, and reason says why a flag with no such flag needs
+// none. Exactly one is set.
+type secretFlagForm struct {
+	flag, reason string
+}
+
+// secretFlagForms lists, by "<command pattern> --<flag>" as secretStringFlags
+// does, every flag that takes secret content (a flag with a row that is not
+// public data, not a bool ending in -stdin and not itself a file form).
+var secretFlagForms = map[string]secretFlagForm{
+	"create secret --from-literal":  {flag: "from-file"},
+	"patch * --patch":               {flag: "patch-file"},
+	"create cloud-credential --set": {reason: "a public field only; a secret field is refused and goes in --from-file"},
+	"patch cloud-credential --set":  {reason: "a public field only; a secret field is refused and goes in --from-file"},
+	"create machine-config --set":   {reason: "a credential field is refused; a machine config takes no secret"},
+}
+
+// secretFlagFormGaps reports each flag of a command in cmds that has a row in
+// rows, is not a bool ending in -stdin, is not public data (the kind field of
+// its entry in valueFlags) and does not end in -file, and that has no entry in
+// forms. It also reports an entry whose flag is not a flag of its command that
+// ends in -file or -stdin, an entry with a flag and a reason or with neither,
+// and an entry that covers no flag of any command.
+func secretFlagFormGaps(cmds []runtime.Command, rows map[string]bool, valueFlags map[string]secretValueFlag, forms map[string]secretFlagForm) []string {
+	var problems []string
+	used := map[string]bool{}
+	for _, c := range cmds {
+		d := c.Describe()
+		for _, f := range d.Flags {
+			listed := ""
+			for key := range forms {
+				if secretStringFlagMatches(key, d.Name, f.Name) {
+					used[key] = true
+					listed = key
+				}
+			}
+			switch {
+			case !rows[f.Name], f.Type == "bool" && strings.HasSuffix(f.Name, "-stdin"), valueFlags[f.Name].kind != "", strings.HasSuffix(f.Name, "-file"):
+			case listed == "":
+				problems = append(problems, "flag --"+f.Name+" of "+d.Name+" takes secret content and has no entry in secretFlagForms: name the flag that reads it from a file or stdin, or the reason it needs none")
+			case forms[listed].flag != "" && !slices.ContainsFunc(d.Flags, func(o runtime.ArgSpec) bool { return o.Name == forms[listed].flag }):
+				problems = append(problems, "flag --"+f.Name+" of "+d.Name+" names --"+forms[listed].flag+" as its file or stdin form, and "+d.Name+" has no such flag")
+			}
+		}
+	}
+	for key, form := range forms {
+		switch {
+		case !used[key]:
+			problems = append(problems, "secretFlagForms has an entry for "+key+" that covers no flag of any command")
+		case (form.flag == "") == (form.reason == ""):
+			problems = append(problems, "the entry for "+key+" in secretFlagForms must have a flag or a reason, and not both")
+		case form.flag != "" && !strings.HasSuffix(form.flag, "-file") && !strings.HasSuffix(form.flag, "-stdin"):
+			problems = append(problems, "the entry for "+key+" in secretFlagForms names --"+form.flag+", which does not end in -file or -stdin")
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+// TestEveryFlagThatTakesSecretContentHasAFileOrStdinForm asserts that every
+// flag with a row that takes secret content has, on the same command, a flag
+// that reads the content from a file or from stdin, or an entry with the reason
+// it needs none, and that no entry is stale.
+func TestEveryFlagThatTakesSecretContentHasAFileOrStdinForm(t *testing.T) {
+	t.Parallel()
+	wr, err := buildWiredRegistry("v-test")
+	require.NoError(t, err)
+	assert.Empty(t, secretFlagFormGaps(wr.reg.Commands(), rowFlags(secretRows()), secretValueFlags, secretFlagForms))
+}
+
+// TestSecretFlagFormScanFailsOnEachMistake asserts the scan reports a content
+// flag with no entry, an entry whose form flag the command lacks or whose name
+// does not end in -file or -stdin, an entry with both or neither of flag and
+// reason, and a stale entry, and accepts a form flag and a listed flag.
+func TestSecretFlagFormScanFailsOnEachMistake(t *testing.T) {
+	t.Parallel()
+	rows := map[string]bool{"literal": true, "set": true, "from-file": true, "token-stdin": true}
+	cmd := func(flags ...runtime.ArgSpec) []runtime.Command {
+		return []runtime.Command{fakeSecretCommand{runtime.Descriptor{Name: "create x", Flags: flags}}}
+	}
+	literal := runtime.ArgSpec{Name: "literal", Type: "string"}
+	file := runtime.ArgSpec{Name: "from-file", Type: "stringSlice"}
+	public := map[string]secretValueFlag{"url": {reason: "r", kind: secretKindPublic}}
+	for name, tc := range map[string]struct {
+		cmds  []runtime.Command
+		forms map[string]secretFlagForm
+		want  []string
+	}{
+		"a flag with a file form":                    {cmd(literal, file), map[string]secretFlagForm{"create x --literal": {flag: "from-file"}}, nil},
+		"a flag with a reason":                       {cmd(literal), map[string]secretFlagForm{"create x --literal": {reason: "why"}}, nil},
+		"a file form and a stdin bool need no entry": {cmd(file, runtime.ArgSpec{Name: "token-stdin", Type: "bool"}), nil, nil},
+		"a flag with no entry": {cmd(literal, file), nil,
+			[]string{"flag --literal of create x takes secret content and has no entry in secretFlagForms: name the flag that reads it from a file or stdin, or the reason it needs none"}},
+		"a form flag the command lacks": {cmd(literal), map[string]secretFlagForm{"create x --literal": {flag: "from-file"}},
+			[]string{"flag --literal of create x names --from-file as its file or stdin form, and create x has no such flag"}},
+		"a form flag with another name": {cmd(literal, runtime.ArgSpec{Name: "other", Type: "string"}), map[string]secretFlagForm{"create x --literal": {flag: "other"}},
+			[]string{"the entry for create x --literal in secretFlagForms names --other, which does not end in -file or -stdin"}},
+		"an entry with both": {cmd(literal, file), map[string]secretFlagForm{"create x --literal": {flag: "from-file", reason: "why"}},
+			[]string{"the entry for create x --literal in secretFlagForms must have a flag or a reason, and not both"}},
+		"an entry with neither": {cmd(literal, file), map[string]secretFlagForm{"create x --literal": {}},
+			[]string{"the entry for create x --literal in secretFlagForms must have a flag or a reason, and not both"}},
+		"a stale entry": {cmd(literal, file), map[string]secretFlagForm{"create x --literal": {flag: "from-file"}, "create y --set": {reason: "why"}},
+			[]string{"secretFlagForms has an entry for create y --set that covers no flag of any command"}},
+	} {
+		assert.Equal(t, tc.want, secretFlagFormGaps(tc.cmds, rows, public, tc.forms), name)
+	}
 }
 
 // fakeSecretCommand is a runtime.Command that only describes itself.

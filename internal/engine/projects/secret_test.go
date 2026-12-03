@@ -18,7 +18,7 @@ import (
 func TestCreateSecretBareFormObjectShape(t *testing.T) {
 	t.Parallel()
 	client := &memberClient{}
-	cmd := NewCreateSecret(stubFactory{c: client})
+	cmd := NewCreateSecret(stubFactory{c: client}, nil)
 
 	eff, exec, err := planMember(t, t.Context(), cmd, memberIn{
 		s: map[string]string{"namespace": "team-a", "cluster": "c-x", "from-literal": "k=v1,other=v2"},
@@ -36,12 +36,13 @@ func TestCreateSecretBareFormObjectShape(t *testing.T) {
 	assert.Equal(t, "Opaque", typ, "default type when --type is not given")
 	sd, _, _ := unstructured.NestedStringMap(client.created.Object, "stringData")
 	assert.Equal(t, map[string]string{"k": "v1", "other": "v2"}, sd)
+	assert.NotContains(t, client.created.Object, "data", "a Secret with only literals has no data field")
 }
 
 func TestCreateSecretBareFormCustomType(t *testing.T) {
 	t.Parallel()
 	client := &memberClient{}
-	cmd := NewCreateSecret(stubFactory{c: client})
+	cmd := NewCreateSecret(stubFactory{c: client}, nil)
 
 	_, _, err := planMember(t, t.Context(), cmd, memberIn{
 		s: map[string]string{"namespace": "team-a", "cluster": "c-x", "type": "kubernetes.io/tls"},
@@ -99,7 +100,7 @@ func (f noRequestFactory) ResolveCluster(context.Context, string) (string, error
 // request.
 func TestCreateSecretWithoutNamespaceOrProjectIsValidation(t *testing.T) {
 	t.Parallel()
-	cmd := NewCreateSecret(noRequestFactory{t: t})
+	cmd := NewCreateSecret(noRequestFactory{t: t}, nil)
 
 	_, _, err := planMember(t, t.Context(), cmd, memberIn{s: map[string]string{"cluster": "c-x"}, a: []string{"app-secret"}})
 	var ce *clierr.Error
@@ -117,7 +118,7 @@ func TestCreateSecretWithoutNamespaceOrProjectLeavesOutTheHintForAnUnprintableCl
 	for name, cluster := range unprintableNames {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cmd := NewCreateSecret(noRequestFactory{t: t})
+			cmd := NewCreateSecret(noRequestFactory{t: t}, nil)
 			_, _, err := planMember(t, t.Context(), cmd, memberIn{s: map[string]string{"cluster": cluster}, a: []string{"app-secret"}})
 			var ce *clierr.Error
 			require.ErrorAs(t, err, &ce)
@@ -133,7 +134,7 @@ func TestCreateSecretWithoutNamespaceOrProjectLeavesOutTheHintForAnUnprintableCl
 // and before any request.
 func TestCreateSecretProjectWithNamespaceIsValidationBeforeReadingTheProject(t *testing.T) {
 	t.Parallel()
-	cmd := NewCreateSecret(noRequestFactory{t: t})
+	cmd := NewCreateSecret(noRequestFactory{t: t}, nil)
 
 	_, _, err := planMember(t, noProjectReadCtx(t), cmd, memberIn{
 		s: map[string]string{"project": "web", "namespace": "team-a", "cluster": "c-x"},
@@ -150,7 +151,7 @@ func TestCreateSecretProjectScopedWithBackingNamespaceSet(t *testing.T) {
 	client := &memberClient{
 		gets: map[string]*unstructured.Unstructured{"c-x/p-1": projectWithBackingNS("p-1", "p-backing-ns")},
 	}
-	cmd := NewCreateSecret(stubFactory{c: client})
+	cmd := NewCreateSecret(stubFactory{c: client}, nil)
 
 	_, exec, err := planMember(t, webProjectCtx(t), cmd, memberIn{
 		s: map[string]string{"project": "web", "cluster": "c-x", "from-literal": "token=abc"},
@@ -160,6 +161,7 @@ func TestCreateSecretProjectScopedWithBackingNamespaceSet(t *testing.T) {
 	assert.Equal(t, "p-backing-ns", client.createdNS)
 	label, _, _ := unstructured.NestedString(client.created.Object, "metadata", "labels", projectScopedSecretLabel)
 	assert.Equal(t, "p-1", label)
+	assert.NotContains(t, client.created.Object, "data", "a Secret with only literals has no data field")
 
 	res, err := exec(t.Context())
 	require.NoError(t, err)
@@ -171,7 +173,7 @@ func TestCreateSecretProjectScopedEmptyBackingNamespaceWarns(t *testing.T) {
 	client := &memberClient{
 		gets: map[string]*unstructured.Unstructured{"c-x/p-1": projectWithBackingNS("p-1", "")},
 	}
-	cmd := NewCreateSecret(stubFactory{c: client})
+	cmd := NewCreateSecret(stubFactory{c: client}, nil)
 
 	_, exec, err := planMember(t, webProjectCtx(t), cmd, memberIn{
 		s: map[string]string{"project": "web", "cluster": "c-x"},
@@ -193,7 +195,7 @@ func TestCreateSecretProjectScopedEmptyBackingNamespaceWarns(t *testing.T) {
 func TestCreateSecretMalformedLiteralIsValidation(t *testing.T) {
 	t.Parallel()
 	const canary = "s3cretcanary9"
-	message := "malformed --from-literal value; pass key=value pairs separated by commas; a value containing a comma goes in a manifest file, <file> is that file; add --apply after reading the preview: " + clierr.Rancher + " create resource -f <file> --dry-run"
+	message := "malformed --from-literal value; pass key=value pairs separated by commas; a value containing a comma goes in a file: give it with --from-file <key>=<path>, where a <path> of - reads stdin"
 	for _, tc := range []struct{ name, value string }{
 		{"no equals", canary},
 		{"empty key", "=" + canary},
@@ -202,7 +204,7 @@ func TestCreateSecretMalformedLiteralIsValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cmd := NewCreateSecret(stubFactory{c: &memberClient{}})
+			cmd := NewCreateSecret(stubFactory{c: &memberClient{}}, nil)
 			_, _, err := planMember(t, t.Context(), cmd, memberIn{
 				s: map[string]string{"namespace": "team-a", "cluster": "c-x", "from-literal": tc.value},
 				a: []string{"app-secret"},
@@ -224,7 +226,7 @@ func TestCreateSecretDryRunEffectNeverLeaksLiteralValue(t *testing.T) {
 	t.Parallel()
 	const literal = "sekret-value-xyz"
 	client := &memberClient{}
-	cmd := NewCreateSecret(stubFactory{c: client})
+	cmd := NewCreateSecret(stubFactory{c: client}, nil)
 
 	eff, _, err := planMember(t, t.Context(), cmd, memberIn{
 		s: map[string]string{"namespace": "team-a", "cluster": "c-x", "from-literal": "password=" + literal},
@@ -251,7 +253,7 @@ func TestCreateSecretIsDestructive(t *testing.T) {
 	t.Run("bare", func(t *testing.T) {
 		t.Parallel()
 		client := &memberClient{}
-		cmd := NewCreateSecret(stubFactory{c: client})
+		cmd := NewCreateSecret(stubFactory{c: client}, nil)
 		eff, _, err := planMember(t, t.Context(), cmd, memberIn{s: map[string]string{"namespace": "team-a", "cluster": "c-x"}, a: []string{"app-secret"}})
 		require.NoError(t, err)
 		assert.True(t, eff.Destructive)
@@ -262,7 +264,7 @@ func TestCreateSecretIsDestructive(t *testing.T) {
 		client := &memberClient{
 			gets: map[string]*unstructured.Unstructured{"c-x/p-1": projectWithBackingNS("p-1", "p-backing-ns")},
 		}
-		cmd := NewCreateSecret(stubFactory{c: client})
+		cmd := NewCreateSecret(stubFactory{c: client}, nil)
 		eff, _, err := planMember(t, webProjectCtx(t), cmd, memberIn{
 			s: map[string]string{"project": "web", "cluster": "c-x"},
 			a: []string{"shared-cred"},
@@ -282,7 +284,7 @@ func TestCreateSecretProjectScopedExplicitBackingNamespaceEqualToProjectIDDoesNo
 	client := &memberClient{
 		gets: map[string]*unstructured.Unstructured{"c-x/p-1": projectWithBackingNS("p-1", "p-1")},
 	}
-	cmd := NewCreateSecret(stubFactory{c: client})
+	cmd := NewCreateSecret(stubFactory{c: client}, nil)
 
 	_, exec, err := planMember(t, webProjectCtx(t), cmd, memberIn{
 		s: map[string]string{"project": "web", "cluster": "c-x"},
@@ -326,7 +328,7 @@ func TestCreateSecretResultRedactsPayload(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cmd := NewCreateSecret(stubFactory{c: tt.client})
+			cmd := NewCreateSecret(stubFactory{c: tt.client}, nil)
 			_, exec, err := planMember(t, tt.ctx(t), cmd, tt.in)
 			require.NoError(t, err)
 

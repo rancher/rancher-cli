@@ -196,7 +196,7 @@ func TestCreateFieldFlagsFullCallback(t *testing.T) {
 			{[]string{"create", "project", "web", "--cluster", "c-x", "-container-default-resource-limit=limitsCpu=1"}, "--cont"},
 			{[]string{"create", "project", "web", "--quota-limit", "limitsCpu=1"}, "--quo"},
 			{[]string{"create", "project", "web", "-namespace-default-quota", "limitsCpu=1"}, "--names"},
-			{[]string{"create", "secret", "s", "--from-literal", "a=1"}, "--from"},
+			{[]string{"create", "secret", "s", "--from-literal", "a=1"}, "--from-l"},
 		} {
 			got := runCreateFieldCompletion(t, tc.words, tc.cur)
 			assert.Empty(t, got, "%q then %q", tc.words, tc.cur)

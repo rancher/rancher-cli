@@ -88,7 +88,7 @@ func buildEntries() []entry {
 		{group: "telemetry", make: func(d runDeps) runtime.Command { return telemetrycmd.NewShow(d.dir) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return projects.NewCreate(d.clients) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return projects.NewCreateNamespace(d.clients) }},
-		{group: "create", make: func(d runDeps) runtime.Command { return projects.NewCreateSecret(d.clients) }},
+		{group: "create", make: func(d runDeps) runtime.Command { return projects.NewCreateSecret(d.clients, d.src) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return resources.NewCreate(d.clients, d.src, createChecks(d)...) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return extres.NewCreateToken(d.clients) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return extres.NewCreateKubeconfig(d.clients) }},
