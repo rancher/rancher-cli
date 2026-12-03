@@ -51,14 +51,14 @@ func (c *canCmd) Describe() runtime.Descriptor {
 		Name:  "access can",
 		Usage: "Ask the cluster's authorizer whether a subject can perform a verb on a resource",
 		Desc: "Posts a SelfSubjectAccessReview (or a SubjectAccessReview about --as) through the Rancher proxy and reports " +
-			"the server's decision: allowed, denied, or unknown. Nothing is evaluated client-side. Exit 0 allowed, 12 denied, 13 unknown.",
+			"the server's decision: allowed, denied, or unknown. Nothing is evaluated client-side. " + clusterWideDesc(canSelectors) + " Exit 0 allowed, 12 denied, 13 unknown.",
 		Args: []runtime.ArgSpec{
 			{Name: "verb", Type: "string", Required: true, Desc: "Kubernetes verb (get, list, create, ...) or, with --non-resource-url, an HTTP verb"},
 			{Name: "resource", Type: "string", Desc: "resource plural, singular, short name, or resource.group; optionally /<name>; omitted with --non-resource-url"},
 		},
 		Flags: []runtime.ArgSpec{
 			clusterFlag("cluster name or id the question is about"),
-			namespaceFlag("namespace the question is about"),
+			namespaceFlag("namespace the question is about; " + clusterWideFlagText),
 			runtime.ProjectFlag(false, "ask about the project's namespaces"),
 			{Name: "as", Type: "string", Desc: "subject to ask about: username, user id, or user principal; group principal; system:serviceaccount:<ns>:<name>; omitted = you"},
 			{Name: "type", Type: "string", Enum: []string{"user", "group"}, Desc: "kind of a bare --as value when ambiguous"},
@@ -126,7 +126,9 @@ type parsedCan struct {
 
 // parseCan validates the access can command line: a question that never
 // accepts --all-namespaces.
-func parseCan(in runtime.Input) (parsedCan, error) { return parseQuestion(in, false, true) }
+func parseCan(in runtime.Input) (parsedCan, error) {
+	return parseQuestion(in, canSelectors.allowAll, canSelectors.takesProject)
+}
 
 // parseQuestion validates a question command line (access can, access
 // who-can, access explain). Every rule here fires before the first request;
@@ -255,13 +257,9 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
 	}
-	allNamespaces := false
-	if ref != nil && ref.Namespaced && scope.mode == scopeCluster {
-		if p.name != "" || !isCollectionVerb(p.question.Verb) {
-			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				fmt.Sprintf("%s %s needs a namespace: add -n or --project", p.question.Verb, p.resource))
-		}
-		allNamespaces = true
+	clusterWide, err := askClusterWide(ref, scope, p)
+	if err != nil {
+		return runtime.Result{}, err
 	}
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
@@ -306,7 +304,7 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 	}
 	if scope.mode != scopeProject {
 		ns := scope.Namespace
-		if allNamespaces {
+		if clusterWide {
 			ns = ""
 		}
 		outcome, r := ask(ctx, ns)
@@ -329,7 +327,7 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 		if outcome.EvaluationError != "" && outcome.Decision == DecisionAllowed {
 			res.Warnings = append(res.Warnings, "the authorizer reported an evaluation error: "+outcome.EvaluationError)
 		}
-		res.Text = canText(out, allNamespaces).Marked()
+		res.Text = canText(out, clusterWide).Marked()
 		return res, nil
 	}
 	members, failure := runFanOut(ctx, scope.targets, ask)
@@ -431,7 +429,7 @@ func exitFor(d Decision) int {
 // canText renders the decision first, then the reason or note, one line
 // per namespace for a project, then the source line. Authored text is
 // plain ASCII; subject names and reasons are printed verbatim.
-func canText(out canResult, allNamespaces bool) clierr.Filtered {
+func canText(out canResult, clusterWide bool) clierr.Filtered {
 	who := out.Subject.Name
 	if out.Identity == IdentityCaller {
 		who = "you"
@@ -446,18 +444,10 @@ func canText(out canResult, allNamespaces bool) clierr.Filtered {
 	if out.Question.NonResourceURL != "" {
 		target = out.Question.NonResourceURL
 	}
-	where := " on " + out.Scope.Cluster
-	switch {
-	case out.Scope.Project != "":
-		where = " in project " + out.Scope.Project + where
-	case out.Scope.Namespace != "":
-		where = " in " + out.Scope.Namespace + where
-	case allNamespaces:
-		where = " in all namespaces" + where
-	}
-	verbPhrase := map[Decision]string{DecisionAllowed: "can", DecisionDenied: "cannot", DecisionUnknown: "may or may not"}[out.Decision]
+	where := scopeClause(out.Scope, clusterWide)
 	var b clierr.Builder
-	b.Printf("%s  %s %s %s %s%s\n", out.Decision, who, verbPhrase, out.Question.Verb, target, where)
+	before, verbPhrase := decisionWords(out.Decision, out.ResultSource, out.Note)
+	b.Printf("%s  %s%s %s %s %s%s\n", out.Decision, before, who, verbPhrase, out.Question.Verb, target, where)
 	// The reason, note, evaluation error, namespace names, and issue
 	// messages are the server's text: each passes the terminal-safety
 	// boundary at insertion.
@@ -467,13 +457,21 @@ func canText(out canResult, allNamespaces bool) clierr.Filtered {
 	if out.Note != "" {
 		b.Printf("  note: %s\n", runtime.FilterRemedies(out.Note))
 	}
+	if clusterWide && out.Decision != DecisionAllowed {
+		b.Printf("  note: %s\n", clusterWideNote(canSelectors))
+	}
 	if out.EvaluationError != "" {
 		b.Printf("  evaluation error: %s\n", output.FilterValue(out.EvaluationError))
 	}
 	for _, ns := range out.Namespaces {
 		b.Printf("  %-24s %s", output.FilterValue(ns.Namespace), ns.Decision)
-		if ns.Issue != nil {
+		switch {
+		case ns.Issue != nil:
 			b.Printf("  (%s: %s)", ns.Issue.Code, runtime.FilterRemedies(ns.Issue.Message))
+		case ns.Decision == DecisionUnknown && ns.EvaluationError != "":
+			b.Printf("  (evaluation error: %s)", output.FilterValue(ns.EvaluationError))
+		case ns.Decision == DecisionUnknown && ns.Note != "":
+			b.Printf("  (%s)", runtime.FilterRemedies(ns.Note))
 		}
 		b.WriteString("\n")
 	}

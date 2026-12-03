@@ -200,6 +200,7 @@ func TestCanImpersonatedPathIgnoresUnavailableGroups(t *testing.T) {
 // is stated only with the evidence of the cached groups.
 func TestNoClusterAccessNoteClause(t *testing.T) {
 	const clause = " (no ClusterRoleTemplateBinding or ProjectRoleTemplateBinding grants it)"
+	const refusedFirst = "; Rancher refuses the user before the cluster's own RBAC is asked"
 	for _, g := range []groupsSetup{groupsRead, groupsNone, groupsRefused} {
 		t.Run(g.String(), func(t *testing.T) {
 			t.Parallel()
@@ -208,7 +209,8 @@ func TestNoClusterAccessNoteClause(t *testing.T) {
 			plan, err := planIdentityOver(t.Context(), f, f.caller, subjectLocal(g), "c-phmj7", callerIdentity{Username: "user-vwq4j"}, p, false)
 			require.NoError(t, err)
 			require.NotNil(t, plan.Denied)
-			assert.Equal(t, g != groupsRefused, strings.HasSuffix(plan.Denied.Note, clause), plan.Denied.Note)
+			assert.Equal(t, g != groupsRefused, strings.HasSuffix(plan.Denied.Note, clause+refusedFirst), plan.Denied.Note)
+			assert.True(t, strings.HasSuffix(plan.Denied.Note, refusedFirst), plan.Denied.Note)
 			assert.Empty(t, plan.Warnings)
 			assert.Equal(t, g == groupsRefused, plan.GroupsUnavailable != nil)
 		})
@@ -225,7 +227,7 @@ func TestListNoClusterAccessNoteClauseNeedsTheGroups(t *testing.T) {
 	res, err := NewList(f, attrRootsFor(local), local).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a", "as": "u-abc12"}), nil)
 	require.NoError(t, err)
 	out := decodeList(t, res)
-	assert.Equal(t, "u-abc12 has no access to cluster c-phmj7", out.Note)
+	assert.Equal(t, "u-abc12 has no access to cluster c-phmj7; Rancher refuses the user before the cluster's own RBAC is asked", out.Note)
 	assert.Empty(t, res.Warnings)
 }
 

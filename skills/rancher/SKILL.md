@@ -13,10 +13,10 @@ querying the CLI over guessing syntax.
 
 `rancher` is built to be called from a script. When a task touches many objects, reads
 an input file, asks a question across clusters or projects, or repeats one change,
-write a short script (bash or Python) that calls `rancher` and run it, instead of
-issuing the commands one at a time. The `-o json` envelope and the exit codes are stable
-(sections 3 and 5). The protocol below is the order of a first contact with a server,
-not a rule of one command per turn.
+write a short script (bash or Python) that calls `rancher` and run it (if scripts are refused,
+see the topic `scripting`). The `-o json` envelope and the exit codes are stable (sections
+3 and 5). The protocol below is the order of a first contact, not a rule of one command
+per turn.
 
 This text has the rules every task needs. The rest is in topics, listed at the end:
 read a topic before you work in its area.

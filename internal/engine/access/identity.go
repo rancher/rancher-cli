@@ -177,6 +177,7 @@ func planIdentity(ctx context.Context, clients engine.ClusterClientFactory, call
 		if resolved.IsRancherUser && noRancherBindingsFor(ctx, local, clusterID, resolved) {
 			note += " (no ClusterRoleTemplateBinding or ProjectRoleTemplateBinding grants it)"
 		}
+		note += "; Rancher refuses the user before the cluster's own RBAC is asked"
 		return identityPlan{Subject: resolved.Subject, Identity: IdentityImpersonated, Client: impersonated, Groups: resolved.Groups, PrincipalIDs: resolved.PrincipalIDs, Denied: &proxyDenial{Note: note},
 			GroupsUnavailable: resolved.GroupsUnavailable, Warnings: warnings}, nil
 	case outcomeSubjectNotFound:

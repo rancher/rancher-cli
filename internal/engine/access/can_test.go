@@ -194,9 +194,10 @@ func TestCanDescriptorClusterFlagCarriesTheStandardMessage(t *testing.T) {
 	}
 }
 
-// TestCanListVerbWithoutNamespaceIsAllNamespaces asserts a collection verb
-// on a namespaced resource with no selector asks with an empty namespace.
-func TestCanListVerbWithoutNamespaceIsAllNamespaces(t *testing.T) {
+// TestCanListVerbWithoutNamespaceIsClusterWide asserts a collection verb
+// on a namespaced resource with no selector asks with an empty namespace
+// and says the answer is cluster-wide.
+func TestCanListVerbWithoutNamespaceIsClusterWide(t *testing.T) {
 	t.Parallel()
 	f := canFactory("user-vwq4j", scripted{resp: sar(true, "RBAC: allowed by ClusterRoleBinding \"a\" of ClusterRole \"b\" to User \"c\"")})
 	res, err := NewCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(nil, "list", "pods"), nil)
@@ -204,7 +205,8 @@ func TestCanListVerbWithoutNamespaceIsAllNamespaces(t *testing.T) {
 	spec, _, _ := unstructured.NestedMap(f.caller.Reviews[1].Object.Object, "spec", "resourceAttributes")
 	_, hasNS := spec["namespace"]
 	assert.False(t, hasNS)
-	assert.Contains(t, res.Text, "all namespaces")
+	assert.True(t, strings.HasPrefix(res.Text, "allowed  you can list pods cluster-wide on c-phmj7\n"), res.Text)
+	assert.NotContains(t, res.Text, "all namespaces")
 }
 
 // TestCanNamedSubjectViaSAR asserts a group subject posts one

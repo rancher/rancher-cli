@@ -587,7 +587,8 @@ func TestWhoCanClusterScopeAndNonResource(t *testing.T) {
 	f = whoCanFactory(sarAnswer(false, ""))
 	res, err = NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(nil, "list", "pods"), nil)
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(res.Text, "who can list pods in all namespaces on c-phmj7\n"), res.Text)
+	assert.True(t, strings.HasPrefix(res.Text, "who can list pods cluster-wide on c-phmj7\n"), res.Text)
+	assert.NotContains(t, res.Text, "all namespaces")
 	ra, _, _ := unstructured.NestedMap(f.caller.Reviews[1].Object.Object, "spec", "resourceAttributes")
 	_, hasNamespace := ra["namespace"]
 	assert.False(t, hasNamespace, "a collection verb without a namespace asks cluster-wide")

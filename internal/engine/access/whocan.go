@@ -17,6 +17,15 @@ import (
 
 const flagShowDenied = "show-denied"
 
+// rowsAreClusterRBACLine is the line under the rows: what an allowed row
+// proves and what it does not, ending with the command that shows whether
+// Rancher lets a user in.
+func rowsAreClusterRBACLine() string {
+	return "  " + clierr.Text("rows are the cluster's own RBAC answer, apart from the fixed system:masters row; to reach the cluster through Rancher a user also needs a Rancher binding that lets the user in, "+
+		"such as a ClusterRoleTemplateBinding, a ProjectRoleTemplateBinding or a GlobalRoleBinding",
+		clierr.Lead("; to see whether Rancher lets a user in, run: "), clierr.NewCommand("access clusters").FlagText(" --as <user-id>")) + "\n"
+}
+
 // fixedMastersNote explains the candidate included independently of
 // bindings.
 const fixedMastersNote = "fixed candidate: the apiserver allows system:masters before RBAC is consulted; its answer carries no reason and its members are not visible to the CLI"
@@ -38,18 +47,22 @@ func (c *whoCanCmd) Describe() runtime.Descriptor {
 		Usage: "List the subjects the cluster's authorizer allows to perform a verb on a resource",
 		Desc: "Reads the subjects named in the cluster's RoleBindings and ClusterRoleBindings, adds system:masters, and posts one " +
 			"SubjectAccessReview per subject as you (per namespace with --project or --all-namespaces). Every row is the server's " +
-			"decision; a subject whose groups Rancher does not know is unknown when denied, never denied. Exit 13 when a row has a " +
-			"request issue or is unknown because the authorizer returned an evaluation error; an allowed answer with an evaluation " +
-			"error stays allowed and warns.",
+			"decision; a subject whose groups Rancher does not know, such as a user the CLI could not read or whose cached groups it " +
+			"could not read, is unknown when denied, never denied, and an allowed answer stands. Such rows leave the exit code " +
+			"unchanged: exit 0 does not mean every row was answered. Exit 13 when a row has a request issue or is unknown because " +
+			"the authorizer returned an evaluation error; an allowed answer with an evaluation error stays allowed and warns. " +
+			clusterWideDesc(whoCanSelectors) + " Rows are the cluster's own RBAC answer, apart from the fixed system:masters row: to reach the cluster through Rancher " +
+			"a user also needs a Rancher binding that lets the user in, such as a ClusterRoleTemplateBinding, a ProjectRoleTemplateBinding " +
+			"or a GlobalRoleBinding, and `rancher access clusters --as <user-id>` shows whether Rancher lets that user in.",
 		Args: []runtime.ArgSpec{
 			{Name: "verb", Type: "string", Required: true, Desc: "Kubernetes verb (get, list, create, ...) or, with --non-resource-url, an HTTP verb"},
 			{Name: "resource", Type: "string", Desc: "resource plural, singular, short name, or resource.group; optionally /<name>; omitted with --non-resource-url"},
 		},
 		Flags: []runtime.ArgSpec{
 			clusterFlag("cluster name or id the question is about"),
-			namespaceFlag("namespace the question is about"),
+			namespaceFlag("namespace the question is about; " + clusterWideFlagText),
 			runtime.ProjectFlag(false, "ask about the project's namespaces"),
-			{Name: "all-namespaces", Type: "bool", Aliases: []string{"A"}, Desc: "ask in every namespace you can list, one row per subject per namespace"},
+			{Name: "all-namespaces", Type: "bool", Aliases: []string{"A"}, Desc: "ask in every namespace you can list, one row per subject per namespace; RoleBinding grants count"},
 			{Name: "group", Type: "string", Desc: "API group when the resource name exists in several groups"},
 			{Name: "subresource", Type: "string", Desc: "subresource such as status or log"},
 			{Name: "non-resource-url", Type: "string", Desc: "ask about a non-resource path such as /healthz instead of a resource"},
@@ -130,7 +143,7 @@ type rowSpec struct {
 }
 
 func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
-	p, err := parseQuestion(in, true, true)
+	p, err := parseQuestion(in, whoCanSelectors.allowAll, whoCanSelectors.takesProject)
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -186,13 +199,9 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
 	}
-	allNamespaces := false
-	if ref != nil && ref.Namespaced && scope.mode == scopeCluster {
-		if p.name != "" || !isCollectionVerb(p.question.Verb) {
-			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				fmt.Sprintf("%s %s needs a namespace: add -n, --project, or --all-namespaces", p.question.Verb, p.resource))
-		}
-		allNamespaces = true
+	clusterWide, err := askClusterWide(ref, scope, p)
+	if err != nil {
+		return runtime.Result{}, err
 	}
 	out := subjectsResult{
 		Question: p.question, Scope: scope, CandidateSource: candidateSourceFor(clusterID),
@@ -203,7 +212,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		// is evaluated for anyone.
 		out.Note = fmt.Sprintf("project %s has no namespaces on cluster %s", scope.Project, clusterID)
 		out.ResultSource = SourceScopeDiscovery
-		res := runtime.Result{Kind: "AccessSubjects", Data: out, ExitStatus: 0, Text: whoCanText(out, showDenied, allNamespaces).Marked()}
+		res := runtime.Result{Kind: "AccessSubjects", Data: out, ExitStatus: 0, Text: whoCanText(out, showDenied, clusterWide).Marked()}
 		return withDiscoveryWarning(res, discoveryWarning), nil
 	}
 	cands, warnings, err := listCandidates(ctx, callerClient, scope)
@@ -372,7 +381,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	if out.Rollup.Issues > 0 || out.Rollup.Unknown > out.Rollup.GroupsUnknown {
 		exit = exitUnknown
 	}
-	return runtime.Result{Kind: "AccessSubjects", Data: out, ExitStatus: exit, Warnings: warnings, Text: whoCanText(out, showDenied, allNamespaces).Marked()}, nil
+	return runtime.Result{Kind: "AccessSubjects", Data: out, ExitStatus: exit, Warnings: warnings, Text: whoCanText(out, showDenied, clusterWide).Marked()}, nil
 }
 
 // indexKeys are the fan-out keys for n slice positions: decimal indexes,
@@ -476,7 +485,7 @@ func collapseClusterWide(rows []subjectRow, multi bool) []subjectRow {
 // line for the subjects whose groups are unknown, then (with --show-denied)
 // the denied rows or their count, then the source line. Authored text is
 // plain ASCII; names and reasons are printed verbatim.
-func whoCanText(out subjectsResult, showDenied, allNamespaces bool) clierr.Filtered {
+func whoCanText(out subjectsResult, showDenied, clusterWide bool) clierr.Filtered {
 	target := out.Question.Resource
 	if out.Question.Name != "" {
 		target += "/" + out.Question.Name
@@ -487,19 +496,14 @@ func whoCanText(out subjectsResult, showDenied, allNamespaces bool) clierr.Filte
 	if out.Question.NonResourceURL != "" {
 		target = out.Question.NonResourceURL
 	}
-	where := " on " + out.Scope.Cluster
-	switch {
-	case out.Scope.Project != "":
-		where = " in project " + out.Scope.Project + where
-	case out.Scope.Namespace != "":
-		where = " in " + out.Scope.Namespace + where
-	case out.Scope.AllNamespaces || allNamespaces:
-		where = " in all namespaces" + where
-	}
+	where := scopeClause(out.Scope, clusterWide)
 	var b clierr.Builder
 	b.Printf("who can %s %s%s\n", out.Question.Verb, target, where)
 	if out.Note != "" {
 		b.Printf("  note: %s\n", runtime.FilterRemedies(out.Note))
+	}
+	if clusterWide {
+		b.Printf("  note: %s\n", clusterWideNote(whoCanSelectors))
 	}
 	multi := out.Scope.Project != "" || out.Scope.AllNamespaces
 	var shown []subjectRow
@@ -576,6 +580,7 @@ func whoCanText(out subjectsResult, showDenied, allNamespaces bool) clierr.Filte
 	if hiddenDenied > 0 {
 		b.Printf("  %d denied not shown; pass --show-denied to list them\n", hiddenDenied)
 	}
+	b.WriteString(rowsAreClusterRBACLine())
 	b.Printf("source: %s | identity: %s\n", out.ResultSource, out.Identity)
 	return b.Filtered()
 }

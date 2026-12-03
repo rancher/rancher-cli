@@ -9,7 +9,7 @@ FLAGS:
    --cluster string               cluster name or id the question is about
    --group string                 API group when the resource name exists in several groups
    --help, -h                     show help
-   --namespace string, -n string  namespace the question is about
+   --namespace string, -n string  namespace the question is about; omit for the cluster-wide question
    --non-resource-url string      ask about a non-resource path such as /healthz instead of a resource
    --project string               ask about the project's namespaces
    --subresource string           subresource such as status or log

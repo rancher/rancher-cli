@@ -374,7 +374,7 @@ func TestEveryAsCommandContinuesWithAnUnreadUserID(t *testing.T) {
 						assert.Equal(t, [][]string{{"okta_group://eng", authenticatedGroup, cattleAuthenticated}}, run.sentGroups(),
 							"the groups Rancher gives every user, and the cached groups of the id")
 					case pathNoAccess:
-						assert.Equal(t, c.id+" has no access to cluster c-phmj7", note, "no binding clause without a read of the user")
+						assert.Equal(t, c.id+" has no access to cluster c-phmj7; Rancher refuses the user before the cluster's own RBAC is asked", note, "no binding clause without a read of the user")
 					}
 					if name == "access projects" {
 						out := decodeProjects(t, run.res)

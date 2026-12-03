@@ -26,10 +26,10 @@ func TestAccessTextKeepsTheMarkerOfEveryMessage(t *testing.T) {
 			return canText(canResult{Scope: Scope{Cluster: "local"}, Namespaces: []canNamespace{{Namespace: "ns", Issue: issue}}}, false).Marked()
 		}},
 		{"explain chain issue", func() string {
-			return explainText(explainResult{Scope: Scope{Cluster: "local"}, ChainIssues: []chainIssue{{Stage: stageManagementRead, Code: "NotFound", Message: message}}}).Marked()
+			return explainText(explainResult{Scope: Scope{Cluster: "local"}, ChainIssues: []chainIssue{{Stage: stageManagementRead, Code: "NotFound", Message: message}}}, false).Marked()
 		}},
 		{"explain tree note", func() string {
-			return explainText(explainResult{Scope: Scope{Cluster: "local"}, Tree: &chainNode{Kind: "ClusterRoleBinding", Name: "x", Note: message}}).Marked()
+			return explainText(explainResult{Scope: Scope{Cluster: "local"}, Tree: &chainNode{Kind: "ClusterRoleBinding", Name: "x", Note: message}}, false).Marked()
 		}},
 		{"list namespace issue", func() string {
 			return listText(listResult{Scope: Scope{Cluster: "local"}, Namespaces: []listNamespace{{Namespace: "ns", Issue: issue}}}, false).Marked()

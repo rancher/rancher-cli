@@ -16,7 +16,7 @@ account) and `rancher access list --cluster <c> [-n <ns>] [--as <user or
 service account>]` lists the rules it reports (never a group: ask a point
 question instead). Read `data.decision`,
 `data.reason` (the server's own words), `data.resultSource`, and
-`data.identity`; `unknown` means the server could not say, never "no".
+`data.identity`; `unknown` means nothing was decided, never "no".
 `rancher access who-can <verb> <resource> --cluster <c> [-n <ns> | --project <p> | -A] [--show-denied]`
 lists the binding subjects the authorizer allows (one SubjectAccessReview
 each; `--project` and `-A` give one row per subject per namespace). Read
@@ -74,6 +74,44 @@ partial is reported) rerun with `--timeout <duration>` (for example
 `-n <ns>` / `--project <p>` on `access can|list|who-can` (`access clusters`
 takes neither).
 Never present a role list as permissions.
+
+Reading `access can` and `access who-can` answers:
+
+- A subject can read secrets through `get`, `list` or `watch`: `get` reads a named
+  secret, `list` and `watch` return every secret in scope. `who-can` asks one verb
+  per run: ask each with `-A` (with no namespace selector, `get` is refused) and
+  take every subject that any of them allows.
+- With no `-n`, `--project` or `-A` (`access can` takes no `-A`), the question about
+  a namespaced resource is asked cluster-wide. Only `list`, `watch` and
+  `deletecollection` are accepted then (`get` is refused with `VALIDATION`), and
+  the answer counts only RBAC grants made through a ClusterRoleBinding, apart from
+  the `system:masters` group, which the apiserver allows before RBAC is consulted:
+  a subject bound by a RoleBinding in one namespace is `denied`. For a namespaced resource,
+  a `data.scope` with no `namespace`, `project` or `allNamespaces` is that question;
+  the text says `cluster-wide`. For "who can do this anywhere in the cluster", ask `who-can`
+  with `-A` and read `data.subjects[].namespace`; the text says `in all namespaces`.
+- A `who-can` row is the cluster's own RBAC answer, apart from the fixed
+  `system:masters` row. To reach the cluster through
+  Rancher a user also needs a Rancher binding that lets the user in, such as a
+  ClusterRoleTemplateBinding, a ProjectRoleTemplateBinding or a GlobalRoleBinding;
+  `rancher access clusters --as <user-id>` says whether Rancher lets that user in.
+  Say whether the answer is the cluster's RBAC or Rancher's access.
+- A row `unknown` with `issue` or `evaluationError` (not `groups unknown`, above)
+  means a request failed or the authorizer returned an error, and the command
+  exits 13: report the row's `issue.message` or `evaluationError` as it is and
+  call the subject neither allowed nor denied. The first line of an unknown
+  `can` or `explain` answer says why: `not decided`, `denied without the user's groups
+  (not final)`, or `no question was asked` (a project with no namespaces); for a
+  project, the cause follows each namespace.
+- The core API group is written `core` (Kubernetes writes it as `""`);
+  `--group core` names it.
+- When the agent may run only `rancher` commands (a pipe, loop or `python` is
+  refused), filter with a template, not a script. The command below prints one line per row with `-A` or
+  `--project`; without them, drop `{{.namespace}}`:
+
+```
+rancher access who-can list secrets --cluster <c> -A -o 'template={{range .subjects}}{{if ne .decision "denied"}}{{.kind}} {{.name}} {{.namespace}} {{.decision}}{{println}}{{end}}{{end}}'
+```
 
 - `rancher grant <subject> (--project <p> --cluster <c> | --cluster <c> | --global) --role <r>` -
   grant a role at project, cluster, or global scope. Subject is a user id,

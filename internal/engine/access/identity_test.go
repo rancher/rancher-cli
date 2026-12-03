@@ -160,6 +160,7 @@ func crtbFor(userID string) *unstructured.UnstructuredList {
 func TestPlanIdentitySubjectWithoutClusterAccess(t *testing.T) {
 	t.Parallel()
 	const bare = "u-abc12 has no access to cluster c-phmj7"
+	const refusedFirst = "; Rancher refuses the user before the cluster's own RBAC is asked"
 	for _, tc := range []struct {
 		name  string
 		local func() *fakeClient
@@ -173,7 +174,7 @@ func TestPlanIdentitySubjectWithoutClusterAccess(t *testing.T) {
 				l.Lists["projectroletemplatebindings||"] = &unstructured.UnstructuredList{}
 				return l
 			},
-			note: bare + " (no ClusterRoleTemplateBinding or ProjectRoleTemplateBinding grants it)",
+			note: bare + " (no ClusterRoleTemplateBinding or ProjectRoleTemplateBinding grants it)" + refusedFirst,
 		},
 		{
 			name: "the management list fails",
@@ -182,7 +183,7 @@ func TestPlanIdentitySubjectWithoutClusterAccess(t *testing.T) {
 				l.ListErr = errors.New("management plane unreachable")
 				return l
 			},
-			note: bare,
+			note: bare + refusedFirst,
 		},
 		{
 			name: "a binding names the subject",
@@ -192,7 +193,7 @@ func TestPlanIdentitySubjectWithoutClusterAccess(t *testing.T) {
 				l.Lists["projectroletemplatebindings||"] = &unstructured.UnstructuredList{}
 				return l
 			},
-			note: bare,
+			note: bare + refusedFirst,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

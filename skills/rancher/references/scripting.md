@@ -77,6 +77,11 @@ fields most triage reads need:
   (`--help` after a command's name, or `--version` at the root, before the
   `-` still shows the help or the version); keep `-` last or as a flag's
   value (`-f -`).
+- **An agent that may run only `rancher` commands** (for example a permission
+  rule that allows only that command; a pipe, a loop, `awk` and `python` are then
+  refused): keep every call one `rancher` command and filter inside it with
+  `-o 'template=<go-template>'` (above), or narrow the question with the
+  command's own flags, instead of cutting a long output with `head`.
 
 - **Isolation for scripted sessions:** point `RANCHER_CLI_CONFIG_DIR` at a
   temporary directory and set `RANCHER_CLI_CREDENTIAL_STORE=file` so a scripted run

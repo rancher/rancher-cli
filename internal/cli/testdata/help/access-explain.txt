@@ -9,7 +9,7 @@ FLAGS:
    --cluster string               cluster name or id the question is about
    --group string                 API group when the resource name exists in several groups
    --help, -h                     show help
-   --namespace string, -n string  namespace the question is about (one namespace; explain takes no --project or -A)
+   --namespace string, -n string  namespace the question is about (explain takes no --project or -A); omit for the cluster-wide question
    --non-resource-url string      ask about a non-resource path such as /healthz instead of a resource
    --subresource string           subresource such as status or log
    --timeout string               time limit for the whole command, e.g. 2m (default 60s)

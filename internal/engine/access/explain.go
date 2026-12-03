@@ -40,14 +40,14 @@ func (c *explainCmd) Describe() runtime.Descriptor {
 			"(ClusterRoleTemplateBinding or ProjectRoleTemplateBinding, GlobalRoleBinding and GlobalRole, RoleTemplate " +
 			"inheritance) read from its labels and annotations; on deny, the bindings on the cluster naming the subject or its " +
 			"groups. The decision is the server's; the chain is provenance. Exit 0 allowed, 12 denied, 13 unknown; a partial or " +
-			"unknown chain never changes the exit and is reported in chain and chainIssues.",
+			"unknown chain never changes the exit and is reported in chain and chainIssues. " + clusterWideDesc(explainSelectors),
 		Args: []runtime.ArgSpec{
 			{Name: "verb", Type: "string", Required: true, Desc: "Kubernetes verb (get, list, create, ...) or, with --non-resource-url, an HTTP verb"},
 			{Name: "resource", Type: "string", Desc: "resource plural, singular, short name, or resource.group; optionally /<name>; omitted with --non-resource-url"},
 		},
 		Flags: []runtime.ArgSpec{
 			clusterFlag("cluster name or id the question is about"),
-			namespaceFlag("namespace the question is about (one namespace; explain takes no --project or -A)"),
+			namespaceFlag("namespace the question is about (explain takes no --project or -A); " + clusterWideFlagText),
 			{Name: "group", Type: "string", Desc: "API group when the resource name exists in several groups"},
 			{Name: "subresource", Type: "string", Desc: "subresource such as status or log"},
 			{Name: "non-resource-url", Type: "string", Desc: "ask about a non-resource path such as /healthz instead of a resource"},
@@ -91,7 +91,7 @@ const (
 )
 
 func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
-	p, err := parseQuestion(in, false, false)
+	p, err := parseQuestion(in, explainSelectors.allowAll, explainSelectors.takesProject)
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -136,9 +136,9 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
 	}
-	if ref != nil && ref.Namespaced && scope.mode == scopeCluster && (p.name != "" || !isCollectionVerb(p.question.Verb)) {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("%s %s needs a namespace: add -n", p.question.Verb, p.resource))
+	clusterWide, err := askClusterWide(ref, scope, p)
+	if err != nil {
+		return runtime.Result{}, err
 	}
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
@@ -161,7 +161,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 		if groupsIssue != nil {
 			out.Chain, out.ChainIssues = chainPartial, []chainIssue{*groupsIssue}
 		}
-		res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitDenied, Text: explainText(out).Marked(), Warnings: slices.Clone(plan.Warnings)}
+		res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitDenied, Text: explainText(out, false).Marked(), Warnings: slices.Clone(plan.Warnings)}
 		return withDiscoveryWarning(res, discoveryWarning), nil
 	}
 	var r reviewResult
@@ -208,7 +208,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	if walker.issues != nil {
 		out.ChainIssues = walker.issues
 	}
-	res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitFor(out.Decision), Text: explainText(out).Marked(), Warnings: slices.Clone(plan.Warnings)}
+	res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitFor(out.Decision), Text: explainText(out, clusterWide).Marked(), Warnings: slices.Clone(plan.Warnings)}
 	if outcome.EvaluationError != "" && outcome.Decision == DecisionAllowed {
 		res.Warnings = append(res.Warnings, "the authorizer reported an evaluation error: "+outcome.EvaluationError)
 	}
@@ -229,7 +229,7 @@ func groupsUnavailableChainIssue(plan identityPlan) *chainIssue {
 // the chain block when the chain is not complete, and the source line.
 // Authored text is plain ASCII; server text passes the terminal-safety
 // boundary at insertion.
-func explainText(out explainResult) clierr.Filtered {
+func explainText(out explainResult, clusterWide bool) clierr.Filtered {
 	who := out.Subject.Name
 	if out.Identity == IdentityCaller {
 		who = "you"
@@ -244,18 +244,18 @@ func explainText(out explainResult) clierr.Filtered {
 	if out.Question.NonResourceURL != "" {
 		target = out.Question.NonResourceURL
 	}
-	where := " on " + out.Scope.Cluster
-	if out.Scope.Namespace != "" {
-		where = " in " + out.Scope.Namespace + where
-	}
-	verbPhrase := map[Decision]string{DecisionAllowed: "can", DecisionDenied: "cannot", DecisionUnknown: "may or may not"}[out.Decision]
+	where := scopeClause(out.Scope, clusterWide)
 	var b clierr.Builder
-	b.Printf("%s  %s %s %s %s%s\n", out.Decision, output.FilterValue(who), verbPhrase, out.Question.Verb, output.FilterValue(target), output.FilterValue(where))
+	before, verbPhrase := decisionWords(out.Decision, out.ResultSource, out.Note)
+	b.Printf("%s  %s%s %s %s %s%s\n", out.Decision, before, output.FilterValue(who), verbPhrase, out.Question.Verb, output.FilterValue(target), output.FilterValue(where))
 	if out.Reason != "" {
 		b.Printf("  reason: %s\n", output.FilterValue(out.Reason))
 	}
 	if out.Note != "" {
 		b.Printf("  note: %s\n", runtime.FilterRemedies(out.Note))
+	}
+	if clusterWide && out.Decision != DecisionAllowed {
+		b.Printf("  note: %s\n", clusterWideNote(explainSelectors))
 	}
 	if out.EvaluationError != "" {
 		b.Printf("  evaluation error: %s\n", output.FilterValue(out.EvaluationError))
