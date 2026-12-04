@@ -3717,21 +3717,24 @@ question was asked: whether ...`.
 A question about a namespaced resource with no `-n`, `--project` or
 `--all-namespaces` (`access can` takes no `--all-namespaces`, `access explain`
 neither that nor `--project`) is asked cluster-wide, the same way in
-`access can`, `access who-can` and `access explain`. Only `list`, `watch` and
-`deletecollection` of the whole resource have that form: one review with no
-namespace, which an RBAC grant through a ClusterRoleBinding allows and a
-RoleBinding never does. The first line of the answer says `cluster-wide`, and
-a denied or unknown answer adds a note that it counts only RBAC grants made
-cluster-wide, apart from the `system:masters` group, which the apiserver allows
-before RBAC is consulted (`access who-can` always adds it); a user Rancher's
-proxy refuses gets neither: no access review is sent. In the JSON, for a
-namespaced resource, a `data.scope` with no `namespace`, `project` or
-`allNamespaces` is that question. A subject that is allowed only by a
-RoleBinding in a namespace is denied by the cluster-wide question: ask
-with `-n`, `--project` or, for `access who-can`, `--all-namespaces`, which
-asks every namespace and prints `in all namespaces`. Any other verb, and a
-named object, is refused with `VALIDATION` and the selectors the command
-takes. The label and the note are in the text only; the JSON carries neither.
+`access can`, `access who-can` and `access explain`. Every verb on the whole
+resource has that form: one review with no namespace, the question
+`kubectl auth can-i <verb> <resource> --all-namespaces` asks, which an RBAC
+grant through a ClusterRoleBinding allows and a RoleBinding never does. The
+first line of the answer says `cluster-wide`, and a denied or unknown answer
+adds a note that it counts only RBAC grants made cluster-wide, apart from the
+`system:masters` group, which the apiserver allows before RBAC is consulted
+(`access who-can` always adds it); a user Rancher's proxy refuses gets
+neither: no access review is sent. In the JSON, for a namespaced resource, a
+`data.scope` with no `namespace`, `project` or `allNamespaces` is that
+question. A subject that is allowed only by a RoleBinding in a namespace is
+denied by the cluster-wide question: ask with `-n`, `--project` or, for
+`access who-can`, `--all-namespaces`, which asks every namespace and prints
+`in all namespaces`. A named object is in one namespace: with no selector it
+is refused with `VALIDATION` and the selectors the command takes. The label is
+in the text only. The note is in `data.note` too, on a denied or unknown answer of
+`access can` and `access explain` and on every cluster-wide `access who-can`
+answer; when `data.note` already has text, the note comes after it, joined with `; `.
 
 `access can`, `explain`, `list`, `clusters` and `projects` find a `--as`
 user by reading Rancher's users: `get` on `users.management.cattle.io` for
@@ -3788,51 +3791,77 @@ The core API group, which Kubernetes writes as the empty string
 `--group core` and `<resource>.core` name it.
 
 `access who-can` answers the reverse question. It reads the subjects the
-cluster's RoleBindings and ClusterRoleBindings name (plus
-`system:masters`), posts one SubjectAccessReview per subject as you (per
-namespace with `--project` or `--all-namespaces`), and lists who is
-allowed; denied subjects are listed with `--show-denied`. A binding user
-that is a Rancher user is asked with the group principals Rancher has
-cached for it, read through Rancher's `/v1` API (when Rancher refuses the
-read, the user is asked with `system:authenticated` and
-`system:cattle:authenticated` only: an allowed answer stands, a denied one
-is reported as `unknown` with the note "groups unknown" as below, and one
-warning for the run says so);
-a group is asked as itself and lists, under
-`knownMembers`, the users Rancher has cached in it (users who have logged
-in - groups are not expanded further). The members come from listing every
+cluster's RoleBindings and ClusterRoleBindings name (plus `system:masters`),
+posts one SubjectAccessReview per subject as you (per namespace with
+`--project` or `--all-namespaces`), and lists who is allowed; denied subjects
+are listed with `--show-denied`, in the JSON as in the text. Without it
+`data.subjects` has no denied row, `data.deniedListed` is `false` and
+`data.rollup.denied` counts the denied rows (the rollup counts every row
+either way). The same goes for the rows that are `unknown` only because the
+subject's groups are unknown (the note "groups unknown", below): the JSON has
+them only with `--show-denied`, `data.groupsUnknown` names each such subject
+once with or without the flag, and the text always folds them into one line
+that names each such subject. Every key of a row is always there, and so is
+`data.note`:
+`id`, `displayName`, `namespace` (`""` without `--project` or `--all-namespaces`),
+`groupsFrom` (`""` for a row whose identity was not read), `note` and
+`evaluationError` are `""` when they do not apply, `via` and `knownMembers`
+are `[]`, `issue` is `null` without one, and `data.note` is `""`; test a
+value, never whether a key is there. `data.scope` has `cluster` and the
+selector given: `namespace`; `project`, with `namespaces` when the project has
+any; or `allNamespaces`, as in every access command. `-o template` prints an empty
+value for a key of a row that does not apply, never `<no value>`, except
+`issue`, which is `null` without one and prints `<no value>`: test it with
+`{{if .issue}}`. A binding user that is a Rancher user is asked with the group
+principals Rancher has cached for it, read through Rancher's `/v1` API (when
+Rancher refuses the read, the user is asked with `system:authenticated` and
+`system:cattle:authenticated` only: an allowed answer stands, a denied one is
+reported as `unknown` with the note "groups unknown" as below, and one warning
+for the run says so); a group is asked as itself and lists, under
+`knownMembers`, the users Rancher has cached in it (users who have logged in -
+groups are not expanded further). The members come from listing every
 UserAttribute through `/v1`, which needs `list` on
 `userattributes.management.cattle.io`; without it a warning says so and no
-`knownMembers` are claimed; a username with no Rancher User, and a
-binding user the CLI cannot look up because Rancher refuses the read
-(`get` on `users.management.cattle.io`, which Rancher's cluster-owner role
-does not grant), are asked by their binding name with `system:authenticated`
-only: an allowed answer is definite and a denied one is reported as
-`unknown` ("groups unknown"), folded into one text line and counted in
-`rollup.groupsUnknown`. Every Kubernetes cluster binds users with no
-Rancher User (`system:kube-scheduler`, ...), which is why they never
-affect the exit code; a refused read of users or of their cached groups
-gives one warning for the run instead. Exit 0 therefore does not mean
-every row was answered: rows reported `unknown` with the note "groups
-unknown" are counted in `rollup.groupsUnknown`. With several namespaces there is one row
-per subject per namespace; rows the server attributes to the same
-ClusterRoleBinding in every namespace collapse to `namespace: "*"`. Exit
-13 when a row has a request issue or is unknown because the authorizer
-returned an evaluation error; an allowed answer that also carries an
-evaluation error stays allowed and raises a warning. Needs
-`list` on rolebindings and clusterrolebindings on the cluster and `create
-subjectaccessreviews` there; `rollup.outsideCandidateSet` names what no
-row can show (`system:masters` members, non-RBAC authorizers). Every row but
-the fixed `system:masters` row is the cluster's own RBAC answer: to reach the
-cluster through Rancher a user also needs a Rancher binding that lets the user
-in, such as a ClusterRoleTemplateBinding, a ProjectRoleTemplateBinding or a
+`knownMembers` are claimed; a username with no Rancher User, and a binding
+user the CLI cannot look up because Rancher refuses the read (`get` on
+`users.management.cattle.io`, which Rancher's cluster-owner role does not
+grant), are asked by their binding name with `system:authenticated` only: an
+allowed answer is definite and a denied one is reported as `unknown` ("groups
+unknown"), folded into one text line and counted in `rollup.groupsUnknown`.
+Every Kubernetes cluster binds users with no Rancher User
+(`system:kube-scheduler`, ...), which is why they never affect the exit code;
+a refused read of users or of their cached groups gives one warning for the
+run instead. Exit 0 therefore does not mean every row was answered: rows
+reported `unknown` with the note "groups unknown" are counted in
+`rollup.groupsUnknown`. With several namespaces there is one row per subject
+per namespace. A subject allowed in every one of them, with no evaluation
+error, is asked once more with the cluster-wide question (one review with no
+namespace); when that review allows it too, with no evaluation error, its rows
+collapse to one row with `namespace: "*"` and that review's `reason`: a grant
+in every namespace of the cluster, not only the namespaces asked. Any other answer
+keeps the rows: a subject granted only through RoleBindings, which the
+cluster-wide question denies, keeps one row per namespace. A review that fails
+keeps its subject's rows, and one warning gives the number of failed reviews.
+When the reviews are refused or the time limit runs out, every row is kept and
+one warning says so; the answer still stands. Exit 13 when a row has a
+request issue or is unknown because the authorizer returned an evaluation
+error; an allowed answer that also carries an evaluation error stays allowed
+and raises a warning. Needs `list` on rolebindings and clusterrolebindings on
+the cluster and `create subjectaccessreviews` there;
+`rollup.outsideCandidateSet` names what no row can show (`system:masters`
+members, non-RBAC authorizers). Every row but the fixed `system:masters` row
+is the cluster's own RBAC answer: to reach the cluster through Rancher a user
+also needs a Rancher binding that lets the user in, such as a
+ClusterRoleTemplateBinding, a ProjectRoleTemplateBinding or a
 GlobalRoleBinding, which `access who-can` does not check; the text says so
 under the rows, and `access clusters --as <user-id>` shows whether Rancher
-lets the user in. A subject can read secrets through `get`, `list` or
-`watch`: `get` reads a named secret, `list` and `watch` return every secret
-in scope. One verb is asked per run: to find who can read secrets, ask each
-of the three with `--all-namespaces` (with no namespace selector, `get` is
-refused) and take every subject that any of them allows.
+lets the user in. A subject can read secrets through `get`, `list` or `watch`:
+`get` reads a named secret, `list` and `watch` return every secret in scope.
+One verb is asked per run: to find who can read secrets in any namespace, ask
+each of the three with `--all-namespaces` and take every subject that any of
+them allows; with no namespace selector each is the cluster-wide question,
+which counts only grants through a ClusterRoleBinding (apart from the
+`system:masters` group, which the apiserver allows before RBAC is consulted).
 
 `access explain` answers why. For one subject (you, or `--as`), one verb
 and resource, and one namespace (or the cluster scope), it asks the same

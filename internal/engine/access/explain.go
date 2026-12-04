@@ -208,7 +208,11 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	if walker.issues != nil {
 		out.ChainIssues = walker.issues
 	}
-	res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitFor(out.Decision), Text: explainText(out, clusterWide).Marked(), Warnings: slices.Clone(plan.Warnings)}
+	text := explainText(out, clusterWide)
+	if clusterWide && out.Decision != DecisionAllowed {
+		out.Note = withClusterWideNote(out.Note, explainSelectors)
+	}
+	res := runtime.Result{Kind: "AccessExplanation", Data: out, ExitStatus: exitFor(out.Decision), Text: text.Marked(), Warnings: slices.Clone(plan.Warnings)}
 	if outcome.EvaluationError != "" && outcome.Decision == DecisionAllowed {
 		res.Warnings = append(res.Warnings, "the authorizer reported an evaluation error: "+outcome.EvaluationError)
 	}

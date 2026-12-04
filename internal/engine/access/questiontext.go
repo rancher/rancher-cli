@@ -66,18 +66,20 @@ func (f scopeFlags) selectorAdvice() string {
 // askClusterWide applies the one rule for a question about a namespaced
 // resource with no namespace selector, to access can, access who-can and
 // access explain.
-// Only a collection verb on the whole resource has a cluster-wide form: a
-// request with no namespace, which a ClusterRoleBinding allows and a
-// RoleBinding never does. Any other verb, and any named object, needs a
-// selector. It reports whether the question is the cluster-wide one; ref is
-// nil for a non-resource URL, which has no namespace.
+// Any verb on the whole resource has a cluster-wide form: a review with no
+// namespace, which Kubernetes reads as every namespace at once and which a
+// ClusterRoleBinding allows and a RoleBinding never does (the question
+// kubectl auth can-i --all-namespaces asks). A named object is in one
+// namespace and needs a selector. It reports whether the question is the
+// cluster-wide one; ref is nil for a non-resource URL, which has no
+// namespace.
 func askClusterWide(ref *ResourceRef, scope Scope, p parsedCan) (bool, error) {
 	if ref == nil || !ref.Namespaced || scope.mode != scopeCluster {
 		return false, nil
 	}
-	if p.name != "" || !isCollectionVerb(p.question.Verb) {
+	if p.name != "" {
 		return false, clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("%s %s needs a namespace: add %s", p.question.Verb, p.resource, p.scope.selectorAdvice()))
+			fmt.Sprintf("%s %s/%s needs a namespace: a named object is in one namespace; add %s", p.question.Verb, p.resource, p.name, p.scope.selectorAdvice()))
 	}
 	return true, nil
 }
@@ -108,14 +110,24 @@ func clusterWideNote(f scopeFlags) string {
 		"a RoleBinding grants in one namespace and is not counted; to ask in a namespace, add " + f.selectorAdvice()
 }
 
+// withClusterWideNote adds the note of a cluster-wide question to the JSON
+// note of its answer, after any other note and separated from it by "; ": the
+// JSON of the answer must say what was counted, as the text line does.
+func withClusterWideNote(note string, f scopeFlags) string {
+	if note == "" {
+		return clusterWideNote(f)
+	}
+	return note + "; " + clusterWideNote(f)
+}
+
 // clusterWideDesc is the sentence of the three commands' descriptions about
 // a question on a namespaced resource with no namespace selector.
 func clusterWideDesc(f scopeFlags) string {
-	return "A question about a namespaced resource with no namespace selector is asked cluster-wide: only list, watch and " +
-		"deletecollection of the whole resource have that form, and the answer counts only RBAC grants made through a " +
+	return "A question about a namespaced resource with no namespace selector is asked cluster-wide, whatever the verb: one " +
+		"review with no namespace, as kubectl auth can-i --all-namespaces asks it, and the answer counts only RBAC grants made through a " +
 		"ClusterRoleBinding (apart from the system:masters group, which the apiserver allows before RBAC is consulted), " +
 		"never a RoleBinding in a namespace. In the JSON, for a namespaced resource, a data.scope " +
-		"with no namespace, project or allNamespaces is that question. Any other verb, and a named object, needs " + f.selectorAdvice() + "."
+		"with no namespace, project or allNamespaces is that question. A named object needs " + f.selectorAdvice() + "."
 }
 
 // clusterWideFlagText ends the description of --namespace of a question

@@ -116,8 +116,8 @@ env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
 stderr '--project does not apply to access explain'
 ! exec rancher access explain delete pods --cluster testcluster -A
 stderr 'flag provided but not defined'
-! exec rancher access explain delete pods --cluster testcluster
-stderr 'needs a namespace: add -n'
+! exec rancher access explain delete pods/web --cluster testcluster
+stderr 'delete pods/web needs a namespace: a named object is in one namespace; add -n'
 
 # the proxy's refusal of a subject without cluster access is one denial
 ! exec rancher access explain get pods --cluster testcluster -n team-a --as e2e-nocluster -o json

@@ -117,8 +117,8 @@ func TestCanValidationBeforeAnyRequest(t *testing.T) {
 			bools: map[string]bool{"all-namespaces": true}, args: []string{"get"}}, "cannot be combined with --all-namespaces"},
 		{"type without as", canInput(map[string]string{"type": "group"}, "get", "pods"), "--type qualifies a named subject"},
 		{"named resource without namespace", canInput(map[string]string{"namespace": "team-a"}, "get", "pods/web"), ""},
-		{"get pods cluster scope", canInput(nil, "get", "pods"), "needs a namespace"},
-		{"named resource cluster scope", canInput(nil, "get", "pods/web"), "needs a namespace"},
+		{"get pods cluster scope is the cluster-wide question", canInput(nil, "get", "pods"), ""},
+		{"named resource cluster scope", canInput(nil, "get", "pods/web"), "get pods/web needs a namespace: a named object is in one namespace"},
 	}
 	for _, c := range cases {
 		if c.want == "" {
@@ -194,7 +194,7 @@ func TestCanDescriptorClusterFlagCarriesTheStandardMessage(t *testing.T) {
 	}
 }
 
-// TestCanListVerbWithoutNamespaceIsClusterWide asserts a collection verb
+// TestCanListVerbWithoutNamespaceIsClusterWide asserts a verb (list)
 // on a namespaced resource with no selector asks with an empty namespace
 // and says the answer is cluster-wide.
 func TestCanListVerbWithoutNamespaceIsClusterWide(t *testing.T) {

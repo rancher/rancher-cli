@@ -3,6 +3,7 @@ package access
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -126,8 +127,8 @@ func rowByName(t *testing.T, out subjectsResult, name string) subjectRow {
 // TestWhoCanSingleNamespaceRowsAndRollup asserts the single-namespace
 // shape: one SubjectAccessReview per candidate as the caller with the
 // identity table's user and groups, rows in candidate order carrying
-// display name, id, groupsFrom, via, and knownMembers, the rollup, exit
-// 0, and the text view with denied rows hidden until --show-denied.
+// display name, id, groupsFrom, via and knownMembers, the rollup, exit 0,
+// and denied rows left out of the JSON and the text until --show-denied.
 func TestWhoCanSingleNamespaceRowsAndRollup(t *testing.T) {
 	serialFanOut(t)
 	// candidates in team-a, sorted: group github_org://eng, group
@@ -150,7 +151,8 @@ func TestWhoCanSingleNamespaceRowsAndRollup(t *testing.T) {
 	assert.Equal(t, "rolebindings and clusterrolebindings on c-phmj7 (+ system:masters)", out.CandidateSource)
 	assert.Equal(t, subjectsRollup{Candidates: 5, Rows: 5, Evaluated: 5, Allowed: 4, Denied: 1,
 		OutsideCandidateSet: []string{"system:masters members", "non-RBAC authorizers"}}, out.Rollup)
-	require.Len(t, out.Subjects, 5)
+	assert.False(t, out.DeniedListed)
+	require.Len(t, out.Subjects, 4, "the denied service account is counted, not listed")
 
 	eng := out.Subjects[0]
 	assert.Equal(t, KindGroup, eng.Kind)
@@ -163,21 +165,17 @@ func TestWhoCanSingleNamespaceRowsAndRollup(t *testing.T) {
 	assert.Equal(t, "system:masters", masters.Name)
 	assert.Equal(t, DecisionAllowed, masters.Decision)
 	assert.Equal(t, "", masters.Reason, "the privileged group is allowed without a reason")
-	assert.Nil(t, masters.Via)
+	assert.Equal(t, []string{}, masters.Via)
 	assert.Contains(t, masters.Note, "fixed candidate")
-	assert.Nil(t, masters.KnownMembers, "the fixed row never lists cached members, even when a cache names system:masters")
+	assert.Equal(t, []string{}, masters.KnownMembers, "the fixed row never lists cached members, even when a cache names system:masters")
 	assert.Equal(t, []string{"u-abc12", "u-def34"}, eng.KnownMembers, "the same cached user still counts for the bound group")
 
-	alice := out.Subjects[3]
+	alice := out.Subjects[2]
 	assert.Equal(t, AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice"},
 		AccessSubject{Kind: alice.Kind, Name: alice.Name, ID: alice.ID, DisplayName: alice.DisplayName})
 	assert.Equal(t, GroupsRancherUserAttribute, alice.GroupsFrom)
 	assert.Equal(t, []string{"direct", "group github_org://eng"}, alice.Via, "a member of a bound group shows both sources")
 	assert.Equal(t, aliceReason, alice.Reason)
-
-	sa := out.Subjects[2]
-	assert.Equal(t, DecisionDenied, sa.Decision)
-	assert.Equal(t, "", sa.Reason)
 
 	require.Len(t, f.caller.Reviews, 6, "one whoami and one SubjectAccessReview per candidate")
 	for _, r := range f.caller.Reviews[1:] {
@@ -213,6 +211,12 @@ func TestWhoCanSingleNamespaceRowsAndRollup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, res.Text, "system:serviceaccount:team-a:ci")
 	assert.NotContains(t, res.Text, "denied not shown")
+	out = decodeSubjects(t, res)
+	assert.True(t, out.DeniedListed)
+	require.Len(t, out.Subjects, 5)
+	sa := out.Subjects[2]
+	assert.Equal(t, DecisionDenied, sa.Decision)
+	assert.Equal(t, "", sa.Reason)
 }
 
 // TestWhoCanUnknownGroupsNeverDriveTheExit asserts a binding username with
@@ -224,9 +228,12 @@ func TestWhoCanUnknownGroupsNeverDriveTheExit(t *testing.T) {
 	// candidates in team-b, sorted: group github_org://eng, group
 	// system:masters, user oidc-external@corp, user u-abc12, user user-vwq4j
 	f := whoCanFactory(sarAnswer(false, ""), mastersAnswer(), sarAnswer(false, ""), sarAnswer(false, ""), sarAnswer(true, adminReason))
-	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-b"}, "get", "pods"), nil)
+	in := canInput(map[string]string{"namespace": "team-b"}, "get", "pods")
+	in.bools = map[string]bool{"show-denied": true}
+	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), in, nil)
 	require.NoError(t, err)
 	out := decodeSubjects(t, res)
+	assert.Equal(t, []string{"oidc-external@corp"}, out.GroupsUnknown)
 	ext := rowByName(t, out, "oidc-external@corp")
 	assert.Equal(t, DecisionUnknown, ext.Decision)
 	assert.Equal(t, groupsUnknownNote, ext.Note)
@@ -363,9 +370,12 @@ func TestWhoCanRefusedUserAttributeAsksWithTheSystemGroups(t *testing.T) {
 	serialFanOut(t)
 	f := whoCanFactory(sarAnswer(false, ""), mastersAnswer(), sarAnswer(false, ""), sarAnswer(true, aliceReason), sarAnswer(false, ""))
 	f.caller.AttrRefusal = attrNoRight
-	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a"}, "get", "pods"), nil)
+	in := canInput(map[string]string{"namespace": "team-a"}, "get", "pods")
+	in.bools = map[string]bool{"show-denied": true}
+	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), in, nil)
 	require.NoError(t, err)
 	out := decodeSubjects(t, res)
+	assert.Equal(t, []string{"user-vwq4j"}, out.GroupsUnknown)
 	alice := rowByName(t, out, "u-abc12")
 	assert.Equal(t, MemberAuthorizer, alice.Source)
 	assert.Equal(t, DecisionAllowed, alice.Decision, "an allowed answer stands")
@@ -400,7 +410,7 @@ func TestWhoCanGroupMembersFailureIsAWarning(t *testing.T) {
 	require.NoError(t, err)
 	out := decodeSubjects(t, res)
 	assert.Equal(t, 0, res.ExitStatus)
-	assert.Nil(t, rowByName(t, out, "github_org://eng").KnownMembers)
+	assert.Equal(t, []string{}, rowByName(t, out, "github_org://eng").KnownMembers)
 	assert.Equal(t, []string{"direct"}, rowByName(t, out, "u-abc12").Via)
 	assert.Contains(t, res.Warnings, "group members not expanded: you cannot list userattributes (GET /v1/management.cattle.io.userattributes answered 403)"+userAttributesRemedyText)
 }
@@ -417,9 +427,9 @@ func TestWhoCanGroupMembersFollowWhatTheCallerMayList(t *testing.T) {
 		warning string
 		members []string
 	}{
-		{name: "no right", refusal: attrNoRight,
+		{name: "no right", refusal: attrNoRight, members: []string{},
 			warning: "group members not expanded: you cannot list userattributes (GET /v1/management.cattle.io.userattributes answered 404); Rancher's API shows you no userattributes type" + userAttributesRemedyText},
-		{name: "get only", refusal: attrGetOnly,
+		{name: "get only", refusal: attrGetOnly, members: []string{},
 			warning: "group members not expanded: you cannot list every userattribute (a SelfSubjectAccessReview for list on userattributes.management.cattle.io answered denied); GET /v1/management.cattle.io.userattributes may leave items out" + userAttributesRemedyText},
 		{name: "get and list", refusal: attrServed, members: []string{"u-abc12", "u-def34"}},
 	}
@@ -484,57 +494,98 @@ func TestWhoCanKubernetesGroupSkipsTheMembershipCache(t *testing.T) {
 	assert.Equal(t, 2, out.Rollup.Candidates, "system:masters and the authenticated group")
 	row := rowByName(t, out, "system:authenticated")
 	assert.Equal(t, DecisionAllowed, row.Decision, "the group still gets its own decision")
-	assert.Nil(t, row.KnownMembers, "Rancher caches no members for a Kubernetes group")
+	assert.Equal(t, []string{}, row.KnownMembers, "Rancher caches no members for a Kubernetes group")
 	assert.Empty(t, res.Warnings, "no identity-provider group: no membership LIST, no cache warning")
 	assert.Equal(t, 0, res.ExitStatus)
 }
 
+// clusterWideReason names a ClusterRoleBinding no row review names: a
+// collapsed row that carries it carries the cluster-wide review's reason.
+const clusterWideReason = `RBAC: allowed by ClusterRoleBinding "cluster-admins" of ClusterRole "cluster-admin" to User "user-vwq4j"`
+
 // TestWhoCanProjectRowsAndClusterWideCollapse asserts the several-namespace
-// shape: one row per subject per namespace in namespace order, rollup
-// counts over every pair, and a subject whose allowed reason names the
-// same ClusterRoleBinding in every namespace collapsing to namespace "*",
-// while a per-namespace grant, a mixed answer, and the fixed system:masters
-// row (allowed with no reason) keep their rows. --project is typed as the
-// display name; the scope and the text name the project's id.
+// shape: one row per subject per namespace in namespace order, and a rollup
+// that counts every pair. A subject allowed in every namespace and also by
+// the cluster-wide question (one more review, with no namespace) is one row
+// with namespace "*" and that review's reason, the fixed system:masters row
+// included. A subject allowed in only some of the namespaces keeps its rows
+// and sends no cluster-wide review. The cluster-wide review asks what the
+// row reviews ask, with the same user and groups and no namespace. The
+// denied rows, and the rows unknown only because the groups are unknown, are
+// listed with --show-denied only; data.groupsUnknown names such a subject
+// once either way. --project is typed as the display name; the scope and the
+// text name the project's id.
 func TestWhoCanProjectRowsAndClusterWideCollapse(t *testing.T) {
-	serialFanOut(t)
 	// candidates for p-cvrp4 (team-a, team-b), sorted: group eng, group
 	// masters, serviceaccount team-a:ci, user oidc-external@corp, user
-	// u-abc12, user user-vwq4j; two rows each, team-a then team-b
-	f := whoCanFactory(
+	// u-abc12, user user-vwq4j; two rows each, team-a then team-b; then
+	// the cluster-wide review of the two subjects allowed in both
+	script := []scripted{
 		sarAnswer(false, ""), sarAnswer(false, ""),
 		mastersAnswer(), mastersAnswer(),
 		sarAnswer(false, ""), sarAnswer(false, ""),
 		sarAnswer(false, ""), sarAnswer(false, ""),
 		sarAnswer(true, aliceReason), sarAnswer(false, ""),
 		sarAnswer(true, adminReason), sarAnswer(true, adminReason),
-	)
-	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(projectContext(t, f.caller, "p-cvrp4", "Team"), canInput(map[string]string{"project": "Team"}, "get", "pods"), nil)
-	require.NoError(t, err)
-	out := decodeSubjects(t, res)
-	assert.Equal(t, subjectsRollup{Candidates: 6, Rows: 12, Evaluated: 12, Allowed: 5, Denied: 5, Unknown: 2, GroupsUnknown: 2,
-		OutsideCandidateSet: []string{"system:masters members", "non-RBAC authorizers"}}, out.Rollup)
-	assert.Equal(t, 0, res.ExitStatus)
-	assert.Equal(t, map[string]any{"cluster": "c-phmj7", "project": "p-cvrp4", "namespaces": []any{"team-a", "team-b"}}, scopeJSON(t, out.Scope))
-
-	var names []string
-	for _, r := range out.Subjects {
-		names = append(names, r.Name+"@"+r.Namespace)
+		mastersAnswer(), sarAnswer(true, clusterWideReason),
 	}
-	assert.Equal(t, []string{
-		"github_org://eng@team-a", "github_org://eng@team-b",
-		"system:masters@team-a", "system:masters@team-b",
-		"system:serviceaccount:team-a:ci@team-a", "system:serviceaccount:team-a:ci@team-b",
-		"oidc-external@corp@team-a", "oidc-external@corp@team-b",
-		"u-abc12@team-a", "u-abc12@team-b",
-		"user-vwq4j@*",
-	}, names)
-	assert.Equal(t, DecisionAllowed, out.Subjects[8].Decision)
-	assert.Equal(t, DecisionDenied, out.Subjects[9].Decision)
-	assert.Contains(t, res.Text, "who can get pods in project p-cvrp4 on c-phmj7")
-	assert.Contains(t, res.Text, "NAMESPACE")
-	assert.Contains(t, res.Text, "1 subject(s) with unknown groups could not be ruled out: oidc-external@corp", "one name per subject, not per namespace")
-	assertDecisionColumn(t, res.Text)
+	for _, showDenied := range []bool{false, true} {
+		t.Run(fmt.Sprintf("show-denied %v", showDenied), func(t *testing.T) {
+			serialFanOut(t)
+			f := whoCanFactory(script...)
+			in := canInput(map[string]string{"project": "Team"}, "get", "pods")
+			in.bools = map[string]bool{"show-denied": showDenied}
+			res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(projectContext(t, f.caller, "p-cvrp4", "Team"), in, nil)
+			require.NoError(t, err)
+			out := decodeSubjects(t, res)
+			assert.Equal(t, subjectsRollup{Candidates: 6, Rows: 12, Evaluated: 12, Allowed: 5, Denied: 5, Unknown: 2, GroupsUnknown: 2,
+				OutsideCandidateSet: []string{"system:masters members", "non-RBAC authorizers"}}, out.Rollup)
+			assert.Equal(t, 0, res.ExitStatus)
+			assert.Equal(t, map[string]any{"cluster": "c-phmj7", "project": "p-cvrp4", "namespaces": []any{"team-a", "team-b"}}, scopeJSON(t, out.Scope))
+
+			var names []string
+			for _, r := range out.Subjects {
+				names = append(names, r.Name+"@"+r.Namespace+" "+string(r.Decision))
+			}
+			want := []string{
+				"system:masters@* allowed",
+				"u-abc12@team-a allowed",
+				"user-vwq4j@* allowed",
+			}
+			if showDenied {
+				want = []string{
+					"github_org://eng@team-a denied", "github_org://eng@team-b denied",
+					"system:masters@* allowed",
+					"system:serviceaccount:team-a:ci@team-a denied", "system:serviceaccount:team-a:ci@team-b denied",
+					"oidc-external@corp@team-a unknown", "oidc-external@corp@team-b unknown",
+					"u-abc12@team-a allowed", "u-abc12@team-b denied",
+					"user-vwq4j@* allowed",
+				}
+			}
+			assert.Equal(t, want, names)
+			assert.Equal(t, showDenied, out.DeniedListed)
+			assert.Equal(t, []string{"oidc-external@corp"}, out.GroupsUnknown, "listed once, with --show-denied or without")
+			assert.Equal(t, clusterWideReason, rowByName(t, out, "user-vwq4j").Reason, "the collapsed row carries the cluster-wide review's reason")
+			assert.Equal(t, "", rowByName(t, out, "system:masters").Reason)
+			require.Len(t, f.caller.Reviews, 15, "whoami, twelve rows, and one cluster-wide review for each subject allowed in both namespaces")
+			for i, who := range map[int]string{13: "", 14: "user-vwq4j"} {
+				spec, _, _ := unstructured.NestedMap(f.caller.Reviews[i].Object.Object, "spec")
+				ra, _ := spec["resourceAttributes"].(map[string]any)
+				assert.NotContains(t, ra, "namespace", "the cluster-wide question has no namespace")
+				if who == "" {
+					assert.Equal(t, []any{"system:masters"}, spec["groups"])
+				} else {
+					assert.Equal(t, who, spec["user"])
+				}
+			}
+			assertSameQuestionWithoutNamespace(t, f.caller.Reviews[4], f.caller.Reviews[13])
+			assertSameQuestionWithoutNamespace(t, f.caller.Reviews[12], f.caller.Reviews[14])
+			assert.Contains(t, res.Text, "who can get pods in project p-cvrp4 on c-phmj7")
+			assert.Contains(t, res.Text, "NAMESPACE")
+			assert.Contains(t, res.Text, "1 subject(s) with unknown groups could not be ruled out: oidc-external@corp", "one name per subject, not per namespace")
+			assertDecisionColumn(t, res.Text)
+		})
+	}
 }
 
 // TestWhoCanAllNamespacesAndEmptyProject asserts -A lists the namespaces
@@ -545,7 +596,7 @@ func TestWhoCanAllNamespacesAndEmptyProject(t *testing.T) {
 	serialFanOut(t)
 	f := whoCanFactory(sarAnswer(false, ""))
 	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(),
-		fakeInput{strs: map[string]string{"cluster": "prod"}, bools: map[string]bool{"all-namespaces": true}, args: []string{"get", "pods"}}, nil)
+		fakeInput{strs: map[string]string{"cluster": "prod"}, bools: map[string]bool{"all-namespaces": true, "show-denied": true}, args: []string{"get", "pods"}}, nil)
 	require.NoError(t, err)
 	out := decodeSubjects(t, res)
 	assert.Equal(t, map[string]any{"cluster": "c-phmj7", "allNamespaces": true}, scopeJSON(t, out.Scope))
@@ -591,7 +642,7 @@ func TestWhoCanClusterScopeAndNonResource(t *testing.T) {
 	assert.NotContains(t, res.Text, "all namespaces")
 	ra, _, _ := unstructured.NestedMap(f.caller.Reviews[1].Object.Object, "spec", "resourceAttributes")
 	_, hasNamespace := ra["namespace"]
-	assert.False(t, hasNamespace, "a collection verb without a namespace asks cluster-wide")
+	assert.False(t, hasNamespace, "a verb without a namespace asks cluster-wide")
 }
 
 // TestWhoCanRefusals asserts the refusals: a binding LIST the caller may
@@ -625,7 +676,7 @@ func TestWhoCanRefusals(t *testing.T) {
 }
 
 // TestWhoCanValidation asserts the shared question rules and the who-can
-// specific ones: a namespaced resource with a point verb needs a
+// specific ones: a named object of a namespaced resource needs a
 // namespace (the message names all three selectors), a cluster-scoped
 // resource rejects every selector, and at most one selector is accepted.
 func TestWhoCanValidation(t *testing.T) {
@@ -635,7 +686,7 @@ func TestWhoCanValidation(t *testing.T) {
 		in   fakeInput
 		want string
 	}{
-		{"needs namespace", canInput(nil, "get", "pods"), "add -n, --project, or --all-namespaces"},
+		{"needs namespace", canInput(nil, "get", "pods/web"), "get pods/web needs a namespace: a named object is in one namespace; add -n, --project, or --all-namespaces"},
 		{"cluster scoped with -n", canInput(map[string]string{"namespace": "team-a"}, "get", "nodes"), "cluster-scoped"},
 		{"two selectors", fakeInput{strs: map[string]string{"cluster": "prod", "namespace": "team-a"}, bools: map[string]bool{"all-namespaces": true}, args: []string{"get", "pods"}}, "at most one of"},
 		{"http verb grammar", canInput(map[string]string{"non-resource-url": "/healthz"}, "create"), "HTTP verb"},

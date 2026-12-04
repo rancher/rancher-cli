@@ -328,6 +328,10 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 			res.Warnings = append(res.Warnings, "the authorizer reported an evaluation error: "+outcome.EvaluationError)
 		}
 		res.Text = canText(out, clusterWide).Marked()
+		if clusterWide && out.Decision != DecisionAllowed {
+			out.Note = withClusterWideNote(out.Note, canSelectors)
+			res.Data = out
+		}
 		return res, nil
 	}
 	members, failure := runFanOut(ctx, scope.targets, ask)
@@ -409,10 +413,6 @@ func groupsUnavailableMark(a *groupAliases) string {
 		return " (unavailable)"
 	}
 	return ""
-}
-
-func isCollectionVerb(v string) bool {
-	return v == "list" || v == "watch" || v == "deletecollection"
 }
 
 func exitFor(d Decision) int {

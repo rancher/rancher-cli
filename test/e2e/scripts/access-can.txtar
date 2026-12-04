@@ -136,8 +136,8 @@ jsonquery project.json data.rollup.evaluated 2
 jsonquery project.json data.resultSource authorizer
 
 # validation fires before any request
-! exec rancher access can get pods --cluster testcluster
-stderr 'needs a namespace'
+! exec rancher access can get pods/web --cluster testcluster
+stderr 'get pods/web needs a namespace: a named object is in one namespace; add -n or --project'
 ! exec rancher access can create --non-resource-url /healthz --cluster testcluster
 stderr 'HTTP verb'
 ! exec rancher access can get nodes --cluster testcluster -n team-a

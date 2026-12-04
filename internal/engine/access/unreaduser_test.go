@@ -463,9 +463,12 @@ func TestWhoCanAsksAboutTheBindingNameWhenUsersAreRefused(t *testing.T) {
 	serialFanOut(t)
 	f := whoCanFactory(sarAnswer(false, ""), mastersAnswer(), sarAnswer(false, ""), sarAnswer(true, aliceReason), sarAnswer(false, ""))
 	local, srv := refuseUsers(t, f.caller)
-	res, err := NewWhoCan(f, attrRootsFor(f.caller), local).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a"}, "get", "pods"), nil)
+	in := canInput(map[string]string{"namespace": "team-a"}, "get", "pods")
+	in.bools = map[string]bool{"show-denied": true}
+	res, err := NewWhoCan(f, attrRootsFor(f.caller), local).(runtime.ReadCommand).Execute(t.Context(), in, nil)
 	require.NoError(t, err)
 	out := decodeSubjects(t, res)
+	assert.Equal(t, []string{"user-vwq4j"}, out.GroupsUnknown)
 	for _, r := range out.Subjects {
 		assert.Nil(t, r.Issue, r.Name)
 	}

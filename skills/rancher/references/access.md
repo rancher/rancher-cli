@@ -79,24 +79,38 @@ Reading `access can` and `access who-can` answers:
 
 - A subject can read secrets through `get`, `list` or `watch`: `get` reads a named
   secret, `list` and `watch` return every secret in scope. `who-can` asks one verb
-  per run: ask each with `-A` (with no namespace selector, `get` is refused) and
-  take every subject that any of them allows.
+  per run: ask each with `-A` and take every subject that any of them allows.
 - With no `-n`, `--project` or `-A` (`access can` takes no `-A`), the question about
-  a namespaced resource is asked cluster-wide. Only `list`, `watch` and
-  `deletecollection` are accepted then (`get` is refused with `VALIDATION`), and
-  the answer counts only RBAC grants made through a ClusterRoleBinding, apart from
-  the `system:masters` group, which the apiserver allows before RBAC is consulted:
-  a subject bound by a RoleBinding in one namespace is `denied`. For a namespaced resource,
-  a `data.scope` with no `namespace`, `project` or `allNamespaces` is that question;
-  the text says `cluster-wide`. For "who can do this anywhere in the cluster", ask `who-can`
-  with `-A` and read `data.subjects[].namespace`; the text says `in all namespaces`.
+  a namespaced resource is asked cluster-wide, whatever the verb (a named object is
+  refused with `VALIDATION`), and the answer counts only RBAC grants made through a
+  ClusterRoleBinding, apart from the `system:masters` group, which the apiserver
+  allows before RBAC is consulted: a subject bound by a RoleBinding in one namespace
+  is `denied`. For a namespaced resource, a `data.scope` with no `namespace`,
+  `project` or `allNamespaces` is that question; the text says `cluster-wide`.
+  A denied or unknown `can` or `explain` answer, and every cluster-wide `who-can`
+  answer, says what was counted in `data.note`: relay that note with the answer.
+  For "who can do this anywhere in the cluster", ask `who-can` with `-A` and read
+  `data.subjects[].namespace`; the text says `in all namespaces`.
 - A `who-can` row is the cluster's own RBAC answer, apart from the fixed
   `system:masters` row. To reach the cluster through
   Rancher a user also needs a Rancher binding that lets the user in, such as a
   ClusterRoleTemplateBinding, a ProjectRoleTemplateBinding or a GlobalRoleBinding;
   `rancher access clusters --as <user-id>` says whether Rancher lets that user in.
   Say whether the answer is the cluster's RBAC or Rancher's access.
-- A row `unknown` with `issue` or `evaluationError` (not `groups unknown`, above)
+- `who-can` lists denied rows only with `--show-denied`, in the JSON as in the
+  text; `data.deniedListed` says whether they are there, and `data.rollup.denied`
+  counts them either way. A subject allowed in every namespace asked and also by
+  the cluster-wide question is one row with `namespace` `*`; a subject granted
+  only through RoleBindings keeps one row per namespace. A subject whose rows are
+  `unknown` only because its groups are unknown is named once in
+  `data.groupsUnknown`. Its rows are in `data.subjects` only with
+  `--show-denied`; the text always folds them into one line that names each such
+  subject. Every row has every key. A key that does not apply is `""`,
+  `[]` or, for `issue`, `null`. Test the value, never whether the key is there.
+  Exit 13 comes from an `issue` that is not `null`, or from an `unknown` row with
+  a non-empty `evaluationError`.
+- A row `unknown` with an `issue` that is not `null` or a non-empty
+  `evaluationError` (not `groups unknown`, above)
   means a request failed or the authorizer returned an error, and the command
   exits 13: report the row's `issue.message` or `evaluationError` as it is and
   call the subject neither allowed nor denied. The first line of an unknown
@@ -106,11 +120,11 @@ Reading `access can` and `access who-can` answers:
 - The core API group is written `core` (Kubernetes writes it as `""`);
   `--group core` names it.
 - When the agent may run only `rancher` commands (a pipe, loop or `python` is
-  refused), filter with a template, not a script. The command below prints one line per row with `-A` or
-  `--project`; without them, drop `{{.namespace}}`:
+  refused), filter with a template, not a script. The command below prints one line
+  per row (`{{.namespace}}` is empty without `-A` or `--project`):
 
 ```
-rancher access who-can list secrets --cluster <c> -A -o 'template={{range .subjects}}{{if ne .decision "denied"}}{{.kind}} {{.name}} {{.namespace}} {{.decision}}{{println}}{{end}}{{end}}'
+rancher access who-can list secrets --cluster <c> -A -o 'template={{range .subjects}}{{.kind}} {{.name}} {{.namespace}} {{.decision}}{{println}}{{end}}'
 ```
 
 - `rancher grant <subject> (--project <p> --cluster <c> | --cluster <c> | --global) --role <r>` -

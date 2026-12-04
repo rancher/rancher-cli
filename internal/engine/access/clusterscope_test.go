@@ -1,6 +1,7 @@
 package access
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -121,6 +122,18 @@ func questionOver(name string, f *fakeFactory, local *fakeClient) (runtime.Comma
 	return NewCan(f, attrRootsFor(local), local), "-n or --project"
 }
 
+// jsonNote is data.note of an answer, read from its JSON.
+func jsonNote(t *testing.T, res runtime.Result) string {
+	t.Helper()
+	b, err := json.Marshal(res.Data)
+	require.NoError(t, err)
+	var data struct {
+		Note string `json:"note"`
+	}
+	require.NoError(t, json.Unmarshal(b, &data))
+	return data.Note
+}
+
 func firstLine(text string) string {
 	first, _, _ := strings.Cut(text, "\n")
 	return first
@@ -128,17 +141,18 @@ func firstLine(text string) string {
 
 // TestClusterScopeSaysTheSameInEveryCommand asserts access can, access
 // who-can and access explain give one answer to a question about a
-// namespaced resource with no namespace selector: the collection verbs are
-// asked cluster-wide (one review with no namespace) and say so in the first
-// line, never "in all namespaces"; a denied or unknown answer carries the
-// one note of what a cluster-wide answer counts (access who-can always
-// carries it); and a point verb or a named object is refused with the
+// namespaced resource with no namespace selector: every verb the commands
+// offer is asked cluster-wide (one review with no namespace, as kubectl
+// auth can-i --all-namespaces asks it) and says so in the first line, never
+// "in all namespaces"; a denied or unknown answer carries the one note of
+// what a cluster-wide answer counts (access who-can always carries it), in
+// the text and in data.note; and a named object is refused with the
 // selectors the command takes.
 func TestClusterScopeSaysTheSameInEveryCommand(t *testing.T) {
 	for _, cmd := range clusterScopeCommands() {
 		wantNote := "  note: " + wantNoteStart + cmd.advice + "\n"
 		for _, answer := range []answerKind{answerDenied, answerUnknown} {
-			for _, verb := range []string{"list", "watch", "deletecollection"} {
+			for _, verb := range ResourceVerbs {
 				t.Run(fmt.Sprintf("%s %s answer %s", cmd.name, verb, answer), func(t *testing.T) {
 					res, reviews, err := cmd.run(t, answer, nil, verb, "pods")
 					require.NoError(t, err)
@@ -150,6 +164,7 @@ func TestClusterScopeSaysTheSameInEveryCommand(t *testing.T) {
 					assert.Contains(t, firstLine(res.Text), " "+verb+" pods cluster-wide on c-phmj7")
 					assert.NotContains(t, res.Text, "all namespaces")
 					assert.Contains(t, res.Text, wantNote)
+					assert.Contains(t, jsonNote(t, res), wantNoteStart+cmd.advice, "the JSON note says what a cluster-wide answer counts")
 				})
 			}
 		}
@@ -159,12 +174,15 @@ func TestClusterScopeSaysTheSameInEveryCommand(t *testing.T) {
 			assert.Contains(t, res.Text, " list pods cluster-wide on c-phmj7\n")
 			if cmd.name != "access who-can" {
 				assert.NotContains(t, res.Text, "counts only RBAC grants made cluster-wide", "an allowed answer needs no caveat")
+				assert.NotContains(t, jsonNote(t, res), "counts only RBAC grants made cluster-wide", "nor does its JSON note")
+			} else {
+				assert.Contains(t, jsonNote(t, res), wantNoteStart+cmd.advice, "who-can always carries the note")
 			}
 		})
-		for _, args := range [][]string{{"get", "pods"}, {"list", "pods/web"}, {"delete", "pods"}} {
+		for _, args := range [][]string{{"get", "pods/web"}, {"list", "pods/web"}, {"delete", "pods/web"}} {
 			t.Run(cmd.name+" refuses "+strings.Join(args, " "), func(t *testing.T) {
 				_, reviews, err := cmd.run(t, answerDenied, nil, args...)
-				require.ErrorContains(t, err, args[0]+" "+strings.SplitN(args[1], "/", 2)[0]+" needs a namespace: add "+cmd.advice)
+				require.ErrorContains(t, err, args[0]+" pods/web needs a namespace: a named object is in one namespace; add "+cmd.advice)
 				ce, ok := errors.AsType[*clierr.Error](err)
 				require.True(t, ok)
 				assert.Equal(t, clierr.CodeValidation, ce.Code)
@@ -176,6 +194,7 @@ func TestClusterScopeSaysTheSameInEveryCommand(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, res.Text, "cluster-wide")
 			assert.NotContains(t, res.Text, "counts only RBAC grants made")
+			assert.NotContains(t, jsonNote(t, res), "counts only RBAC grants made")
 		})
 		t.Run(cmd.name+" a cluster-scoped resource", func(t *testing.T) {
 			res, _, err := cmd.run(t, answerDenied, nil, "get", "nodes")
@@ -184,6 +203,32 @@ func TestClusterScopeSaysTheSameInEveryCommand(t *testing.T) {
 			assert.NotContains(t, res.Text, "counts only RBAC grants made")
 		})
 	}
+}
+
+// TestClusterWideNoteFollowsAnyOtherNote asserts the JSON note of a
+// cluster-wide answer of access can and access explain that already has a
+// note (a denial for a subject whose groups are unknown) keeps it and adds
+// the cluster-wide note after it, joined with "; ".
+func TestClusterWideNoteFollowsAnyOtherNote(t *testing.T) {
+	t.Parallel()
+	const user = "system:kube-controller-manager"
+	denied := review(engine.ReviewSubjectAccess, map[string]any{"allowed": false})
+	t.Run("access can", func(t *testing.T) {
+		t.Parallel()
+		f := canFactory("user-vwq4j", scripted{resp: denied})
+		f.impersonated = map[string]*fakeClient{user: {script: []scripted{{resp: whoamiResp("user-vwq4j")}}}}
+		res, err := NewCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"as": user}, "get", "pods"), nil)
+		require.NoError(t, err)
+		assert.Equal(t, groupsUnknownNote+"; "+wantNoteStart+"-n or --project", jsonNote(t, res))
+	})
+	t.Run("access explain", func(t *testing.T) {
+		t.Parallel()
+		f, local := explainFixtures(scripted{resp: denied})
+		f.impersonated = map[string]*fakeClient{user: {script: []scripted{{resp: whoamiResp("user-vwq4j")}}}}
+		res, err := NewExplain(f, attrRootsFor(local), local).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"as": user}, "get", "pods"), nil)
+		require.NoError(t, err)
+		assert.Equal(t, groupsUnknownNote+"; "+wantNoteStart+"-n", jsonNote(t, res))
+	})
 }
 
 // TestUnknownAnswerFirstLineSaysNotDecided asserts the first line of an unknown
@@ -286,10 +331,10 @@ func TestQuestionDescriptorsShareTheClusterScopeText(t *testing.T) {
 	t.Parallel()
 	for _, cmd := range clusterScopeCommands() {
 		d := cmd.describe
-		assert.Contains(t, d.Desc, "is asked cluster-wide: only list, watch and deletecollection of the whole resource have that form", cmd.name)
+		assert.Contains(t, d.Desc, "is asked cluster-wide, whatever the verb: one review with no namespace, as kubectl auth can-i --all-namespaces asks it", cmd.name)
 		assert.Contains(t, d.Desc, "counts only RBAC grants made through a ClusterRoleBinding (apart from the system:masters group, which the apiserver allows before RBAC is consulted), never a RoleBinding in a namespace", cmd.name)
 		assert.Contains(t, d.Desc, "for a namespaced resource, a data.scope with no namespace, project or allNamespaces is that question", cmd.name)
-		assert.Contains(t, d.Desc, "needs "+cmd.advice+".", cmd.name)
+		assert.Contains(t, d.Desc, "A named object needs "+cmd.advice+".", cmd.name)
 		names := map[string]runtime.ArgSpec{}
 		for _, f := range d.Flags {
 			names[f.Name] = f

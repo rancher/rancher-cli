@@ -55,6 +55,13 @@ func parseTimeout(in runtime.Input) (time.Duration, error) {
 // before target discovery and subject resolution, so a slow LIST or
 // UserAttribute read spends the same budget the reviews do.
 func fanOutContext(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+	return fanOutDeadline(ctx, budget)
+}
+
+// fanOutDeadline ends the context of a command when its time limit runs
+// out, with the budgetExhausted cause; a test replaces it to end the limit
+// at a point of its choosing, without waiting on the clock.
+var fanOutDeadline = func(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeoutCause(ctx, budget, &budgetExhausted{budget})
 }
 
