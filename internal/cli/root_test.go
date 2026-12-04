@@ -612,6 +612,27 @@ func TestSchemaTOCStaysUnderTheSizeLimit(t *testing.T) {
 		"the bare schema orientation is %d bytes, over the limit of %d bytes", out.Len(), schemaTOCSizeLimit)
 }
 
+// schemaCommonSizeLimit is the most bytes `schema --common -o json` may hold,
+// for the same reason as schemaTOCSizeLimit.
+const schemaCommonSizeLimit = 20480
+
+// TestSchemaCommonStaysUnderTheSizeLimit asserts the `schema --common -o json`
+// output, the whole envelope as written, stays at or under
+// schemaCommonSizeLimit bytes. The six parts it prints grow with the CLI's
+// own settings and error codes, not with the number of commands or kinds.
+func TestSchemaCommonStaysUnderTheSizeLimit(t *testing.T) {
+	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
+	root, err := BuildRoot("golden")
+	require.NoError(t, err)
+
+	var out bytes.Buffer
+	root.Writer = &out
+	require.NoError(t, root.Run(t.Context(), []string{"rancher", "--config", t.TempDir(), "schema", "--common", "-o", "json"}))
+
+	assert.LessOrEqual(t, out.Len(), schemaCommonSizeLimit,
+		"the common view is %d bytes, over the limit of %d bytes", out.Len(), schemaCommonSizeLimit)
+}
+
 // TestSchemaTOCGroupCountsEqualTheirCards asserts a named group's
 // commandCount in the bare orientation equals the commands its card covers
 // (the commands it lists plus its generated count), and that the named

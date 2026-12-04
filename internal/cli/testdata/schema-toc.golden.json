@@ -1,6 +1,7 @@
 {
   "cliVersion": "golden",
   "commandCount": 275,
+  "commonViewHint": "rancher schema --common",
   "effectSchema": {
     "actions": [
       "create",

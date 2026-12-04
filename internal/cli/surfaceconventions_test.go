@@ -54,6 +54,7 @@ var surfaceConcepts = []surfaceConcept{
 	{"cluster", "cluster"},
 	{"clusters", "cluster"},
 	{"color", "color"},
+	{"common", "common"},
 	{"config", "config"},
 	{"container", "container"},
 	{"container-default-resource-limit", "container-default-resource-limit"},

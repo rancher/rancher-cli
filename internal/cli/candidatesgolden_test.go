@@ -94,6 +94,7 @@ func candidateFiles(t *testing.T) (files []goldenFile, dropped int) {
 
 	getPod := []string{"get", "pod"}
 	get := []string{"get"}
+	schema := []string{"schema"}
 	for _, c := range []struct {
 		path  []string
 		src   parseSource
@@ -119,6 +120,19 @@ func candidateFiles(t *testing.T) (files []goldenFile, dropped int) {
 		{get, candidatesHelpBeforeCommand, []string{"get", "--help", "pod"}, ""},
 		{get, candidatesHelpBeforeCommand, []string{"get", "-h", "pod"}, ""},
 
+		{schema, candidatesEarlierWords, []string{"schema", "--all"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--common"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--mutating"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--destructive"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--verb=get"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--contract=public"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--search=pod"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--verb", "get"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--verb="}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--contract="}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--search="}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--kind", "--common"}, ""},
+		{schema, candidatesEarlierWords, []string{"schema", "--kind"}, ""},
 		{nil, candidatesEarlierWords, []string{"-c", "--", "completion"}, ""},
 		{nil, candidatesEarlierWords, []string{"--", "x"}, ""},
 		{nil, candidatesEarlierWords, []string{"-o", "json", "get"}, ""},

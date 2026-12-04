@@ -31,7 +31,7 @@ func (s *schemaCmd) Describe() Descriptor {
 	return Descriptor{
 		Name:  "schema",
 		Usage: "Print the schema manifest, optionally filtered to one command",
-		Desc:  "A command name of two words (\"get pod\") can be given unquoted or as one quoted argument. Use --search <text> to search all commands by name, alias, usage, or description.",
+		Desc:  "A command name of two words (\"get pod\") can be given unquoted or as one quoted argument. Use --search <text> to search all commands by name, alias, usage, or description. Use --common for the error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; each global flag says which commands it applies to.",
 		Args: []ArgSpec{
 			{Name: "command", Type: "string"},
 			{Name: "subcommand", Type: "string", Desc: "the second word of a two-word command name"},
@@ -39,6 +39,8 @@ func (s *schemaCmd) Describe() Descriptor {
 		Flags: []ArgSpec{
 			{Name: "all", Type: "bool",
 				Desc: "print the complete schema manifest in structured output (table output still shows the table of contents)"},
+			{Name: "common", Type: "bool",
+				Desc: "print error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports"},
 			{Name: "kind", Type: "bool",
 				Desc: "treat the argument as a kind name, not a command name"},
 			// The verb enum is a static literal - the descriptor cannot see
@@ -144,22 +146,36 @@ func (s *schemaCmd) Execute(ctx context.Context, in Input, _ Prompter) (Result, 
 	m.ReadOnly, m.ReadOnlySources = readOnlyFrom(ctx)
 	asKind := in.Bool("kind")
 	f := filtersFrom(in)
-	// Mutually exclusive selection modes: --all | filter/search | positional
-	// selector | --kind. --all is tested first; within its conflict switch
-	// asKind precedes the positional check so `schema pod --kind --all` names
-	// --kind in the error rather than the selector.
+	// Mutually exclusive selection modes: --all | --common | filter/search |
+	// positional selector | --kind. --all is tested first, then --common;
+	// within the conflict switch of each, asKind precedes the positional check
+	// so `schema pod --kind --all` names --kind in the error rather than the
+	// selector.
 	if in.Bool("all") {
 		switch {
 		case f.active():
 			return Result{}, allConflict(strings.Join(f.describe(), " "))
 		case asKind:
 			return Result{}, allConflict("--kind")
+		case in.Bool("common"):
+			return Result{}, allConflict("--common")
 		case len(in.Args()) > 0:
 			return Result{}, allConflict("the argument")
 		}
 		text := renderTOCText(m, false)
 		return Result{Kind: "Schema", Data: newSchemaView(m), Text: text,
 			StyledText: func(s style.Style) string { return styleSchemaTOC(text, m, allPrimeGroups(m), s) }}, nil
+	}
+	if in.Bool("common") {
+		switch {
+		case f.active():
+			return Result{}, commonConflict(strings.Join(f.describe(), " "))
+		case asKind:
+			return Result{}, commonConflict("--kind")
+		case len(in.Args()) > 0:
+			return Result{}, commonConflict("the argument")
+		}
+		return Result{Kind: "Schema", Data: newCommonView(m), Text: renderCommonText(m)}, nil
 	}
 	if f.active() {
 		// Filters and --search span the whole surface; a positional
@@ -362,11 +378,18 @@ func filterSelectorConflict(f schemaFilters, hasSelector bool) error {
 
 // allConflict constructs the --all selection-mode conflict error. mode names
 // what the caller also passed: a filter description (from schemaFilters.describe()),
-// "--kind", or "the argument". The four mutually exclusive modes are enumerated
-// at the --all switch site in Execute.
+// "--kind", or "the argument". The mutually exclusive modes are listed at
+// the --all switch site in Execute.
 func allConflict(mode string) error {
 	return clierr.New(clierr.CodeValidation,
 		"--all prints the unfiltered manifest; remove "+mode+" or remove --all")
+}
+
+// commonConflict constructs the --common selection-mode conflict error. mode
+// names what the caller also passed, as it does for allConflict.
+func commonConflict(mode string) error {
+	return clierr.New(clierr.CodeValidation,
+		"--common prints error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; remove "+mode+" or remove --common")
 }
 
 // lookupKind resolves a positional selector against the manifest's kind rows
@@ -435,6 +458,11 @@ func lookupGroup(gs []SchemaGroup, want string) (SchemaGroup, bool) {
 // applies as the Hint when the tier settles on a single interpretation.
 const commandListCmd = "rancher schema -o name"
 const kindsArrayCmd = "rancher schema -o json"
+
+// commonViewCmd is the command that prints the parts of the manifest that no
+// command, kind or group card carries; the orientation and the footers point
+// to it.
+const commonViewCmd = "rancher schema --common"
 
 // unknownSelection builds the VALIDATION error for a positional that
 // matches nothing, listing nearest matches when any exist. Under --kind

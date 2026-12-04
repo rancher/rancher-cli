@@ -40,6 +40,22 @@ jsonquery schema.json 'data.errorCodes.#(code="HELPER_HAS_NO_CREDENTIAL").exit' 
 ! exec rancher schema get pod --all -o json
 jsonquery stderr data.error.code VALIDATION
 
+# the parts that no command card carries are read without --all
+exec rancher schema --common -o json
+cp stdout common.json
+jsonquery common.json 'data.errorCodes.#' 23
+jsonquery common.json 'data.errorCodes.#(code="AUTH").exit' 3
+jsonquery common.json 'data.globalFlags.#(name="--no-input").appliesTo' all
+jsonquery common.json 'data.shellCompletion.#' 4
+jsonquery common.json 'data.commands.#' ''
+jsonquery toc.json data.commonViewHint 'rancher schema --common'
+
+# --common conflicts with narrowing and with --all
+! exec rancher schema get pod --common -o json
+jsonquery stderr data.error.code VALIDATION
+! exec rancher schema --all --common -o json
+jsonquery stderr data.error.code VALIDATION
+
 # Per-command selection is the flattened card (no commands array,
 # no kinds)
 exec rancher schema get pod -o json

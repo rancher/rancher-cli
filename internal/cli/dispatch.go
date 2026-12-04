@@ -365,6 +365,9 @@ func dispatchSite(
 		if cands, owned := accessVerbCandidates(site, d, tail); owned {
 			return cands
 		}
+		if cands, owned := schemaRefusedSelectorCandidates(site, d, tail); owned {
+			return cands
+		}
 		if cands, owned := schemaKindCandidates(site, d, tail); owned {
 			return cands
 		}
@@ -527,6 +530,49 @@ func positionalEnumCandidates(site CompletionSite, d runtime.Descriptor) ([]stri
 	}
 	sort.Strings(out)
 	return out, true
+}
+
+// schemaSelectionModeBoolFlags and schemaSelectionModeStringFlags are the
+// schema flags that print one view of the whole surface: the command refuses
+// a selector typed with any of them (--all and --common each print a view of
+// their own; the filters are --mutating, --destructive and a --verb,
+// --contract or --search with a value).
+var (
+	schemaSelectionModeBoolFlags   = []string{"all", "common", "mutating", "destructive"}
+	schemaSelectionModeStringFlags = []string{"verb", "contract", "search"}
+)
+
+// schemaRefusedSelectorCandidates owns schema's positional sites when a flag
+// of schemaSelectionModeBoolFlags is on the line, or one of
+// schemaSelectionModeStringFlags is written with a value or as --name= with
+// an empty one: the command refuses a selector then and refuses the empty
+// value too. No word is offered. Ownership, not first-match: it ends the
+// dispatch with no candidates, also before the --kind owner below.
+func schemaRefusedSelectorCandidates(site CompletionSite, d runtime.Descriptor, tail []string) ([]string, bool) {
+	if d.Name != "schema" {
+		return nil, false
+	}
+	for _, name := range schemaSelectionModeBoolFlags {
+		if boolFlagOn(tail, d, name) {
+			return nil, true
+		}
+	}
+	for _, name := range schemaSelectionModeStringFlags {
+		if completion.TailFlag(tail, name) != "" || emptyValueFlagWritten(tail, name) {
+			return nil, true
+		}
+	}
+	return nil, false
+}
+
+// emptyValueFlagWritten reports whether the typed words, before a "--", hold
+// the word --name= with nothing after the equals sign. completion.TailFlag
+// returns "" for it, as for a flag that is absent.
+func emptyValueFlagWritten(tail []string, name string) bool {
+	if i := slices.Index(tail, "--"); i >= 0 {
+		tail = tail[:i]
+	}
+	return slices.Contains(tail, "--"+name+"=")
 }
 
 // schemaKindCandidates owns schema's positional sites when --kind is on

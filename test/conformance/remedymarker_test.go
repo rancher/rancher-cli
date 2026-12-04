@@ -1068,6 +1068,7 @@ var remedyExceptions = []remedyException{
 	{"internal/commands/configcmd/config_edit.go", remedyCheckMarker, "# No rancher CLI config file exists yet at this path.", true, "the comment of the file the editor opens", ""},
 	{"internal/runtime/schema_render.go", remedyCheckMarker, "rancher ", false, "a schema card's heading names the command it describes; schema output reads no directory", ""},
 	{"internal/runtime/schema_render.go", remedyCheckMarker, "rancher %s - %d commands", true, "the product name and version in the schema header", ""},
+	{"internal/runtime/schema_render.go", remedyCheckMarker, "rancher %s - error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports\n", true, "the product name and version in the header of the common view", ""},
 	{"internal/clierr/remedy.go", remedyCheckMarker, "rancher", false, "the marker's definition", ""},
 	{"internal/clierr/command.go", remedyCheckMarker, "rancher --config ", false, "FileCommandIn writes file text that no invocation expands", ""},
 	{"internal/clierr/command.go", remedyCheckMarker, "rancher", false, "FileCommand and TypedLine write file text that no invocation expands", ""},

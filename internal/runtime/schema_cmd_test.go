@@ -1246,6 +1246,90 @@ func TestSchemaAllConflicts(t *testing.T) {
 	}
 }
 
+// TestSchemaCommonCarriesTheSixPartsOfTheManifest asserts --common marshals
+// the six parts exactly as the registry's manifest has them, under the
+// manifest's own keys, with the version fields and the read-only state, and
+// no other part; -o name lists the six keys.
+func TestSchemaCommonCarriesTheSixPartsOfTheManifest(t *testing.T) {
+	t.Parallel()
+	reg := kindRegistry()
+	cmd := NewSchemaCommand(reg, "v-test", "2.14")
+	res, err := cmd.(ReadCommand).Execute(t.Context(), tin{flags: map[string]bool{"common": true}}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "Schema", res.Kind)
+
+	got, err := json.Marshal(res.Data)
+	require.NoError(t, err)
+	var gotParts map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(got, &gotParts))
+	full, err := json.Marshal(reg.Schema("v-test", "2.14"))
+	require.NoError(t, err)
+	var fullParts map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(full, &fullParts))
+
+	want := []string{"cliVersion", "minRancherVersion", "outputApiVersion", "readOnly",
+		"errorCodes", "globalFlags", "envVars", "telemetry", "experiments", "shellCompletion"}
+	gotKeys := make([]string, 0, len(gotParts))
+	for k := range gotParts {
+		gotKeys = append(gotKeys, k)
+	}
+	assert.ElementsMatch(t, want, gotKeys)
+	for _, k := range want {
+		assert.JSONEq(t, string(fullParts[k]), string(gotParts[k]), "part %s differs from the manifest", k)
+	}
+
+	tab, ok := res.Data.(interface{ Rows() [][]string })
+	require.True(t, ok, "the view must have name rows")
+	assert.Equal(t, [][]string{{"errorCodes"}, {"globalFlags"}, {"envVars"}, {"telemetry"}, {"experiments"}, {"shellCompletion"}}, tab.Rows())
+	assert.True(t, strings.HasPrefix(res.Text, "rancher v-test - error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports\n"))
+}
+
+// TestSchemaCommonConflicts asserts --common refuses a selector, any filter,
+// --kind and --all, and names what to remove.
+func TestSchemaCommonConflicts(t *testing.T) {
+	t.Parallel()
+	cmd := NewSchemaCommand(kindRegistry(), "v-test", "2.14")
+	cases := []struct {
+		in   tin
+		want string
+	}{
+		{tin{flags: map[string]bool{"common": true}, a: []string{"get", "pod"}},
+			"--common prints error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; remove the argument or remove --common"},
+		{tin{flags: map[string]bool{"common": true}, strs: map[string]string{"search": "pod"}},
+			"--common prints error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; remove --search 'pod' or remove --common"},
+		{tin{flags: map[string]bool{"common": true, "kind": true}},
+			"--common prints error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; remove --kind or remove --common"},
+		{tin{flags: map[string]bool{"common": true, "mutating": true}},
+			"--common prints error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; remove --mutating or remove --common"},
+		{tin{flags: map[string]bool{"common": true, "all": true}},
+			"--all prints the unfiltered manifest; remove --common or remove --all"},
+	}
+	for _, tc := range cases {
+		_, err := cmd.(ReadCommand).Execute(t.Context(), tc.in, nil)
+		var ce *clierr.Error
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
+		assert.Equal(t, tc.want, ce.Message)
+	}
+}
+
+// TestSchemaOrientationPointsToTheCommonView asserts the bare orientation
+// names the common view in its JSON and in its text, and a filtered result
+// carries no such field.
+func TestSchemaOrientationPointsToTheCommonView(t *testing.T) {
+	t.Parallel()
+	cmd := NewSchemaCommand(cardRegistry(), "test", "2.14")
+
+	res, err := cmd.(ReadCommand).Execute(t.Context(), tin{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "rancher schema --common", viewTOC(t, res)["commonViewHint"])
+	assert.Contains(t, res.Text, "to see error codes, global flags and environment variables, run: rancher schema --common\n")
+
+	res, err = cmd.(ReadCommand).Execute(t.Context(), tin{strs: map[string]string{"verb": "get"}}, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, viewTOC(t, res), "commonViewHint")
+}
+
 // TestSchemaResultStyledTextWiring asserts which schema views carry a
 // StyledText builder: the bare TOC, --all, the filtered TOC, the command
 // card, and the group card each set one whose active-style output strips

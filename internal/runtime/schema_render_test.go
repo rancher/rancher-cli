@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -159,7 +160,7 @@ func TestSchemaCommandCardReadOnly(t *testing.T) {
 	assert.Contains(t, lines, "examples:")
 	assert.Contains(t, lines, "  rancher get pod -o json")
 	assert.Contains(t, lines, "exit codes: GENERIC=1 · VALIDATION=2 · AUTH=3")
-	assert.Contains(t, lines, "global flags: see the globalFlags key in `rancher schema --all -o json`")
+	assert.Contains(t, lines, "global flags: to see them, run: rancher schema --common")
 }
 
 // TestSchemaCommandCardPrimeSentence asserts the command card's one appended
@@ -224,7 +225,7 @@ func TestSchemaCommandCardOmitsEmptySections(t *testing.T) {
 	assert.Contains(t, lines, "contract: local")
 	assert.Contains(t, lines, "gates: none (local command)")
 	assert.Contains(t, lines, "exit codes: GENERIC=1 · VALIDATION=2 · AUTH=3")
-	assert.Contains(t, lines, "global flags: see the globalFlags key in `rancher schema --all -o json`")
+	assert.Contains(t, lines, "global flags: to see them, run: rancher schema --common")
 }
 
 // TestSchemaCommandCardDependsOnInput asserts the dependsOnInput wording on
@@ -444,6 +445,7 @@ func TestSchemaTOCSectionOrderAndVocabularyBlock(t *testing.T) {
 	patchHdrAt := idx("patch:")
 	patchCountAt := idx("  1 command; to see it, run: rancher schema patch")
 	stripAt := idx("exit codes: GENERIC=1 · VALIDATION=2")
+	commonAt := idx("to see error codes, global flags and environment variables, run: rancher schema --common")
 	pointerAt := idx("full manifest: rancher schema --all -o json")
 
 	assert.Less(t, schemaAt, completionAt, "unnamed leading section keeps registration order")
@@ -458,7 +460,8 @@ func TestSchemaTOCSectionOrderAndVocabularyBlock(t *testing.T) {
 	assert.Less(t, grantAt, patchHdrAt)
 	assert.Equal(t, patchHdrAt+1, patchCountAt)
 	assert.Less(t, patchCountAt, stripAt)
-	assert.Less(t, stripAt, pointerAt)
+	assert.Less(t, stripAt, commonAt)
+	assert.Less(t, commonAt, pointerAt)
 
 	assert.NotContains(t, lines, "  get pod - List pods", "generated commands collapse into the block, not individual lines")
 	assert.NotContains(t, text, "auth login", "a named group lists no command")
@@ -481,6 +484,67 @@ func TestTocLinePrimeMarker(t *testing.T) {
 		tocLine(SchemaCommand{Name: "get widget", Prime: true}))
 	assert.Equal(t, "get pod - List pods",
 		tocLine(SchemaCommand{Name: "get pod", Usage: "List pods"}))
+}
+
+// TestSchemaFilteredTOCPointsToTheCommonView asserts the filtered TOC names
+// both the common view and the full manifest in its footer.
+func TestSchemaFilteredTOCPointsToTheCommonView(t *testing.T) {
+	t.Parallel()
+	m := Manifest{
+		Commands: []SchemaCommand{{Name: "get widget", Usage: "List widgets"}},
+		Groups:   []SchemaGroup{{Name: "get", Commands: []string{"get widget"}}},
+	}
+	lines := strings.Split(renderFilteredTOC(m, schemaFilters{verb: "get"}, nil), "\n")
+	assert.Contains(t, lines, "to see error codes, global flags and environment variables, run: rancher schema --common")
+	assert.Contains(t, lines, "full manifest: rancher schema --all -o json")
+}
+
+// TestRenderCommonTextHasEveryPart asserts the text of --common has a heading
+// for each of the first five parts, a line that lists the shells, and an entry
+// of each part as the text prints it.
+func TestRenderCommonTextHasEveryPart(t *testing.T) {
+	t.Parallel()
+	m := commonManifest()
+	text := renderCommonText(m)
+	lines := strings.Split(text, "\n")
+	assert.Equal(t, "rancher v9.9 - error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports", lines[0])
+	for _, heading := range []string{
+		"error codes:", "global flags:", "environment variables:",
+		"telemetry (usage contract 7.1.0): what decides whether usage recording is on, checked in this order:", "experiments:",
+	} {
+		assert.Contains(t, lines, heading)
+	}
+	assert.Contains(t, lines, "  AUTH (exit 3): the server rejected the credential")
+	assert.Contains(t, lines, "  -o/--output table|json  [applies to: all]  output format")
+	assert.Contains(t, lines, "  --color auto|always  [applies to: all]  styling  [env: NO_COLOR]")
+	assert.Contains(t, lines, "  RANCHER_CLI_PROFILE (flag: --profile): the profile a run uses")
+	assert.Contains(t, lines, "  environment: true or false")
+	assert.Contains(t, lines, "  telemetryupload: where usage data goes")
+	assert.Contains(t, lines, "    value: scheme://host")
+	assert.Contains(t, lines, "    development builds only")
+	assert.Contains(t, lines, "shells that completion supports: bash, zsh")
+	assert.NotContains(t, text, "read-only", "a run that is not read-only prints no banner")
+
+	m.ReadOnly, m.ReadOnlySources = true, []string{"flag"}
+	assert.Contains(t, renderCommonText(m), "read-only (flag)\n")
+}
+
+// commonManifest is a manifest with one entry in each part --common prints.
+func commonManifest() Manifest {
+	return Manifest{
+		CLIVersion: "v9.9",
+		ErrorCodes: []clierr.CodeInfo{{Code: "AUTH", Exit: 3, Desc: "the server rejected the credential"}},
+		GlobalFlags: []GlobalFlag{
+			{Name: "-o/--output", Type: "enum", Enum: []string{"table", "json"}, AppliesTo: "all", Desc: "output format"},
+			{Name: "--color", Type: "enum", Enum: []string{"auto", "always"}, AppliesTo: "all", Desc: "styling", Env: []string{"NO_COLOR"}},
+		},
+		EnvVars: []EnvVar{{Name: "RANCHER_CLI_PROFILE", Flag: "--profile", Desc: "the profile a run uses"}},
+		Telemetry: TelemetryManifest{ContractVersion: "7.1.0", Controls: []TelemetryControl{
+			{Name: "environment", Desc: "true or false"},
+		}},
+		Experiments:     []SchemaExperiment{{Name: "telemetryupload", Desc: "where usage data goes", ValueForm: "scheme://host", DevOnly: true}},
+		ShellCompletion: []string{"bash", "zsh"},
+	}
 }
 
 // TestSchemaFilteredTOCCarriesPrimeMarker proves the filtered/search TOC

@@ -6,6 +6,7 @@ USAGE:
 
 FLAGS:
    --all              print the complete schema manifest in structured output (table output still shows the table of contents)
+   --common           print error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports
    --contract string  show only commands with this contract
    --destructive      show only destructive commands, including commands that are destructive only for some inputs (destructive true or dependsOnInput)
    --help, -h         show help

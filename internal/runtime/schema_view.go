@@ -1,6 +1,10 @@
 package runtime
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/rancher/rancher-cli/internal/clierr"
+)
 
 // schemaView is --all's Result.Data: it wraps the full manifest and provides
 // the -o name contract - a single NAME column whose rows are every command
@@ -22,11 +26,63 @@ func (v schemaView) Rows() [][]string { return namesToRows(commandNames(v.manife
 
 func (v schemaView) MarshalJSON() ([]byte, error) { return json.Marshal(v.manifest) }
 
+// commonView is --common's Result.Data: the parts of the manifest that no
+// command, kind or group card carries. The keys are the manifest's own: a
+// template that reads only these parts works here as it does with
+// `schema --all`, with --all replaced by --common. -o name lists the keys.
+type commonView struct {
+	manifest Manifest
+}
+
+func newCommonView(m Manifest) commonView { return commonView{manifest: m} }
+
+// commonJSON is the typed marshal shape of --common: the version fields and
+// the read-only state, which every view carries, then the six parts.
+type commonJSON struct {
+	CLIVersion        string `json:"cliVersion"`
+	MinRancherVersion string `json:"minRancherVersion"`
+	OutputAPIVersion  string `json:"outputApiVersion"`
+	readOnlyJSON
+	ErrorCodes      []clierr.CodeInfo  `json:"errorCodes"`
+	GlobalFlags     []GlobalFlag       `json:"globalFlags"`
+	EnvVars         []EnvVar           `json:"envVars"`
+	Telemetry       TelemetryManifest  `json:"telemetry"`
+	Experiments     []SchemaExperiment `json:"experiments"`
+	ShellCompletion []string           `json:"shellCompletion"`
+}
+
+// commonKeys are the keys of the six parts, in the order commonJSON writes
+// them and the text view prints them.
+var commonKeys = []string{"errorCodes", "globalFlags", "envVars", "telemetry", "experiments", "shellCompletion"}
+
+func (v commonView) Columns() []string { return []string{"NAME"} }
+
+func (v commonView) Rows() [][]string { return namesToRows(commonKeys) }
+
+func (v commonView) MarshalJSON() ([]byte, error) {
+	m := v.manifest
+	return json.Marshal(commonJSON{
+		CLIVersion:        m.CLIVersion,
+		MinRancherVersion: m.MinRancherVersion,
+		OutputAPIVersion:  m.OutputAPIVersion,
+		readOnlyJSON:      newReadOnlyJSON(m.ReadOnly, m.ReadOnlySources),
+		ErrorCodes:        m.ErrorCodes,
+		GlobalFlags:       m.GlobalFlags,
+		EnvVars:           m.EnvVars,
+		Telemetry:         m.Telemetry,
+		Experiments:       m.Experiments,
+		ShellCompletion:   m.ShellCompletion,
+	})
+}
+
 // tocView is the bare and filtered selections' Result.Data: the TOC-shaped
 // JSON/YAML mirror of renderTOC/renderFilteredTOC. bare gates
 // the fields only the bare text TOC renders: the kind vocabulary, its
-// count, and the exit-code strip's map. -o name keeps the command-name
-// rows schemaView produced for these selections.
+// count, and the exit-code strip's map. The pointer to the common view is
+// also bare-only in JSON (commonViewHint); the filtered text TOC prints it
+// and the filtered JSON carries none, since an agent reads the bare
+// orientation first. -o name keeps the command-name rows schemaView produced
+// for these selections.
 type tocView struct {
 	manifest Manifest
 	bare     bool
@@ -65,9 +121,9 @@ type readOnlyJSON struct {
 }
 
 // tocJSON is the bare and filtered TOC's JSON/YAML shape. KindCount,
-// GeneratedCommandCount, GlobalExitCodes, EffectSchema, and Kinds carry
-// omitempty: they are zero/nil on the filtered path (bare-only gating), so
-// they are absent there. A genuinely-zero GeneratedCommandCount or KindCount
+// GeneratedCommandCount, GlobalExitCodes, EffectSchema, Kinds, and
+// CommonViewHint carry omitempty: they are zero/nil on the filtered path
+// (bare-only gating) and absent there. A genuinely-zero GeneratedCommandCount or KindCount
 // on the bare path is unreachable - the kind table is static and validated
 // non-empty. EffectSchema is the second global contract surfaced on the bare
 // TOC beside the exit map: an agent that just previewed a mutation can parse
@@ -85,6 +141,7 @@ type tocJSON struct {
 	EffectSchema          *EffectSchema  `json:"effectSchema,omitempty"`
 	Groups                []tocGroup     `json:"groups,omitempty"`
 	Kinds                 []string       `json:"kinds,omitempty"`
+	CommonViewHint        string         `json:"commonViewHint,omitempty"`
 }
 
 func (v tocView) toc() tocJSON {
@@ -134,6 +191,7 @@ func (v tocView) toc() tocJSON {
 		out.GlobalExitCodes = m.ExitCodes
 		es := m.EffectSchema
 		out.EffectSchema = &es
+		out.CommonViewHint = commonViewCmd
 		for _, k := range m.Kinds {
 			out.Kinds = append(out.Kinds, k.Name)
 		}

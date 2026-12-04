@@ -44,7 +44,7 @@ func renderCommandCard(m Manifest, c SchemaCommand) string {
 		}
 	}
 	b.WriteString("\n" + exitCodeStrip(m.ExitCodes) + "\n")
-	b.WriteString("global flags: see the globalFlags key in `rancher schema --all -o json`\n")
+	b.WriteString("global flags: to see them, run: " + commonViewCmd + "\n")
 	return b.String()
 }
 
@@ -360,8 +360,62 @@ func renderTOCText(m Manifest, withManifestLine bool) string {
 	}
 	b.WriteString("\n" + exitCodeStrip(m.ExitCodes) + "\n")
 	if withManifestLine {
+		b.WriteString("to see error codes, global flags and environment variables, run: " + commonViewCmd + "\n")
 		b.WriteString("full manifest: rancher schema --all -o json\n")
 	}
+	return b.String()
+}
+
+// renderCommonText builds the --common text: the six manifest parts that no
+// command, kind or group card carries, each under its own heading, with its
+// entries below it.
+func renderCommonText(m Manifest) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "rancher %s - error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports\n", m.CLIVersion)
+	b.WriteString(readOnlyLine(m))
+	b.WriteString("\nerror codes:\n")
+	for _, c := range m.ErrorCodes {
+		fmt.Fprintf(&b, "  %s (exit %d): %s\n", c.Code, c.Exit, c.Desc)
+	}
+	b.WriteString("\nglobal flags:\n")
+	for _, f := range m.GlobalFlags {
+		typ := f.Type
+		if len(f.Enum) > 0 {
+			typ = strings.Join(f.Enum, "|")
+		}
+		line := "  " + f.Name + " " + typ + "  [applies to: " + f.AppliesTo + "]"
+		if f.Desc != "" {
+			line += "  " + f.Desc
+		}
+		if len(f.Env) > 0 {
+			line += "  [env: " + strings.Join(f.Env, ", ") + "]"
+		}
+		b.WriteString(line + "\n")
+	}
+	b.WriteString("\nenvironment variables:\n")
+	for _, e := range m.EnvVars {
+		line := "  " + e.Name
+		if e.Flag != "" {
+			line += " (flag: " + e.Flag + ")"
+		}
+		if e.Desc != "" {
+			line += ": " + e.Desc
+		}
+		b.WriteString(line + "\n")
+	}
+	fmt.Fprintf(&b, "\ntelemetry (usage contract %s): what decides whether usage recording is on, checked in this order:\n", m.Telemetry.ContractVersion)
+	for _, c := range m.Telemetry.Controls {
+		fmt.Fprintf(&b, "  %s: %s\n", c.Name, c.Desc)
+	}
+	b.WriteString("\nexperiments:\n")
+	for _, e := range m.Experiments {
+		b.WriteString("  " + e.Name + ": " + e.Desc + "\n")
+		b.WriteString("    value: " + e.ValueForm + "\n")
+		if e.DevOnly {
+			b.WriteString("    development builds only\n")
+		}
+	}
+	b.WriteString("\nshells that completion supports: " + strings.Join(m.ShellCompletion, ", ") + "\n")
 	return b.String()
 }
 
@@ -418,7 +472,8 @@ func renderFilteredTOC(m Manifest, f schemaFilters, primeGroups map[string]bool)
 			b.WriteString(indent + line + "\n")
 		}
 	}
-	b.WriteString("\nfull manifest: rancher schema --all -o json\n")
+	b.WriteString("\nto see error codes, global flags and environment variables, run: " + commonViewCmd + "\n")
+	b.WriteString("full manifest: rancher schema --all -o json\n")
 	return b.String()
 }
 

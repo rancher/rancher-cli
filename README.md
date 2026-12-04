@@ -140,6 +140,7 @@ in its `access-key:secret-key` form.
     rancher schema delete project        # one command: contract + gates
     rancher schema pod                   # one kind: aliases, routing, verbs
     rancher schema --search kubeconfig   # find commands by substring
+    rancher schema --common              # error codes, global flags, environment variables
     rancher schema --all -o json         # full manifest, for tools: write it to a file
 
 Provisioning a cluster (machine configs, cloud credentials, waiting for the
@@ -315,6 +316,9 @@ Formats: `-o table` (default) · `wide` · `json` · `yaml` · `name` ·
 - **Discovery:** `rancher schema -o json` is the overview - each
   command group with its description and command count, the commands that
   belong to no group, kinds, and exit codes;
+  `rancher schema --common` prints the error codes, global flags, environment
+  variables, telemetry, experiments and the shells completion
+  supports (each global flag says which commands it applies to);
   `rancher schema --all -o json` is the complete manifest, and the single
   source for contract and stability. `rancher schema <command|kind|group>`
   shows only that command, kind or group.

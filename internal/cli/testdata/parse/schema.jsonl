@@ -3,6 +3,11 @@
 {"line":["schema","--all=false"],"kind":"runs","command":"schema","flags":{"all":false},"exit":0}
 {"line":["schema","--all= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --all= has an empty value; a bool flag typed with = takes true or false","  hint: write --all or --all=true|false"]}
 {"line":["schema","-all"],"kind":"runs","command":"schema","flags":{"all":true},"exit":0}
+{"line":["schema","--common"],"kind":"runs","command":"schema","flags":{"common":true},"exit":0}
+{"line":["schema","--common="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --common= has an empty value; a bool flag typed with = takes true or false","  hint: write --common or --common=true|false"]}
+{"line":["schema","--common=false"],"kind":"runs","command":"schema","flags":{"common":false},"exit":0}
+{"line":["schema","--common= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --common= has an empty value; a bool flag typed with = takes true or false","  hint: write --common or --common=true|false"]}
+{"line":["schema","-common"],"kind":"runs","command":"schema","flags":{"common":true},"exit":0}
 {"line":["schema","--kind"],"kind":"runs","command":"schema","flags":{"kind":true},"exit":0}
 {"line":["schema","--kind="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --kind= has an empty value; a bool flag typed with = takes true or false","  hint: write --kind or --kind=true|false"]}
 {"line":["schema","--kind=false"],"kind":"runs","command":"schema","flags":{"kind":false},"exit":0}

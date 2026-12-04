@@ -42,15 +42,14 @@ stores, the kinds of token and the login errors are in the topic `auth`;
 ```
 rancher schema -o json              # overview: groups with counts, commands in no group, kinds, exit codes
 rancher schema get pod -o json      # one command's full contract: args, flags, gates
+rancher schema --common -o json     # error codes, global flags, environment variables
 rancher schema --all -o json        # the complete manifest in one document (bulk extraction only)
 ```
 
 A group's commands: `rancher schema <group>`. The full manifest is for bulk extraction.
-Error-code meanings live only in the full manifest (`errorCodes`: code,
-exit status, meaning); the overview and command cards carry
-exit statuses alone. Print that part alone (about 4 KB):
-`rancher schema --all -o 'template={{range .errorCodes}}{{.code}} (exit {{.exit}}): {{.desc}}{{println}}{{end}}'`.
-The full manifest is about 650 KB: never print it to read it.
+Error-code meanings (`errorCodes`: code, exit status, meaning), global flags and
+environment variables are in `rancher schema --common`; the overview and command
+cards carry exit statuses alone. The full manifest is about 650 KB: never print it to read it.
 The schema is the source of truth for the installed version. When unsure of a
 flag, a kind name, or whether a command is destructive, read the schema before
 constructing a call. Command and kind names are dashed (`cloud-credential`,
@@ -175,8 +174,8 @@ Errors land on stderr as an envelope with the error object under `data`:
 Check the exit code before reading `data`: on success a list's `data` is
 a bare array, on failure `data` is an object holding `error` - a pipe that
 assumes the array shape counts an error as one item and reads it as data.
-Read `data.error.code` / `data.error.hint` (the full manifest's
-`errorCodes` says what each code means) - want the envelope, pass
+Read `data.error.code` / `data.error.hint` (`rancher schema --common`
+lists what each code means) - want the envelope, pass
 `-o json` (or `-o yaml`), including for errors; every other format renders
 a short text block instead (`error (CODE): message`, an optional `hint:`
 line). In the rare case that the envelope cannot be encoded or its write

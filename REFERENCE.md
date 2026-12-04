@@ -4136,11 +4136,12 @@ terminal.
 
 Every error the CLI reports carries one of these codes in
 `data.error.code` (and in the `error (CODE):` text prefix) and exits with
-the status shown. The set is stable: `rancher schema --all -o json` lists
-it under `errorCodes` with the same exit and meaning, and this table is
-tested against that manifest. Whether a particular error is worth
-retrying is a property of the error, not of its code, and travels in the
-envelope's `retryable` field; the `hint`, when present, is the remedy.
+the status shown. The set is stable: `rancher schema --common -o json` lists
+it under `errorCodes` (as does `rancher schema --all -o json`) with the same
+exit and meaning, and this table is tested against that manifest. Whether a
+particular error is worth retrying is a property of the error, not of its
+code, and travels in the envelope's `retryable` field; the `hint`, when
+present, is the remedy.
 
 <!-- conformance:error-codes -->
 | Code | Exit | Meaning |

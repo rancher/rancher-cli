@@ -1581,6 +1581,11 @@ manifest: per-command args/flags, `commandType`, `destructive`
 (the `Effect` field names and the closed `Action` enum) so agents can parse `--dry-run`
 output from the manifest alone. `contract` and `stability` are NOT serialized in Effect
 or Result envelopes - the schema manifest is the single published source.
+`rancher schema --common` prints the parts that no command, kind or group card carries (error
+codes, global flags, environment variables, telemetry, experiments and the shells that completion supports;
+each global flag says which commands it applies to), under the manifest's own keys, in under 20 KB;
+`rancher schema --all` stays the whole document for tools. A test lists every top-level key of the manifest with
+the command that prints it without `--all`, and fails on a key with no row.
 
 **Reserved `RancherClient` port.** `ClusterClient` covers the two cluster-scoped endpoint
 families (`/k8s/clusters/local` and `/k8s/clusters/<id>`). Management-*plane* operations

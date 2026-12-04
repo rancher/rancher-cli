@@ -14526,7 +14526,7 @@
       ],
       "auth": false,
       "commandType": "readOnly",
-      "desc": "A command name of two words (\"get pod\") can be given unquoted or as one quoted argument. Use --search <text> to search all commands by name, alias, usage, or description.",
+      "desc": "A command name of two words (\"get pod\") can be given unquoted or as one quoted argument. Use --search <text> to search all commands by name, alias, usage, or description. Use --common for the error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; each global flag says which commands it applies to.",
       "examples": [
         "rancher schema -o json",
         "rancher schema get pod -o json"
@@ -14535,6 +14535,11 @@
         {
           "desc": "print the complete schema manifest in structured output (table output still shows the table of contents)",
           "name": "all",
+          "type": "bool"
+        },
+        {
+          "desc": "print error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports",
+          "name": "common",
           "type": "bool"
         },
         {
