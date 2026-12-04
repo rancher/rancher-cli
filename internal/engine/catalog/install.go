@@ -142,13 +142,6 @@ func withDesc(a runtime.ArgSpec, desc string) runtime.ArgSpec {
 	return a
 }
 
-// stdinTerminal reads the pipeline's stdin flag; an Input that does not
-// carry it is not a terminal.
-func stdinTerminal(in runtime.Input) bool {
-	si, ok := in.(runtime.StdinInput)
-	return ok && si.StdinTerminal()
-}
-
 // installPlan is what Plan read and decided, for Execute.
 type installPlan struct {
 	chartPlan
@@ -180,7 +173,7 @@ func (c *installCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect,
 		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation,
 			"--"+flagSystemDefaultRegistry+" and --"+flagNoSystemDefaultRegistry+" are given together; give at most one of them")
 	}
-	values, err := ReadValues(c.src, in.Strings(flagValues), stdinTerminal(in))
+	values, err := ReadValues(c.src, in.Strings(flagValues), runtime.StdinIsTerminal(in))
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}

@@ -222,7 +222,7 @@ func readUpgradeFlags(in runtime.Input, src engine.FileSource) (upgradeFlags, er
 		return f, err
 	}
 	f.reset = in.Bool(flagResetValues)
-	f.values, err = ReadValues(src, in.Strings(flagValues), stdinTerminal(in))
+	f.values, err = ReadValues(src, in.Strings(flagValues), runtime.StdinIsTerminal(in))
 	return f, err
 }
 

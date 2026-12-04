@@ -501,9 +501,11 @@ jobs:
       - run: go test -count=1 -run '^Test(WatchObject|ListObject|WaitObject)' ./internal/client/provider/
       - run: go test -count=1 -run 'TestCloudCredentialClient|TestCloudCredentialFromFile|TestCloudCredentialCommandsNeverShowASecretValue|TestEveryFromFileFieldDropsLeadingByteOrderMarks|TestPatchCloudCredentialRefusesPatchFlags|TestCreateSecretFromFile' ./internal/cli/
       - run: go test -count=1 -run 'TestSplitFileWord|TestCreateSecretFromFile' ./internal/engine/projects/
+      - run: go test -count=1 -run 'TestStdinIsTerminal' ./internal/runtime/
+      - run: go test -count=1 -run 'TestInstallRefusedBeforeAnyRead|TestUpgradeRefusals' ./internal/engine/catalog/
       - run: go test -count=1 -run 'TestCloudCredentialBodyPrintsHiddenInEveryFormat|TestTextFilter|TestDropLeadingByteOrderMarks' ./internal/engine/
       - run: go test -count=1 ./internal/engine/provisioning/cloudcredfields/
-      - run: go test -count=1 -run 'TestCloudCredentialValueWhiteSpace|TestCloudCredentialSetValueWhiteSpace|TestCloudCredentialPostBody|TestCloudCredentialDriverAnnotation|TestCloudCredentialCommandsNeverShowASecretValue|TestCloudCredentialRefusalsNeverShowASecretValue|TestCloudCredentialUpdateBody' ./internal/engine/provisioning/
+      - run: go test -count=1 -run 'TestCloudCredentialValueWhiteSpace|TestCloudCredentialSetValueWhiteSpace|TestCloudCredentialPostBody|TestCloudCredentialDriverAnnotation|TestCloudCredentialCommandsNeverShowASecretValue|TestCloudCredentialRefusalsNeverShowASecretValue|TestCloudCredentialUpdateBody|TestCloudCredentialPlanRefusals|TestCloudCredentialPatchCommandLineBeforeAnyRead' ./internal/engine/provisioning/
       - run: go test -count=1 -run 'TestCloudCredentialSourceClaims|TestCloudCredentialCompletion|TestGetCloudCredentialSource|TestPatchCloudCredentialSourceClaims|TestPatchCloudCredentialCompletion|TestDeleteCloudCredentialSource' ./internal/engine/provisioning/complete/
       - run: go test -count=1 -v -run 'Test(ExactValuePaste|StdinPipe)(Pwsh|PowerShell51)$' ./test/conformance/
       - run: bash scripts/e2e
@@ -682,9 +684,11 @@ jobs:
       - run: go test -race -count=1 -run '^Test(WatchObject|ListObject|WaitObject)' ./internal/client/provider/
       - run: go test -race -count=1 -run 'TestCloudCredentialClient|TestCloudCredentialFromFile|TestCloudCredentialCommandsNeverShowASecretValue|TestEveryFromFileFieldDropsLeadingByteOrderMarks|TestPatchCloudCredentialRefusesPatchFlags|TestCreateSecretFromFile' ./internal/cli/
       - run: go test -race -count=1 -run 'TestSplitFileWord|TestCreateSecretFromFile' ./internal/engine/projects/
+      - run: go test -race -count=1 -run 'TestStdinIsTerminal' ./internal/runtime/
+      - run: go test -race -count=1 -run 'TestInstallRefusedBeforeAnyRead|TestUpgradeRefusals' ./internal/engine/catalog/
       - run: go test -race -count=1 -run 'TestCloudCredentialBodyPrintsHiddenInEveryFormat|TestTextFilter|TestDropLeadingByteOrderMarks' ./internal/engine/
       - run: go test -race -count=1 ./internal/engine/provisioning/cloudcredfields/
-      - run: go test -race -count=1 -run 'TestCloudCredentialValueWhiteSpace|TestCloudCredentialSetValueWhiteSpace|TestCloudCredentialPostBody|TestCloudCredentialDriverAnnotation|TestCloudCredentialCommandsNeverShowASecretValue|TestCloudCredentialRefusalsNeverShowASecretValue|TestCloudCredentialUpdateBody' ./internal/engine/provisioning/
+      - run: go test -race -count=1 -run 'TestCloudCredentialValueWhiteSpace|TestCloudCredentialSetValueWhiteSpace|TestCloudCredentialPostBody|TestCloudCredentialDriverAnnotation|TestCloudCredentialCommandsNeverShowASecretValue|TestCloudCredentialRefusalsNeverShowASecretValue|TestCloudCredentialUpdateBody|TestCloudCredentialPlanRefusals|TestCloudCredentialPatchCommandLineBeforeAnyRead' ./internal/engine/provisioning/
       - run: go test -race -count=1 -run 'TestCloudCredentialSourceClaims|TestCloudCredentialCompletion|TestGetCloudCredentialSource|TestPatchCloudCredentialSourceClaims|TestPatchCloudCredentialCompletion|TestDeleteCloudCredentialSource' ./internal/engine/provisioning/complete/
       # The printed commands, pasted into pwsh and Windows PowerShell 5.1
       # from a .ps1 file, and the bytes those shells send on stdin through a

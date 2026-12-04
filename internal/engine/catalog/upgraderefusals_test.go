@@ -89,6 +89,8 @@ func upgradeRefusalCases() []refusalCase {
 		{name: "app absent", setup: func(f *appFake) { f.remove("apps", testNS, testRelease) },
 			code: clierr.CodeNotFound, exit: 4, hint: clierr.Rancher + " get apps --cluster 'prod' --namespace 'web'",
 			msg: "app 'my-nginx' not found in namespace 'web'"},
+		{name: "values from stdin that is a terminal", edit: func(in *appInput) { in.strs[flagValues] = []string{"-"}; in.terminal = true },
+			code: clierr.CodeValidation, exit: 2, msg: "--values -: stdin is a terminal; pipe the values or name a file"},
 		{name: "different chart", edit: withFlag(flagChart, "other"), code: clierr.CodeValidation, exit: 2,
 			msg: "release 'my-nginx' has chart 'nginx' installed, and an upgrade cannot change the chart; to install chart 'other' as a new release, run " + clierr.Rancher + " app install"},
 		{name: "auto-install target", edit: version,

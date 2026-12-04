@@ -270,11 +270,6 @@ func fileWordPath(w fieldWord) string {
 	return secret.Reveal(w.value)
 }
 
-func stdinIsTerminal(in runtime.Input) bool {
-	si, ok := in.(runtime.StdinInput)
-	return ok && si.StdinTerminal()
-}
-
 // credentialValue is one config field to send.
 type credentialValue struct {
 	field  cloudcredfields.Field
@@ -380,7 +375,7 @@ func readFieldFlags(in runtime.Input) (sets, files []fieldWord, err error) {
 	switch {
 	case stdinWords > 1:
 		return nil, nil, clierr.New(clierr.CodeValidation, "--from-file - is given more than once; stdin can be read once")
-	case stdinWords == 1 && stdinIsTerminal(in):
+	case stdinWords == 1 && runtime.StdinIsTerminal(in):
 		return nil, nil, clierr.New(clierr.CodeValidation, "--from-file - reads stdin, which is a terminal; pipe the value on stdin or give a file")
 	}
 	words := slices.Concat(sets, files)
