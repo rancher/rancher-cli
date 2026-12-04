@@ -162,12 +162,16 @@ func encodeEntry(v any) ([]byte, error) {
 // and name, what the command did or will do to it (Outcome, a short phrase
 // the command defines), and for a failure the error's code and message. A
 // refusal reason for an object the command leaves alone rides in Message.
+// Role is set only for a role binding: the value of its roleTemplateName or
+// globalRoleName field, which is empty for a binding that has none. Every
+// other object leaves it nil, and a nil Role is left out of the output.
 type Object struct {
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Outcome string `json:"outcome"`
-	Code    string `json:"code,omitempty"`
-	Message string `json:"message,omitempty"`
+	Kind    string  `json:"kind"`
+	Name    string  `json:"name"`
+	Role    *string `json:"role,omitempty"`
+	Outcome string  `json:"outcome"`
+	Code    string  `json:"code,omitempty"`
+	Message string  `json:"message,omitempty"`
 }
 
 // The outcomes of an Object, in the order text output lists them. A command

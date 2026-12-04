@@ -41,12 +41,16 @@ var objectOutcomeOrder = []string{
 // object carries a Message shows it in parentheses for the outcomes that give
 // a reason or an error (not deleted, failed, unknown, skipped, blocks the
 // drain). The grouping by kind, the match of an outcome and the condition on
-// a message use the values as given.
+// a message use the values as given. An object that has a Role (a role
+// binding, even one whose role is empty) is a line of its own, "<outcome>:
+// <name> (role <role>)", or "<outcome>: <name>" when the role is empty. It is
+// never counted in "and N more" and is listed even when its kind is
+// headlineKind: the headline does not name its role.
 func ObjectDetailLines(objs []safety.Object, headlineKind string) []clierr.DetailLine {
 	var kindOrder []string
 	byKind := map[string][]safety.Object{}
 	for _, o := range objs {
-		if o.Kind == headlineKind {
+		if o.Kind == headlineKind && o.Role == nil {
 			continue
 		}
 		if _, seen := byKind[o.Kind]; !seen {
@@ -64,6 +68,9 @@ func ObjectDetailLines(objs []safety.Object, headlineKind string) []clierr.Detai
 				if o.Outcome != outcome {
 					continue
 				}
+				if o.Role != nil {
+					continue
+				}
 				shown++
 				if shown > maxNamesPerOutcome {
 					continue
@@ -73,17 +80,47 @@ func ObjectDetailLines(objs []safety.Object, headlineKind string) []clierr.Detai
 					sep = ": "
 				}
 				parts = append(parts, clierr.ValuePart(sep, o.Name))
-				if o.Message != "" && (outcome == safety.OutcomeNotDeleted || outcome == safety.OutcomeFailed || outcome == safety.OutcomeUnknown || outcome == safety.OutcomeSkipped || outcome == safety.OutcomeBlocksTheDrain) {
+				if o.Message != "" && hasReason(outcome) {
 					parts = append(parts, clierr.ValuePart(" (", o.Message), clierr.LabelPart(")"))
 				}
 			}
 			if shown > maxNamesPerOutcome {
 				parts = append(parts, clierr.LabelPart(fmt.Sprintf(" and %d more", shown-maxNamesPerOutcome)))
 			}
-			lines = append(lines, clierr.DetailLine{Indent: "  ", Parts: parts})
+			if shown > 0 {
+				lines = append(lines, clierr.DetailLine{Indent: "  ", Parts: parts})
+			}
+			for _, o := range byKind[kind] {
+				if o.Outcome == outcome && o.Role != nil {
+					lines = append(lines, clierr.DetailLine{Indent: "  ", Parts: roleParts(outcome, o)})
+				}
+			}
 		}
 	}
 	return lines
+}
+
+// roleParts is the line of one object that has a Role: "<outcome>: <name>
+// (role <role>)", or "<outcome>: <name>" for an empty role, then the message
+// in parentheses for the outcomes that give a reason or an error, as the line
+// of names does.
+func roleParts(outcome string, o safety.Object) []clierr.DetailPart {
+	parts := []clierr.DetailPart{
+		clierr.ValuePart("", outcome),
+		clierr.ValuePart(": ", o.Name),
+	}
+	if *o.Role != "" {
+		parts = append(parts, clierr.ValuePart(" (role ", *o.Role), clierr.LabelPart(")"))
+	}
+	if o.Message != "" && hasReason(outcome) {
+		parts = append(parts, clierr.ValuePart(" (", o.Message), clierr.LabelPart(")"))
+	}
+	return parts
+}
+
+// hasReason says whether an object with this outcome shows its Message.
+func hasReason(outcome string) bool {
+	return outcome == safety.OutcomeNotDeleted || outcome == safety.OutcomeFailed || outcome == safety.OutcomeUnknown || outcome == safety.OutcomeSkipped || outcome == safety.OutcomeBlocksTheDrain
 }
 
 // ObjectLines is ObjectDetailLines as text lines for TextLines: each line's

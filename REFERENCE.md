@@ -3615,6 +3615,24 @@ principal is matched by user id, then by username. A display name is never match
 is the display name of one or more users and the user id or username of no user, the command fails
 with NOT_FOUND and lists those users with their user ids.
 
+The preview and the result of `revoke` list every binding it deletes with its
+role: the `globalRoleName` of a GlobalRoleBinding, or the `roleTemplateName` of
+a ClusterRoleTemplateBinding or a ProjectRoleTemplateBinding. `role` is the
+CLI's word for that value, as in `--role` and `rancher inspect`. With `-o json`
+the list is `data.objects`: one item per binding, in name order, with `kind`,
+`name`, `role` and `outcome` (`will be deleted` in the preview, `deleted` in
+the result); `role` is `""` for a binding that has none. `data.deleted` of the
+result still lists the names of the bindings. The text preview has one line for
+each binding, `will be deleted: <name> (role <role>)`, and leaves none out; the
+text result has one line for each binding, `<kind>/<name> deleted (role
+<role>)`. A line for a binding with no role has no `(role <role>)` part. The
+error of a run that stopped part way lists every binding the same way in
+`data.error.details.objects`, with `outcome` `deleted`, `failed`, `unknown`
+(the delete was sent and the server did not say whether it applied it) or `not
+attempted`; the binding that failed or is `unknown` has `code` and `message`.
+`details.deleted`, `details.failed` and `details.unattempted` still list the
+same bindings by name.
+
 When Rancher refuses the read of a user (you may create role bindings but not read users, for
 example as a project owner), `grant` and `revoke` warn and use the subject exactly as typed if it is
 `local://<id>` or an id that looks like `u-lpnxw`: `u-`, `m-` or `user-` followed by at least five

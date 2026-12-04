@@ -12,13 +12,13 @@ import (
 )
 
 // revokeFields classifies every text field of RevokePartialFailure: the
-// failed delete's message is the text of the error it failed with, so it can
-// hold a remedy command; the binding names are the server's; the code is
-// the CLI's own word.
+// failed delete's message, in Failed and in Objects, is the text of the error
+// it failed with and can have a remedy command in it; the binding names and
+// roles are the server's; the kind, outcome and code are the CLI's own words.
 var revokeFields = remedytest.FieldLists{
-	Remedy: []string{"Failed.Message"},
-	Server: []string{"Deleted[]", "Failed.Name", "Unattempted[]"},
-	Other:  []string{"Failed.Code"},
+	Remedy: []string{"Failed.Message", "Objects[].Message"},
+	Server: []string{"Deleted[]", "Failed.Name", "Unattempted[]", "Objects[].Name", "Objects[].Role"},
+	Other:  []string{"Failed.Code", "Objects[].Kind", "Objects[].Outcome", "Objects[].Code"},
 }
 
 // TestRevokePartialFailureTextFieldsAreAllClassified asserts every text
@@ -29,8 +29,8 @@ func TestRevokePartialFailureTextFieldsAreAllClassified(t *testing.T) {
 }
 
 // TestRevokePartialFailureMapTextMapsOnlyTheMessage asserts MapText
-// rewrites the message of the failed delete, which can hold a remedy
-// command, and no other field the lists name.
+// rewrites the message of the failed delete and the message in Objects, each
+// of which can have a remedy command in it, and no other field the lists name.
 func TestRevokePartialFailureMapTextMapsOnlyTheMessage(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeFor[RevokePartialFailure]()

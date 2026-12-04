@@ -18,7 +18,7 @@ import (
 // and code are the CLI's own words.
 var deleteProjectFields = remedytest.FieldLists{
 	Remedy: []string{"Objects[].Message", "CommittedContextDetails.Recovery"},
-	Server: []string{"Objects[].Name", "CommittedContextDetails.ResourceName", "CommittedContextDetails.SecretName"},
+	Server: []string{"Objects[].Name", "Objects[].Role", "CommittedContextDetails.ResourceName", "CommittedContextDetails.SecretName"},
 	Other:  []string{"Objects[].Kind", "Objects[].Outcome", "Objects[].Code", "CommittedContextDetails.ResourceKind"},
 }
 

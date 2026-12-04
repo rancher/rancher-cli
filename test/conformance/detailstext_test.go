@@ -697,7 +697,23 @@ var detailsRows = map[string]detailsRow{
 		variants: []detailsVariant{{name: "default"}},
 		notShown: map[string]string{"First.Kind": detailsSelectsBranch},
 	},
-	"internal/engine/rbac RevokePartialFailure": {typ: reflect.TypeFor[rbac.RevokePartialFailure](), variants: []detailsVariant{{name: "default"}}},
+	"internal/engine/rbac RevokePartialFailure": {
+		typ: reflect.TypeFor[rbac.RevokePartialFailure](),
+		variants: []detailsVariant{
+			{name: "default"},
+			{name: "a binding has a role", sets: []string{"Objects[].Name"}, set: func(t *testing.T, v reflect.Value) {
+				t.Helper()
+				detailsAt(t, v, "Objects[].Name").Set(detailsAt(t, v, "Failed.Name"))
+			}},
+		},
+		notShown: map[string]string{
+			"Objects[].Name":    detailsSelectsBranch,
+			"Objects[].Kind":    detailsNeverPrinted,
+			"Objects[].Outcome": detailsNeverPrinted,
+			"Objects[].Code":    detailsNeverPrinted,
+			"Objects[].Message": detailsNeverPrinted,
+		},
+	},
 	"internal/engine/resources DeleteProjectPartialFailure": {
 		typ: reflect.TypeFor[resources.DeleteProjectPartialFailure](),
 		variants: []detailsVariant{

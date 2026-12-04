@@ -287,7 +287,7 @@ var (
 	previewPrinted = []string{
 		"DisplayKind", "DisplayName", "Server", "Cluster",
 		"Diff[].Path", "Diff[].From", "Diff[].To",
-		"Objects[].Kind", "Objects[].Name", "Objects[].Outcome", "Objects[].Message",
+		"Objects[].Kind", "Objects[].Name", "Objects[].Role", "Objects[].Outcome", "Objects[].Message",
 	}
 	previewNotPrinted = []string{"Target", "ResourceVersion", "UID", "Objects[].Code", "Warnings[]"}
 	previewByHand     = []string{"Action", "PreviewSource", "WriteVia"}
@@ -298,16 +298,16 @@ var (
 	previewWithCommand = []string{"DisplayKind", "DisplayName", "Server", "Cluster"}
 )
 
-// previewObjectText is the value planted at the name and the message of the
-// object of a preview: the hostile value, a single quote, a clause that ends
-// at "; ", a command of this process and a clause that starts at " (".
+// previewObjectText is the value planted at the name, the role and the message
+// of the object of a preview: the hostile value, a single quote, a clause that
+// ends at "; ", a command of this process and a clause that starts at " (".
 func previewObjectText(p string) string {
 	return terminalHostile(p) + " it's; run " + clierr.Rancher + " auth status (done)"
 }
 
 // plantedEffect is an Effect with the hostile value in every text field, a
 // command of the CLI in the four fields that keep it, previewObjectText in the
-// name and the message of the object, with a valid action.
+// name, the role and the message of the object, with a valid action.
 func plantedEffect(t *testing.T) safety.Effect {
 	t.Helper()
 	typ := reflect.TypeFor[safety.Effect]()
@@ -317,7 +317,7 @@ func plantedEffect(t *testing.T) safety.Effect {
 		switch {
 		case slices.Contains(previewWithCommand, p):
 			return remedyText(p)
-		case p == "Objects[].Name" || p == "Objects[].Message":
+		case p == "Objects[].Name" || p == "Objects[].Role" || p == "Objects[].Message":
 			return previewObjectText(p)
 		}
 		return terminalHostile(p)
@@ -331,21 +331,27 @@ func plantedEffect(t *testing.T) safety.Effect {
 }
 
 // previewExpected is the dry-run preview of plantedEffect with the outcome of
-// its object set to outcome. The four fields that have a command are written
-// as clierr.ValueText writes a text with a remedy marker (each clause alone,
-// the command outside the quotes) and the command is expanded. The name and the
-// message of the object are written the same way, with the command plain
-// because the object lines remove the marker. Every other printed field is one
-// double-quoted string with escapes. The object's message shows for an outcome
-// that gives a reason.
-func (e terminalEnv) previewExpected(outcome string) string {
+// its object set to outcome, and with its role when withRole is true (an
+// object with a role is a line of its own, with the role after the name). The
+// four fields that have a command are written as clierr.ValueText writes a
+// text with a remedy marker (each clause alone, the command outside the
+// quotes) and the command is expanded. The name, the role and the message of
+// the object are written the same way, with the command plain because the
+// object lines remove the marker. Every other printed field is one
+// double-quoted string with escapes. The object's message shows for an
+// outcome that gives a reason.
+func (e terminalEnv) previewExpected(outcome string, withRole bool) string {
 	quoted := func(p string) string { return strconv.Quote(terminalHostile(p)) }
 	objectText := func(p string) string {
 		return strconv.Quote(terminalHostile(p)+" it") + "'s; run rancher auth status (done)"
 	}
-	object := "    " + quoted("Objects[].Outcome") + ": " + objectText("Objects[].Name")
+	named := objectText("Objects[].Name")
+	if withRole {
+		named += " (role " + objectText("Objects[].Role") + ")"
+	}
+	object := "    " + quoted("Objects[].Outcome") + ": " + named
 	if outcome == safety.OutcomeNotDeleted || outcome == safety.OutcomeFailed {
-		object = "    " + outcome + ": " + objectText("Objects[].Name") + " (" + objectText("Objects[].Message") + ")"
+		object = "    " + outcome + ": " + named + " (" + objectText("Objects[].Message") + ")"
 	}
 	return "update " + e.lineExpected("DisplayKind") + "/" + e.lineExpected("DisplayName") + "\n" +
 		"  server: " + e.lineExpected("Server") + "\n" +
@@ -485,16 +491,21 @@ var terminalRows = []terminalRow{
 		t := e.t
 		eff := plantedEffect(t)
 		var shown strings.Builder
-		for _, outcome := range []string{eff.Objects[0].Outcome, safety.OutcomeNotDeleted, safety.OutcomeFailed} {
-			run := eff
-			run.Objects = slices.Clone(eff.Objects)
-			run.Objects[0].Outcome = outcome
-			out, errOut := e.run(terminalMutating{d: previewDescriptor(), eff: run}, func(io *runtime.IO) { io.DryRun = true })
-			assertBothClean(t, out, errOut, terminalSequences)
-			assertNoForgedLine(t, "standard output", out)
-			assertNoForgedLine(t, "standard error", errOut)
-			assert.Equal(t, e.previewExpected(outcome), out, "the preview text differs from the expected text with every printed field written with escapes")
-			shown.WriteString(out)
+		for _, withRole := range []bool{false, true} {
+			for _, outcome := range []string{eff.Objects[0].Outcome, safety.OutcomeNotDeleted, safety.OutcomeFailed} {
+				run := eff
+				run.Objects = slices.Clone(eff.Objects)
+				run.Objects[0].Outcome = outcome
+				if !withRole {
+					run.Objects[0].Role = nil
+				}
+				out, errOut := e.run(terminalMutating{d: previewDescriptor(), eff: run}, func(io *runtime.IO) { io.DryRun = true })
+				assertBothClean(t, out, errOut, terminalSequences)
+				assertNoForgedLine(t, "standard output", out)
+				assertNoForgedLine(t, "standard error", errOut)
+				assert.Equal(t, e.previewExpected(outcome, withRole), out, "the preview text differs from the expected text with every printed field written with escapes")
+				shown.WriteString(out)
+			}
 		}
 		for _, p := range previewPrinted {
 			assert.Contains(t, shown.String(), p, "the preview prints the text planted at %s", p)

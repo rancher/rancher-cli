@@ -211,6 +211,7 @@ func TestNoFormatIsBuiltFromTheRemedyMarker(t *testing.T) {
 		"internal/clierr.Printf",
 		"internal/clierr.Printf",
 		"internal/clierr.Printf",
+		"internal/clierr.Printf",
 		"internal/clierr.Sprintf",
 		"internal/clierr.Sprintf",
 		"internal/clierr.Sprintf",

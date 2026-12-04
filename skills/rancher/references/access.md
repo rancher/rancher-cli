@@ -150,7 +150,11 @@ rancher access who-can list secrets --cluster <c> -A -o 'template={{range .subje
   cascades role bindings). When Rancher refuses the read of the user, revoke
   warns and uses the id exactly as typed. It must also list the bindings (it
   fails if Rancher refuses that), and for an id without `local://` it matches
-  `userName` only.
+  `userName` only. The preview and the result list each binding with its
+  `role` in `data.objects` (`role` is `""` for a binding that has none); to
+  record what was deleted, you do not need to run `inspect user` first. On a
+  partial failure `data.error.details.objects` lists every binding the same way,
+  with an `outcome` for each.
 
 - Removing all of a user's access has three parts; do and report each:
   1. Bindings: `rancher inspect user <username> -o json` lists them at global, cluster

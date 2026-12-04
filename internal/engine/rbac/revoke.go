@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/rbac/complete"
+	"github.com/rancher/rancher-cli/internal/output"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
@@ -32,11 +32,15 @@ type RevokeFailure struct {
 
 // RevokePartialFailure is revoke's execute-phase details payload: what
 // this execution actually knows - deleted by this run, the failed delete,
-// and never-attempted names. No claim about current server state.
+// and never-attempted names. No claim about current server state. Objects
+// lists every binding of the run with its role and what happened to it, in
+// the order the run deletes them: the same bindings as the three fields
+// before it.
 type RevokePartialFailure struct {
-	Deleted     []string      `json:"deleted"`
-	Failed      RevokeFailure `json:"failed"`
-	Unattempted []string      `json:"unattempted"`
+	Deleted     []string        `json:"deleted"`
+	Failed      RevokeFailure   `json:"failed"`
+	Unattempted []string        `json:"unattempted"`
+	Objects     []safety.Object `json:"objects"`
 }
 
 // TextDetails projects what this run actually deleted, the binding it failed
@@ -44,34 +48,97 @@ type RevokePartialFailure struct {
 // standing recovery note: a partial revoke never undoes what already
 // succeeded: a re-run only needs to reach the rest. A binding whose delete
 // has an unknown result is listed as unknown, and the note says to read the
-// bindings first.
+// bindings first. A binding that has a role in Objects is followed by it,
+// as "(role <role>)".
 func (p RevokePartialFailure) TextDetails() []clierr.DetailLine {
 	var lines []clierr.DetailLine
 	if len(p.Deleted) > 0 {
-		lines = append(lines, clierr.Line(clierr.ListParts("deleted: ", p.Deleted)...))
+		lines = append(lines, clierr.Line(p.withRoles(clierr.ListParts("deleted: ", p.Deleted))...))
 	}
 	label, note := "failed: ", "bindings already deleted stay deleted; run the same revoke command again to delete the rest"
 	if p.Failed.OutcomeUnknown {
 		label, note = "unknown: ", "bindings already deleted stay deleted; read the bindings before you run the same revoke command again"
 	}
-	lines = append(lines, clierr.Line(
-		clierr.ValuePart(label, p.Failed.Name),
+	failed := append([]clierr.DetailPart{clierr.ValuePart(label, p.Failed.Name)}, p.roleParts(p.Failed.Name)...)
+	lines = append(lines, clierr.Line(append(failed,
 		clierr.ValuePart(" (", p.Failed.Code),
 		clierr.ValuePart(": ", p.Failed.Message),
-		clierr.LabelPart(")")))
+		clierr.LabelPart(")"))...))
 	if len(p.Unattempted) > 0 {
-		lines = append(lines, clierr.Line(clierr.ListParts("not attempted: ", p.Unattempted)...))
+		lines = append(lines, clierr.Line(p.withRoles(clierr.ListParts("not attempted: ", p.Unattempted))...))
 	}
 	lines = append(lines, clierr.Line(clierr.LabelPart(note)))
 	return lines
 }
 
+// withRoles is the parts of a list of binding names (clierr.ListParts) with
+// each name followed by its role.
+func (p RevokePartialFailure) withRoles(list []clierr.DetailPart) []clierr.DetailPart {
+	var parts []clierr.DetailPart
+	for _, part := range list {
+		parts = append(parts, part)
+		if part.Value != "" {
+			parts = append(parts, p.roleParts(part.Value)...)
+		}
+	}
+	return parts
+}
+
+// roleParts is " (role <role>)" for the binding name, or nothing when the
+// binding has no role in Objects.
+func (p RevokePartialFailure) roleParts(name string) []clierr.DetailPart {
+	for _, o := range p.Objects {
+		if o.Name == name && o.Role != nil && *o.Role != "" {
+			return []clierr.DetailPart{clierr.ValuePart(" (role ", *o.Role), clierr.LabelPart(")")}
+		}
+	}
+	return nil
+}
+
 // MapText maps the message of the failed delete, which is the text of the
-// error the delete failed with and can hold a remedy command. The names are
-// the server's, the code is the CLI's own word.
+// error the delete failed with and can have a remedy command in it, and the
+// same message in each item of Objects. It writes the new messages to a copy
+// of Objects and leaves the original as it was. The names and roles are the
+// server's, the code is the CLI's own word.
 func (p RevokePartialFailure) MapText(f func(string) string) clierr.TextDetails {
 	p.Failed.Message = f(p.Failed.Message)
+	if p.Objects != nil {
+		objects := make([]safety.Object, len(p.Objects))
+		for i, o := range p.Objects {
+			o.Message = f(o.Message)
+			objects[i] = o
+		}
+		p.Objects = objects
+	}
 	return p
+}
+
+// bindingToDelete is one binding a revoke deletes: its name, the role it gives
+// (the value of roleTemplateName or globalRoleName) and the resourceVersion
+// the delete is bound to.
+type bindingToDelete struct {
+	name            string
+	role            string
+	resourceVersion string
+}
+
+// revokeObjects is the one list of the bindings of a run that the preview,
+// the result and the partial-failure payload carry: every binding with its
+// kind, name and role, and the outcome outcomeOf gives it. outcomeOf also
+// returns the code and message of a binding that failed.
+func revokeObjects(kind string, bindings []bindingToDelete, outcomeOf func(i int) (outcome, code, message string)) []safety.Object {
+	objects := make([]safety.Object, len(bindings))
+	for i, b := range bindings {
+		o := safety.Object{Kind: kind, Name: b.name, Role: new(b.role)}
+		o.Outcome, o.Code, o.Message = outcomeOf(i)
+		objects[i] = o
+	}
+	return objects
+}
+
+// revokeOutcome is an outcomeOf that gives every binding the same outcome.
+func revokeOutcome(outcome string) func(int) (string, string, string) {
+	return func(int) (string, string, string) { return outcome, "", "" }
 }
 
 type revokeCmd struct {
@@ -160,8 +227,7 @@ func (c revokeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 	}
 
 	roleFilter := in.String("role")
-	var names []string
-	rvByName := map[string]string{}
+	var bindings []bindingToDelete
 	heldRoles := map[string]bool{}
 	for i := range list.Items {
 		b := &list.Items[i]
@@ -176,12 +242,11 @@ func (c revokeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 		if roleFilter != "" && r != roleFilter {
 			continue
 		}
-		names = append(names, b.GetName())
-		rvByName[b.GetName()] = b.GetResourceVersion()
+		bindings = append(bindings, bindingToDelete{name: b.GetName(), role: r, resourceVersion: b.GetResourceVersion()})
 	}
-	sort.Strings(names)
+	slices.SortFunc(bindings, func(a, b bindingToDelete) int { return strings.Compare(a.name, b.name) })
 
-	if len(names) == 0 {
+	if len(bindings) == 0 {
 		msg := fmt.Sprintf("no %s for subject %q at this scope", bindKind.GVR.Resource, args[0])
 		var hint clierr.Command
 		hinted := false
@@ -207,23 +272,23 @@ func (c revokeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 	}
 
 	// Admission preview: per-object dry-run delete with rv preconditions.
-	for _, name := range names {
-		if err := client.Delete(ctx, bindKind.GVR, scope.NS, name, rvByName[name], true); err != nil {
+	for _, b := range bindings {
+		if err := client.Delete(ctx, bindKind.GVR, scope.NS, b.name, b.resourceVersion, true); err != nil {
 			return safety.Effect{}, nil, errorWithWarnings(err, unreadWarnings)
 		}
 	}
 
-	target := bindKind.GVR.Resource + "/" + names[0]
-	displayName := names[0]
+	target := bindKind.GVR.Resource + "/" + bindings[0].name
+	displayName := bindings[0].name
 	var rv string
 	warnings := unreadWarnings
-	if len(names) > 1 {
-		target = fmt.Sprintf("%s (%d) for %s", bindKind.GVR.Resource, len(names), args[0])
-		displayName = fmt.Sprintf("(%d) for %s", len(names), args[0])
+	if len(bindings) > 1 {
+		target = fmt.Sprintf("%s (%d) for %s", bindKind.GVR.Resource, len(bindings), args[0])
+		displayName = fmt.Sprintf("(%d) for %s", len(bindings), args[0])
 		warnings = append(warnings, fmt.Sprintf(
-			"%d bindings are deleted sequentially; on failure some may already be deleted", len(names)))
+			"%d bindings are deleted sequentially; on failure some may already be deleted", len(bindings)))
 	} else {
-		rv = rvByName[names[0]]
+		rv = bindings[0].resourceVersion
 	}
 	effCluster := scope.Cluster
 	if scope.Kind == ScopeGlobal {
@@ -237,25 +302,30 @@ func (c revokeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 		DisplayName:       displayName,
 		Cluster:           effCluster,
 		ResourceVersion:   rv,
-		ConflictDetection: len(names) == 1,
+		ConflictDetection: len(bindings) == 1,
 		Reversible:        false,
 		Destructive:       true,
+		Objects:           revokeObjects(bindKind.Name, bindings, revokeOutcome(safety.OutcomeWillBeDeleted)),
 		Warnings:          warnings,
 	}
 	exec := func(ctx context.Context) (runtime.Result, error) {
-		deleted := make([]string, 0, len(names))
+		deleted := make([]string, 0, len(bindings))
 		var text clierr.Builder
-		for i, name := range names {
-			if err := client.Delete(ctx, bindKind.GVR, scope.NS, name, rvByName[name], false); err != nil {
-				return runtime.Result{}, partialFailure(err, name, deleted, names[i+1:], bindingsCommand(scope, bindKind))
+		for i, b := range bindings {
+			if err := client.Delete(ctx, bindKind.GVR, scope.NS, b.name, b.resourceVersion, false); err != nil {
+				return runtime.Result{}, partialFailure(err, bindKind.Name, bindings, i, bindingsCommand(scope, bindKind))
 			}
-			deleted = append(deleted, name)
-			text.Write(clierr.Plain(runtime.MutationText(bindKind.Name, name, "deleted").Text))
+			deleted = append(deleted, b.name)
+			if b.role == "" {
+				text.Printf("%s/%s deleted\n", bindKind.Name, output.FilterValue(b.name))
+			} else {
+				text.Printf("%s/%s deleted (role %s)\n", bindKind.Name, output.FilterValue(b.name), output.FilterValue(b.role))
+			}
 		}
 		final := text.Filtered()
 		return runtime.Result{
 			Kind:       bindKind.K8sKind + "Delete",
-			Data:       map[string]any{"deleted": deleted},
+			Data:       map[string]any{"deleted": deleted, "objects": revokeObjects(bindKind.Name, bindings, revokeOutcome(safety.OutcomeDeleted))},
 			Text:       final.Marked(),
 			StyledText: runtime.StyleEveryLineBoldOf(final),
 		}, nil
@@ -286,33 +356,52 @@ func bindingsCommand(scope Scope, bindKind kinds.Kind) clierr.Command {
 // code and retryability on the top-level error. A delete whose result is
 // unknown is not counted as deleted: details.failed carries the binding with
 // OutcomeUnknown, the error is GENERIC with OutcomeUnknown set, the message
-// says it is unknown whether the server deleted it, and the hint is bindings,
-// the command that lists the bindings at the scope.
-func partialFailure(err error, failedName string, deleted, unattempted []string, bindings clierr.Command) error {
+// says it is unknown whether the server deleted it, and the hint is
+// listCommand, the command that lists the bindings at the scope.
+// details.objects lists every binding of the run with its role and its
+// outcome: deleted, failed or unknown, and not attempted.
+func partialFailure(err error, kind string, bindings []bindingToDelete, failedAt int, listCommand clierr.Command) error {
 	code, msg, retryable := clierr.CodeGeneric, err.Error(), false
 	ce, ok := errors.AsType[*clierr.Error](err)
 	if ok {
 		code, msg, retryable = ce.Code, ce.Message, ce.Retryable
 	}
-	if deleted == nil {
-		deleted = []string{}
+	failedName := bindings[failedAt].name
+	deleted := []string{}
+	for _, b := range bindings[:failedAt] {
+		deleted = append(deleted, b.name)
 	}
-	if unattempted == nil {
-		unattempted = []string{}
+	unattempted := []string{}
+	for _, b := range bindings[failedAt+1:] {
+		unattempted = append(unattempted, b.name)
+	}
+	failedOutcome := safety.OutcomeFailed
+	if ok && ce.OutcomeUnknown {
+		failedOutcome = safety.OutcomeUnknown
 	}
 	details := RevokePartialFailure{
 		Deleted:     deleted,
 		Failed:      RevokeFailure{Name: failedName, Code: code, Message: msg},
-		Unattempted: append([]string{}, unattempted...),
+		Unattempted: unattempted,
+		Objects: revokeObjects(kind, bindings, func(i int) (string, string, string) {
+			switch {
+			case i < failedAt:
+				return safety.OutcomeDeleted, "", ""
+			case i == failedAt:
+				return failedOutcome, code, msg
+			default:
+				return safety.OutcomeNotAttempted, "", ""
+			}
+		}),
 	}
 	if ok && ce.OutcomeUnknown {
 		details.Failed.OutcomeUnknown = true
 		out := clierr.New(clierr.CodeGeneric, clierr.Text(
 			fmt.Sprintf("revoke stopped: %d deleted, %d not attempted, and whether the server deleted %q is unknown",
 				len(deleted), len(unattempted), failedName),
-			clierr.Lead("; read the bindings before you run the same revoke command again: "), bindings)).
+			clierr.Lead("; read the bindings before you run the same revoke command again: "), listCommand)).
 			WithCause(err).
-			WithHintCommand(bindings).
+			WithHintCommand(listCommand).
 			WithDetails(details)
 		out.OutcomeUnknown = true
 		return out

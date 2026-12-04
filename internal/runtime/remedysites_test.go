@@ -182,6 +182,10 @@ var errorRows = []errorRow{
 	{"RevokePartialFailure.Failed.Message", false, false, func(s string) *clierr.Error {
 		return withDetails(rbac.RevokePartialFailure{Failed: rbac.RevokeFailure{Name: "b-1", Code: clierr.CodeGeneric, Message: s}})
 	}},
+	{"RevokePartialFailure.Objects.Message", true, false, func(s string) *clierr.Error {
+		return withDetails(rbac.RevokePartialFailure{Failed: rbac.RevokeFailure{Name: "b-1", Code: clierr.CodeGeneric},
+			Objects: []safety.Object{{Kind: "globalrolebinding", Name: "b-1", Outcome: safety.OutcomeFailed, Code: clierr.CodeGeneric, Message: s}}})
+	}},
 	{"DeleteProjectPartialFailure.Objects.Message", false, false, func(s string) *clierr.Error {
 		return withDetails(resources.DeleteProjectPartialFailure{Objects: []safety.Object{{Kind: "namespace", Name: "ns", Outcome: safety.OutcomeFailed, Code: clierr.CodeGeneric, Message: s}}})
 	}},
@@ -408,8 +412,8 @@ var siteRowCounts = map[string]int{
 	"internal/runtime.renderEffect ExpandText":    1,
 	"internal/runtime.renderEffect ExpandLines":   1,
 	"internal/runtime.renderEffect expandData":    1,
-	"internal/runtime.RenderErrorFor ExpandError": 20,
-	"internal/runtime.RenderErrorFor ExpandText":  20,
+	"internal/runtime.RenderErrorFor ExpandError": 21,
+	"internal/runtime.RenderErrorFor ExpandText":  21,
 	"internal/runtime.RenderErrorFor expandAll":   1,
 	"internal/runtime.WriteErrorFor ExpandText":   1,
 	"internal/cli.completionDebugf ExpandText":    1,

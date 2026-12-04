@@ -42,6 +42,54 @@ func TestObjectLinesShowsAtMostFiveNamesAndACount(t *testing.T) {
 	assert.Equal(t, []string{"namespaces:", "  rancher keeps: a, b, c, d, e"}, ObjectLines(five, "project"))
 }
 
+// TestObjectLinesListsEveryObjectThatHasARoleOnItsOwnLine asserts an object
+// with a Role is a line of its own with the role after the name, is not
+// counted in "and N more" however many there are, is listed when its kind is
+// the headline kind, also when its role is empty (then with no role clause),
+// shows its message for an outcome that gives a reason, and leaves the line
+// of the objects with no role as it was.
+func TestObjectLinesListsEveryObjectThatHasARoleOnItsOwnLine(t *testing.T) {
+	t.Parallel()
+	var objs []safety.Object
+	for _, name := range []string{"b-1", "b-2", "b-3", "b-4", "b-5", "b-6", "b-7"} {
+		objs = append(objs, safety.Object{Kind: "globalrolebinding", Name: name, Role: new("role-" + name), Outcome: safety.OutcomeWillBeDeleted})
+	}
+	lines := ObjectLines(objs, "globalrolebinding")
+	require.Len(t, lines, 8)
+	assert.Equal(t, "globalrolebindings:", lines[0])
+	assert.Equal(t, "  will be deleted: b-1 (role role-b-1)", lines[1])
+	assert.Equal(t, "  will be deleted: b-7 (role role-b-7)", lines[7])
+
+	noRole := []safety.Object{
+		{Kind: "globalrolebinding", Name: "b-1", Role: new(""), Outcome: safety.OutcomeWillBeDeleted},
+		{Kind: "globalrolebinding", Name: "b-2", Role: new("admin"), Outcome: safety.OutcomeWillBeDeleted},
+	}
+	assert.Equal(t, []string{
+		"globalrolebindings:",
+		"  will be deleted: b-1",
+		"  will be deleted: b-2 (role admin)",
+	}, ObjectLines(noRole, "globalrolebinding"), "a binding with an empty role is listed")
+	assert.Equal(t, []string{"globalrolebindings:", "  will be deleted: b-1"}, ObjectLines(noRole[:1], "globalrolebinding"),
+		"a list of bindings that all have an empty role is listed")
+
+	mixed := []safety.Object{
+		{Kind: "globalrolebinding", Name: "b-1", Role: new("admin"), Outcome: safety.OutcomeFailed, Message: "forbidden"},
+		{Kind: "globalrolebinding", Name: "b-2", Role: new("user"), Outcome: safety.OutcomeNotAttempted, Message: "ignored"},
+		{Kind: "globalrolebinding", Name: "plain", Outcome: safety.OutcomeNotAttempted},
+	}
+	assert.Equal(t, []string{
+		"globalrolebindings:",
+		"  failed: b-1 (role admin) (forbidden)",
+		"  not attempted: plain",
+		"  not attempted: b-2 (role user)",
+	}, ObjectLines(mixed, "pod"))
+	assert.Equal(t, []string{
+		"globalrolebindings:",
+		"  failed: b-1 (role admin) (forbidden)",
+		"  not attempted: b-2 (role user)",
+	}, ObjectLines(mixed, "globalrolebinding"), "an object with no role of the headline kind is left out")
+}
+
 // TestObjectLinesOrdersOutcomesAndShowsReasons asserts the outcome lines
 // follow one fixed order whatever the order of the objects, and a not
 // deleted, failed, skipped or blocking name carries its reason in

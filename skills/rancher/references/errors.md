@@ -57,8 +57,10 @@
   user` keeps the field on an error after the user was created. `revoke` and
   `delete project` set it when the delete that stopped them has an unknown
   result: `revoke` lists that binding in `details.failed` with
-  `outcomeUnknown: true`, not in `details.deleted`, and its `hint` lists the
-  bindings, and `delete project --delete-namespaces` lists the object as
+  `outcomeUnknown: true`, not in `details.deleted` (`details.objects` lists every
+  binding with its `role`, `""` for a binding that has none, and this one with
+  the outcome `unknown`), and its `hint` lists the bindings, and
+  `delete project --delete-namespaces` lists the object as
   `unknown` in `details.objects`; read those objects, then run the same
   command again for the objects that remain. After a lost response of `create
   token` or `create kubeconfig`, the value of a token or kubeconfig the

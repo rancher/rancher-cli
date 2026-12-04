@@ -94,8 +94,8 @@ func TestRevokeAllRolesAtScope(t *testing.T) {
 	assert.Equal(t, []string{"prtb-pm", "prtb-po", "prtb-pm", "prtb-po"}, client.deletedNames)
 	deleted, _ := res.Data.(map[string]any)["deleted"].([]string)
 	assert.ElementsMatch(t, []string{"prtb-pm", "prtb-po"}, deleted)
-	assert.Equal(t, "projectroletemplatebinding/prtb-pm deleted\n"+
-		"projectroletemplatebinding/prtb-po deleted\n", res.Text)
+	assert.Equal(t, "projectroletemplatebinding/prtb-pm deleted (role project-member)\n"+
+		"projectroletemplatebinding/prtb-po deleted (role project-owner)\n", res.Text)
 }
 
 func TestRevokeSingleRole(t *testing.T) {
@@ -133,7 +133,7 @@ func TestRevokeSingleRole(t *testing.T) {
 	// dry-run (Plan) + real delete (exec) both on prtb-pm only.
 	assert.Equal(t, []string{"prtb-pm", "prtb-pm"}, client.deletedNames)
 	assert.Equal(t, []string{"rv-pm", "rv-pm"}, client.deletedRVs)
-	assert.Equal(t, "projectroletemplatebinding/prtb-pm deleted\n", res.Text)
+	assert.Equal(t, "projectroletemplatebinding/prtb-pm deleted (role project-member)\n", res.Text)
 }
 
 func TestRevokeByPrincipalMatchesUserPrincipalName(t *testing.T) {
@@ -389,9 +389,9 @@ func TestRevokePartialFailure(t *testing.T) {
 	assert.Contains(t, raw, "unattempted")
 
 	assert.Equal(t, []string{
-		"deleted: crtb-alpha",
-		"failed: crtb-beta (CONFLICT: rv conflict)",
-		"not attempted: crtb-gamma",
+		"deleted: crtb-alpha (role cluster-owner)",
+		"failed: crtb-beta (role cluster-member) (CONFLICT: rv conflict)",
+		"not attempted: crtb-gamma (role cluster-reader)",
 		"bindings already deleted stay deleted; run the same revoke command again to delete the rest",
 	}, remedytest.DetailTexts(pf.TextDetails()))
 }

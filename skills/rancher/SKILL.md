@@ -147,11 +147,8 @@ In a script the loop is the same, per change:
   hides secret values by design (`<redacted>`).
 - `--allow-deprecated` is required to write through a deprecated-stability API.
 - A preview covers one command against the server as it is now. It cannot show a
-  change that depends on an object not yet created. A `revoke` without `--role` that
-  finds more than one binding previews them as a count (`<resource> (<n>) for
-  <subject>`); with one binding the preview shows its name (`<resource>/<name>`).
-  Neither shows the roles: read them with `inspect user` first and name them when you
-  relay the preview.
+  change that depends on an object not yet created. A `revoke` preview lists every
+  binding with its `role` (`data.objects`); name the roles when you relay it.
 - `--dry-run` is a real server dry-run: it needs the same RBAC verb as the write. An
   `RBAC` error on dry-run means the write would be denied too. The exceptions, a few
   commands that preview from server reads, are listed in the topic `mutations`. If the

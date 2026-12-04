@@ -160,7 +160,7 @@ type ftCountRow struct {
 // ftFormatRow accepts an argument of clierr.Sprintf or Builder.Printf whose
 // type is clierr.Filtered itself and whose verb in the constant format is %s
 // or %v.
-var ftFormatRow = ftCountRow{124, "clierr.Sprintf and Builder.Printf write a Filtered argument whole for %s and %v, pad it by Width and ignore a precision; a struct that has one is refused, since Sprintf passes it on to fmt"}
+var ftFormatRow = ftCountRow{127, "clierr.Sprintf and Builder.Printf write a Filtered argument whole for %s and %v, pad it by Width and ignore a precision; a struct that has one is refused, since Sprintf passes it on to fmt"}
 
 // ftFieldRows accept a value of a struct field of type any that has a
 // clierr.Filtered (the first count) or a slice of the struct's own type (the

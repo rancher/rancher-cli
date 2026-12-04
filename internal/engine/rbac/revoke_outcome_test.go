@@ -73,9 +73,9 @@ func TestRevokeWhoseDeleteResultIsUnknownListsItAsUnknown(t *testing.T) {
 	assert.Equal(t, RevokeFailure{Name: "crtb-beta", Code: clierr.CodeGeneric, Message: lost.Message, OutcomeUnknown: true}, pf.Failed)
 	assert.Equal(t, []string{"crtb-gamma"}, pf.Unattempted)
 	assert.Equal(t, []string{
-		"deleted: crtb-alpha",
-		"unknown: crtb-beta (GENERIC: " + lost.Message + ")",
-		"not attempted: crtb-gamma",
+		"deleted: crtb-alpha (role cluster-owner)",
+		"unknown: crtb-beta (role cluster-member) (GENERIC: " + lost.Message + ")",
+		"not attempted: crtb-gamma (role cluster-reader)",
 		"bindings already deleted stay deleted; read the bindings before you run the same revoke command again",
 	}, remedytest.DetailTexts(pf.TextDetails()))
 

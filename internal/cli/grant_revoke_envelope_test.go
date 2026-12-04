@@ -161,11 +161,16 @@ type serverOpts struct {
 	crtbItems []map[string]any
 	grbItems  []map[string]any
 
-	// set true to 409 the second non-dry-run DELETE on PRTBs
+	// set true to 409 the second non-dry-run DELETE on a binding of any kind
 	failSecondRealDelete bool
-	// set true to delete on the second non-dry-run DELETE on PRTBs and
-	// close the connection before the response
+	// set true to close the connection before the response to the second
+	// non-dry-run DELETE on a binding of any kind
 	loseSecondRealDelete bool
+	// the number (from 1) of the non-dry-run DELETE on a binding of any kind
+	// that gets a 409, or whose connection is closed before the response; 0
+	// for none
+	failRealDeleteAt int
+	loseRealDeleteAt int
 
 	// output counters (non-dry-run only)
 	realCreates atomic.Int32
@@ -173,6 +178,24 @@ type serverOpts struct {
 
 	// body of the most recent non-dry-run GRB POST (decoded)
 	lastGRBCreate map[string]any
+}
+
+// realDelete counts a DELETE that is not a dry run. When the options make it
+// fail with a conflict or lose its response, realDelete sends the conflict or
+// closes the connection, and returns true.
+func (o *serverOpts) realDelete(w http.ResponseWriter) bool {
+	n := int(o.realDeletes.Add(1))
+	switch {
+	case (o.failSecondRealDelete && n == 2) || n == o.failRealDeleteAt:
+		grWriteStatus(w, http.StatusConflict, "Conflict", "resourceVersion conflict")
+		return true
+	case (o.loseSecondRealDelete && n == 2) || n == o.loseRealDeleteAt:
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+		return true
+	}
+	return false
 }
 
 // grHandler builds an http.Handler that serves the management API paths
@@ -291,16 +314,7 @@ func grHandler(opts *serverOpts) http.Handler {
 			grWriteJSON(w, map[string]any{"apiVersion": "v1", "kind": "Status", "status": "Success"})
 			return
 		}
-		n := opts.realDeletes.Add(1)
-		if opts.failSecondRealDelete && n == 2 {
-			grWriteStatus(w, http.StatusConflict, "Conflict", "resourceVersion conflict")
-			return
-		}
-		if opts.loseSecondRealDelete && n == 2 {
-			conn, _, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				_ = conn.Close()
-			}
+		if opts.realDelete(w) {
 			return
 		}
 		grWriteJSON(w, map[string]any{"apiVersion": "v1", "kind": "Status", "status": "Success"})
@@ -336,7 +350,9 @@ func grHandler(opts *serverOpts) http.Handler {
 			grWriteJSON(w, map[string]any{"apiVersion": "v1", "kind": "Status", "status": "Success"})
 			return
 		}
-		opts.realDeletes.Add(1)
+		if opts.realDelete(w) {
+			return
+		}
 		grWriteJSON(w, map[string]any{"apiVersion": "v1", "kind": "Status", "status": "Success"})
 	})
 
@@ -375,7 +391,9 @@ func grHandler(opts *serverOpts) http.Handler {
 			grWriteJSON(w, map[string]any{"apiVersion": "v1", "kind": "Status", "status": "Success"})
 			return
 		}
-		opts.realDeletes.Add(1)
+		if opts.realDelete(w) {
+			return
+		}
 		grWriteJSON(w, map[string]any{"apiVersion": "v1", "kind": "Status", "status": "Success"})
 	})
 
