@@ -73,7 +73,7 @@ var revealCallSites = map[string]revealRow{
 	"internal/engine/provisioning/cloudcredwrite.go:shownValue": {
 		"a public field's value is shown in the preview diff as typed; a secret field returns engine.Redacted before any reveal, and its text is never returned or stored", "any", "none"},
 	"internal/engine/provisioning/cloudcredwrite.go:fileWordPath": {
-		"the path of a --from-file argument is not secret; refusals name it as typed; the function returns \"\" for the argument of any other flag", "string", "none"},
+		"the path of a --from-file argument, to open the file; it may be a pasted secret and no refusal names it; the function returns \"\" for the argument of any other flag", "string", "none"},
 	"internal/engine/projects/secretfile.go:splitFileWord": {
 		"splits a --from-file argument at its \"=\" into the key and the path of the Secret value; a refusal names the argument by its position and never repeats its text", "projects.fileWord, error", "none"},
 	"internal/engine/projects/secretfile.go:encodeValue": {

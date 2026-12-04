@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"slices"
 	"strings"
@@ -113,7 +114,10 @@ func (f *ccwFiles) Read(path string) ([]byte, error) {
 	if b, ok := f.files[path]; ok {
 		return slices.Clone(b), nil
 	}
-	return nil, errors.New("no such file: OS text that must never be shown")
+	if path == "-" {
+		return nil, errors.New("no stdin: OS text that must never be shown")
+	}
+	return nil, &fs.PathError{Op: "open", Path: path, Err: errors.New("reason of the operating system")}
 }
 
 // ccwClient is the cluster the command reads.
@@ -578,6 +582,8 @@ func TestCloudCredentialPlanRefusals(t *testing.T) {
 		prep      func(*ccwRig)
 		want      string
 		readsFile bool
+		// path is a path the message never has.
+		path string
 	}
 	secretWord := ccwSecret
 	for _, tc := range []row{
@@ -613,17 +619,26 @@ func TestCloudCredentialPlanRefusals(t *testing.T) {
 			want: "the 1st --from-file and the 2nd --from-file give the same field; give each field once"},
 		{name: "missing required field", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a"}}, want: "amazonec2 needs these fields: secretKey (--from-file secretKey=<path>)", readsFile: false},
 		{name: "unreadable file", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a"}, fromFile: []string{"secretKey=missing.txt"}},
-			want: "cannot read the --from-file file missing.txt", readsFile: true},
+			want: "the 1st --from-file cannot be read: reason of the operating system", readsFile: true, path: "missing.txt"},
+		{name: "an unreadable second file", in: ccwInput{args: []string{"twosecrets", "n"}, set: []string{"user=u"}, fromFile: []string{"keyOne=secret.txt", "keyTwo=missing.txt"}},
+			want: "the 2nd --from-file cannot be read: reason of the operating system", readsFile: true, path: "missing.txt"},
+		{name: "unreadable stdin", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a"}, fromFile: []string{"secretKey=-"}},
+			want: "cannot read stdin for the 1st --from-file", readsFile: true},
 		{name: "a line break in a single-line value", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a"}, fromFile: []string{"secretKey=two.txt"}},
-			prep: func(r *ccwRig) { r.files.files["two.txt"] = []byte("one\ntwo\n") }, want: "the value of secretKey holds a line break", readsFile: true},
+			prep: func(r *ccwRig) { r.files.files["two.txt"] = []byte("one\ntwo\n") }, want: "the value of secretKey holds a line break", readsFile: true, path: "two.txt"},
+		{name: "white space at the end of a file value", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a"}, fromFile: []string{"secretKey=pad.txt"}},
+			prep: func(r *ccwRig) { r.files.files["pad.txt"] = []byte("abc \n") }, want: "Rancher removes leading and trailing white space from secretKey", readsFile: true, path: "pad.txt"},
 		{name: "white space at the end of a value", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a "}, fromFile: []string{"secretKey=secret.txt"}},
 			want: "Rancher removes leading and trailing white space from accessKey; remove it from the value"},
 		{name: "a UTF-16 file", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a"}, fromFile: []string{"secretKey=utf16.txt"}},
-			prep: func(r *ccwRig) { r.files.files["utf16.txt"] = []byte{0xFF, 0xFE, 'a', 0} }, want: "the value of secretKey read from utf16.txt is not UTF-8 text", readsFile: true},
+			prep: func(r *ccwRig) { r.files.files["utf16.txt"] = []byte{0xFF, 0xFE, 'a', 0} }, want: "the value of secretKey read from the file of the 1st --from-file is not UTF-8 text", readsFile: true, path: "utf16.txt"},
 		{name: "UTF-16 text on stdin", in: ccwInput{args: []string{"amazonec2", "n"}, set: []string{"accessKey=a"}, fromFile: []string{"secretKey=-"}},
 			prep: func(r *ccwRig) { r.files.files["-"] = []byte{0xFF, 0xFE, 'a', 0} }, want: "the value of secretKey read from stdin is not UTF-8 text", readsFile: true},
 		{name: "a harvester file that is not a kubeconfig", in: ccwInput{args: []string{"harvester", "n"}, fromFile: []string{"kubeconfigContent=secret.txt"}},
-			want: "the --from-file file secret.txt for kubeconfigContent is not a kubeconfig", readsFile: true},
+			want: "the file of the 1st --from-file for kubeconfigContent is not a kubeconfig", readsFile: true, path: "secret.txt"},
+		{name: "Harvester stdin that is not a kubeconfig", in: ccwInput{args: []string{"harvester", "n"}, fromFile: []string{"kubeconfigContent=-"}},
+			prep: func(r *ccwRig) { r.files.files["-"] = []byte("not a kubeconfig\n") },
+			want: "the value read from stdin for kubeconfigContent is not a kubeconfig", readsFile: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -637,6 +652,9 @@ func TestCloudCredentialPlanRefusals(t *testing.T) {
 			assert.Contains(t, ce.Message, tc.want)
 			assert.NotContains(t, ce.Message, secretWord)
 			assert.NotContains(t, ce.Message, "OS text")
+			if tc.path != "" {
+				assert.NotContains(t, ce.Message, tc.path)
+			}
 			assert.Zero(t, r.norman.creates)
 			if !tc.readsFile {
 				assert.Empty(t, r.files.reads, "a refusal before the values are read reads no file and no stdin")

@@ -497,9 +497,9 @@ func ccDriverRows() map[string][2][]string {
 // the Norman client has none of the forms of a value the response echoes, as a
 // command that returned that error without converting it would print it. A
 // secret of fewer than 4 characters is not hidden by the filter, so every
-// secret planted here has 4 or more. A user who types a secret as the path of
-// --from-file is out of this table: the message quotes the path as typed, and
-// the command line already has it. Not parallel: it sets the environment.
+// secret planted here has 4 or more. A secret typed as the path of --from-file
+// is out of this table: the rows of the secret input table assert that no
+// refusal names a path. Not parallel: it sets the environment.
 func TestCloudCredentialCommandsNeverShowASecretValue(t *testing.T) {
 	restoreRawArgv(t)
 	t.Run("every driver", func(t *testing.T) {

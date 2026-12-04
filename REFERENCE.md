@@ -2037,6 +2037,12 @@ The table lists the built-in drivers. For a driver with required fields, `create
   from Rancher has every secret value of 4 characters or more, and each line of a
   multi-line secret value, replaced by `<hidden>`; a secret shorter than 4 characters is
   not hidden in an error.
+- A file that cannot be read is named by the position of its `--from-file` argument, for
+  example `the 2nd --from-file cannot be read: <reason>`, never by its path: the argument may
+  be a pasted secret. A file the command refuses, because it is not UTF-8 text or, for
+  Harvester, not a kubeconfig, is named the same way. The reason is the one the operating
+  system gives, and it differs by platform. What a file holds is in no refusal the CLI
+  writes.
 - `kubeconfigContent`, `privateKeyContents`, `authEncodedJson`, `sshKeyContents` and `s3`
   `defaultEndpointCA` have several lines and also take `--from-file`. The CLI keeps their line
   breaks and trims white space at both ends of the value.

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"path"
 	"path/filepath"
 	"strings"
@@ -179,18 +178,13 @@ func origin(w fileWord, fromStdin bool) string {
 // operating system. What the file holds is never part of a refusal. fromStdin
 // is true when the argument read stdin, by "-" or by a path that names it.
 func readRefusal(w fileWord, fromStdin bool, err error) error {
-	message := fmt.Sprintf("--from-file argument #%d cannot be read", w.position)
-	switch pe, isPathError := errors.AsType[*fs.PathError](err); {
+	switch {
 	case errors.Is(err, engine.ErrFileIsTerminal):
-		message = fmt.Sprintf("the file of --from-file argument #%d is a terminal; give a file, or pipe the value on stdin with <key>=-", w.position)
+		return clierr.New(clierr.CodeValidation, fmt.Sprintf("the file of --from-file argument #%d is a terminal; give a file, or pipe the value on stdin with <key>=-", w.position))
 	case errors.Is(err, engine.ErrFileTooLarge):
-		message = origin(w, fromStdin) + " is larger than 1 MiB, the size limit of a Secret"
-	case fromStdin:
-		message = fmt.Sprintf("cannot read stdin for --from-file argument #%d", w.position)
-	case isPathError:
-		message += ": " + pe.Err.Error()
+		return clierr.New(clierr.CodeValidation, origin(w, fromStdin)+" is larger than 1 MiB, the size limit of a Secret")
 	}
-	return clierr.New(clierr.CodeValidation, message)
+	return clierr.New(clierr.CodeValidation, engine.UnreadableFileText(fmt.Sprintf("--from-file argument #%d", w.position), fromStdin, err))
 }
 
 // byteOrderMark is the kind of byte order mark the bytes of a value start with.

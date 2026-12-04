@@ -193,11 +193,17 @@ type fieldWord struct {
 	position     int
 }
 
-// named builds the text that names the argument by its flag and position,
-// never by what the user typed: a pasted secret that has "=" splits into a
-// field part and a value part.
+// argument names the argument by its position among the occurrences of its
+// flag, never by what the user typed: a pasted secret that has "=" splits into
+// a field part and a value part.
+func (w fieldWord) argument() string {
+	return fmt.Sprintf("the %s --%s", ordinal(w.position), w.flag)
+}
+
+// named writes the text for the field part of the argument: the name in the
+// argument, by its flag and position.
 func (w fieldWord) named() string {
-	return fmt.Sprintf("the name in the %s --%s", ordinal(w.position), w.flag)
+	return "the name in " + w.argument()
 }
 
 // ordinal returns n with its English suffix: 1st, 2nd, 3rd, 4th, 11th, 12th,
@@ -260,9 +266,9 @@ func typedFieldName(field secret.Value, d cloudcredfields.Driver) (string, bool)
 	return secret.Reveal(field), true
 }
 
-// fileWordPath returns the path of a --from-file argument. A path is not
-// secret: refusals name it as typed. The argument of any other flag may be a
-// secret value, and the function returns "" for it.
+// fileWordPath returns the path of a --from-file argument, to open the file.
+// The path may be a pasted secret, and no refusal names it. The argument of any
+// other flag is not a path, and the function returns "" for it.
 func fileWordPath(w fieldWord) string {
 	if w.flag != flagFromFile {
 		return ""
@@ -522,7 +528,7 @@ func readWords(src engine.FileSource, d cloudcredfields.Driver, sets, files []fi
 	for _, w := range sets {
 		f, _ := d.Match(fieldNamed(w.field))
 		cleaned, problem, trimmed := cleanValue(f, w.value, false)
-		if err := valueProblemError(problem, f, "--"+flagSet, ""); err != nil {
+		if err := valueProblemError(problem, f, "--"+flagSet); err != nil {
 			return nil, nil, err
 		}
 		if trimmed {
@@ -533,19 +539,20 @@ func readWords(src engine.FileSource, d cloudcredfields.Driver, sets, files []fi
 	for _, w := range files {
 		f, _ := d.Match(fieldNamed(w.field))
 		path := fileWordPath(w)
+		fromStdin := path == "-"
 		value, err := secret.Read(src.Read, path)
 		if err != nil {
-			return nil, nil, clierr.New(clierr.CodeValidation, "cannot read the --from-file file "+path)
+			return nil, nil, clierr.New(clierr.CodeValidation, engine.UnreadableFileText(w.argument(), fromStdin, err))
 		}
 		cleaned, problem, trimmed := cleanValue(f, value, true)
-		if err := valueProblemError(problem, f, "--"+flagFromFile, path); err != nil {
+		if err := valueProblemError(problem, f, w.origin(fromStdin)); err != nil {
 			return nil, nil, err
 		}
 		if trimmed {
 			warnings = append(warnings, fmt.Sprintf("the value of %s was trimmed of white space at its ends, as Rancher trims it", f.Name))
 		}
 		if d.Prefix == "harvester" && f.Name == "kubeconfigContent" && !decodesAsKubeconfig(cleaned) {
-			return nil, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the --from-file file %s for kubeconfigContent is not a kubeconfig", path))
+			return nil, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("%s for kubeconfigContent is not a kubeconfig", w.valueOrigin(fromStdin)))
 		}
 		out = append(out, credentialValue{field: f, value: cleaned, secret: f.Secret})
 	}
@@ -569,17 +576,30 @@ func cleanValue(f cloudcredfields.Field, v secret.Value, fromFile bool) (secret.
 	return secret.New(cleaned), problem, trimmed
 }
 
-// valueProblemError writes the refusal of a value: it names the field, the flag
-// and, for a file, its path as typed, never a byte of the value.
-func valueProblemError(p cloudcredfields.Problem, f cloudcredfields.Field, flag, path string) error {
-	where := flag
-	switch path {
-	case "":
-	case "-":
-		where = "stdin"
-	default:
-		where = path
+// origin names where the value of a --from-file argument was read from: stdin,
+// or the file of the argument by its position, never by its path.
+func (w fieldWord) origin(fromStdin bool) string {
+	if fromStdin {
+		return "stdin"
 	}
+	return "the file of " + w.argument()
+}
+
+// valueOrigin is origin at the start of a sentence: the same text for a file,
+// and "the value read from stdin" for stdin.
+func (w fieldWord) valueOrigin(fromStdin bool) string {
+	if fromStdin {
+		return "the value read from stdin"
+	}
+	return w.origin(false)
+}
+
+// valueProblemError writes the refusal of a value, or returns nil when the
+// value has no problem. Every refusal names the field. The refusal of text that
+// is not UTF-8 also says where the value was read from: stdin, or a file by the
+// position of its argument. No refusal has a byte of the value or the path of a
+// file.
+func valueProblemError(p cloudcredfields.Problem, f cloudcredfields.Field, where string) error {
 	switch p {
 	case cloudcredfields.ProblemEncoding:
 		return clierr.New(clierr.CodeValidation, fmt.Sprintf(

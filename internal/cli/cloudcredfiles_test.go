@@ -20,29 +20,34 @@ func ccFileRun(t *testing.T, path string) (stdout, stderr string, code int, post
 }
 
 // TestCloudCredentialFromFileUnreadablePaths asserts that a path no read can
-// open is one refusal that names the path as typed and no operating system
-// text, on every operating system: a path below a plain file, a directory in
+// open is one refusal that names the argument by its position and never the
+// path, on every operating system: a path below a plain file, a directory in
 // place of a file, a missing file and a path typed with a drive letter or
-// backslashes. No request is sent.
+// backslashes. The reason the operating system gives differs by system and is
+// not matched. Neither stderr nor the message has the path or the name of its
+// last element. No request is sent.
 func TestCloudCredentialFromFileUnreadablePaths(t *testing.T) {
 	restoreRawArgv(t)
 	dir := t.TempDir()
-	plain := filepath.Join(dir, "f")
+	plain := filepath.Join(dir, "plainfile-0001")
 	require.NoError(t, os.WriteFile(plain, []byte("fake-file-secret-0001\n"), 0o600))
-	directory := filepath.Join(dir, "d")
+	directory := filepath.Join(dir, "directory-0001")
 	testfs.DirectoryInPlaceOfFile(t, directory)
-	for _, tc := range []struct{ name, path string }{
-		{"a path below a plain file", filepath.Join(plain, "x")},
-		{"a directory in place of a file", directory},
-		{"a missing file", filepath.Join(dir, "missing")},
-		{"a drive letter path", `C:\Users\me\kc.yaml`},
-		{"a backslash path", `.\token.txt`},
+	for _, tc := range []struct{ name, path, last string }{
+		{"a path below a plain file", filepath.Join(plain, "below-0001"), "below-0001"},
+		{"a directory in place of a file", directory, "directory-0001"},
+		{"a missing file", filepath.Join(dir, "missing-0001"), "missing-0001"},
+		{"a drive letter path", `C:\Users\me\kc.yaml`, "kc.yaml"},
+		{"a backslash path", `.\token.txt`, "token.txt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stdout, stderr, _, posts := ccFileRun(t, tc.path)
+			_, stderr, _, posts := ccFileRun(t, tc.path)
 			assert.Empty(t, posts)
-			assert.Contains(t, stdout+stderr, "cannot read the --from-file file "+tc.path)
-			assert.Contains(t, stdout+stderr, "VALIDATION")
+			ce := renderedErrorAny(t, stderr)
+			assert.Equal(t, "VALIDATION", ce.Code)
+			assert.Contains(t, ce.Message, "the 1st --from-file cannot be read")
+			assert.NotContains(t, ce.Message, tc.path)
+			assert.NotContains(t, stderr, tc.last)
 		})
 	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -220,12 +221,11 @@ func ccFromFileArgv(t *testing.T, row ccSecretFieldRow, source, content string) 
 	return append(argv, "--from-file", row.field+"="+path), ""
 }
 
-// TestEveryCommandWithFromFileHasAByteOrderMarkRow asserts that every command
-// that declares --from-file has a row in fromFileCommandRows and that no row
-// names a command without the flag, and that a command whose row names the
-// table of stdin documents has a row of its own in that table.
-func TestEveryCommandWithFromFileHasAByteOrderMarkRow(t *testing.T) {
-	t.Parallel()
+// commandsDeclaringFromFile returns the names of the commands of the wired
+// registry that declare --from-file, and requires them to be exactly the keys
+// of fromFileCommandRows: a command that gains the flag needs its name there.
+func commandsDeclaringFromFile(t *testing.T) []string {
+	t.Helper()
 	wr, err := buildWiredRegistry("v-test")
 	require.NoError(t, err)
 	var declaring []string
@@ -234,11 +234,17 @@ func TestEveryCommandWithFromFileHasAByteOrderMarkRow(t *testing.T) {
 			declaring = append(declaring, c.Describe().Name)
 		}
 	}
-	var rows []string
-	for name := range fromFileCommandRows {
-		rows = append(rows, name)
-	}
-	assert.ElementsMatch(t, rows, declaring)
+	require.ElementsMatch(t, slices.Collect(maps.Keys(fromFileCommandRows)), declaring)
+	return declaring
+}
+
+// TestEveryCommandWithFromFileHasAByteOrderMarkRow asserts that every command
+// that declares --from-file has a row in fromFileCommandRows and that no row
+// names a command without the flag, and that a command whose row names the
+// table of stdin documents has a row of its own in that table.
+func TestEveryCommandWithFromFileHasAByteOrderMarkRow(t *testing.T) {
+	t.Parallel()
+	commandsDeclaringFromFile(t)
 
 	inDocumentTable := map[string]bool{}
 	for _, row := range stdinDocRows() {

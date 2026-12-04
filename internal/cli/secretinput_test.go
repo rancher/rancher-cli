@@ -341,6 +341,8 @@ func secretRows() []secretRow {
 		secretRow{flag: "from-file", name: "create secret: stdin that is the canary, with a Secret that exists", argv: line(createSecretApplyLine, "--from-file", "k=-"), stdin: c, stub: secretAlreadyExists, code: "CONFLICT", message: "already exists"},
 	)
 
+	add(cloudCredentialPathRows()...)
+
 	bad := map[string]string{
 		"a scalar that does not fit its tag": secretManifest("!!int " + c),
 		"an unknown alias":                   secretManifest("*" + c),
@@ -614,7 +616,7 @@ type secretValueFlag struct {
 // kubectl uses, public data (a path, a name, an id), or a value the command
 // refuses without printing it.
 var secretValueFlags = map[string]secretValueFlag{
-	"from-file":        {reason: "a field=path pair (a cloud credential) or a [key=]path (a Secret); the path is read as a file or as stdin and the secret never appears on the command line; a malformed argument is refused without echoing it; a path that cannot be read is named by the position of its argument on a Secret, whose argument may be a pasted secret, and as typed on a cloud credential, which is a known gap; what a file holds is in no refusal the CLI writes, and a refusal of the server is shown as the server wrote it"},
+	"from-file":        {reason: "a field=path pair (a cloud credential) or a [key=]path (a Secret); the path is read as a file or as stdin and the secret never appears on the command line; a malformed argument is refused without echoing it; a path that cannot be read, and a file that is refused, are named by the position of their argument and never by the path, which may be a pasted secret; what a file holds is in no refusal the CLI writes, and a refusal of the server is shown as the server wrote it"},
 	"from-literal":     {reason: "key=value pairs of Secret data in the form kubectl create secret --from-literal uses; a malformed value is refused without echoing it; to keep the data off the command line, use --from-file"},
 	"patch":            {reason: "a JSON patch given inline, as kubectl does; to keep it off the command line, use --patch-file - and send the patch on stdin"},
 	"set":              {reason: "a field=value pair; a credential field is refused"},
