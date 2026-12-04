@@ -9,6 +9,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
+	"github.com/rancher/rancher-cli/internal/engine/projects"
 )
 
 // ClustersType is the steve type of Rancher's management clusters.
@@ -81,7 +82,9 @@ func ResolveProjectFlag(ctx context.Context, get Getter, clients engine.ClusterC
 	return ResolveProject(ctx, get, local, clusterID, v)
 }
 
-// clusterRequired is the refusal of a --project typed without --cluster.
+// clusterRequired is the refusal of a --project typed without --cluster. A
+// <cluster id>:<project id> value of a project the caller can read gets the
+// same refusal, and its message names the cluster id in the value.
 func clusterRequired(ctx context.Context, get Getter, v string) error {
 	list, err := Projects(ctx, get, "")
 	if err != nil {
@@ -103,6 +106,14 @@ func clusterRequired(ctx context.Context, get Getter, v string) error {
 		}
 	}
 	q := clierr.ShellQuote(v)
+	what := "the project with the id or display name " + q
+	if len(on) == 0 {
+		if qualifiedCluster, qualifiedProject, qualified := projects.ParseQualifiedID(v); qualified {
+			if i := slices.IndexFunc(list, func(p Project) bool { return p.Cluster == qualifiedCluster && p.ID == qualifiedProject }); i >= 0 {
+				on, byID, what = []string{list[i].Cluster}, true, "the project "+q
+			}
+		}
+	}
 	if len(on) == 0 {
 		return clierr.New(clierr.CodeValidation, fmt.Sprintf(
 			"--cluster is required with --project; no project you can read has the id or display name %s", q)).
@@ -125,8 +136,8 @@ func clusterRequired(ctx context.Context, get Getter, v string) error {
 	}
 	hint := clierr.NewCommand("access clusters")
 	pass, passOK := clierr.FlagFragment("--cluster", on[0])
-	msg := fmt.Sprintf("--cluster is required with --project; the project with the id or display name %s is on cluster %s",
-		q, quoted[0])
+	msg := fmt.Sprintf("--cluster is required with --project; %s is on cluster %s",
+		what, quoted[0])
 	if passOK {
 		msg += " - pass " + pass
 	}

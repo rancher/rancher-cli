@@ -23,7 +23,7 @@ func TestHandleRowsAndTheirDescriptions(t *testing.T) {
 		"user": {[]HandleField{{Path: []string{"username"}, Label: "username"}, display},
 			"user id (the NAME column of `rancher get users`), not the username or display name"},
 		"project": {[]HandleField{specDisplay},
-			"project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id)"},
+			"project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id), or <cluster id>:<project id>, whose cluster id must be the one --cluster gives"},
 		"roletemplate": {[]HandleField{display},
 			"role template id (the NAME column of `rancher get roletemplates`), not the display name"},
 		"globalrole": {[]HandleField{display},

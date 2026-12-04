@@ -115,10 +115,12 @@ func (c patchCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, ru
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
+	typed := name
+	name = handleName(ctx, c.clients, c.k, ns, name)
 	orig, err := client.Get(ctx, c.k.GVR, ns, name)
 	if err != nil {
 		// The write is an update; the read before it needs get.
-		return safety.Effect{}, nil, engine.WithMissingGetHint(lookupHandle(ctx, c.clients, client, c.k, ns, name, err), "patch", c.k.Name, c.k.GVR, ns, name, "update")
+		return safety.Effect{}, nil, engine.WithMissingGetHint(lookupHandle(ctx, c.clients, client, c.k, ns, typed, err), "patch", c.k.Name, c.k.GVR, ns, name, "update")
 	}
 	rv := orig.GetResourceVersion()
 

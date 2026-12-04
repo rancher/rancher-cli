@@ -159,8 +159,9 @@ rancher access who-can list secrets --cluster <c> -A -o 'template={{range .subje
 - Removing all of a user's access has three parts; do and report each:
   1. Bindings: `rancher inspect user <username> -o json` lists them at global, cluster
      and project scope, and gives the user id in `data.user.id`. `revoke` at each scope,
-     then read `inspect user` again. A project is listed as `<cluster id>:<project id>`;
-     pass the part after the colon to `--project` and the part before it to `--cluster`.
+     then read `inspect user` again. In a project entry, `project` is
+     `<cluster id>:<project id>` and `cluster` is the cluster id; pass `cluster` to
+     `--cluster` and `project` to `--project`.
   2. Tokens: read both kinds, as an administrator. `rancher get management-tokens -l
      authn.management.cattle.io/token-userId=<user id> -o json` lists the user's v3
      tokens (the `management-token` kind); `rancher get tokens -l

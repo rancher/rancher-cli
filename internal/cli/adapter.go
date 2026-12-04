@@ -34,7 +34,7 @@ func GlobalFlags() []*Flag {
 		{Name: "no-input", Kind: boolFlag, Usage: "never prompt; fail with an error when the input is ambiguous"},
 		{Name: "output", Kind: stringFlag, Aliases: []string{"o"}, Once: true, Usage: "table|wide|json|yaml|name|template=<go-template>"},
 		{Name: "color", Kind: stringFlag, Once: true, Usage: "auto|always|never"},
-		{Name: "project", Kind: stringFlag, Once: true, Usage: "the project, by id or display name, on the cluster given by --cluster (only commands that take --project accept it)"},
+		{Name: "project", Kind: stringFlag, Once: true, Usage: "the project, by id, display name or <cluster id>:<project id> (only commands that take --project accept it)"},
 		{Name: "profile", Kind: stringFlag, Once: true, Usage: "the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too"},
 		{Name: "read-only", Kind: boolFlag, Usage: "refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it"},
 	}

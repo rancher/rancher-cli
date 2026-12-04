@@ -3,7 +3,6 @@ package projects
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
@@ -65,7 +64,7 @@ func NotMemberError(namespace, projectID, detail string) error {
 // create-namespace and add-namespace can never drift on what "member" means.
 func SetMembership(obj *unstructured.Unstructured, clusterID, projectID string) {
 	_ = unstructured.SetNestedField(obj.Object, projectID, "metadata", "labels", projectKey)
-	_ = unstructured.SetNestedField(obj.Object, clusterID+":"+projectID, "metadata", "annotations", projectKey)
+	_ = unstructured.SetNestedField(obj.Object, QualifiedID(clusterID, projectID), "metadata", "annotations", projectKey)
 }
 
 // ClearMembership removes the project membership label and annotation from
@@ -80,12 +79,7 @@ func ClearMembership(obj *unstructured.Unstructured) {
 // when the annotation is absent or does not have that form. It is the only
 // reader of the encoding: the label of the same key is not consulted.
 func ProjectOf(ns metav1.Object) (clusterID, projectID string, ok bool) {
-	value := ns.GetAnnotations()[projectKey]
-	clusterID, projectID, found := strings.Cut(value, ":")
-	if !found || clusterID == "" || projectID == "" || strings.Contains(projectID, ":") {
-		return "", "", false
-	}
-	return clusterID, projectID, true
+	return ParseQualifiedID(ns.GetAnnotations()[projectKey])
 }
 
 // IsMember reports whether ns belongs to projectID on clusterID. A

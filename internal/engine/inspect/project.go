@@ -44,7 +44,7 @@ func (c *projectCmd) Describe() runtime.Descriptor {
 		Aliases: k.Aliases,
 		Usage:   "Inspect a project: namespaces, members, resource quota, and usage",
 		Desc: degradedContractDesc +
-			"Finding the cluster and the project by id or name, and reading the project, are required: " +
+			"Finding the cluster (by id or name) and the project (by id, name or <cluster id>:<project id>), and reading the project, are required: " +
 			"the command fails when any of them fails. " +
 			"Sections that can degrade: namespaces (unavailable - a failure to connect to the downstream cluster, " +
 			"to read the project's namespaces, or to list pods or deployments; the namespaces field is then null, " +

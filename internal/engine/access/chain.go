@@ -14,6 +14,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/runtime"
 )
@@ -557,7 +558,7 @@ func narrowByProject(matched []*unstructured.Unstructured, b *unstructured.Unstr
 	var out []*unstructured.Unstructured
 	for _, m := range matched {
 		pn, _, _ := unstructured.NestedString(m.Object, "projectName")
-		if _, short, ok := strings.Cut(pn, ":"); ok && short == project {
+		if _, short, ok := projects.ReadStoredProjectName(pn); ok && short == project {
 			out = append(out, m)
 		}
 	}
@@ -593,7 +594,7 @@ func (w *chainWalker) aggregationCandidates(kind ownerKind) (*unstructured.Unstr
 			kept := &unstructured.UnstructuredList{}
 			for i := range list.Items {
 				pn, _, _ := unstructured.NestedString(list.Items[i].Object, "projectName")
-				if strings.HasPrefix(pn, w.clusterID+":") {
+				if projects.StoredInCluster(pn, w.clusterID) {
 					kept.Items = append(kept.Items, list.Items[i])
 				}
 			}
@@ -920,7 +921,7 @@ func (w *chainWalker) heldBindings(parent *chainNode, depth int) {
 		}
 	}
 	for _, scope := range projectRows {
-		if !strings.HasPrefix(scope.ID, w.clusterID+":") {
+		if !projects.StoredInCluster(scope.ID, w.clusterID) {
 			continue
 		}
 		for _, row := range scope.Rows {

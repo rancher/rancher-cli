@@ -204,3 +204,55 @@ func TestResolveProjectFlagWithoutClusterLeavesOutACommandForAClusterIdThatCanno
 		})
 	}
 }
+
+// TestResolveProjectFlagWithoutClusterNamesTheClusterOfAProjectID asserts a
+// <cluster id>:<project id> value of a project the caller can read gets a
+// refusal that names the cluster id in the value, and that a value of a
+// project the caller cannot read gets the refusal every unknown value gets.
+func TestResolveProjectFlagWithoutClusterNamesTheClusterOfAProjectID(t *testing.T) {
+	t.Parallel()
+	srv := clustersAndProjects(t, []map[string]any{steveProject("c-abc", "p-1", "web"), steveProject("c-def", "p-2", "web")})
+	f := &fakeFactory{}
+	_, _, err := ResolveProjectFlag(t.Context(), srv.getter(), f, "", "c-def:p-2")
+	ce := codeOf(t, err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "--cluster is required with --project; the project 'c-def:p-2' is on cluster 'c-def' - pass --cluster 'c-def'", ce.Message)
+	assert.Equal(t, []clierr.Candidate{{ID: "c-def", Name: "Beta"}}, ce.Candidates)
+	assert.Equal(t, clierr.Rancher+" access clusters", ce.Hint)
+	assert.Empty(t, f.resolved)
+	assert.Empty(t, f.clusters)
+
+	_, _, err = ResolveProjectFlag(t.Context(), srv.getter(), f, "", "c-def:p-1")
+	ce = codeOf(t, err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "--cluster is required with --project; no project you can read has the id or display name 'c-def:p-1'", ce.Message)
+	assert.Empty(t, ce.Candidates)
+}
+
+// TestResolveProjectFlagWithClusterResolvesAQualifiedID asserts the cluster
+// id of the value is compared with the cluster id that --cluster resolved to,
+// which allows --cluster to be a display name.
+func TestResolveProjectFlagWithClusterResolvesAQualifiedID(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t, map[string]route{abcProjectsPath: {pages: onePage(steveProject("c-abc", "p-1", "web"))}})
+	f := &fakeFactory{resolveTo: "c-abc", client: &fakeCluster{}}
+	p, _, err := ResolveProjectFlag(t.Context(), srv.getter(), f, "Alpha", "c-abc:p-1")
+	require.NoError(t, err)
+	assert.Equal(t, Project{Cluster: "c-abc", ID: "p-1", DisplayName: "web"}, p)
+
+	_, _, err = ResolveProjectFlag(t.Context(), srv.getter(), f, "Alpha", "c-def:p-1")
+	assert.Equal(t, clierr.CodeValidation, codeOf(t, err).Code)
+}
+
+// TestResolveProjectFlagMatchesTheWholeValueFirst asserts a typed value that
+// is the display name of a project, and also the <cluster id>:<project id>
+// form of another project of the same cluster, names the project with that
+// display name.
+func TestResolveProjectFlagMatchesTheWholeValueFirst(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t, map[string]route{abcProjectsPath: {pages: onePage(steveProject("c-abc", "p-1", "web"), steveProject("c-abc", "p-9", "c-abc:p-1"))}})
+	f := &fakeFactory{resolveTo: "c-abc", client: &fakeCluster{}}
+	p, _, err := ResolveProjectFlag(t.Context(), srv.getter(), f, "c-abc", "c-abc:p-1")
+	require.NoError(t, err)
+	assert.Equal(t, "p-9", p.ID)
+}

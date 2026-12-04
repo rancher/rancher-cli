@@ -12,6 +12,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 )
@@ -419,7 +420,7 @@ func bindingVia(b *unstructured.Unstructured, userID string, own map[string]bool
 // parseProjectName splits a binding's projectName (<cluster>:<project>)
 // into the pair; nil when the field does not have that shape.
 func parseProjectName(s string) *projectRef {
-	cluster, project, ok := strings.Cut(s, ":")
+	cluster, project, ok := projects.ReadStoredProjectName(s)
 	if !ok || cluster == "" || project == "" {
 		return nil
 	}

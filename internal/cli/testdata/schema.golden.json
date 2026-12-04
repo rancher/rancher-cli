@@ -4114,7 +4114,7 @@
       ],
       "args": [
         {
-          "desc": "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id)",
+          "desc": "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id), or <cluster id>:<project id>, whose cluster id must be the one --cluster gives",
           "name": "id",
           "required": true,
           "type": "string"
@@ -8120,7 +8120,7 @@
       ],
       "args": [
         {
-          "desc": "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id)",
+          "desc": "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id), or <cluster id>:<project id>, whose cluster id must be the one --cluster gives",
           "name": "id",
           "type": "string"
         }
@@ -9447,7 +9447,7 @@
       "auth": true,
       "commandType": "readOnly",
       "contract": "internal",
-      "desc": "If you cannot read part of the data, the command still exits 0: each section it could not read in full is named in data.degraded ({section, state, code, target}), and each entry has one warning. Finding the cluster and the project by id or name, and reading the project, are required: the command fails when any of them fails. Sections that can degrade: namespaces (unavailable - a failure to connect to the downstream cluster, to read the project's namespaces, or to list pods or deployments; the namespaces field is then null, because the counts in its rows are numbers and cannot say \"unknown\"), members (each row reports principal, displayName, role, binding (the name of the ProjectRoleTemplateBinding), and system; unavailable - a failure to read the project's role bindings from the local cluster; a failure reading the downstream cluster does not affect it), usage (unavailable - a failure to connect to the downstream cluster, to read the project's namespaces, or to list pods, or a pod with a value this CLI cannot parse), metrics (unavailable - the CPU and memory usage figures are left out; the request and limit totals are still shown). If the project has zero namespaces, there is nothing more to read: no workload or usage read is made, and namespaces, usage and metrics are not named in data.degraded.",
+      "desc": "If you cannot read part of the data, the command still exits 0: each section it could not read in full is named in data.degraded ({section, state, code, target}), and each entry has one warning. Finding the cluster (by id or name) and the project (by id, name or <cluster id>:<project id>), and reading the project, are required: the command fails when any of them fails. Sections that can degrade: namespaces (unavailable - a failure to connect to the downstream cluster, to read the project's namespaces, or to list pods or deployments; the namespaces field is then null, because the counts in its rows are numbers and cannot say \"unknown\"), members (each row reports principal, displayName, role, binding (the name of the ProjectRoleTemplateBinding), and system; unavailable - a failure to read the project's role bindings from the local cluster; a failure reading the downstream cluster does not affect it), usage (unavailable - a failure to connect to the downstream cluster, to read the project's namespaces, or to list pods, or a pod with a value this CLI cannot parse), metrics (unavailable - the CPU and memory usage figures are left out; the request and limit totals are still shown). If the project has zero namespaces, there is nothing more to read: no workload or usage read is made, and namespaces, usage and metrics are not named in data.degraded.",
       "flags": [
         {
           "desc": "target cluster `id|name`",
@@ -9479,7 +9479,7 @@
       "auth": true,
       "commandType": "readOnly",
       "contract": "internal",
-      "desc": "If you cannot read part of the data, the command still exits 0: each section it could not read in full is named in data.degraded ({section, state, code, target}), and each entry has one warning. Finding the user and reading it are required: the command fails when any of them fails; every other section can be unavailable. The argument accepts a user id, a username, or a user principal (local://<id>, <provider>_user://<id>). An argument that is not a principal is matched by user id, then by username. A display name is never matched: when the value is the display name of one or more users and the user id or username of no user, the command fails with NOT_FOUND and lists those users with their user ids. data.user carries id, username, displayName, enabled, principals, created, and system, plus everything Rancher records per user in UserAttributes: groups (the group memberships as Rancher last refreshed them, which also happens at login; a flat array of {principal, displayName, provider}), lastLogin, lastRefresh and needsRefresh (when Rancher last refreshed the user's group memberships, and whether they need a refresh), disableAfter and deleteAfter (per-user values that override the disable-inactive-user-after and delete-inactive-user-after settings), and extra (extra information for audit logs, listed by provider, then key, with a list of values for each key; Rancher writes principalid and username today). These fields are read together: when reading the UserAttributes fails for any reason other than the object not existing (a user who has never logged in has none), all of them are left out of the output - never shown as an empty list - and the failure is recorded in data.degraded; on a successful read, an optional field that is left out was not set. data.roles.{global,clusters,projects} lists the role bindings that exist for the user or any of their group principals. They show which role bindings exist and do not say what the user can do; only the server can answer that, and this command does not ask it. Each row has the same fields as a member row in inspect cluster and inspect project (principal, displayName, role, binding (the name of the GlobalRoleBinding, ClusterRoleTemplateBinding or ProjectRoleTemplateBinding), and system); clusters and projects group the rows by cluster or project, with a displayName when it can be looked up for that entry. Roles can be bound to the user's groups; when reading the groups fails, all three role sections are left out too (they could not be complete) and are recorded in data.degraded with groups.",
+      "desc": "If you cannot read part of the data, the command still exits 0: each section it could not read in full is named in data.degraded ({section, state, code, target}), and each entry has one warning. Finding the user and reading it are required: the command fails when any of them fails; every other section can be unavailable. The argument accepts a user id, a username, or a user principal (local://<id>, <provider>_user://<id>). An argument that is not a principal is matched by user id, then by username. A display name is never matched: when the value is the display name of one or more users and the user id or username of no user, the command fails with NOT_FOUND and lists those users with their user ids. data.user carries id, username, displayName, enabled, principals, created, and system, plus everything Rancher records per user in UserAttributes: groups (the group memberships as Rancher last refreshed them, which also happens at login; a flat array of {principal, displayName, provider}), lastLogin, lastRefresh and needsRefresh (when Rancher last refreshed the user's group memberships, and whether they need a refresh), disableAfter and deleteAfter (per-user values that override the disable-inactive-user-after and delete-inactive-user-after settings), and extra (extra information for audit logs, listed by provider, then key, with a list of values for each key; Rancher writes principalid and username today). These fields are read together: when reading the UserAttributes fails for any reason other than the object not existing (a user who has never logged in has none), all of them are left out of the output - never shown as an empty list - and the failure is recorded in data.degraded; on a successful read, an optional field that is left out was not set. data.roles.{global,clusters,projects} lists the role bindings that exist for the user or any of their group principals. They show which role bindings exist and do not say what the user can do; only the server can answer that, and this command does not ask it. Each row has the same fields as a member row in inspect cluster and inspect project (principal, displayName, role, binding (the name of the GlobalRoleBinding, ClusterRoleTemplateBinding or ProjectRoleTemplateBinding), and system); clusters and projects group the rows by cluster or project, with a displayName when it can be looked up for that entry. A project entry has project, which is <cluster id>:<project id> (the form --project takes), and cluster, the cluster id. Roles can be bound to the user's groups; when reading the groups fails, all three role sections are left out too (they could not be complete) and are recorded in data.degraded with groups.",
       "group": "inspect",
       "name": "inspect user",
       "serverAccess": "read",
@@ -13244,7 +13244,7 @@
       ],
       "args": [
         {
-          "desc": "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id)",
+          "desc": "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id), or <cluster id>:<project id>, whose cluster id must be the one --cluster gives",
           "name": "id",
           "required": true,
           "type": "string"
@@ -15389,7 +15389,7 @@
     },
     {
       "appliesTo": "declared",
-      "desc": "the project, by id or display name, on the cluster given by --cluster; only the commands that take --project accept it, and every other command refuses it before sending a request",
+      "desc": "the project, by id, display name or <cluster id>:<project id>, on the cluster given by --cluster (a <cluster id>:<project id> value with any other cluster id is refused); only the commands that take --project accept it, and every other command refuses it before sending a request",
       "name": "--project",
       "type": "string"
     },

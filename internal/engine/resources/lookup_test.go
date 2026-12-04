@@ -700,3 +700,115 @@ func TestLookupLeavesTheInputErrorUnchanged(t *testing.T) {
 		})
 	}
 }
+
+// missingProjectClient returns a client that finds no project for typed on any
+// Get, and that records the names it is asked to Get.
+func missingProjectClient(k kinds.Kind, typed string) *getRecordingClient {
+	c := &getRecordingClient{}
+	c.miss = kinds.NotFoundCurated(k, typed, "")
+	return c
+}
+
+// getRecordingClient is a lookupClient that records the names it is asked to Get.
+type getRecordingClient struct {
+	lookupClient
+	got []string
+}
+
+func (c *getRecordingClient) Get(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+	c.got = append(c.got, ns+"/"+name)
+	return c.lookupClient.Get(ctx, gvr, ns, name)
+}
+
+// TestProjectVerbsReadTheIDAfterTheColon asserts that get, patch and delete of
+// a project read the id after the colon of a <cluster id>:<project id> value
+// whose cluster id is the cluster the verb acts on. A value with the id of
+// another cluster is a VALIDATION error that names both clusters.
+func TestProjectVerbsReadTheIDAfterTheColon(t *testing.T) {
+	t.Parallel()
+	k := mustKind(t, "project")
+	for _, verb := range []string{"get", "patch", "delete"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			client := missingProjectClient(k, "p-1")
+			f := &projectListerFactory{client: client, projects: []engine.ProjectRef{{ID: "p-1", DisplayName: "web"}}}
+			err := lookupVerbs[verb](t, k, f, input{args: []string{"c-x:p-1"}, s: map[string]string{"cluster": "c-x"}})
+			assert.Equal(t, clierr.CodeNotFound, asClierr(t, err).Code)
+			assert.Equal(t, []string{"c-x/p-1"}, client.got)
+
+			client = missingProjectClient(k, "c-y:p-1")
+			f = &projectListerFactory{client: client}
+			err = lookupVerbs[verb](t, k, f, input{args: []string{"c-y:p-1"}, s: map[string]string{"cluster": "c-x"}})
+			ce := asClierr(t, err)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.Equal(t, "the project 'c-y:p-1' names cluster 'c-y', but --cluster names cluster 'c-x'; give the same cluster id in the project and in --cluster, or give only the project id", ce.Message)
+			assert.Equal(t, []string{"c-x/c-y:p-1"}, client.got, "the value is sent as typed; a display name that has a colon still matches")
+		})
+	}
+}
+
+// TestProjectVerbsMatchTheWholeValueFirst asserts that, as --project does, get,
+// patch and delete of a project send the value unchanged when it is the
+// display name of a project, even when it is also the <cluster id>:<project id>
+// of another project on the same cluster. No project has the value as an id,
+// and the error names the project that has it as a display name.
+func TestProjectVerbsMatchTheWholeValueFirst(t *testing.T) {
+	t.Parallel()
+	k := mustKind(t, "project")
+	for _, verb := range []string{"get", "patch", "delete"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			client := missingProjectClient(k, "c-x:p-1")
+			f := &projectListerFactory{client: client, projects: []engine.ProjectRef{
+				{ID: "p-1", DisplayName: "web"}, {ID: "p-9", DisplayName: "c-x:p-1"},
+			}}
+			err := lookupVerbs[verb](t, k, f, input{args: []string{"c-x:p-1"}, s: map[string]string{"cluster": "c-x"}})
+			ce := asClierr(t, err)
+			assert.Equal(t, clierr.CodeNotFound, ce.Code)
+			assert.Equal(t, "project not found: c-x:p-1; 'c-x:p-1' is the display name of project p-9", ce.Message)
+			assert.Equal(t, []string{"c-x/c-x:p-1"}, client.got, "p-1 is not read")
+		})
+	}
+}
+
+// TestProjectVerbsSendTheTypedValueWhenTheProjectsCannotBeListed asserts a
+// value of the form is sent as typed when the list of projects that decides
+// whether it is a display name is not available.
+func TestProjectVerbsSendTheTypedValueWhenTheProjectsCannotBeListed(t *testing.T) {
+	t.Parallel()
+	k := mustKind(t, "project")
+	client := missingProjectClient(k, "c-x:p-1")
+	f := &projectListerFactory{client: client, err: errors.New("refused")}
+	err := lookupVerbs["get"](t, k, f, input{args: []string{"c-x:p-1"}, s: map[string]string{"cluster": "c-x"}})
+	assert.Equal(t, clierr.CodeNotFound, asClierr(t, err).Code)
+	assert.Equal(t, []string{"c-x/c-x:p-1"}, client.got)
+}
+
+// TestProjectDisplayNameWithAColonKeepsItsHint asserts that when a typed value
+// with the <cluster id>:<project id> form and another cluster's id is the
+// display name of a project, the error names that project, as for any display
+// name.
+func TestProjectDisplayNameWithAColonKeepsItsHint(t *testing.T) {
+	t.Parallel()
+	k := mustKind(t, "project")
+	client := missingProjectClient(k, "c-y:p-1")
+	f := &projectListerFactory{client: client, projects: []engine.ProjectRef{{ID: "p-9", DisplayName: "c-y:p-1"}}}
+	err := lookupVerbs["get"](t, k, f, input{args: []string{"c-y:p-1"}, s: map[string]string{"cluster": "c-x"}})
+	ce := asClierr(t, err)
+	assert.Equal(t, clierr.CodeNotFound, ce.Code)
+	assert.Equal(t, "project not found: c-y:p-1; 'c-y:p-1' is the display name of project p-9", ce.Message)
+}
+
+// TestHandleNameChangesOnlyAProjectOfTheActingCluster asserts handleName
+// changes only a <cluster id>:<project id> value of the project kind whose
+// cluster id is the acting cluster, and returns every other value as typed.
+func TestHandleNameChangesOnlyAProjectOfTheActingCluster(t *testing.T) {
+	t.Parallel()
+	project := mustKind(t, "project")
+	f := &projectListerFactory{projects: []engine.ProjectRef{{ID: "p-1", DisplayName: "web"}}}
+	assert.Equal(t, "p-1", handleName(t.Context(), f, project, "c-x", "c-x:p-1"))
+	for _, typed := range []string{"p-1", "c-y:p-1", "c-x:", ":p-1"} {
+		assert.Equal(t, typed, handleName(t.Context(), f, project, "c-x", typed))
+	}
+	assert.Equal(t, "c-x:p-1", handleName(t.Context(), f, mustKind(t, "managementnode"), "c-x", "c-x:p-1"))
+}

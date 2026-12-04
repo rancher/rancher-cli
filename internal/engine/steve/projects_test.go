@@ -588,3 +588,117 @@ func TestResolveProjectNotFoundLeavesOutTheHintForAClusterIdThatCannotBePrinted(
 		})
 	}
 }
+
+// TestResolveProjectQualifiedID asserts a <cluster id>:<project id> value
+// names the project with the id after the colon on the cluster it names, from
+// the listing and without a GET.
+func TestResolveProjectQualifiedID(t *testing.T) {
+	t.Parallel()
+	srv, get := projectFixture(t, steveProject("c-abc", "p-1", "Web"), steveProject("c-abc", "p-2", "db"))
+	local := &fakeCluster{}
+	p, warning, err := ResolveProject(t.Context(), get, local, "c-abc", "c-abc:p-1")
+	require.NoError(t, err)
+	assert.Equal(t, Project{Cluster: "c-abc", ID: "p-1", DisplayName: "Web"}, p)
+	assert.Empty(t, warning)
+	assert.Empty(t, local.gets)
+	assert.Equal(t, []string{abcProjectsPath}, srv.requests())
+}
+
+// TestResolveProjectQualifiedIDMatchesTheWholeValueFirst asserts a display
+// name that has a colon and is also the <cluster id>:<project id> of another
+// project names its own project: the whole value is matched before it is read
+// in that form.
+func TestResolveProjectQualifiedIDMatchesTheWholeValueFirst(t *testing.T) {
+	t.Parallel()
+	_, get := projectFixture(t, steveProject("c-abc", "p-1", "web"), steveProject("c-abc", "p-2", "c-abc:p-1"))
+	p, warning, err := ResolveProject(t.Context(), get, &fakeCluster{}, "c-abc", "c-abc:p-1")
+	require.NoError(t, err)
+	assert.Equal(t, "p-2", p.ID)
+	assert.Empty(t, warning)
+}
+
+// TestResolveProjectQualifiedIDOfAnotherCluster asserts a value with a
+// cluster id other than the one the project is looked up on is a VALIDATION
+// error, before any GET.
+func TestResolveProjectQualifiedIDOfAnotherCluster(t *testing.T) {
+	t.Parallel()
+	_, get := projectFixture(t, steveProject("c-abc", "p-1", "web"))
+	local := &fakeCluster{}
+	_, _, err := ResolveProject(t.Context(), get, local, "c-abc", "c-def:p-1")
+	ce := codeOf(t, err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "the project 'c-def:p-1' names cluster 'c-def', but --cluster names cluster 'c-abc'; give the same cluster id in the project and in --cluster, or give only the project id", ce.Message)
+	assert.Empty(t, local.gets)
+}
+
+// TestResolveProjectQualifiedIDNamesAnIDOnly asserts the part after the colon
+// is a project id: a display name there does not match.
+func TestResolveProjectQualifiedIDNamesAnIDOnly(t *testing.T) {
+	t.Parallel()
+	_, get := projectFixture(t, steveProject("c-abc", "p-2", "db"))
+	local := &fakeCluster{getErr: clierr.New(clierr.CodeNotFound, "gone")}
+	_, _, err := ResolveProject(t.Context(), get, local, "c-abc", "c-abc:db")
+	ce := codeOf(t, err)
+	assert.Equal(t, clierr.CodeNotFound, ce.Code)
+	assert.Equal(t, "project not found: 'c-abc:db'; no project with the id 'db' is among the projects you can read on cluster 'c-abc'", ce.Message)
+	assert.Equal(t, clierr.Rancher+" access projects --cluster 'c-abc'", ce.Hint)
+	assert.Equal(t, []clierr.Candidate{{ID: "p-2", Name: "db"}}, ce.Candidates)
+	assert.Len(t, local.gets, 1)
+	assert.Equal(t, "db", local.gets[0].name)
+}
+
+// TestResolveProjectQualifiedIDFallsBackToOneGetByID asserts a value that
+// names a project steve has not listed yet is read by the id after the
+// colon, and that a refusal of that read names the value as typed.
+func TestResolveProjectQualifiedIDFallsBackToOneGetByID(t *testing.T) {
+	t.Parallel()
+	_, get := projectFixture(t, steveProject("c-abc", "p-2", "db"))
+	obj := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"name": "p-new"},
+		"spec":     map[string]any{"displayName": "Brand new"},
+	}}
+	local := &fakeCluster{getObj: obj}
+	p, _, err := ResolveProject(t.Context(), get, local, "c-abc", "c-abc:p-new")
+	require.NoError(t, err)
+	assert.Equal(t, Project{Cluster: "c-abc", ID: "p-new", DisplayName: "Brand new"}, p)
+	require.Len(t, local.gets, 1)
+	assert.Equal(t, "p-new", local.gets[0].name)
+
+	_, get = projectFixture(t, steveProject("c-abc", "p-2", "db"))
+	local = &fakeCluster{getErr: clierr.New(clierr.CodeRBAC, "from the GET")}
+	_, _, err = ResolveProject(t.Context(), get, local, "c-abc", "c-abc:p-new")
+	ce := codeOf(t, err)
+	assert.Equal(t, clierr.CodeRBAC, ce.Code)
+	assert.Equal(t, "you cannot read project 'c-abc:p-new' on cluster 'c-abc'", ce.Message)
+}
+
+// TestResolveProjectQualifiedIDWithNoReadableProject asserts the message for
+// a cluster with no readable project is the one every value gets there.
+func TestResolveProjectQualifiedIDWithNoReadableProject(t *testing.T) {
+	t.Parallel()
+	_, get := projectFixture(t)
+	local := &fakeCluster{getErr: clierr.New(clierr.CodeNotFound, "gone")}
+	_, _, err := ResolveProject(t.Context(), get, local, "c-abc", "c-abc:p-1")
+	ce := codeOf(t, err)
+	assert.Equal(t, clierr.CodeNotFound, ce.Code)
+	assert.Equal(t, "project not found: 'c-abc:p-1'; you can read no project on cluster 'c-abc'; a cluster owner or a Rancher administrator grants project roles", ce.Message)
+}
+
+// TestResolveProjectValuesThatAreNotTheQualifiedForm asserts a value with a
+// colon that is not <cluster id>:<project id> is NOT_FOUND with the message
+// every other value gets, and sends no GET.
+func TestResolveProjectValuesThatAreNotTheQualifiedForm(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{":p-1", "c-abc:", ":"} {
+		t.Run(v, func(t *testing.T) {
+			t.Parallel()
+			_, get := projectFixture(t, steveProject("c-abc", "p-1", "web"))
+			local := &fakeCluster{getObj: &unstructured.Unstructured{Object: map[string]any{}}}
+			_, _, err := ResolveProject(t.Context(), get, local, "c-abc", v)
+			ce := codeOf(t, err)
+			assert.Equal(t, clierr.CodeNotFound, ce.Code)
+			assert.Equal(t, "project not found: "+clierr.ShellQuote(v)+"; it is not among the projects you can read on cluster 'c-abc'; pass a project id or display name", ce.Message)
+			assert.Empty(t, local.gets)
+		})
+	}
+}

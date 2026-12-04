@@ -208,6 +208,7 @@ func TestUserTextKeepsEveryServerValueOnItsLine(t *testing.T) {
 			"Roles.Global[].DisplayName":           "a role line prints the role, the principal and the binding",
 			"Roles.Clusters[].Roles[].DisplayName": "a role line prints the role, the principal and the binding",
 			"Roles.Projects[].Roles[].DisplayName": "a role line prints the role, the principal and the binding",
+			"Roles.Projects[].Cluster":             "carried in json and yaml only; the PROJECT line prints <cluster id>:<project id>",
 		},
 	}
 	typ := reflect.TypeFor[userResult]()

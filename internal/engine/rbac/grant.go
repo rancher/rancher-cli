@@ -10,6 +10,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/engine/rbac/complete"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
@@ -186,7 +187,7 @@ func (c grantCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, ru
 	fields := map[string]any{scope.RoleField: role}
 	switch scope.Kind {
 	case ScopeProject:
-		fields["projectName"] = scope.Cluster + ":" + scope.ProjectID
+		fields["projectName"] = projects.QualifiedID(scope.Cluster, scope.ProjectID)
 	case ScopeCluster:
 		fields["clusterName"] = scope.Cluster
 	}

@@ -367,7 +367,7 @@ func TestGlobalFlagUsageTexts(t *testing.T) {
 	want := map[string]string{
 		"config":    "path to the config directory",
 		"output":    "table|wide|json|yaml|name|template=<go-template>",
-		"project":   "the project, by id or display name, on the cluster given by --cluster (only commands that take --project accept it)",
+		"project":   "the project, by id, display name or <cluster id>:<project id> (only commands that take --project accept it)",
 		"read-only": "refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it",
 	}
 	got := map[string]string{}

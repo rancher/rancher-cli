@@ -47,7 +47,7 @@ GLOBAL FLAGS:
    --no-input                  never prompt; fail with an error when the input is ambiguous
    --output string, -o string  table|wide|json|yaml|name|template=<go-template>
    --profile string            the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too
-   --project string            the project, by id or display name, on the cluster given by --cluster (only commands that take --project accept it)
+   --project string            the project, by id, display name or <cluster id>:<project id> (only commands that take --project accept it)
    --read-only                 refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it
    --version, -v               print the version
    --yes                       confirm a destructive change

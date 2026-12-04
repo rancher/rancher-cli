@@ -179,9 +179,11 @@ func (c deleteCmd) fetch(ctx context.Context, in runtime.Input) (client engine.C
 	if err != nil {
 		return nil, "", "", nil, "", err
 	}
+	typed := name
+	name = handleName(ctx, c.clients, c.k, ns, name)
 	obj, err = client.Get(ctx, c.k.GVR, ns, name)
 	if err != nil {
-		return client, ns, name, nil, effectCluster, lookupHandle(ctx, c.clients, client, c.k, ns, name, err)
+		return client, ns, name, nil, effectCluster, lookupHandle(ctx, c.clients, client, c.k, ns, typed, err)
 	}
 	return client, ns, name, obj, effectCluster, nil
 }

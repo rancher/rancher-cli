@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -367,5 +368,40 @@ func TestReadProvenanceInheritedRoleTemplatesNullVersusEmpty(t *testing.T) {
 			assert.True(t, present, "the field is present as null, never omitted")
 			assert.Nil(t, v)
 		}
+	}
+}
+
+// TestParseProjectNameReadsTheStoredName asserts parseProjectName reads the
+// projectName of a binding as Rancher's controllers do. The table has a name
+// with both parts, a name with an empty part, a name with no colon and an
+// empty name; a name with no colon or with an empty cluster or project gives
+// nil.
+func TestParseProjectNameReadsTheStoredName(t *testing.T) {
+	t.Parallel()
+	rows := []struct {
+		name    string
+		input   string
+		cluster string
+		project string
+		isNil   bool
+	}{
+		{name: "both parts", input: "c-1:p-1", cluster: "c-1", project: "p-1"},
+		{name: "empty project", input: "c-1:", isNil: true},
+		{name: "empty cluster", input: ":p-1", isNil: true},
+		{name: "no colon", input: "nocolon", isNil: true},
+		{name: "empty", input: "", isNil: true},
+		{name: "longer stored value", input: strings.Join([]string{"c-1", "p-1", "x"}, ":"), cluster: "c-1", project: "p-1:x"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			got := parseProjectName(row.input)
+			if row.isNil {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, projectRef{Cluster: row.cluster, Project: row.project}, *got)
+		})
 	}
 }

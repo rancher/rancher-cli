@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -113,9 +114,13 @@ func collectionRefusal(r Request, err error) error {
 	}
 }
 
-// ResolveProject maps v, a project id or display name, to one project the
-// caller can read on clusterID. When v is one project's id and also other
-// projects' display name, the id wins and warning names the others. When nothing matches, one GET by id
+// ResolveProject maps v, a project id, a display name or a
+// <cluster id>:<project id> value, to one project the caller can read on
+// clusterID. When v is one project's id and also other projects' display name,
+// the id wins and warning names the others. A value that matches no id or
+// display name as a whole and has the <cluster id>:<project id> form is read
+// as the project with the id after the colon; the cluster id in the value must
+// be clusterID, or the error is VALIDATION. When nothing matches, one GET by id
 // through the local cluster covers a project steve's cache has not listed
 // yet; its 403 returns an RBAC error with the candidates of that NOT_FOUND
 // error, and its 404 returns it.
@@ -170,11 +175,29 @@ func resolveProject(ctx context.Context, get Getter, local engine.ClusterClient,
 		return Project{Cluster: clusterID, ID: id, DisplayName: display[id]}, warning, nil
 	}
 	ce, ok := errors.AsType[*clierr.Error](err)
-	if !ok || ce.Code != clierr.CodeNotFound || len(validation.IsDNS1123Subdomain(v)) > 0 {
+	if !ok || ce.Code != clierr.CodeNotFound {
+		return Project{}, "", err
+	}
+	byID := v
+	if _, qualifiedProject, qualified := projects.ParseQualifiedID(v); qualified {
+		if mismatch := projects.OtherClusterError(v, clusterID); mismatch != nil {
+			return Project{}, "", mismatch
+		}
+		if slices.Contains(ids, qualifiedProject) {
+			return Project{Cluster: clusterID, ID: qualifiedProject, DisplayName: display[qualifiedProject]}, "", nil
+		}
+		byID = qualifiedProject
+		if len(list) > 0 {
+			ce = ce.WithMessage(fmt.Sprintf("project not found: %s; no project with the id %s is among the projects you can read on cluster %s",
+				clierr.ShellQuote(v), clierr.ShellQuote(qualifiedProject), c))
+			err = ce
+		}
+	}
+	if len(validation.IsDNS1123Subdomain(byID)) > 0 {
 		return Project{}, "", err
 	}
 	projectKind, _ := kinds.Lookup("project")
-	obj, gerr := local.Get(ctx, projectKind.GVR, clusterID, v)
+	obj, gerr := local.Get(ctx, projectKind.GVR, clusterID, byID)
 	if gerr != nil {
 		if ge, ok := errors.AsType[*clierr.Error](gerr); ok {
 			switch ge.Code {
@@ -187,7 +210,7 @@ func resolveProject(ctx context.Context, get Getter, local engine.ClusterClient,
 		return Project{}, "", gerr
 	}
 	dn, _, _ := unstructured.NestedString(obj.Object, "spec", "displayName")
-	return Project{Cluster: clusterID, ID: v, DisplayName: dn}, "", nil
+	return Project{Cluster: clusterID, ID: byID, DisplayName: dn}, "", nil
 }
 
 // ProjectNamespaces returns the names of projectID's namespaces on

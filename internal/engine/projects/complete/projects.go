@@ -17,8 +17,8 @@ func ProjectSource() completion.Source {
 }
 
 // ProjectIDSource is the project kind's name source for the generated
-// get, patch and delete verbs, which address a project by its id only:
-// the same read, ids only, each described by its display name.
+// get, patch and delete verbs, which take a project id: the same read,
+// offering ids only, each described by its display name.
 func ProjectIDSource() completion.Source {
 	return completion.Source{Claim: claimProjects, Complete: completeProjectIDs}
 }

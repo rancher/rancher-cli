@@ -1072,6 +1072,19 @@ display name is on: in the message when there are 10 or fewer, and with more,
 the message gives the number and `candidates` lists the first 10 by id; it never
 picks one.
 
+A project can also be typed as `<cluster id>:<project id>`, the form `inspect
+user` and the PROJECT column of `get projectroletemplatebindings` print. For
+`--project` and `inspect project` the typed value is matched as a whole first,
+as an id and then as a display name; a value that matches neither and has this
+form is read as the project with the id after the colon. `get`, `patch` and
+`delete` of a project take a project id, which can be written in this form;
+they do not match a display name, and when the value is the display name of a
+project, the error names that project. `--cluster` is still required, and the
+cluster it names must be the cluster id in the value, or the command fails with
+`VALIDATION`. With `--project` and no `--cluster` the command also fails with
+`VALIDATION`; when you can read the project, the message names the cluster id
+in the value.
+
 What `--project` does: a list shows only objects in the project's namespaces,
 and an object you name or change must be in one of them. A namespace belongs to
 the project its `field.cattle.io/projectId` annotation (`<cluster>:<project>`)
@@ -3601,7 +3614,10 @@ CLI asks it). The output puts the user's id and names, group memberships (as
 Rancher last refreshed them, which also happens at login) and role bindings at
 global, cluster and project level into one document. If reading group
 memberships fails, the role binding sections are left out too, because without
-the groups the CLI cannot confirm the role bindings are complete.
+the groups the CLI cannot confirm the role bindings are complete. A project
+entry has `project`, written `<cluster id>:<project id>`, and `cluster`, the
+cluster id. `cluster` is left out when the `projectName` of the entry's
+bindings has no cluster id or no project id.
 
 ## Access management
 

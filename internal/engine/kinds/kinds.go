@@ -615,7 +615,7 @@ var table = []Kind{
 		SteveReadOnForbidden: true,
 
 		Handle:  &Handle{Arg: "id", Lookup: []HandleField{{Path: []string{"spec", "displayName"}, Label: "display name"}}},
-		ArgDesc: "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id)",
+		ArgDesc: "project id (p-xxxxx when Rancher generated it; a project created with `rancher create project <id>` has that id), or <cluster id>:<project id>, whose cluster id must be the one --cluster gives",
 
 		// The preview of the namespaces Rancher deletes or keeps, and the wait
 		// for the backing namespace, come from the project object.

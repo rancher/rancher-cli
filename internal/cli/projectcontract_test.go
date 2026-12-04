@@ -537,6 +537,35 @@ func TestProjectContract(t *testing.T) {
 				}
 			}
 
+			// The form the CLI prints for a project, <cluster id>:<project id>,
+			// reaches the same project with the same single collection read.
+			qualified := append(h.contractArgs(d, true), "--project", "c-abc:p-xyz")
+			for _, argv := range [][]string{qualified, before(qualified, words)} {
+				r := h.run(t, argv...)
+				assert.Equal(t, 1, r.count(contractProjectPath), "%v: one project collection read on the typed cluster: %v", argv, r.requests)
+				assert.Zero(t, r.count(contractLocalList), "%v: no project LIST through local", argv)
+				assert.Nil(t, r.err, "%v: the command runs to the end against the fake", argv)
+				assert.Zero(t, r.exit, "%v", argv)
+				require.NotEmpty(t, r.reads, "%v: the command read the project it takes", argv)
+				for _, c := range r.reads {
+					assert.Equal(t, "c-abc", c, "%v: the project is read on the cluster given by --cluster", argv)
+				}
+			}
+
+			other := h.run(t, append(h.contractArgs(d, true), "--project", "c-def:p-def")...)
+			require.NotNil(t, other.err, "%s with the form of another cluster: %s %s", d.Name, other.stdout, other.stderr)
+			assert.Equal(t, "VALIDATION", other.err.Code)
+			assert.Equal(t, "the project 'c-def:p-def' names cluster 'c-def', but --cluster names cluster 'c-abc'; give the same cluster id in the project and in --cluster, or give only the project id", other.err.Message)
+			assert.Equal(t, validationExit, other.exit)
+			assert.Equal(t, 1, other.count(contractProjectPath), "%s: the lookup lists the projects of the typed cluster only: %v", d.Name, other.requests)
+
+			noCluster := h.run(t, append(h.contractArgs(d, false), "--project", "c-abc:p-xyz")...)
+			require.NotNil(t, noCluster.err, "%s without --cluster: %s %s", d.Name, noCluster.stdout, noCluster.stderr)
+			assert.Equal(t, "VALIDATION", noCluster.err.Code)
+			assert.Equal(t, "--cluster is required with --project; the project 'c-abc:p-xyz' is on cluster 'c-abc' - pass --cluster 'c-abc'", noCluster.err.Message)
+			assert.Equal(t, []string{"GET /v1/management.cattle.io.projects", "GET /v1/management.cattle.io.clusters"}, noCluster.requests,
+				"%s without --cluster: only the two steve collection reads", d.Name)
+
 			r := h.run(t, append(h.contractArgs(d, false), "--project", "p-xyz")...)
 			require.NotNil(t, r.err, "%s without --cluster: %s %s", d.Name, r.stdout, r.stderr)
 			assert.Equal(t, "VALIDATION", r.err.Code)

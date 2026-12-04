@@ -11,6 +11,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/output"
@@ -75,7 +76,8 @@ func (c *userCmd) Describe() runtime.Descriptor {
 			"Each row has the same fields as a member row in inspect cluster and inspect project " +
 			"(principal, displayName, role, binding (the name of the GlobalRoleBinding, ClusterRoleTemplateBinding " +
 			"or ProjectRoleTemplateBinding), and system); clusters and projects group the rows by cluster or project, " +
-			"with a displayName when it can be looked up for that entry. " +
+			"with a displayName when it can be looked up for that entry. A project entry has project, which is " +
+			"<cluster id>:<project id> (the form --project takes), and cluster, the cluster id. " +
 			"Roles can be bound to the user's groups; when reading the groups fails, all three role sections " +
 			"are left out too (they could not be complete) and are recorded in data.degraded with groups.",
 		CommandType: runtime.ReadOnly,
@@ -336,12 +338,15 @@ func collectRoles(ctx context.Context, mgmt engine.ClusterClient, get steve.Gett
 	default:
 		entries := make([]rolesProject, 0, len(projectGroups))
 		for _, g := range projectGroups {
-			clusterID, projectID, _ := strings.Cut(g.ID, ":")
-			displayName, derr := projectDisplayName(ctx, mgmt, clusterID, projectID)
-			if derr != nil {
-				return rolesResult{}, nil, derr
+			entry := rolesProject{Project: g.ID, Roles: g.Rows}
+			if clusterID, projectID, found := projects.ReadStoredProjectName(g.ID); found && clusterID != "" && projectID != "" {
+				displayName, derr := projectDisplayName(ctx, mgmt, clusterID, projectID)
+				if derr != nil {
+					return rolesResult{}, nil, derr
+				}
+				entry.Cluster, entry.DisplayName = clusterID, displayName
 			}
-			entries = append(entries, rolesProject{Project: g.ID, DisplayName: displayName, Roles: g.Rows})
+			entries = append(entries, entry)
 		}
 		roles.Projects = &entries
 	}
@@ -452,6 +457,7 @@ type rolesCluster struct {
 
 type rolesProject struct {
 	Project     string           `json:"project"`
+	Cluster     string           `json:"cluster,omitempty"`
 	DisplayName string           `json:"displayName,omitempty"`
 	Roles       []rbac.MemberRow `json:"roles"`
 }

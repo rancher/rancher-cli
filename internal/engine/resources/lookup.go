@@ -11,6 +11,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -41,6 +42,52 @@ type handleMatch struct {
 	labels   []string
 }
 
+// handleName is the name a generated verb sends for the typed argument. For a
+// project, a <cluster id>:<project id> value whose cluster id is ns, the
+// cluster the verb acts on, is sent as the id after the colon. As for
+// --project, the whole typed value comes first: it is sent as typed when it
+// is the display name of a project on ns, or when the projects cannot be
+// listed. When it is a display name, no project has it as an id, and the
+// error names the project that has the display name. Any other value is sent
+// as typed.
+func handleName(ctx context.Context, clients engine.ClusterClientFactory, k kinds.Kind, ns, typed string) string {
+	if k.Key != "project" {
+		return typed
+	}
+	cluster, project, ok := projects.ParseQualifiedID(typed)
+	if !ok || cluster != ns {
+		return typed
+	}
+	lister, ok := clients.(engine.ProjectNameLister)
+	if !ok {
+		return typed
+	}
+	lctx, cancel := context.WithTimeout(ctx, handleLookupTimeout)
+	defer cancel()
+	refs, err := lister.ListProjects(lctx, ns)
+	if err != nil || lctx.Err() != nil {
+		return typed
+	}
+	if slices.ContainsFunc(refs, func(r engine.ProjectRef) bool { return r.DisplayName == typed }) {
+		return typed
+	}
+	return project
+}
+
+// otherClusterProject returns the VALIDATION error when typed is not the
+// display name of any project and has the <cluster id>:<project id> form with
+// a cluster id other than ns, the cluster the verb acts on. For any other
+// value it returns err.
+func otherClusterProject(k kinds.Kind, ns, typed string, err error) error {
+	if k.Key != "project" {
+		return err
+	}
+	if mismatch := projects.OtherClusterError(typed, ns); mismatch != nil {
+		return mismatch
+	}
+	return err
+}
+
 // lookupHandle adds what the caller needs to a miss on a kind whose
 // argument is an id: when the typed text is another field of an object, the
 // message names that object's id, the candidates list the matches and the
@@ -69,8 +116,11 @@ func lookupHandle(ctx context.Context, clients engine.ClusterClientFactory, clie
 	lctx, cancel := context.WithTimeout(ctx, handleLookupTimeout)
 	defer cancel()
 	matches, ok := findHandleMatches(lctx, clients, client, k, ns, typed)
-	if !ok || lctx.Err() != nil || len(matches) == 0 {
+	if !ok || lctx.Err() != nil {
 		return err
+	}
+	if len(matches) == 0 {
+		return otherClusterProject(k, ns, typed, err)
 	}
 	slices.SortFunc(matches, func(a, b handleMatch) int { return strings.Compare(a.id, b.id) })
 

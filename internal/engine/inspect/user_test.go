@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"net/http"
 	"strings"
@@ -538,6 +539,7 @@ func TestInspectUserMalformedProjectBindingSurfacesWarning(t *testing.T) {
 	require.NotNil(t, r.Roles.Projects)
 	require.Len(t, *r.Roles.Projects, 1, "only the well-formed project renders")
 	assert.Equal(t, "c-1:p-1", (*r.Roles.Projects)[0].Project)
+	assert.Equal(t, "c-1", (*r.Roles.Projects)[0].Cluster)
 	assert.Contains(t, res.Warnings, "1 project role binding(s) left out because they name no project: prtb-broken")
 	assert.NotContains(t, res.Text, "PROJECT \n", "no blank project heading")
 }
@@ -647,4 +649,24 @@ func TestInspectUserUserAttributesRefused(t *testing.T) {
 		assert.Empty(t, r.Degraded)
 		require.NotNil(t, r.Roles.Global)
 	})
+}
+
+// TestInspectUserProjectEntryFields asserts a project entry of the JSON
+// output has the project as <cluster id>:<project id> and the cluster id as a
+// field of its own, and that the entry of a project name with no colon has no
+// cluster.
+func TestInspectUserProjectEntryFields(t *testing.T) {
+	t.Parallel()
+	whole, err := json.Marshal(rolesProject{Project: "c-1:p-1", Cluster: "c-1", DisplayName: "web"})
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(whole, &fields))
+	assert.Equal(t, "c-1:p-1", fields["project"])
+	assert.Equal(t, "c-1", fields["cluster"])
+
+	bare, err := json.Marshal(rolesProject{Project: "p-1"})
+	require.NoError(t, err)
+	fields = nil
+	require.NoError(t, json.Unmarshal(bare, &fields))
+	assert.NotContains(t, fields, "cluster")
 }

@@ -267,6 +267,7 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 			}
 			name = resolved
 		}
+		name = handleName(ctx, c.clients, c.k, ns, name)
 		var one *unstructured.Unstructured
 		var ans engine.TableAnswer
 		var waitSummary string
