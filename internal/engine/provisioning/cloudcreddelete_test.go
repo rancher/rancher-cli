@@ -559,10 +559,10 @@ func TestCloudCredentialDeleteResponseClasses(t *testing.T) {
 		{"404", refused(http.StatusNotFound, ""), clierr.CodeNotFound, false, "", "rancher get cloud-credential"},
 		{"409", refused(http.StatusConflict, ""), clierr.CodeConflict, false, "", ""},
 		{"422 in use", refused(http.StatusUnprocessableEntity, inUse), clierr.CodeValidation, false, "Cloud credential is currently referenced by provisioning cluster prod", ""},
-		{"500", unknown(http.StatusInternalServerError, ""), clierr.CodeGeneric, false, "did not say whether Rancher deleted the cloud credential", "rancher get cloud-credential 'cc-abcde'"},
-		{"502", unknown(http.StatusBadGateway, ""), clierr.CodeGeneric, false, "did not say whether Rancher deleted the cloud credential", ""},
-		{"504", unknown(http.StatusGatewayTimeout, ""), clierr.CodeGeneric, false, "did not say whether Rancher deleted the cloud credential", ""},
-		{"a lost response", &engine.ActionOutcomeUnknown{Err: clierr.New(clierr.CodeGeneric, "the connection failed")}, clierr.CodeGeneric, false, "no response arrived", ""},
+		{"500", unknown(http.StatusInternalServerError, ""), clierr.CodeGeneric, false, "the request to delete cloud credential 'cc-abcde' was sent, but whether the server applied the change is unknown (the server responded with 500)", "rancher get cloud-credential 'cc-abcde'"},
+		{"502", unknown(http.StatusBadGateway, ""), clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the server responded with 502)", ""},
+		{"504", unknown(http.StatusGatewayTimeout, ""), clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the server responded with 504)", ""},
+		{"a lost response", &engine.ActionOutcomeUnknown{Err: context.DeadlineExceeded}, clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the request timed out)", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -572,6 +572,7 @@ func TestCloudCredentialDeleteResponseClasses(t *testing.T) {
 			require.NotNil(t, ce)
 			assert.Equal(t, tc.code, ce.Code)
 			assert.Equal(t, tc.retryable, ce.Retryable)
+			assert.Equal(t, tc.code == clierr.CodeGeneric, ce.OutcomeUnknown, "only an unknown result sets OutcomeUnknown")
 			assert.Contains(t, ce.Message, tc.contains)
 			if tc.hint != "" {
 				assert.Contains(t, ce.Hint+ce.Message, tc.hint)

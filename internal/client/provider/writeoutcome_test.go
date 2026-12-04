@@ -365,7 +365,7 @@ func TestAWriteThatWasNotSentKeepsItsError(t *testing.T) {
 func TestMapWriteErrOfARequestThatWasNotWrittenKeepsItsError(t *testing.T) {
 	t.Parallel()
 	r := &dynamicClient{clusterID: "c-1"}
-	w := write{method: http.MethodPost, gvr: outcomeGVR, ns: "team-a", name: "web", written: func() bool { return false }}
+	w := write{method: http.MethodPost, gvr: outcomeGVR, ns: "team-a", name: "web", written: func(error) bool { return false }}
 	q := r.request("create", outcomeGVR, "team-a", "web")
 	timeout := r.mapWriteErr(t.Context(), w, &url.Error{Op: "Post", URL: "https://h", Err: context.DeadlineExceeded}, q)
 	ce := clierr.From(timeout)
@@ -376,13 +376,32 @@ func TestMapWriteErrOfARequestThatWasNotWrittenKeepsItsError(t *testing.T) {
 	assert.False(t, lost.OutcomeUnknown, lost.Message)
 }
 
+// TestMapWriteErrAsksWhetherTheRequestWasSentWithTheCallsError asserts that
+// mapWriteErr hands the call's own error to the function that reports whether
+// the server may have the whole request: a stop or a deadline during the last
+// write of an HTTP/2 request counts as sent only from that error. A stopped
+// call it reports as sent is OutcomeUnknown.
+func TestMapWriteErrAsksWhetherTheRequestWasSentWithTheCallsError(t *testing.T) {
+	t.Parallel()
+	r := &dynamicClient{clusterID: "c-1"}
+	var asked error
+	w := write{method: http.MethodPost, gvr: outcomeGVR, ns: "team-a", name: "web", written: func(err error) bool {
+		asked = err
+		return errors.Is(err, context.Canceled)
+	}}
+	stopped := &url.Error{Op: "Post", URL: "https://h", Err: context.Canceled}
+	ce := clierr.From(r.mapWriteErr(t.Context(), w, stopped, r.request("create", outcomeGVR, "team-a", "web")))
+	assert.Same(t, stopped, asked, "the call's error")
+	assert.True(t, ce.OutcomeUnknown, ce.Message)
+}
+
 // TestMapWriteErrKeepsAnErrorAlreadyClassified asserts that a written
 // request whose error is already a *clierr.Error, such as a certificate the
 // transport refused, keeps that error.
 func TestMapWriteErrKeepsAnErrorAlreadyClassified(t *testing.T) {
 	t.Parallel()
 	r := &dynamicClient{clusterID: "c-1"}
-	w := write{method: http.MethodPost, gvr: outcomeGVR, ns: "team-a", name: "web", written: func() bool { return true }}
+	w := write{method: http.MethodPost, gvr: outcomeGVR, ns: "team-a", name: "web", written: func(error) bool { return true }}
 	classified := clierr.New(clierr.CodeTLSTrust, "the server's certificate is not trusted")
 	got := r.mapWriteErr(t.Context(), w, classified, r.request("create", outcomeGVR, "team-a", "web"))
 	assert.Same(t, classified, got)

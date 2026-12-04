@@ -124,7 +124,7 @@ func TestAppActionReportsARefusedOperationPod(t *testing.T) {
 			ce := decodeErrorEnvelope(t, stderr)
 			assert.Equal(t, "GENERIC", ce.Code)
 			assert.False(t, ce.Retryable)
-			assert.Contains(t, ce.Message, "the answer did not say whether Rancher ran it")
+			assert.Contains(t, ce.Message, "was sent, but whether the server applied the change is unknown")
 			assert.NotContains(t, ce.Message, "Rancher created no operation")
 		})
 	}

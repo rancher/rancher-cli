@@ -371,10 +371,12 @@ func TestPodRefusalHidesTheValues(t *testing.T) {
 // with either code.
 var negativeTexts = []string{vapText, notReadyText}
 
-// TestOtherAnswersStayAnUnknownOutcomeIn500Form asserts every 500 response that
-// is not the refusal of the pod Rancher runs Helm in, and every 502 and 504,
-// stays GENERIC, not retryable, "did not say whether Rancher ran it" with the
-// operations hint, with one POST, for each action.
+// TestOtherAnswersStayAnUnknownOutcomeIn500Form asserts that every 500
+// response that is not the refusal of the pod Rancher runs Helm in, and every
+// 502 and 504, gives a GENERIC error that is not retryable and has
+// OutcomeUnknown set, a message that says it is unknown whether the server
+// applied the change, and the command that lists the operations as its hint.
+// Each action sends one POST.
 func TestOtherAnswersStayAnUnknownOutcomeIn500Form(t *testing.T) {
 	t.Parallel()
 	type row struct {
@@ -439,7 +441,8 @@ func TestOtherAnswersStayAnUnknownOutcomeIn500Form(t *testing.T) {
 				ce, _ := runPodAnswer(t, a, r.err(t), "v2.15.3", "")
 				assert.Equal(t, clierr.CodeGeneric, ce.Code)
 				assert.False(t, ce.Retryable)
-				assert.Contains(t, ce.Message, "the answer did not say whether Rancher ran it")
+				assert.True(t, ce.OutcomeUnknown)
+				assert.Contains(t, ce.Message, "was sent, but whether the server applied the change is unknown")
 				assert.NotContains(t, ce.Message, podRefused)
 				assert.Equal(t, clierr.Rancher+" get operations --cluster 'prod' --namespace 'web'", ce.Hint)
 			})

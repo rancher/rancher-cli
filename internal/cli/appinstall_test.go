@@ -227,7 +227,7 @@ func TestAppInstallOnePostPerAnswer(t *testing.T) {
 				assert.Equal(t, "GENERIC", ce.Code)
 				id := s.recorded()[0].body["charts"].([]any)[0].(map[string]any)["annotations"].(map[string]any)["cli.rancher.io/request-id"].(string)
 				assert.Contains(t, ce.Message, id)
-				assert.Contains(t, ce.Message, "the answer did not say whether Rancher ran it")
+				assert.Contains(t, ce.Message, "was sent, but whether the server applied the change is unknown")
 			}
 		})
 	}
@@ -613,7 +613,7 @@ func TestAppInstallActionTimeout(t *testing.T) {
 	ce := decodeErrorEnvelope(t, stderr)
 	assert.Equal(t, "GENERIC", ce.Code)
 	assert.False(t, ce.Retryable)
-	assert.Contains(t, ce.Message, "the answer did not say whether Rancher ran it (the request timed out)")
+	assert.Contains(t, ce.Message, "whether the server applied the change is unknown (the request timed out)")
 }
 
 // TestAppInstall500CarriesRancherMessage asserts a 500 answer to the install
@@ -632,7 +632,7 @@ func TestAppInstall500CarriesRancherMessage(t *testing.T) {
 	ce := decodeErrorEnvelope(t, stderr)
 	assert.Equal(t, "GENERIC", ce.Code)
 	assert.False(t, ce.Retryable)
-	assert.Contains(t, ce.Message, "(the server answered 500: failed to fetch chart: value <hidden> refused)")
+	assert.Contains(t, ce.Message, "(the server responded with 500: failed to fetch chart: value <hidden> refused)")
 	assert.NotContains(t, stdout+stderr, appCanary)
 }
 
@@ -649,11 +649,11 @@ func TestAppInstall500MessageShapes(t *testing.T) {
 		contains  string
 		noMessage bool
 	}{
-		"long":                   {`{"type":"error","message":"` + long + `"}`, "(the server answered 500: " + strings.Repeat("a", 190) + "<hidden", false},
+		"long":                   {`{"type":"error","message":"` + long + `"}`, "(the server responded with 500: " + strings.Repeat("a", 190) + "<hidden", false},
 		"blank":                  {`{"type":"error","message":"   "}`, "", true},
 		"array":                  {`["` + appCanary + `"]`, "", true},
 		"object without message": {`{"type":"error","code":"ServerError"}`, "", true},
-		"plain text":             {"chart fetch failed " + appCanary + "\nsecond line", "(the server answered 500: chart fetch failed <hidden>)", false},
+		"plain text":             {"chart fetch failed " + appCanary + "\nsecond line", "(the server responded with 500: chart fetch failed <hidden>)", false},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -667,7 +667,7 @@ func TestAppInstall500MessageShapes(t *testing.T) {
 			ce := decodeErrorEnvelope(t, stderr)
 			assert.Equal(t, "GENERIC", ce.Code)
 			if tc.noMessage {
-				assert.Contains(t, ce.Message, "(the server answered 500)")
+				assert.Contains(t, ce.Message, "(the server responded with 500)")
 			} else {
 				assert.Contains(t, ce.Message, tc.contains)
 			}

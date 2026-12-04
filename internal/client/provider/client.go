@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/client/kube"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -323,7 +324,7 @@ func (r *dynamicClient) Create(ctx context.Context, gvr schema.GroupVersionResou
 	}
 	ctx, cancel := opCtx(ctx)
 	defer cancel()
-	ctx, written := traceWrite(ctx)
+	ctx, written := httpx.TraceWrite(ctx)
 	opts := metav1.CreateOptions{FieldManager: kube.FieldManager}
 	if dryRun {
 		opts.DryRun = []string{metav1.DryRunAll}
@@ -341,7 +342,7 @@ func (r *dynamicClient) Update(ctx context.Context, gvr schema.GroupVersionResou
 	}
 	ctx, cancel := opCtx(ctx)
 	defer cancel()
-	ctx, written := traceWrite(ctx)
+	ctx, written := httpx.TraceWrite(ctx)
 	opts := metav1.UpdateOptions{FieldManager: kube.FieldManager}
 	if dryRun {
 		opts.DryRun = []string{metav1.DryRunAll}
@@ -367,7 +368,7 @@ func (r *dynamicClient) Delete(ctx context.Context, gvr schema.GroupVersionResou
 	}
 	ctx, cancel := opCtx(ctx)
 	defer cancel()
-	ctx, written := traceWrite(ctx)
+	ctx, written := httpx.TraceWrite(ctx)
 	// Without a propagationPolicy the server applies the default for that
 	// kind: a Job keeps its pods and the server's response carries a warning
 	// for each request. Every delete, the dry-run preview included, sends
@@ -428,7 +429,7 @@ func (r *dynamicClient) DeleteWithUID(ctx context.Context, gvr schema.GroupVersi
 	if err != nil {
 		return "", mapRequestErr(ctx, http.MethodDelete, err, req)
 	}
-	ctx, written := traceWrite(ctx)
+	ctx, written := httpx.TraceWrite(ctx)
 	res := r.tbl.Delete().AbsPath(segments...).SetHeader("Content-Type", "application/json").Body(body).Do(ctx)
 	// Error, not Raw, decodes a Status response into the *StatusError the
 	// status table reads.

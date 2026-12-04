@@ -8,12 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/client/httpx"
@@ -309,13 +307,10 @@ type actionClient struct {
 }
 
 func (a *actionClient) PostAction(ctx context.Context, path string, body []byte) ([]byte, error) {
-	// written records that the transport wrote the request, its body
-	// included: an error after that may come after the server ran the
-	// action, so its outcome is unknown.
-	var written atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) { written.Store(true) },
-	})
+	// written reports, from the call's error, whether the server may have the
+	// whole request: an error after that may come after the server ran the action,
+	// and its result is unknown.
+	ctx, written := httpx.TraceWrite(ctx)
 	req, err := kube.NewWriteRequest(ctx, http.MethodPost, a.base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -327,7 +322,7 @@ func (a *actionClient) PostAction(ctx context.Context, path string, body []byte)
 	req.Header.Set("Content-Type", "application/json")
 	resp, respBody, err := doBounded(a.hc, req)
 	if err != nil {
-		if written.Load() {
+		if written(err) {
 			return nil, &engine.ActionOutcomeUnknown{Err: err}
 		}
 		if ce := tlstrust.TypedError(err); ce != nil {

@@ -818,10 +818,12 @@ func TestCloudCredentialResponseClasses(t *testing.T) {
 		{"422", refused(http.StatusUnprocessableEntity, echo), clierr.CodeValidation, false, "bad value <hidden> here"},
 		{"harvester parser error", unknown(http.StatusInternalServerError, harvester("failed to get tokens from kubeconfig: yaml: line 3: "+ccwSecret)), clierr.CodeValidation, false, "Rancher could not read the tokens"},
 		{"harvester expired token", unknown(http.StatusInternalServerError, harvester("token kubeconfig-user-x is expired")), clierr.CodeValidation, false, "token kubeconfig-user-x is expired"},
-		{"other 500", unknown(http.StatusInternalServerError, echo), clierr.CodeGeneric, false, "check with"},
-		{"502", unknown(http.StatusBadGateway, ""), clierr.CodeGeneric, false, "check with"},
-		{"504", unknown(http.StatusGatewayTimeout, ""), clierr.CodeGeneric, false, "check with"},
-		{"a lost response", &engine.ActionOutcomeUnknown{Err: clierr.New(clierr.CodeGeneric, "the connection failed")}, clierr.CodeGeneric, false, "check with"},
+		{"other 500", unknown(http.StatusInternalServerError, echo), clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the server responded with 500: bad value <hidden> here); before you run the command again, check with: "},
+		{"502", unknown(http.StatusBadGateway, ""), clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the server responded with 502)"},
+		{"504", unknown(http.StatusGatewayTimeout, ""), clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the server responded with 504)"},
+		{"a lost response", &engine.ActionOutcomeUnknown{Err: errors.New("read: connection reset by peer")}, clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the connection failed)"},
+		{"a response with no id", &engine.ActionOutcomeUnknown{Err: clierr.New(clierr.CodeGeneric, "the server's response has no cloud credential id")}, clierr.CodeGeneric, false,
+			"was sent, but whether the server applied the change is unknown (the server's response has no cloud credential id)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -831,6 +833,7 @@ func TestCloudCredentialResponseClasses(t *testing.T) {
 			require.NotNil(t, ce)
 			assert.Equal(t, tc.code, ce.Code)
 			assert.Equal(t, tc.retryable, ce.Retryable)
+			assert.Equal(t, tc.code == clierr.CodeGeneric, ce.OutcomeUnknown, "only an unknown result sets OutcomeUnknown")
 			assert.Contains(t, ce.Message, tc.contains)
 			assert.NotContains(t, ce.Message+ce.Hint+stderr, ccwSecret)
 			assert.NotContains(t, ce.Message+ce.Hint+stderr, base64.StdEncoding.EncodeToString([]byte(ccwSecret)))

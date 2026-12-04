@@ -782,7 +782,7 @@ func (c *createCloudCredentialCmd) execute(ctx context.Context, body engine.Clou
 	id, err := client.Create(ctx, body)
 	if err != nil {
 		return runtime.Result{}, credentialError(err, filter, credentialRequest{
-			method: http.MethodPost, subject: "cloud credentials", done: "created", checkArg: displayName})
+			method: http.MethodPost, subject: "cloud credentials", verb: "create", checkArg: displayName})
 	}
 	name := strings.TrimPrefix(id, cloudCredNamespace+":")
 	ref := CloudCredRef{ID: cloudCredNamespace + ":" + name, SecretName: name, DisplayName: displayName, Driver: prefix}
@@ -836,14 +836,14 @@ func notReadableWarning(name string) string {
 }
 
 // credentialRequest names the Norman request an error is about: its method, how
-// the refusal names it, the verb of the outcome that is not known and the
-// argument of the hint that checks the credential.
+// the refusal names it, the verb of the request and the argument that names
+// the credential in the error of an unknown result and in its get command.
 type credentialRequest struct {
 	method  string
 	subject string
-	// done is the verb of the unknown outcome: "created", "changed" or
-	// "deleted".
-	done     string
+	// verb names the request in the error of an unknown result: "create",
+	// "update" or "delete".
+	verb     string
 	checkArg string
 	// existing is true for a request about a credential that exists: its 404
 	// points to the list of credentials.
@@ -869,17 +869,17 @@ func credentialError(err error, filter func(string) string, req credentialReques
 		if tail, ok := strings.CutPrefix(said, harvesterRefusalPrefix); ok {
 			return harvesterRefusal(tail, req.resendsKubeconfig)
 		}
-		cause := "no response arrived"
-		if status, ok := clierr.HTTPStatus(u.Err); ok {
-			cause = "Rancher responded with " + strconv.Itoa(status)
+		shown := engine.FilteredOutcome(req.method, u, filter)
+		cause := clierr.OutcomeCause(shown)
+		if _, hasStatus := clierr.HTTPStatus(u.Err); !hasStatus {
+			if ce, ok := errors.AsType[*clierr.Error](u.Err); ok {
+				// A 2xx response with no credential id in it: the error the
+				// client made for it says so.
+				cause = ce.Message
+			}
 		}
-		if said != "" {
-			cause += ": " + said
-		}
-		return clierr.New(clierr.CodeGeneric, clierr.Text(
-			"the request was sent, but the response did not say whether Rancher "+req.done+" the cloud credential ("+cause+")",
-			clierr.Lead("; before you try again, check with: "),
-			clierr.NewCommand("get cloud-credential").Arg(req.checkArg))).WithRetryable(false)
+		sent := "the request to " + req.verb + " cloud credential " + clierr.ShellQuote(req.checkArg)
+		return clierr.UnknownOutcome(sent, cause, shown, clierr.NewCommand("get cloud-credential").Arg(req.checkArg))
 	}
 	return engine.FilterError(err, filter)
 }
@@ -1128,7 +1128,7 @@ func (c *patchCloudCredentialCmd) execute(ctx context.Context, run patchRun) (ru
 	}
 	if err := client.Update(ctx, cloudCredNamespace+":"+run.secretName, run.body); err != nil {
 		return runtime.Result{}, credentialError(err, run.filter, credentialRequest{
-			method: http.MethodPut, subject: "cloud credentials", done: "changed", checkArg: run.secretName,
+			method: http.MethodPut, subject: "cloud credentials", verb: "update", checkArg: run.secretName,
 			existing: true, resendsKubeconfig: run.resendsKubeconfig})
 	}
 	if run.displayName != "" {
@@ -1385,7 +1385,7 @@ func (c *deleteCloudCredentialCmd) execute(ctx context.Context, run deleteRun) (
 	}
 	if err := creds.Delete(ctx, cloudCredNamespace+":"+run.secretName); err != nil {
 		return runtime.Result{}, credentialError(err, engine.NewTextFilter(nil, true), credentialRequest{
-			method: http.MethodDelete, subject: "cloud credentials", done: "deleted", checkArg: run.secretName, existing: true})
+			method: http.MethodDelete, subject: "cloud credentials", verb: "delete", checkArg: run.secretName, existing: true})
 	}
 	res := runtime.Result{Kind: "CloudCredential", Data: createdCredentialRows{ref}}
 	client, err := c.clients.Cluster(ctx, engine.LocalCluster)

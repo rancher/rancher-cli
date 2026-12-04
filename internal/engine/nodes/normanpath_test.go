@@ -650,9 +650,9 @@ func TestNormanExecuteRefusesWhenTheActionIsGone(t *testing.T) {
 // TestNormanPostResponses asserts what each response to the one action request
 // ends with: 2xx accepted, 403, 404 and 422 as the status table gives them, a
 // 409 as a retryable CONFLICT, and 500, 502, 504 and an error after the request
-// was written as an outcome that is unknown, GENERIC and not retryable with the
-// committed details and the command that reads the management node. Each
-// response is one POST and never a retry.
+// was written as an outcome that is unknown: GENERIC, not retryable and with
+// OutcomeUnknown set, with the command that reads the management node as its
+// hint and no committed details. Each response is one POST and never a retry.
 func TestNormanPostResponses(t *testing.T) {
 	t.Parallel()
 	for _, c := range commandsUnderTest {
@@ -662,7 +662,7 @@ func TestNormanPostResponses(t *testing.T) {
 		}
 		recovery := clierr.NewCommand("get management-node").Arg("m-1").FlagValue("--cluster", "prod")
 		unknown := func(cause string) string {
-			return clierr.Text(sent+" was sent, but the answer did not say whether Rancher accepted it ("+cause+"); before you run the command again, read the management node", clierr.Lead(": "), recovery)
+			return clierr.Text(sent+" was sent, but whether the server applied the change is unknown ("+cause+"); ", clierr.Lead("before you run the command again, check with: "), recovery)
 		}
 		for _, tc := range []struct {
 			name      string
@@ -677,9 +677,9 @@ func TestNormanPostResponses(t *testing.T) {
 			{"404", 404, false, clierr.CodeNotFound, false, ""},
 			{"409", 409, false, clierr.CodeConflict, true, "Rancher reported a conflict (HTTP 409) on node worker-1; the request may or may not have been written; read the management node, then run the command again"},
 			{"422", 422, false, clierr.CodeValidation, false, ""},
-			{"500", 500, false, clierr.CodeGeneric, false, unknown("the server answered 500")},
-			{"502", 502, false, clierr.CodeGeneric, false, unknown("the server answered 502")},
-			{"504", 504, false, clierr.CodeGeneric, false, unknown("the server answered 504")},
+			{"500", 500, false, clierr.CodeGeneric, false, unknown("the server responded with 500: Rancher refused the action")},
+			{"502", 502, false, clierr.CodeGeneric, false, unknown("the server responded with 502: Rancher refused the action")},
+			{"504", 504, false, clierr.CodeGeneric, false, unknown("the server responded with 504: Rancher refused the action")},
 			{"connection dropped after the request", 0, true, clierr.CodeGeneric, false, unknown("the connection failed")},
 		} {
 			t.Run(c.name+" "+tc.name, func(t *testing.T) {
@@ -700,12 +700,13 @@ func TestNormanPostResponses(t *testing.T) {
 				ce := requireCLIError(t, err)
 				assert.Equal(t, tc.code, ce.Code)
 				assert.Equal(t, tc.retryable, ce.Retryable)
+				assert.Equal(t, tc.code == clierr.CodeGeneric, ce.OutcomeUnknown, "only an unknown result sets OutcomeUnknown")
 				if tc.message != "" {
 					assert.Equal(t, tc.message, ce.Message)
 				}
 				if tc.code == clierr.CodeGeneric {
 					assert.Equal(t, recovery.Field(), ce.Hint)
-					assert.Equal(t, clierr.CommittedContextDetails{Committed: true, ResourceKind: "node", ResourceName: "worker-1", Recovery: recovery.Field()}, ce.Details)
+					assert.Nil(t, ce.Details, "an unknown result carries no committed details")
 				}
 			})
 		}

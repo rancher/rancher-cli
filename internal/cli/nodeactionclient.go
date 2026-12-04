@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"net/url"
 	"slices"
-	"sync/atomic"
 
+	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/client/tlstrust"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -138,13 +137,10 @@ func (n *nodeActionClient) PostNodeAction(ctx context.Context, clusterID, nodeID
 		return clierr.New(clierr.CodeGeneric, fmt.Sprintf("internal error: %q is not a node action", string(action)))
 	}
 	path := normanNodesPath + "/" + normanNodeID(clusterID, nodeID) + "?action=" + string(action)
-	// written records that the transport wrote the request, its body
-	// included: an error after that may come after the server ran the
-	// action, so its outcome is unknown.
-	var written atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) { written.Store(true) },
-	})
+	// written reports, from the call's error, whether the server may have the
+	// whole request: an error after that may come after the server ran the action,
+	// and its result is unknown.
+	ctx, written := httpx.TraceWrite(ctx)
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -155,7 +151,7 @@ func (n *nodeActionClient) PostNodeAction(ctx context.Context, clusterID, nodeID
 	}
 	resp, respBody, err := doBounded(n.hc, req)
 	if err != nil {
-		if written.Load() {
+		if written(err) {
 			return &engine.ActionOutcomeUnknown{Err: err}
 		}
 		if ce := tlstrust.TypedError(err); ce != nil {

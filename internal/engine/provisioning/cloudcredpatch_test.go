@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -616,10 +617,10 @@ func TestCloudCredentialPatchResponseClasses(t *testing.T) {
 		{"404", false, refused(http.StatusNotFound, echo), clierr.CodeNotFound, false, "bad value <hidden> here", "rancher get cloud-credential"},
 		{"409", false, refused(http.StatusConflict, echo), clierr.CodeConflict, false, "bad value <hidden> here", ""},
 		{"422", false, refused(http.StatusUnprocessableEntity, echo), clierr.CodeValidation, false, "bad value <hidden> here", ""},
-		{"other 500", false, unknown(http.StatusInternalServerError, echo), clierr.CodeGeneric, false, "did not say whether Rancher changed the cloud credential", "rancher get cloud-credential 'cc-abcde'"},
-		{"502", false, unknown(http.StatusBadGateway, ""), clierr.CodeGeneric, false, "did not say whether Rancher changed the cloud credential", ""},
-		{"504", false, unknown(http.StatusGatewayTimeout, ""), clierr.CodeGeneric, false, "did not say whether Rancher changed the cloud credential", ""},
-		{"a lost response", false, &engine.ActionOutcomeUnknown{Err: clierr.New(clierr.CodeGeneric, "the connection failed")}, clierr.CodeGeneric, false, "no response arrived", ""},
+		{"other 500", false, unknown(http.StatusInternalServerError, echo), clierr.CodeGeneric, false, "the request to update cloud credential 'cc-abcde' was sent, but whether the server applied the change is unknown (the server responded with 500: bad value <hidden> here)", "rancher get cloud-credential 'cc-abcde'"},
+		{"502", false, unknown(http.StatusBadGateway, ""), clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the server responded with 502)", ""},
+		{"504", false, unknown(http.StatusGatewayTimeout, ""), clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the server responded with 504)", ""},
+		{"a lost response", false, &engine.ActionOutcomeUnknown{Err: io.ErrUnexpectedEOF}, clierr.CodeGeneric, false, "was sent, but whether the server applied the change is unknown (the connection failed)", ""},
 		{"harvester parser error", true, unknown(http.StatusInternalServerError, harvester("failed to get tokens from kubeconfig: yaml: line 3: "+ccwSecret)), clierr.CodeValidation, false, "Rancher could not read the tokens", ""},
 		{"harvester token in use", true, unknown(http.StatusInternalServerError, harvester("token kubeconfig-user-x is already in use by secret")), clierr.CodeValidation, false,
 			"Rancher refused the kubeconfig: token kubeconfig-user-x is already in use by secret; remove --from-file kubeconfigContent to keep the stored kubeconfig, or give a newly generated one", ""},
@@ -642,6 +643,7 @@ func TestCloudCredentialPatchResponseClasses(t *testing.T) {
 			require.NotNil(t, ce)
 			assert.Equal(t, tc.code, ce.Code)
 			assert.Equal(t, tc.retryable, ce.Retryable)
+			assert.Equal(t, tc.code == clierr.CodeGeneric, ce.OutcomeUnknown, "only an unknown result sets OutcomeUnknown")
 			assert.Contains(t, ce.Message, tc.contains)
 			if tc.hint != "" {
 				assert.Contains(t, ce.Hint+ce.Message, tc.hint)

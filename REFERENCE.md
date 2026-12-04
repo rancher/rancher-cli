@@ -2060,7 +2060,8 @@ The table lists the built-in drivers. For a driver with required fields, `create
   credential, which is when `rancher create cluster --cloud-credential` finds it.
   `--wait=false` skips the wait.
 - After a response of 500, 502 or 504, or a lost response, the credential may exist. The error
-  says so and is not retryable; check with `rancher get cloud-credentials` before you try again.
+  says so, is not retryable and has `outcomeUnknown: true`; check with its hint, `rancher get
+  cloud-credential <name>`, before you try again.
   A 500 from Rancher's Harvester kubeconfig check is a refusal and wrote nothing.
 
 A Harvester credential needs a kubeconfig whose tokens Rancher can check. Generate one without
@@ -2759,12 +2760,14 @@ App or the chart's content changed, the index cannot be read again, or an
 operation started since the preview; run the command again to see a new preview.
 This is a check before the request, not a precondition: without `--wait` nothing
 checks for a change after the request is sent, and the result says so. When the
-connection fails after the request was written, or the server answers 500, 502
-or 504 (a 500 that refuses the pod Rancher runs Helm in is the exception in the
-next paragraph), the CLI does not know whether Rancher ran the action. Every
-other status keeps its code from the error codes table. The CLI reports
-`GENERIC`, not retryable, with the command that lists the operations and the one
-that shows the App; read them before you run the command again, because a second
+connection fails, or the request times out or is stopped, after it was sent, or
+the server responds with 500, 502 or 504 (a 500 that refuses the pod Rancher
+runs Helm in is the exception in the next paragraph), the CLI does not know
+whether Rancher ran the action. Every other status keeps its code from the
+error codes table. The CLI reports `GENERIC`, not retryable, with
+`outcomeUnknown: true`. The hint is the command that lists the operations, and
+the message also names the command that shows the App; read them before you
+run the command again, because a second
 request runs Helm a second time. An install or an upgrade sends a request id in
 the chart's annotations (`cli.rancher.io/request-id`) and prints it in this
 error.
@@ -3545,7 +3548,7 @@ reason and message of the `Drained` condition.
 | Rancher's `actions` lacks the action | `VALIDATION`, with the text of the rules above when they name the case, else "Rancher does not offer to drain node <node> while it is <state>" (for stop-drain, "Rancher does not offer to stop the drain of node <node> while it is <state>"; with no state, "...: Rancher gave no state for the node") |
 | Rancher refuses the action, 403, 404 or 422 | `RBAC`, `NOT_FOUND` or `VALIDATION`; nothing was written |
 | Rancher responded 409 | `CONFLICT`, retryable; the request may or may not have been written. Read the management node first |
-| the action answered 500, 502 or 504, or the connection failed after the request was sent | `GENERIC`, not retryable, with `committed: true` and `rancher get management-node <id> --cluster <cluster>` as the recovery: read the management node before you run the command again |
+| Rancher's action responded with 500, 502 or 504, or the connection failed, or the request timed out or was stopped, after it was sent | `GENERIC`, not retryable, with `outcomeUnknown: true` and `rancher get management-node <id> --cluster <cluster>` as the hint, and no `details`: read the management node before you run the command again |
 
 The CLI treats an HTTP 409 from the action as CONFLICT; this has not been confirmed against a running Rancher.
 
@@ -4177,10 +4180,17 @@ then `--allow-deprecated` for a command whose stability is `deprecated`.
 command whose `destructive` is `dependsOnInput`, `rancher schema` lists
 `--apply` only, and the preview adds `--yes` when the change is destructive.
 
-`data.error.outcomeUnknown` is `true` on the error of a write whose request
-was sent and whose result the CLI does not know: the connection failed, or the
-request timed out or was stopped, after it was sent, or the server responded
-with 502 or 504, or with 500 or 503 and a body that is not a Kubernetes Status.
+`data.error.outcomeUnknown` is `true` on the error of a write the server may
+have received whole and whose result the CLI does not know: the connection
+failed, or the request timed out or was stopped, after it was sent, or the
+server responded with 502 or 504, or with 500 or 503 and a body that is not a
+Kubernetes Status. A request counts as sent when the CLI finished writing it.
+It also counts as sent when it timed out or was stopped after the CLI started
+to send it, unless the CLI saw the write of the request fail, because the
+server may have received all of it. The same applies when the server
+responded before it read the whole request and the command was stopped while
+the CLI read that response: the server may not have received all of it, and
+the CLI cannot tell.
 A proxy between the CLI and the Kubernetes API server, or the API server when a
 request runs past its own time limit, responds with 502 or 504 after the
 request may have reached the API server. Rancher's cluster proxy responds to a
@@ -4222,8 +4232,14 @@ label the request sent, which is also their `hint`. `create oidc-client`,
 secret may exist whose value was never shown, and how to rotate it (for
 `rotate-secret`, that the old value may have stopped working). `app install`, `app upgrade`, `app
 uninstall`, `extension install`, `extension upgrade`, `extension uninstall`,
-`node drain`, `node stop-drain` and the cloud credential writes say the same
-about a lost response in their message and do not carry the field. The field is
+`node drain` and `node stop-drain` through Rancher's node action, and the cloud
+credential writes, which send a Rancher action or a request to Rancher's Norman
+API, set the field too, and word their message the same way as the other
+writes. For these a 500 is an unknown result, because Rancher responds 500 to
+an error it meets after it started the work. The exceptions are a 500 that
+refuses the pod Rancher runs Helm in (see "A refused Helm pod") and a 500 from
+the Harvester kubeconfig check, which wrote nothing. A 503 keeps the code the
+error codes table gives it. The field is
 never set on a dry run, which changes nothing, or on a request that was not
 sent, such as one whose connection was refused. A command stopped after such a
 request was sent ends with `INTERRUPTED` and keeps the field, the message and

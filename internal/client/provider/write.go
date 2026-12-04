@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptrace"
-	"sync/atomic"
 
 	"github.com/rancher/rancher-cli/internal/client/kube"
 	"github.com/rancher/rancher-cli/internal/client/selfuser"
@@ -15,43 +13,19 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// traceWrite returns ctx with a trace that records whether net/http finished
-// writing a whole request of the call, its body included, and the function
-// that reports it. client-go sends a write once: it repeats only a GET after
-// a connection error. An error after the request was written may come
-// after the server applied the change. The hook runs when the request is
-// written into net/http's buffer, before the buffer is flushed to the
-// connection: a flush that fails is treated as written, and the result is
-// reported as unknown. A request whose write failed was not sent whole, and
-// the server cannot apply it; net/http may send it again on a new connection,
-// and that write is recorded too. Over HTTP/2 the hook is not called when the headers
-// could not be written, and is called with an error when a response that
-// arrives first stops the body: both read as not written. It runs after the
-// body is written, and a response can arrive before it: a status can be
-// mapped before the hook runs, whatever the status, and then reads as not
-// written.
-func traceWrite(ctx context.Context) (context.Context, func() bool) {
-	var written atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				written.Store(true)
-			}
-		},
-	})
-	return ctx, written.Load
-}
-
-// write is one write call of the client, as mapWriteErr words its error:
-// the object it writes, whether it is a dry run, whether the transport
-// wrote its request, and whether the caller cannot get the object (a delete
-// with a uid precondition), which leaves no get command to name.
+// write is one write call of the client, as mapWriteErr words its error: the
+// object it writes, whether it is a dry run, a function that reports from the
+// call's error whether the server may have the whole request (the function
+// httpx.TraceWrite returns), and whether the caller cannot get the object (a
+// delete with a uid precondition), which leaves no get command to name.
+// client-go sends a write once and repeats only a GET after a connection
+// error.
 type write struct {
 	method     string
 	gvr        schema.GroupVersionResource
 	ns, name   string
 	dryRun     bool
-	written    func() bool
+	written    func(err error) bool
 	unreadable bool
 }
 
@@ -75,7 +49,7 @@ func (r *dynamicClient) mapWriteErr(ctx context.Context, w write, err error, q *
 	if err == nil {
 		return nil
 	}
-	if w.dryRun || storesNothing[w.gvr.GroupResource()] || !w.written() || !outcomeUnknown(ctx, w.method, err, q) {
+	if w.dryRun || storesNothing[w.gvr.GroupResource()] || !w.written(err) || !outcomeUnknown(ctx, w.method, err, q) {
 		return mapRequestErr(ctx, w.method, err, q)
 	}
 	cause := clierr.OutcomeCause(err)

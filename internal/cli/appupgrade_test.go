@@ -344,7 +344,7 @@ func upgradeOnePostPerAnswer(t *testing.T) {
 				assert.Equal(t, "GENERIC", ce.Code)
 				id := s.recorded()[0].body["charts"].([]any)[0].(map[string]any)["annotations"].(map[string]any)["cli.rancher.io/request-id"].(string)
 				assert.Contains(t, ce.Message, id)
-				assert.Contains(t, ce.Message, "the answer did not say whether Rancher ran it")
+				assert.Contains(t, ce.Message, "was sent, but whether the server applied the change is unknown")
 			}
 		})
 	}

@@ -175,16 +175,32 @@ func trimQuotes(s string) string {
 }
 
 // FilterError returns err as a clierr.Error with the server text in its
-// message and hint passed through filter. Its code and retry advice are kept;
-// the cause is dropped, because its text is the server's response as it was
-// sent.
+// message and hint passed through filter. Its code, OutcomeUnknown and retry
+// advice are kept; the cause is dropped, because its text is the server's
+// response as it was sent.
 func FilterError(err error, filter func(string) string) error {
 	ce := clierr.From(err)
-	out := clierr.New(ce.Code, filter(ce.Message)).WithRetryable(ce.Retryable)
+	out := clierr.New(ce.Code, filter(ce.Message))
+	out.OutcomeUnknown = ce.OutcomeUnknown
+	out = out.WithRetryable(ce.Retryable)
 	if ce.Hint != "" {
 		out = out.WithHint(filter(ce.Hint))
 	}
 	return out
+}
+
+// FilteredOutcome returns the error that the message of the unknown result u
+// is made from, with the values the request carried hidden. For a response it
+// is the error clierr.ResponseError builds from the body after filter;
+// clierr.OutcomeCause reads its status and the server's text. For a failure
+// with no response it is u.Err as it is, which has no text of the server.
+// method is the method of the request.
+func FilteredOutcome(method string, u *ActionOutcomeUnknown, filter func(string) string) error {
+	status, ok := clierr.HTTPStatus(u.Err)
+	if !ok {
+		return u.Err
+	}
+	return clierr.ResponseError(method, status, FilterBody(u.Body, filter))
 }
 
 // RefusedError is the error for a write the server refused: the response

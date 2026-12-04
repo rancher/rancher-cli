@@ -246,40 +246,25 @@ func refused(path string, r *engine.ActionRefused, values Values) error {
 	return engine.RefusedError(http.MethodPost, path, r, values.filterFunc())
 }
 
-// outcomeUnknown is the error for an action request that was sent but whose
-// answer did not say whether Rancher ran it. It is not retryable: a second
-// request would run Helm a second time.
+// outcomeUnknown is the error for an action request that was sent and whose
+// response did not say whether Rancher ran it. It is clierr.UnknownOutcome,
+// with the command that lists the operations of the namespace as the command
+// to check with and as the hint. The message then names the app to read and
+// the request id that the revision carries. The server's text in the cause has
+// the values hidden. The error is not retryable: a second request would run
+// Helm a second time.
 func outcomeUnknown(t actionTarget, err error, values Values) error {
-	cause := outcomeCause(err)
+	shown := err
 	if u, ok := errors.AsType[*engine.ActionOutcomeUnknown](err); ok {
-		if said := clierr.FilteredServerMessage(u.Body, values.Filter); said != "" {
-			cause += ": " + said
-		}
+		shown = engine.FilteredOutcome(http.MethodPost, u, values.Filter)
 	}
-	parts := []any{fmt.Sprintf("the request for release %s was sent, but the answer did not say whether Rancher ran it (%s); "+
-		"before you run the command again, list the operations of the namespace and read the app",
-		clierr.ShellQuote(t.release), cause), clierr.Lead(": "), t.getApp()}
+	ce := clierr.UnknownOutcome("the request for release "+clierr.ShellQuote(t.release), clierr.OutcomeCause(shown), shown, t.getOperations())
+	parts := []any{"; then read the app", clierr.Lead(": "), t.getApp()}
 	if t.requestID != "" {
 		parts = append(parts, fmt.Sprintf("; this request's id is %s, and an app whose spec.chart.metadata.annotations hold %s: %s is the revision this request created",
 			t.requestID, annotationRequestID, t.requestID))
 	}
-	return clierr.New(clierr.CodeGeneric, clierr.Text(parts...)).WithRetryable(false).
-		WithHintCommand(t.getOperations())
-}
-
-// outcomeCause words the transport failure without the URL, which names
-// nothing the reader needs.
-func outcomeCause(err error) string {
-	if status, ok := clierr.HTTPStatus(err); ok {
-		return fmt.Sprintf("the server answered %d", status)
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "the request timed out"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "the request was cancelled"
-	}
-	return "the connection failed"
+	return ce.WithMessage(clierr.NoteOnce(ce.Message + clierr.Text(parts...)))
 }
 
 // Helm timeout bounds. The upper bound is the CLI's own: Rancher removes a

@@ -43,7 +43,7 @@ var errorCopies = []struct {
 	file, function, kind, reason string
 }{
 	{"internal/engine/userworkflow.go", "CommittedPartialSuccess", rebuiltError, "keeps OutcomeUnknown: it copies the field after it builds the error"},
-	{"internal/engine/valuefilter.go", "FilterError", rebuiltError, "drops OutcomeUnknown; its callers pass errors of the action and Norman clients and of reads, never a write of the cluster client"},
+	{"internal/engine/valuefilter.go", "FilterError", rebuiltError, "keeps OutcomeUnknown: it copies the field before it sets the retry advice"},
 	{"internal/engine/valuefilter.go", "RefusedError", rebuiltError, "drops OutcomeUnknown; it rebuilds a refusal of the action and Norman clients, which is never an unknown result"},
 	{"internal/engine/resources/deletewait.go", "deleteTarget.refusedReadError", rebuiltError, "drops OutcomeUnknown; it rebuilds the error of a read after the delete, never a write"},
 	{"internal/engine/resources/deleteproject.go", "readFailure", rebuiltError, "drops OutcomeUnknown; it rebuilds the error of a namespace read, never a write"},

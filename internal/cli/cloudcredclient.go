@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"net/url"
 	"strings"
-	"sync/atomic"
 
+	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/client/tlstrust"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -75,7 +74,7 @@ func (c *cloudCredentialClient) Create(ctx context.Context, body engine.CloudCre
 	}
 	if err := json.Unmarshal(answer, &created); err != nil || created.ID == "" {
 		return "", &engine.ActionOutcomeUnknown{Err: clierr.New(clierr.CodeGeneric,
-			"POST "+normanCloudCredentialsPath+" on the Rancher server responded with no cloud credential id")}
+			"the server's response has no cloud credential id")}
 	}
 	return created.ID, nil
 }
@@ -90,11 +89,13 @@ func (c *cloudCredentialClient) Delete(ctx context.Context, id string) error {
 	return err
 }
 
-// send sends one request and classifies the response. A 2xx response returns its
-// body. A 500, a 502, a 504 and an error once the request was written are an
-// *engine.ActionOutcomeUnknown; any other non-2xx response is an
-// *engine.ActionRefused. Each error's Err has the HTTP status and a fixed
-// text, never the response's text; the response is only in Body.
+// send sends one request and classifies the response. A 2xx response returns
+// its body. A 500, a 502, a 504 and an error once the server may have the
+// whole request (httpx.TraceWrite) are an *engine.ActionOutcomeUnknown; any
+// other non-2xx response is an *engine.ActionRefused. The Err of a response
+// has the HTTP status and a fixed text, never the response's text; the
+// response is only in Body. The Err of an error with no response is the
+// transport's error, which has no text of the server.
 func (c *cloudCredentialClient) send(ctx context.Context, method, path string, body engine.CloudCredentialBody) ([]byte, error) {
 	var payload io.Reader
 	if method != http.MethodDelete {
@@ -104,13 +105,10 @@ func (c *cloudCredentialClient) send(ctx context.Context, method, path string, b
 		}
 		payload = bytes.NewReader(raw)
 	}
-	// written records that the transport wrote the request, its body
-	// included: an error after that may come after the server ran it, so its
-	// outcome is unknown.
-	var written atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(httptrace.WroteRequestInfo) { written.Store(true) },
-	})
+	// written reports, from the call's error, whether the server may have the
+	// whole request: an error after that may come after the server ran it,
+	// and its result is unknown.
+	ctx, written := httpx.TraceWrite(ctx)
 	req, err := newCloudCredentialRequest(ctx, method, c.base+path, payload)
 	if err != nil {
 		return nil, clierr.New(clierr.CodeGeneric, "internal error: the cloud credential request cannot be built")
@@ -125,9 +123,8 @@ func (c *cloudCredentialClient) send(ctx context.Context, method, path string, b
 	prefix := method + " " + path + " on the Rancher server"
 	resp, respBody, err := doBounded(c.hc, req)
 	if err != nil {
-		if written.Load() {
-			return nil, &engine.ActionOutcomeUnknown{Err: clierr.New(clierr.CodeGeneric,
-				prefix+": the request was sent, but the connection failed before the response arrived")}
+		if written(err) {
+			return nil, &engine.ActionOutcomeUnknown{Err: err}
 		}
 		if ce := tlstrust.TypedError(err); ce != nil {
 			return nil, ce

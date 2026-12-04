@@ -69,8 +69,10 @@
   `oidc-client rotate-secret`, a client secret may exist whose value was never
   shown: rotate it as the message says. `app install`, `app upgrade`, `app
   uninstall`, `extension install`, `extension upgrade`, `extension uninstall`,
-  `node drain`, `node stop-drain` and the cloud credential writes say in their
-  `message` that the result is unknown, without the field.
+  `node drain`, `node stop-drain` and the cloud credential writes set the field
+  too; for them a 500 is an unknown result, except a 500 that refuses the pod
+  Rancher runs Helm in (`app` and `extension`) and a 500 from the Harvester
+  kubeconfig check of a cloud credential, which wrote nothing.
 
 - A temporary 403 from Kubernetes admission (the server could not check the
   request yet) is `GENERIC` and retryable. The message is the Status message,

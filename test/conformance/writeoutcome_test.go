@@ -48,7 +48,7 @@ var writeOutcomeExceptions = []struct {
 }
 
 // writeCallHit is one call of a client-go write method, with whether the
-// function it is in calls traceWrite and mapWriteErr.
+// function it is in calls httpx.TraceWrite and mapWriteErr.
 type writeCallHit struct {
 	function, method, at string
 	traced, mapped       bool
@@ -88,8 +88,10 @@ func clientGoPackages(paths []string) (map[string]bool, error) {
 // inPackage says another file of its package does, returns every call of a
 // method named in clientGoWriteMethods with the function declaration it is
 // in ("" at the package level), and whether that declaration calls
-// traceWrite and mapWriteErr anywhere in its body. A closure belongs to the
-// declaration it is written in.
+// httpx.TraceWrite (through the file's import name of httpx, as isTraceWrite
+// reads it) and mapWriteErr anywhere in its body. A TraceWrite of another
+// package or of the file's own package does not count. A closure belongs to
+// the declaration it is written in.
 func findClientGoWrites(path string, src any, inPackage bool) ([]writeCallHit, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, src, 0)
@@ -99,6 +101,7 @@ func findClientGoWrites(path string, src any, inPackage bool) ([]writeCallHit, e
 	if !inPackage && !importsClientGoClient(file) {
 		return nil, nil
 	}
+	dir, httpxName := filepath.ToSlash(filepath.Dir(path)), importName(file, httpxPath)
 	var hits []writeCallHit
 	for _, decl := range file.Decls {
 		function := ""
@@ -122,7 +125,7 @@ func findClientGoWrites(path string, src any, inPackage bool) ([]writeCallHit, e
 			case *ast.Ident:
 				name = fn.Name
 			}
-			traced = traced || name == "traceWrite"
+			traced = traced || isTraceWrite(call, dir, httpxName)
 			mapped = mapped || name == "mapWriteErr"
 			return true
 		})
@@ -136,7 +139,7 @@ func findClientGoWrites(path string, src any, inPackage bool) ([]writeCallHit, e
 
 // TestEveryClientGoWriteRecordsWhetherItWasSent asserts that every call of a
 // client-go write method, in a non-test Go file of a package that imports a
-// client-go client package, is in a function that calls traceWrite and
+// client-go client package, is in a function that calls httpx.TraceWrite and
 // mapWriteErr: a write whose response is lost then says the change may have
 // been applied. A function listed in writeOutcomeExceptions with its reason
 // is the only other case, and every listed function still makes such a call.
@@ -167,7 +170,7 @@ func TestEveryClientGoWriteRecordsWhetherItWasSent(t *testing.T) {
 				return l.file+" "+l.function+" "+l.method == key
 			})
 			if !listed && (!hit.traced || !hit.mapped) {
-				offenders = append(offenders, fmt.Sprintf("%s: %s in %q (traceWrite %t, mapWriteErr %t)", hit.at, hit.method, hit.function, hit.traced, hit.mapped))
+				offenders = append(offenders, fmt.Sprintf("%s: %s in %q (TraceWrite %t, mapWriteErr %t)", hit.at, hit.method, hit.function, hit.traced, hit.mapped))
 			}
 		}
 	}
@@ -180,22 +183,25 @@ func TestEveryClientGoWriteRecordsWhetherItWasSent(t *testing.T) {
 // TestTheClientGoWriteScanFindsEveryCall asserts the rule of
 // findClientGoWrites on small sources: a write method called in a file that
 // imports a client-go client package, or in a package another file of which
-// does, is found with whether its function calls traceWrite and
-// mapWriteErr; a closure counts for the declaration it is written in; a file
+// does, is found with whether its function calls httpx.TraceWrite and
+// mapWriteErr, never for a TraceWrite that is not the one of httpx; a
+// closure counts for the declaration it is written in; a file
 // that imports only a client-go package of types, and a file of a package
 // that imports no client package, have no hits.
 func TestTheClientGoWriteScanFindsEveryCall(t *testing.T) {
 	t.Parallel()
-	const imp = "package p\n\nimport \"k8s.io/client-go/dynamic\"\n\nvar _ dynamic.Interface\n\n"
+	const imp = "package p\n\nimport (\n\t\"k8s.io/client-go/dynamic\"\n\n\t\"github.com/rancher/rancher-cli/internal/client/httpx\"\n)\n\nvar _ dynamic.Interface\n\n"
 	for _, tc := range []struct {
 		name, src string
 		inPackage bool
 		want      []string
 	}{
-		{"a traced and mapped create", imp + "func (c *T) Create() error { ctx, w := traceWrite(nil); _, err := c.ri.Create(ctx); return c.mapWriteErr(w, err) }\n", false, []string{"T.Create Create true true"}},
+		{"a traced and mapped create", imp + "func (c *T) Create() error { ctx, w := httpx.TraceWrite(nil); _, err := c.ri.Create(ctx); return c.mapWriteErr(w, err) }\n", false, []string{"T.Create Create true true"}},
 		{"an update with neither", imp + "func (c *T) Update() error { _, err := c.ri.Update(nil); return err }\n", false, []string{"T.Update Update false false"}},
-		{"a delete that is only traced", imp + "func (c *T) Delete() error { traceWrite(nil); return c.ri.Delete(nil) }\n", false, []string{"T.Delete Delete true false"}},
-		{"a write in a closure", imp + "func f() { g := func() { traceWrite(nil); mapWriteErr(r.Post()) }; g() }\n", false, []string{"f Post true true"}},
+		{"a delete that is only traced", imp + "func (c *T) Delete() error { httpx.TraceWrite(nil); return c.ri.Delete(nil) }\n", false, []string{"T.Delete Delete true false"}},
+		{"a TraceWrite of another package", imp + "func (c *T) Create() error { ctx, w := kube.TraceWrite(nil); _, err := c.ri.Create(ctx); return c.mapWriteErr(w, err) }\n", false, []string{"T.Create Create false true"}},
+		{"a TraceWrite of the package", imp + "func (c *T) Create() error { ctx, w := TraceWrite(nil); _, err := c.ri.Create(ctx); return c.mapWriteErr(w, err) }\n", false, []string{"T.Create Create false true"}},
+		{"a write in a closure", imp + "func f() { g := func() { httpx.TraceWrite(nil); mapWriteErr(r.Post()) }; g() }\n", false, []string{"f Post true true"}},
 		{"an eviction", imp + "func (c *T) evict() error { return c.cs.PolicyV1().Evictions(\"ns\").Evict(nil, nil) }\n", false, []string{"T.evict Evict false false"}},
 		{"a request with a verb", "package p\n\nimport \"k8s.io/client-go/rest\"\n\nfunc f(r rest.Interface) { r.Verb(\"POST\").Do(nil) }\n", false, []string{"f Verb false false"}},
 		{"a file of a package that imports client-go", "package p\n\nfunc (c *T) Patch() error { return c.ri.Patch() }\n", true, []string{"T.Patch Patch false false"}},

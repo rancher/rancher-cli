@@ -221,12 +221,12 @@ type ActionClient interface {
 	// the server root, with the caller's credential, once: it never retries,
 	// whatever the answer or the transport error. It reads at most 1 MiB
 	// of the answer and returns the 2xx answer body. A 500, a 502 and a 504
-	// are an *ActionOutcomeUnknown, as is any error once the request was
-	// written: Rancher answers 500 for an error it meets after it started
-	// the run, and the cluster proxy may answer 502 or 504 after the
-	// cluster accepted the request. Every other non-2xx answer is an
-	// *ActionRefused. An error before the request was written sent
-	// nothing.
+	// are an *ActionOutcomeUnknown, as is any error once the server may have
+	// the whole request (httpx.TraceWrite): Rancher responds with 500 for an
+	// error it meets after it started the run, and the cluster proxy may
+	// respond with 502 or 504 after the cluster accepted the request. Every
+	// other non-2xx response is an *ActionRefused. An error before the server
+	// may have the whole request sent nothing.
 	PostAction(ctx context.Context, path string, body []byte) ([]byte, error)
 }
 
@@ -283,10 +283,11 @@ type NodeActionClient interface {
 	// PostNodeAction sends action once, with body, a JSON document, or with
 	// no body and no Content-Type header when body is nil. It never retries,
 	// whatever the response or the transport error. A 500, a 502 and a 504 are
-	// an *ActionOutcomeUnknown, as is any error once the request was written.
-	// Every other non-2xx response is an *ActionRefused. An error before the
-	// request was written sent nothing, and so does an action that is not
-	// one of the two NodeAction values.
+	// an *ActionOutcomeUnknown, as is any error once the server may have the
+	// whole request (httpx.TraceWrite). Every other non-2xx response is an
+	// *ActionRefused. An error before the server may have the whole request
+	// sent nothing, and so does an action that is not one of the two
+	// NodeAction values.
 	PostNodeAction(ctx context.Context, clusterID, nodeID string, action NodeAction, body []byte) error
 }
 
@@ -297,13 +298,15 @@ type NodeActionClientFactory interface {
 
 // ActionOutcomeUnknown is the error of a Rancher write sent once, a steve
 // action or a Norman request, whose request was sent but whose response did not
-// tell whether the server ran it: the connection failed or timed out after the
-// request was written, or the server responded with 500, 502 or 504. Err is the
-// transport error, or the server's response as clierr.ResponseError builds it,
-// whose status clierr.HTTPStatus reads; the cloud credential client builds Err
-// from the status and a fixed text only, so it has no server text. Body is
-// the server's response, read up to a bound, and a classifier hides the values
-// the request carried from it before it shows any of it.
+// tell whether the server ran it: the connection failed, or the call timed out
+// or was stopped, once the server may have had the whole request
+// (httpx.TraceWrite), or the server responded with 500, 502 or 504. Err
+// is the transport error, or the server's response as clierr.ResponseError
+// builds it, whose status clierr.HTTPStatus reads; the cloud credential client
+// builds the Err of a response from the status and a fixed text only, and it
+// has no server text. Body is the server's response, read up to a bound, and a
+// classifier hides the values the request carried from it before it shows any
+// of it (FilteredOutcome).
 type ActionOutcomeUnknown struct {
 	Err error
 	// Body is the body of the server's answer, read up to a bound; nil
@@ -336,11 +339,13 @@ func (e *ActionRefused) Unwrap() error { return e.Err }
 // CloudCredentialClient is the one client that sends Rancher's Norman cloud
 // credential requests: Rancher serves no other API that runs its credential
 // checks. Each method sends one request and never retries, whatever the
-// response or the transport error. A 500, a 502 or a 504, and an error once the
-// request was written, are an *ActionOutcomeUnknown; any other non-2xx response
-// is an *ActionRefused. Both carry an Err built from the HTTP status and a
-// fixed text only: never the response's text, which the caller reads from Body
-// and filters. An error before the request was written sent nothing.
+// response or the transport error. A 500, a 502 or a 504, and an error once
+// the server may have the whole request (httpx.TraceWrite), are an
+// *ActionOutcomeUnknown; any other non-2xx response is an *ActionRefused. The
+// Err of a response is built from the HTTP status and a fixed text only: never
+// the response's text, which the caller reads from Body and filters. The Err
+// of an error with no response is the transport's error. An error before the
+// server may have the whole request sent nothing.
 type CloudCredentialClient interface {
 	// Create sends a create and returns the id Rancher responded with. It decodes
 	// the id from the response and nothing else: the response may have decoded

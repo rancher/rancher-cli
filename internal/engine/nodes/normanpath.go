@@ -277,9 +277,11 @@ func (f found) normanExec(action kinds.NodeDrainAction, body []byte) runtime.Exe
 }
 
 // postError is the error of the action request. A response that does not say
-// whether Rancher accepted the request is GENERIC and not retryable, naming
-// the command that reads the management node. A 409 is retryable CONFLICT.
-// Every other refusal keeps the code of the status table.
+// whether Rancher accepted the request is clierr.UnknownOutcome, with the
+// command that reads the management node as the command to check with and as
+// the hint. It has no committed details: those say the server accepted a
+// write, and this write may not have been applied. A 409 is retryable
+// CONFLICT. Every other refusal keeps the code of the status table.
 func (f found) postError(err error, action kinds.NodeDrainAction) error {
 	if u, ok := errors.AsType[*engine.ActionOutcomeUnknown](err); ok {
 		recovery := f.t.recovery()
@@ -287,10 +289,7 @@ func (f found) postError(err error, action kinds.NodeDrainAction) error {
 		if action == kinds.NodeStopDrain {
 			sent = "the request to stop the drain of node " + f.t.node
 		}
-		text := clierr.Text(sent+" was sent, but the answer did not say whether Rancher accepted it ("+outcomeCause(u)+"); before you run the command again, read the management node",
-			clierr.Lead(": "), recovery)
-		details := clierr.CommittedContextDetails{Committed: true, ResourceKind: "node", ResourceName: f.t.node, Recovery: recovery.Field()}
-		return clierr.New(clierr.CodeGeneric, text).WithRetryable(false).WithHintCommand(recovery).WithDetails(details)
+		return clierr.UnknownOutcome(sent, clierr.OutcomeCause(u.Err), u.Err, recovery)
 	}
 	if r, ok := errors.AsType[*engine.ActionRefused](err); ok {
 		if status, ok := clierr.HTTPStatus(r.Err); ok && status == http.StatusConflict {
@@ -299,19 +298,4 @@ func (f found) postError(err error, action kinds.NodeDrainAction) error {
 		return r.Err
 	}
 	return err
-}
-
-// outcomeCause words the failure of a request that was sent without the URL,
-// which names nothing the reader needs.
-func outcomeCause(err error) string {
-	if status, ok := clierr.HTTPStatus(err); ok {
-		return fmt.Sprintf("the server answered %d", status)
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "the request timed out"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "the request was cancelled"
-	}
-	return "the connection failed"
 }
