@@ -161,3 +161,33 @@ func TestLiveCompletionUnderAProfileUsesThatProfilesLoginOrNothing(t *testing.T)
 	}
 	_ = url
 }
+
+// TestAuthStatusCompletesTheProfileNamesOnly asserts auth status <TAB> offers
+// exactly the profile names, in order and without the plugin logins, makes
+// no request and reads no credential, and that auth status resolves each
+// candidate as offered to that profile.
+func TestAuthStatusCompletesTheProfileNamesOnly(t *testing.T) {
+	srv, _ := profileCompletionEnv(t)
+	var mu sync.Mutex
+	var ops []string
+	t.Cleanup(config.SetIdentityObserverForTest(func(op string) {
+		mu.Lock()
+		defer mu.Unlock()
+		ops = append(ops, op)
+	}))
+	got := extractTokens(runNameLikeCompletion(t, []string{"auth", "status"}, ""))
+	assert.Equal(t, []string{"alice", "bob"}, got)
+	assert.Empty(t, srv.take(), "no request")
+	mu.Lock()
+	assert.NotContains(t, ops, "credentialsread", "no credential is read")
+	mu.Unlock()
+	dir, err := config.ResolveDir("")
+	require.NoError(t, err)
+	cfg, err := config.Load(config.FilePath(dir))
+	require.NoError(t, err)
+	for _, name := range got {
+		eff, err := cfg.EffectiveFor(config.NewFileStore(dir), config.NewArgumentSelection(name))
+		require.NoError(t, err, name)
+		assert.Equal(t, name, eff.ServerName, "auth status %s checks the profile offered", name)
+	}
+}

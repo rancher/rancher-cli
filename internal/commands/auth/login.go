@@ -48,7 +48,7 @@ type loginCmd struct {
 	// leave it unset.
 	tlsPreflight register.TLSPreflightFunc
 	// verify performs an authenticated self-read against the resolved token
-	// before it is persisted, and returns the token's owner. Follows
+	// before it is persisted, and returns the token's owner and login name. Follows
 	// tlsPreflight's own nil-skip idiom: production wiring sets it to
 	// provider.Owner; a test-constructed
 	// struct that leaves it nil never dials out for this check. Skipped
@@ -90,7 +90,7 @@ func NewLoginFor(dir string, sel config.Selection) runtime.Command {
 // loginVerifyFunc matches provider.Owner's shape: an authenticated
 // self-read against a resolved (URL, CA, token) triple that returns the
 // token's owner.
-type loginVerifyFunc func(ctx context.Context, eff config.Effective) (string, error)
+type loginVerifyFunc func(ctx context.Context, eff config.Effective) (provider.TokenOwner, error)
 
 // pinnedTrustFailure rewrites a TLS_TRUST error from plain login's preflight
 // (an existing entry's saved CA no longer verifies the server, host being
@@ -320,18 +320,6 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 	name := ""
 	if a := in.Args(); len(a) > 0 {
 		name = a[0]
-		// An explicitly passed empty string is a caller bug (usually an
-		// unset shell variable), never a request to derive - deriving
-		// here would silently create a profile under a name the caller
-		// cannot predict.
-		if name == "" {
-			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				"the profile name must not be empty; pass a real name, or omit the argument to derive it from --url's host")
-		}
-	}
-	if name != "" && l.selection.Source == config.SelectedByFlag && l.selection.Name != name {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--profile "+clierr.ShellQuote(l.selection.Name)+" conflicts with the name argument "+clierr.ShellQuote(name)+"; remove one of them")
 	}
 	if name == "" && l.selection.Selected() {
 		name, l.byProfile = l.selection.Name, true
@@ -830,9 +818,9 @@ func (l loginCmd) authenticateAndStore(ctx context.Context, in runtime.Input, p 
 			}
 			return runtime.Result{}, token.FailLogin(verr, clierr.StageCommit, st, cred, name)
 		}
-		// The request that proved the token also named its owner, which
-		// the login records as a create response's owner is recorded.
-		cred.UserID = owner
+		// The request that proved the token also named its owner and login
+		// name, which the login records as a create response's are recorded.
+		cred.UserID, cred.LoginName = owner.UserID, owner.LoginName
 		pastedTokenChecked = true
 	}
 
@@ -847,17 +835,23 @@ func (l loginCmd) authenticateAndStore(ctx context.Context, in runtime.Input, p 
 	case run.created:
 		createCA, createFingerprint = caSelector, run.caFingerprint
 	}
-	out, perr := config.PersistLoginCredential(ctx, l.dir, config.PersistLoginInput{
+	persist, berr := config.PersistLoginInput{
 		Name: name, CanonicalURL: serverURL, CAFromEnvironment: viaVariable, MakeDefault: in.Bool("default"),
 		OwnsEntry: run.created, CA: createCA, CAFingerprint: createFingerprint,
 		Provenance: cred.Provenance, TokenRef: cred.Ref, TokenUserID: cred.UserID, TokenAuthConfig: cred.AuthConfig,
-		Bearer: bearer, ExpiresAt: cred.ExpiresAt,
+		TokenLoginName: cred.LoginName,
+		Bearer:         bearer, ExpiresAt: cred.ExpiresAt,
 		Policy: policy, ObservedDeclaration: observedDeclaration,
 		Declaration:  config.DeclarationFor(observedDeclaration, requested, policy),
 		OpenStore:    l.newStore,
 		PendingTrust: pendingCA,
 		PreCheck:     l.commitPreCheck(run, snap, cred.UserID, cred.AuthConfig, cred.Provenance),
-	})
+	}.WithRecordableServerText()
+	if berr != nil {
+		st.NoLoginAgain = true
+		return runtime.Result{}, token.FailLogin(berr, clierr.StageCommit, st, cred, name)
+	}
+	out, perr := config.PersistLoginCredential(ctx, l.dir, persist)
 	st.Warnings = append(st.Warnings, out.Warnings...)
 	st.Config, st.Commit, st.ConfigRecovery = out.ConfigState, out.Commit, out.ConfigRecovery
 	st.Compensate, st.CompensationError = "", out.CompensationError
@@ -1041,7 +1035,7 @@ func (l loginCmd) recordFromHelper(ctx context.Context, in runtime.Input, run lo
 	if err != nil {
 		return runtime.Result{}, config.WithNotices(err, early)
 	}
-	owner := ""
+	var owner provider.TokenOwner
 	if l.verify != nil {
 		owner, err = l.verify(ctx, config.Effective{
 			URL: serverURL, CA: conn.bytes, Token: bearer, ServerName: name,
@@ -1059,14 +1053,18 @@ func (l loginCmd) recordFromHelper(ctx context.Context, in runtime.Input, run lo
 	case run.created:
 		createCA, createFingerprint = run.caSelector, run.caFingerprint
 	}
-	out, perr := config.PersistLoginCredential(ctx, l.dir, config.PersistLoginInput{
+	persist, err := config.PersistLoginInput{
 		Name: name, CanonicalURL: serverURL, CAFromEnvironment: conn.fromEnvironment, MakeDefault: in.Bool("default"),
 		OwnsEntry: run.created, CA: createCA, CAFingerprint: createFingerprint, PendingTrust: pendingCA,
-		Provenance: token.ProvenanceUserSupplied, TokenUserID: owner, RecordOnly: true,
+		Provenance: token.ProvenanceUserSupplied, TokenUserID: owner.UserID, TokenLoginName: owner.LoginName, RecordOnly: true,
 		Policy: policy, ObservedDeclaration: observed, Declaration: config.DeclarationFor(observed, "", policy),
 		OpenStore: l.newStore,
-		PreCheck:  l.commitPreCheck(run, snap, owner, "", token.ProvenanceUserSupplied),
-	})
+		PreCheck:  l.commitPreCheck(run, snap, owner.UserID, "", token.ProvenanceUserSupplied),
+	}.WithRecordableServerText()
+	if err != nil {
+		return runtime.Result{}, config.WithNotices(err, early)
+	}
+	out, perr := config.PersistLoginCredential(ctx, l.dir, persist)
 	warnings := append(slices.Clone(early), out.Warnings...)
 	if perr != nil {
 		if cerr := ctx.Err(); cerr != nil {
@@ -1081,7 +1079,7 @@ func (l loginCmd) recordFromHelper(ctx context.Context, in runtime.Input, run lo
 	res := runtime.Result{Kind: "LoginResult", Data: map[string]any{
 		"server": name, "url": config.DisplayServerURL(serverURL), "defaultProfile": out.CurrentServer, "madeDefault": out.DefaultSet,
 		"added": run.created, "verified": l.verify != nil, "residualTokens": []clierr.TokenFate{},
-		"provenance": string(token.ProvenanceUserSupplied), "tokenUserId": owner, "tokenAuthConfig": "", "retiredTokens": []clierr.TokenRef(nil),
+		"provenance": string(token.ProvenanceUserSupplied), "tokenUserId": owner.UserID, "tokenAuthConfig": "", "retiredTokens": []clierr.TokenRef(nil),
 	}}
 	res.Warnings = warnings
 	tr := runtime.TextLines(fmt.Sprintf("logged in to %s (%s) with the credential the credential helper has; nothing was stored",

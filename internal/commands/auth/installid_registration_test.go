@@ -19,6 +19,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/client/kube"
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/commands/register"
@@ -104,7 +105,9 @@ func pastedServer(t *testing.T) (*installIDServer, tlsFixture) {
 	return newInstallIDServer(t, fix, nil), fix
 }
 
-func acceptingVerify(context.Context, config.Effective) (string, error) { return "u-owner", nil }
+func acceptingVerify(context.Context, config.Effective) (provider.TokenOwner, error) {
+	return provider.TokenOwner{UserID: "u-owner"}, nil
+}
 
 // clearFetcherRecord empties the process-wide record before and after a test
 // that reads it; such a test never runs in parallel.
@@ -353,8 +356,8 @@ func TestLoginRegistersNothingForATokenNoCheckAccepted(t *testing.T) {
 			dir, store := cmdtest.FilePolicyDir(t)
 			seedServer(t, dir, "prod", srv.URL, fix.pem, false)
 			cmd := tlsLoginCmd(dir, store)
-			cmd.verify = func(context.Context, config.Effective) (string, error) {
-				return "", clierr.New(clierr.CodeAuth, "bad token")
+			cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+				return provider.TokenOwner{}, clierr.New(clierr.CodeAuth, "bad token")
 			}
 			_, err := cmd.Execute(t.Context(), plainLoginInput("prod"), cmdtest.StdinPrompter("id:secret\n"))
 			require.Error(t, err)

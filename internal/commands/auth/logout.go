@@ -84,18 +84,6 @@ func (l logoutCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.P
 				clierr.Lead("; log out of one profile or kubectl login with: "), clierr.NewCommand("auth logout").Placeholder("<name>"),
 				clierr.Lead("; or of all with: "), clierr.NewCommand("auth logout").Flag("--all")))
 	}
-	// A name argument or --all wins over RANCHER_CLI_PROFILE with no warning;
-	// --profile beside either is refused unless it names the argument.
-	if sel := l.selection; sel.Source == config.SelectedByFlag {
-		switch {
-		case all:
-			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				"--profile conflicts with --all; remove one of them")
-		case name != "" && name != sel.Name:
-			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				"--profile "+clierr.ShellQuote(sel.Name)+" conflicts with the name argument "+clierr.ShellQuote(name)+"; remove one of them")
-		}
-	}
 	bySelection := name == "" && !all && l.selection.Selected()
 	if bySelection {
 		name = l.selection.Name

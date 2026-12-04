@@ -53,6 +53,7 @@ var capabilityCoverageAllowlist = map[string]string{
 	"auth login":                     "local auth, no kind row",
 	"auth logout":                    "local auth, no kind row",
 	"auth status":                    "local auth, no kind row",
+	"auth list-profiles":             "local auth, no kind row",
 	"auth get-token":                 "local auth, no kind row",
 	"auth list-tokens":               "local auth, no kind row",
 	"auth delete-token":              "local auth, no kind row",

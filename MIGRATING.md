@@ -23,7 +23,7 @@ conformance test (`internal/cli/migrating_test.go` +
 |---|---|
 | `login` (alias `l`) | → `rancher auth login` |
 | `context switch` | REMOVED - scope is per-invocation; set the default profile with `rancher auth set-default-profile <name>`, or pick a profile for one run with `rancher --profile <name>` |
-| `context current` | REMOVED - scope is per-invocation; `rancher config status` shows the default profile and lists every profile |
+| `context current` | REMOVED - scope is per-invocation; `rancher auth list-profiles` lists every profile and marks the default |
 | `help` (alias `h`) | REMOVED - there is no `help` command; add `--help` or `-h` to any command (`rancher get pod --help`), or run `rancher schema` for every command and flag |
 | `clusters ls` | → `rancher get clusters` |
 | `clusters create` | → `rancher create cluster <name> --import` (imported), `--custom` (custom cluster), or `--machine-config <kind/name> --cloud-credential <id>` (node-driver) |
@@ -53,9 +53,9 @@ conformance test (`internal/cli/migrating_test.go` +
 | `ps` | → `rancher get deployments --cluster <c>` / `rancher get pods --cluster <c>` (+ `rancher inspect deployment <name> --cluster <c> --namespace <ns>`) |
 | `inspect <type> <id>` | → `rancher get <kind> <name> -o json` (+ `rancher inspect pod/deployment/project` composites) |
 | `kubectl …` | → one-time `rancher kubeconfig --cluster <id>` + native `kubectl` (merge recipe below); `auth get-token` handles credentials transparently |
-| `server current` | → `rancher config status` (the default profile is `defaultProfile`) |
+| `server current` | → `rancher auth list-profiles` (the default profile is `defaultProfile`) |
 | `server delete` | → `rancher auth delete-profile <name>` |
-| `server ls` | → `rancher config status` (lists every profile) |
+| `server ls` | → `rancher auth list-profiles` |
 | `server switch` | → `rancher auth set-default-profile <name>` |
 | `settings ls` | → `rancher get settings` |
 | `settings get` | → `rancher get setting <name>` |
@@ -70,7 +70,7 @@ conformance test (`internal/cli/migrating_test.go` +
 
 | Before | Now |
 |---|---|
-| `rancher config add-server <name> --url <url>`, `config update-server <name>`, `config delete-server <name>` and `config list-servers`, and the server entries under `servers` and `currentServer` in `config.yaml` | removed, with no alias. A profile (one user on one server) replaces a server entry, under `profiles` with `defaultProfile` in a `version: 2` file; kubectl logins are under `pluginLogins`. Create a profile with `rancher auth login <name> --url <url>`. Set the CA of a server with `rancher auth set-server-ca <name> --cacert <file>`. Delete a profile with `rancher auth delete-profile <name>`, which revokes the tokens the CLI created and recorded and returns `data.revoked` and `data.notRevoked`; a token left on the removed profile carries its own `recovery`. List the profiles with `rancher config status`. To change a profile's URL, run `rancher auth delete-profile <name>`, then `rancher auth login <name> --url <url>`. To remove a kubectl login, run `rancher auth logout <name>`, then remove `pluginLogins.<name>` with `rancher config edit` |
+| `rancher config add-server <name> --url <url>`, `config update-server <name>`, `config delete-server <name>` and `config list-servers`, and the server entries under `servers` and `currentServer` in `config.yaml` | removed, with no alias. A profile (one user on one server) replaces a server entry, under `profiles` with `defaultProfile` in a `version: 2` file; kubectl logins are under `pluginLogins`. Create a profile with `rancher auth login <name> --url <url>`. Set the CA of a server with `rancher auth set-server-ca <name> --cacert <file>`. Delete a profile with `rancher auth delete-profile <name>`, which revokes the tokens the CLI created and recorded and returns `data.revoked` and `data.notRevoked`; a token left on the removed profile carries its own `recovery`. List the profiles with `rancher auth list-profiles`. To change a profile's URL, run `rancher auth delete-profile <name>`, then `rancher auth login <name> --url <url>`. To remove a kubectl login, run `rancher auth logout <name>`, then remove `pluginLogins.<name>` with `rancher config edit` |
 | `rancher auth login <name> --url <url>` for a new name wrote the server entry before the sign-in, and a failed sign-in left it | no profile is written before the sign-in succeeds; the remedy of a failed first login repeats `--url` and the `--cacert` it was given: `rancher auth login <name> --url <url> --cacert <file>` |
 | `rancher auth login` as another user, or through another auth config, replaced the stored login with a warning | refused with `AUTH` after the sign-in: nothing is stored, the token it created is revoked, and the message gives a login under another name (`rancher auth login <new-name> --url <url>`); a profile with no recorded user takes the user of the next login whose user is known |
 | `rancher auth login` on a credential helper that responds to `store` with `unsupported` succeeded with a warning (exit 0) | fails with `HELPER_CANNOT_STORE` (exit 2) and revokes the token it created; `rancher auth login <name> --url <url> --from-helper` records the user of the credential the helper has and stores nothing |

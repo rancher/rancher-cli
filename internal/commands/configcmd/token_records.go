@@ -70,7 +70,7 @@ func recordReport(entry string, s config.Server, rec config.SupersededToken) map
 // entryReport projects one server entry's CLI-owned tokens: provenance,
 // the current token (or its logged-out state), and every record.
 func entryReport(name string, s config.Server) map[string]any {
-	m := map[string]any{"server": name, "url": config.DisplayServerURL(s.URL)}
+	m := map[string]any{"name": name, "url": config.DisplayServerURL(s.URL)}
 	if s.Provenance != "" {
 		m["provenance"] = string(s.Provenance)
 	}

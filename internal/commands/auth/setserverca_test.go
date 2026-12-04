@@ -1,14 +1,12 @@
 package auth
 
 import (
-	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 )
@@ -40,39 +38,20 @@ func TestSetServerCASetsTheCAOfEveryProfileAtTheServer(t *testing.T) {
 	require.NoError(t, cfg.CheckServerCA("alpha"), "one CA at the server")
 }
 
-// TestSetServerCATakesTheProfileFromItsArgumentAlone asserts that a typed
-// --profile naming another profile than the argument is VALIDATION before
-// any change, that RANCHER_CLI_PROFILE naming another profile is ignored,
-// and that a typed --profile equal to the argument is accepted.
+// TestSetServerCATakesTheProfileFromItsArgumentAlone asserts that
+// RANCHER_CLI_PROFILE naming another profile is ignored. The CLI checks a
+// typed --profile against the argument before the command runs.
 func TestSetServerCATakesTheProfileFromItsArgumentAlone(t *testing.T) {
 	dir, _ := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "acme", "https://acme.example.com", "", true)
 	seedServer(t, dir, "beta", "https://beta.example.com", "", false)
-	run := func(sel config.Selection, name string) error {
-		c := newSetServerCA(dir)
-		c.selection = sel
-		_, err := c.Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cacert": cmdtest.CAPem1}, Pos: []string{name}}, nil)
-		return err
-	}
-	before := mustReadFile(t, config.FilePath(dir))
-
-	err := run(config.Selection{Name: "beta", Source: config.SelectedByFlag}, "acme")
-	ce, ok := errors.AsType[*clierr.Error](err)
-	require.True(t, ok, "%v", err)
-	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, "--profile 'beta' conflicts with the profile argument 'acme'; remove one of them", ce.Message)
-	assert.Equal(t, before, mustReadFile(t, config.FilePath(dir)), "config.yaml is unchanged")
-
-	require.NoError(t, run(config.Selection{Name: "beta", Source: config.SelectedByVariable}, "acme"), "the variable is ignored beside the argument")
+	t.Setenv(config.EnvProfile, "beta")
+	_, err := newSetServerCA(dir).Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cacert": cmdtest.CAPem1}, Pos: []string{"acme"}}, nil)
+	require.NoError(t, err, "the variable is ignored beside the argument")
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
 	assert.Equal(t, cmdtest.CAPem1, cfg.Entry("acme").CA)
 	assert.Empty(t, cfg.Entry("beta").CA, "the profile the variable names is left alone")
-
-	require.NoError(t, run(config.Selection{Name: "beta", Source: config.SelectedByFlag}, "beta"), "a --profile equal to the argument is accepted")
-	cfg, err = config.Load(config.FilePath(dir))
-	require.NoError(t, err)
-	assert.Equal(t, cmdtest.CAPem1, cfg.Entry("beta").CA)
 }
 
 // TestSetServerCAWorksWhenTheSavedCACannotBeRead asserts that a profile

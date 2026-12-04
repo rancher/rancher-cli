@@ -12,21 +12,14 @@ import (
 )
 
 type setServerCACmd struct {
-	dir string
-	// selection is the profile the run named; the argument always wins.
-	selection    config.Selection
+	dir          string
 	tlsPreflight register.TLSPreflightFunc
 }
 
 // NewSetServerCA builds `auth set-server-ca <name> --cacert <file> |
 // --clear-cacert` (local).
 func NewSetServerCA(dir string) runtime.Command {
-	return NewSetServerCAFor(dir, config.Selection{})
-}
-
-// NewSetServerCAFor is NewSetServerCA for a run that may name a profile.
-func NewSetServerCAFor(dir string, sel config.Selection) runtime.Command {
-	return &setServerCACmd{dir: dir, selection: sel, tlsPreflight: register.TLSPreflight}
+	return &setServerCACmd{dir: dir, tlsPreflight: register.TLSPreflight}
 }
 
 func (setServerCACmd) Describe() runtime.Descriptor {
@@ -67,12 +60,6 @@ func (c setServerCACmd) Execute(ctx context.Context, in runtime.Input, _ runtime
 	name := in.Args()[0]
 	cacert := in.String("cacert")
 	clearCA := in.Bool("clear-cacert")
-	// The argument wins over RANCHER_CLI_PROFILE with no warning; a typed
-	// --profile is refused unless it names the argument.
-	if sel := c.selection; sel.Source == config.SelectedByFlag && sel.Name != name {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--profile "+clierr.ShellQuote(sel.Name)+" conflicts with the profile argument "+clierr.ShellQuote(name)+"; remove one of them")
-	}
 	switch {
 	case cacert != "" && clearCA:
 		return runtime.Result{}, clierr.New(clierr.CodeValidation, "--cacert and --clear-cacert are mutually exclusive")

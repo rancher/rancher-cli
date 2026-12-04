@@ -350,6 +350,21 @@ var serverRows = map[string]func(serverInput) string{
 	"auth delete-profile": func(in serverInput) string {
 		return in.entryURL(in.positional())
 	},
+	// auth status checks the profile its argument names; a plugin login's
+	// name is no profile and records none. With no argument it checks the
+	// server the other commands with server access use.
+	"auth status": func(in serverInput) string {
+		if in.cfg == nil {
+			return ""
+		}
+		if name := in.positional(); name != "" {
+			if !in.cfg.HasProfile(name) {
+				return ""
+			}
+			return in.entryURL(name)
+		}
+		return effectiveConnectionURL(in.cfg, in.sel)
+	},
 }
 
 // effectiveConnectionURL is the URL the current server and the environment

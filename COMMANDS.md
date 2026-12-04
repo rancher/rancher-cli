@@ -33,7 +33,8 @@ in detail.
 | `auth logout [<name>]` | Clear the stored login token for the default profile, `<name>`, or every profile and kubectl login with `--all`; keeps the profile; deletes the exec-credential cache records its login made, then revokes on the server the tokens the CLI created and recorded (`revoked`, `notRevoked`); records the logout on the profile or kubectl login |
 | `auth set-server-ca <name> [--cacert <file>] [--clear-cacert]` | Set or clear the CA of the server of a profile: every profile at that server takes it, in one write; the server is checked with the new CA first (a certificate that fails is `TLS_TRUST` and nothing is written); stored logins and cached kubectl credentials are kept; a kubectl login keeps its own CA |
 | `auth delete-profile <name>` | Delete a profile: delete its stored credential and exec-credential cache records, revoke on the server the tokens the CLI created and recorded, remove the profile and clear the default profile when it named it; `revoked` and `notRevoked` report each token, with a `recovery` for one left on the removed profile; refuses a kubectl login (`auth logout` logs it out, then `config edit` removes `pluginLogins.<name>`) |
-| `auth status` | Connectivity + credential preflight (calls the cluster's Kubernetes API); an unfinished credential store change and what it has left |
+| `auth list-profiles` | List every profile and kubectl login from `config.yaml` alone: server, user (login name and id), auth config, credential; no credential read, no request |
+| `auth status [<name>]` | Check the connection and credential of one profile (the default when none is named): connectivity, the credential, the user the profile records (AUTH when the server reports another user); an unfinished credential store change and what it has left |
 | `auth get-token` | exec-credential plugin (invoked by kubeconfigs, not by hand); with `--user-id` it hands kubectl only tokens Rancher reports as that user's |
 | `auth list-tokens` | List cached exec-credential records (name, server, cluster, token, expiry); the TOKEN column names the token of each record |
 | `auth delete-token [<name>]` | Clear cached exec-credential token(s), then revoke on the server the cluster tokens the CLI created and recorded; idempotent (no match = success) |
@@ -220,6 +221,6 @@ Per-kind verb rules and kind notes:
 Generated per kind from the 73-kind table: `get <kind>` (73), `patch <kind>`
 (73), `delete <kind>` (43 - 42 deletable kinds, including the Rancher role binding
 kinds, `token`, `kubeconfig`, `management-token`, `user`, and `oidcclient`, plus a `provisioning-cluster` override) -
-189 generated commands, 274 total together with the fixed commands above. The authoritative, always-current list is
+189 generated commands, 275 total together with the fixed commands above. The authoritative, always-current list is
 `rancher schema --all -o json`.
 <!-- /conformance:surface-counts -->

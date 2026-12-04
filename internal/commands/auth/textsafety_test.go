@@ -261,14 +261,14 @@ func TestAuthStatusKeepsEveryTokenValueOnItsLine(t *testing.T) {
 }
 
 // TestAuthStatusKeepsStoredCredentialValuesOnTheirLines asserts that a value
-// stored with the credential cannot start a line of the credential line, in
-// every text field of the server entry, that the line has one
+// stored with the credential cannot start a line of the credential and user
+// lines, in every text field of the profile record, that each line has one
 // clierr.RemovalMark after each value it prints as text (the user id is
 // written as a quoted string with escapes instead), and that the data keeps it
 // as it is.
 func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 	classes := textClasses{
-		printed: []string{"User.ID", "AuthConfig", "TokenRef.Name", "CredentialExpiresAt"},
+		printed: []string{"User.ID", "User.Name", "AuthConfig", "TokenRef.Name", "CredentialExpiresAt"},
 		rawByRule: map[string]string{
 			"Provenance": "a stored enum the CLI writes; credentialReport prints it as it is",
 		},
@@ -277,8 +277,7 @@ func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 		},
 		notPrinted: map[string]string{
 			"CA":                                      "the certificate is never printed",
-			"User.Kind":                               "the kind of the user is not part of the credential line",
-			"User.Name":                               "the name of the user is not part of the credential line",
+			"User.Kind":                               "the kind of the user is not part of the text lines",
 			"CAFingerprint":                           "the fingerprint is never printed",
 			"CacheBindingID":                          "internal state, never printed",
 			"CacheWritesPaused":                       "printed by the config status report, not here",
@@ -311,20 +310,27 @@ func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 	require.True(t, ok)
 	planted.TokenRef.Kind = clierr.TokenKindExt
 
-	data, line := credentialReport(planted)
-	text := renderAuthCheckText(true, "default", "v1", nil, nil, nil, nil, storeReport{policy: "auto"}, line).Marked()
+	cred, user := config.ReportCredential(planted, "auto"), config.ReportUser(planted)
+	line, userText := credentialReport(cred), userLine(user, false)
+	text := renderAuthCheckText(true, "default", "v1", nil, nil, nil, nil, storeReport{policy: "auto"}, line, userText).Marked()
 	assertLineRule(t, line.Marked())
+	assertLineRule(t, userText.Marked())
 	assertLineRule(t, text)
 	assertRemovalMarks(t, line.Marked(), 3)
-	assertRemovalMarks(t, text, 3)
+	assertRemovalMarks(t, userText.Marked(), 1)
+	assertRemovalMarks(t, text, 4)
 	classes.assertShown(t, text)
 
-	assert.Equal(t, planted.User.ID, data["userId"], "the data keeps the owner as it is")
-	assert.Equal(t, planted.AuthConfig, data["authConfig"], "the data keeps the auth config as it is")
-	assert.Equal(t, planted.CredentialExpiresAt, data["expiresAt"], "the data keeps the expiry as it is")
-	ref, ok := data["tokenRef"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, planted.TokenRef.Name, ref["name"], "the data keeps the token name as it is")
+	require.NotNil(t, user)
+	assert.Equal(t, planted.User.ID, user.ID, "the data keeps the owner as it is")
+	require.NotNil(t, user.Name)
+	assert.Equal(t, planted.User.Name, *user.Name, "the data keeps the login name as it is")
+	require.NotNil(t, cred.AuthConfig)
+	assert.Equal(t, planted.AuthConfig, *cred.AuthConfig, "the data keeps the auth config as it is")
+	require.NotNil(t, cred.ExpiresAt)
+	assert.Equal(t, planted.CredentialExpiresAt, *cred.ExpiresAt, "the data keeps the expiry as it is")
+	require.NotNil(t, cred.TokenRef)
+	assert.Equal(t, planted.TokenRef.Name, cred.TokenRef.Name, "the data keeps the token name as it is")
 }
 
 // TestTrustCardKeepsEveryCertificateValueOnItsLine asserts that no value of
@@ -434,7 +440,8 @@ func TestAuthStatusJSONAndYAMLKeepServerValuesAsTheyAre(t *testing.T) {
 	require.NoError(t, err)
 	s := cfg.Entry("default")
 	s.Provenance = clierr.ProvenanceDerived
-	s.User, s.AuthConfig = config.UserByID(hostileValue("credential.userId")), hostileValue("credential.authConfig")
+	s.User, s.AuthConfig = config.UserByID(hostileValue("identity.userID")), hostileValue("credential.authConfig")
+	s.User.Name = hostileValue("user.name")
 	s.TokenRef = &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: hostileValue("credential.tokenRef.name")}
 	s.CredentialExpiresAt = hostileValue("credential.expiresAt")
 	cmdtest.SetEntry(cfg, "default", s)
@@ -466,7 +473,7 @@ func TestAuthStatusJSONAndYAMLKeepServerValuesAsTheyAre(t *testing.T) {
 		stdout := run("")
 		assertNoForgedLine(t, stdout)
 		for _, p := range []string{"serverVersion", "rancherVersion", "identity.userID", "token.name", "token.provider", "token.expiresAt",
-			"credential.userId", "credential.authConfig", "credential.tokenRef.name", "credential.expiresAt"} {
+			"user.name", "credential.authConfig", "credential.tokenRef.name", "credential.expiresAt"} {
 			assert.Contains(t, stdout, "<"+p+">")
 		}
 	})
@@ -486,8 +493,11 @@ func TestAuthStatusJSONAndYAMLKeepServerValuesAsTheyAre(t *testing.T) {
 			assert.Equal(t, hostileValue("token.name"), token["name"])
 			assert.Equal(t, hostileValue("token.provider"), token["provider"])
 			assert.Equal(t, hostileValue("token.expiresAt"), token["expiresAt"])
+			user := sub(t, env.Data, "user")
+			assert.Equal(t, hostileValue("identity.userID"), user["id"])
+			assert.Equal(t, hostileValue("user.name"), user["name"])
 			credential := sub(t, env.Data, "credential")
-			assert.Equal(t, hostileValue("credential.userId"), credential["userId"])
+			assert.NotContains(t, credential, "userId")
 			assert.Equal(t, hostileValue("credential.authConfig"), credential["authConfig"])
 			assert.Equal(t, hostileValue("credential.tokenRef.name"), sub(t, credential, "tokenRef")["name"])
 			assert.Equal(t, hostileValue("credential.expiresAt"), credential["expiresAt"])

@@ -120,6 +120,11 @@ type CreateResult struct {
 	// response carried none or an unreadable one, and for a v3 create, whose
 	// provider name can equal another auth config's name.
 	AuthConfig string
+	// LoginName is the user's login name as the principal of an ext create
+	// response reported it (spec.userPrincipal.loginName); empty when the
+	// response carried none, and for a v3 create, whose principal is printed
+	// as a Go map and is not read.
+	LoginName string
 	// ClusterName is the scope the response reported (ext spec.clusterName,
 	// v3 clusterId), for the fail-closed check.
 	ClusterName string
@@ -165,6 +170,7 @@ func classifyCreate(resp *http.Response, body []byte, err error, createdAt strin
 	r.ExpiresAt = expires
 	r.UserID, r.ClusterName = extractOwnerAndScope(kind, probe)
 	r.AuthConfig = extractAuthConfig(kind, probe)
+	r.LoginName = extractLoginName(kind, probe)
 	if kind == TokenKindV3 {
 		r.CreatedTS, r.TTL = extractCreatedTSAndTTL(probe)
 	}
@@ -250,6 +256,21 @@ func extractAuthConfig(kind TokenKind, probe map[string]json.RawMessage) string 
 	}
 	_ = json.Unmarshal(probe["spec"], &spec)
 	return authConfigOfPrincipal(spec.UserPrincipal.Name)
+}
+
+// extractLoginName reads the login name an ext token's principal carries in
+// spec.userPrincipal.loginName; a v3 response gives none.
+func extractLoginName(kind TokenKind, probe map[string]json.RawMessage) string {
+	if kind != TokenKindExt {
+		return ""
+	}
+	var spec struct {
+		UserPrincipal struct {
+			LoginName string `json:"loginName"`
+		} `json:"userPrincipal"`
+	}
+	_ = json.Unmarshal(probe["spec"], &spec)
+	return spec.UserPrincipal.LoginName
 }
 
 // authConfigOfPrincipal is the auth config named by the prefix of a

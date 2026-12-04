@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -324,7 +325,9 @@ func TestAFailedRenewalKeepsTheProfileUser(t *testing.T) {
 // withOwnerCheck makes the fixture's owner check answer user for a pasted
 // token.
 func (x *userChangeFixture) withOwnerCheck(user string) {
-	x.cmd.verify = func(context.Context, config.Effective) (string, error) { return user, nil }
+	x.cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		return provider.TokenOwner{UserID: user}, nil
+	}
 }
 
 // TestACredentialOfAnotherKindNeedsTheProfileNameTyped asserts a login with

@@ -104,7 +104,7 @@ var entryNameCommandsOfTheTree = sync.OnceValue(func() []string {
 })
 
 // TestEveryCommandThatTakesAnEntryNameGetsNoProfileInItsRemedies asserts that
-// the commands found by entryNameCommands in the command tree are the five that
+// the commands found by entryNameCommands in the command tree are the six that
 // take a profile name, and that a remedy for each of them
 // written with a name, a dashed name, a placeholder, --all or --clear gets no
 // --profile of the run. A new command that takes an entry name fails it until
@@ -116,7 +116,7 @@ func TestEveryCommandThatTakesAnEntryNameGetsNoProfileInItsRemedies(t *testing.T
 	require.NoError(t, err)
 	found := entryNameCommands(t.Context(), wr.reg.Commands())
 	assert.Equal(t, []string{
-		"auth delete-profile", "auth login", "auth logout", "auth set-default-profile", "auth set-server-ca",
+		"auth delete-profile", "auth login", "auth logout", "auth set-default-profile", "auth set-server-ca", "auth status",
 	}, found, "the commands of the tree that take an entry name; a new one needs the remedy rule and this list")
 	flagsOf := map[string][]runtime.ArgSpec{}
 	for _, cmd := range wr.reg.Commands() {

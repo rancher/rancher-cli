@@ -75,7 +75,7 @@ var classifiedReads = map[string]classifiedRead{
 	"internal/cli/completion_token.go:resolveCompletionToken": {1, "reads the token variable for live completion",
 		"stays a string: the token is the bearer credential of the completion requests"},
 	"internal/cli/engine.go:clientFactory.StoredLoginName":                   {1, "checks that the token variable is set", classifiedPresence},
-	"internal/commands/auth/authcheck.go:authCheckCmd.Execute":               {2, "checks that the token variable is set, in two places", classifiedPresence},
+	"internal/commands/auth/authcheck.go:authCheckCmd.Execute":               {1, "checks that the token variable is set", classifiedPresence},
 	"internal/commands/configcmd/set_completion.go:completionCapabilityNote": {1, "checks that the token variable is set", classifiedPresence},
 	"internal/engine/kubeconfig/command.go:kubeconfigCmd.Execute":            {1, "checks that the token variable is set", classifiedPresence},
 }

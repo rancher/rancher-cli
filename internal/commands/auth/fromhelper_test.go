@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -41,7 +42,9 @@ type helperFixture struct {
 	// owner is what the owner check answers, and ownerErr its failure.
 	owner    string
 	ownerErr error
-	checks   int
+	// loginName is the login name the owner check answers.
+	loginName string
+	checks    int
 }
 
 // newHelperFixture builds the fixture. declared is the store config.yaml
@@ -75,9 +78,9 @@ func newHelperFixture(t *testing.T, declared, variable, held string) *helperFixt
 
 // cmd is auth login over the real stores, whose owner check is the fixture's.
 func (x *helperFixture) cmd() *loginCmd {
-	return &loginCmd{dir: x.dir, newStore: config.OpenResolvedStore, verify: func(context.Context, config.Effective) (string, error) {
+	return &loginCmd{dir: x.dir, newStore: config.OpenResolvedStore, verify: func(context.Context, config.Effective) (provider.TokenOwner, error) {
 		x.checks++
-		return x.owner, x.ownerErr
+		return provider.TokenOwner{UserID: x.owner, LoginName: x.loginName}, x.ownerErr
 	}}
 }
 

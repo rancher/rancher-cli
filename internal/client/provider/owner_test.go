@@ -18,7 +18,8 @@ import (
 
 // TestOwnerPostsOneSelfSubjectReview asserts auth login's owner request:
 // one POST of a SelfSubjectReview on the local cluster's path with the
-// token as bearer, whose username is the owner; a rejected token is AUTH,
+// token as bearer, whose username is the owner and whose first non-empty
+// extra.username is the login name; a rejected token is AUTH,
 // an answer that names no user and a server failure are GENERIC; a 5xx is
 // retryable unless its body is a Kubernetes Status, which the API server
 // itself sent.
@@ -28,15 +29,18 @@ func TestOwnerPostsOneSelfSubjectReview(t *testing.T) {
 		name      string
 		status    int
 		body      string
-		want      string
+		want      TokenOwner
 		code      string
 		retryable bool
 	}{
-		{"the owner", http.StatusCreated, `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{"username":"u-abc12"}}}`, "u-abc12", "", false},
-		{"no user", http.StatusCreated, `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{}}}`, "", clierr.CodeGeneric, false},
-		{"rejected", http.StatusUnauthorized, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}`, "", clierr.CodeAuth, false},
-		{"server failure with a Status", http.StatusInternalServerError, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","code":500}`, "", clierr.CodeGeneric, false},
-		{"server failure", http.StatusInternalServerError, `{"type":"error","code":"ServerError","status":500}`, "", clierr.CodeGeneric, true},
+		{"the owner", http.StatusCreated, `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{"username":"u-abc12"}}}`, TokenOwner{UserID: "u-abc12"}, "", false},
+		{"the owner and login name", http.StatusCreated, `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{"username":"u-abc12","extra":{"username":["alice"]}}}}`, TokenOwner{UserID: "u-abc12", LoginName: "alice"}, "", false},
+		{"an empty first login name", http.StatusCreated, `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{"username":"u-abc12","extra":{"username":["","alice"]}}}}`, TokenOwner{UserID: "u-abc12", LoginName: "alice"}, "", false},
+		{"only empty login names", http.StatusCreated, `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{"username":"u-abc12","extra":{"username":["",""]}}}}`, TokenOwner{UserID: "u-abc12"}, "", false},
+		{"no user", http.StatusCreated, `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{}}}`, TokenOwner{}, clierr.CodeGeneric, false},
+		{"rejected", http.StatusUnauthorized, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}`, TokenOwner{}, clierr.CodeAuth, false},
+		{"server failure with a Status", http.StatusInternalServerError, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","code":500}`, TokenOwner{}, clierr.CodeGeneric, false},
+		{"server failure", http.StatusInternalServerError, `{"type":"error","code":"ServerError","status":500}`, TokenOwner{}, clierr.CodeGeneric, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

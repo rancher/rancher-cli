@@ -46,6 +46,7 @@ var textDetailsAllowed = map[string]string{
 	"internal/token directWaitDetails":             holdsNoCommand,
 	"internal/client/tlstrust Details":             holdsNoCommand,
 	"internal/engine/observe BundleFailureDetails": holdsNoCommand,
+	"internal/commands/auth UserMismatchDetails":   holdsNoCommand,
 }
 
 // textDetailsType is which of the methods the rule reads a type declares.

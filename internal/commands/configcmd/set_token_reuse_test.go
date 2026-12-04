@@ -56,7 +56,8 @@ func TestSetTokenReuseOffListsDormantPluginLogins(t *testing.T) {
 	require.NoError(t, err)
 	dormant := res.Data.(map[string]any)["dormantLogins"].([]map[string]any)
 	require.Len(t, dormant, 1, "only plugin login entries; the user entry is not governed by the setting")
-	assert.Equal(t, "exec-login-r.ex", dormant[0]["server"])
+	assert.Equal(t, "exec-login-r.ex", dormant[0]["name"])
+	assert.NotContains(t, dormant[0], "server", "the kubectl login's name is under name")
 	assert.Equal(t, "user-a", dormant[0]["tokenUserId"])
 	recs := dormant[0]["supersededTokens"].([]map[string]any)
 	require.Len(t, recs, 1)
@@ -103,7 +104,7 @@ func TestTheTokenRecordsShowTheRecordedAuthConfig(t *testing.T) {
 	require.Len(t, dormant, 2)
 	byName := map[string]map[string]any{}
 	for _, d := range dormant {
-		byName[d["server"].(string)] = d
+		byName[d["name"].(string)] = d
 	}
 	assert.Equal(t, "corp-ldap", byName["exec-login-r.ex"]["tokenAuthConfig"])
 	assert.NotContains(t, byName["exec-login-r.ex-2"], "tokenAuthConfig")

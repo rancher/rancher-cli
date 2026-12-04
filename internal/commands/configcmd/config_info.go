@@ -225,9 +225,10 @@ func tokenHolders(m map[string]config.Server) []string {
 
 // configData is the json projection of config status: the fields, the
 // change record, the paused entries, the profiles and the plugin logins. It
-// writes no text. profiles and pluginLogins are always there, empty when
-// there is no profile or no kubectl login has tokens the CLI created, for a shape
-// a reader can rely on.
+// writes no text. profiles and pluginLogins are always there, lists of
+// objects in name order, each naming its entry under name, and empty when
+// there is no profile or no plugin login has tokens the CLI created, for a
+// shape a reader can rely on.
 func configData(cfg *config.Config, fields []field, change *config.ChangeRecordStatus, paused []config.PausedEntry, profileNames, pluginLoginNames []string) map[string]any {
 	data := projectFields(fields)
 	if change != nil {
@@ -237,9 +238,9 @@ func configData(cfg *config.Config, fields []field, change *config.ChangeRecordS
 		data["cacheWritesPaused"] = paused
 	}
 	for key, names := range map[string][]string{"profiles": profileNames, "pluginLogins": pluginLoginNames} {
-		entries := make(map[string]any, len(names))
+		entries := make([]map[string]any, 0, len(names))
 		for _, n := range names {
-			entries[n] = entryReport(n, cfg.Entry(n))
+			entries = append(entries, entryReport(n, cfg.Entry(n)))
 		}
 		data[key] = entries
 	}

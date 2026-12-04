@@ -166,7 +166,7 @@ Checked by: `TestEveryShortFlagMeansWhatKubectlMeans` (internal/cli/surfaceconve
 ## 11. The object is an argument; its cluster, namespace or project is a flag
 
 The object a command acts on or creates is an argument. The cluster, namespace, project or Fleet workspace that the
-object belongs to is a flag. A profile is the argument `<name>` on the `auth` commands that manage it and `--profile <name>` on every other command, and a server's address is `--url`. An argument's placeholder is the kind of value (`<name>`, `<id>`, `<id|name>`), never the concept
+object belongs to is a flag. A profile is the argument `<name>` on the `auth` commands that take it and `--profile <name>` on every other command, and a server's address is `--url`. An argument's placeholder is the kind of value (`<name>`, `<id>`, `<id|name>`), never the concept
 (`<cluster>`). The test fails on an argument named `cluster`, `namespace`, `project` or `server`, and on a flag named
 `--name`.
 

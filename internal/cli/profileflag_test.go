@@ -188,7 +188,7 @@ func TestEveryCommandHasAProfileClass(t *testing.T) {
 	}
 	assert.Equal(t, 2, counts[profileRefused], "only the exec plugin commands refuse --profile")
 	assert.Equal(t, profileChecked, byName["kubeconfig"])
-	for _, name := range []string{"config status", "config path", "config edit", "telemetry status", "auth list-tokens", "auth delete-token"} {
+	for _, name := range []string{"config status", "config path", "config edit", "telemetry status", "auth list-tokens", "auth delete-token", "auth list-profiles"} {
 		assert.Equal(t, profileWarned, byName[name], name)
 	}
 	assert.Greater(t, counts[profileChecked], 200, "the server commands are checked")
@@ -276,7 +276,7 @@ func TestAProfileNameThatMatchesNoServerEntryFailsOrWarnsByClass(t *testing.T) {
 						assert.Empty(t, f.srv.take(), "no request")
 						return
 					}
-					assert.Contains(t, stderr, "error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are alice, bob, carol; list them with: rancher --config '"+f.dir+"' config status")
+					assert.Contains(t, stderr, "error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are alice, bob, carol; list them with: rancher --config '"+f.dir+"' auth list-profiles")
 					assert.Empty(t, f.srv.take(), "no request")
 				case profileWarned:
 					assert.Equal(t, 1, strings.Count(stderr, unknownProfileWarning), stderr)

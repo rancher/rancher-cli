@@ -692,7 +692,7 @@ func TestAuthCheckTextViewHappyPath(t *testing.T) {
 		&ver, &supported,
 		map[string]any{"userID": "u-abc"},
 		map[string]any{"name": "tok-1", "kind": "derived", "provider": "local", "expiresAt": "2030-01-01T00:00:00Z", "current": true},
-		storeReport{policy: "auto", pinned: "file"}, clierr.Filtered{},
+		storeReport{policy: "auto", pinned: "file"}, clierr.Filtered{}, clierr.Filtered{},
 	).Marked()
 	assert.Contains(t, text, "ok: true")
 	assert.Contains(t, text, "server: my-server")
@@ -719,7 +719,7 @@ func TestAuthCheckTextViewNullFields(t *testing.T) {
 		true, "s", "v1.31.0",
 		nil, nil,
 		nil, nil,
-		storeReport{policy: "keychain"}, clierr.Filtered{},
+		storeReport{policy: "keychain"}, clierr.Filtered{}, clierr.Filtered{},
 	).Marked()
 	assert.Contains(t, text, "rancherVersion: -")
 	assert.Contains(t, text, "supported: -")
@@ -733,7 +733,7 @@ func TestAuthCheckTextViewNullFields(t *testing.T) {
 // plain - plus the strip invariant and the inactive-style identity.
 func TestStyleAuthCheckTextStripInvariant(t *testing.T) {
 	t.Parallel()
-	text := renderAuthCheckText(true, "my-server", "v1.31.0", nil, nil, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}).Marked()
+	text := renderAuthCheckText(true, "my-server", "v1.31.0", nil, nil, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}, clierr.Filtered{}).Marked()
 	enabled := style.Style{Enabled: true}
 
 	styled := styleAuthCheckText(text, true, enabled)
@@ -752,7 +752,7 @@ func TestStyleAuthCheckTextStripInvariant(t *testing.T) {
 // unhealthy "ok: false" row turns yellow, never "ok: true".
 func TestStyleAuthCheckTextAccentsFalseOK(t *testing.T) {
 	t.Parallel()
-	text := renderAuthCheckText(false, "my-server", "v1.31.0", nil, nil, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}).Marked()
+	text := renderAuthCheckText(false, "my-server", "v1.31.0", nil, nil, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}, clierr.Filtered{}).Marked()
 	enabled := style.Style{Enabled: true}
 
 	styled := styleAuthCheckText(text, false, enabled)
@@ -881,9 +881,11 @@ func TestAuthCheckNotLoggedInNamesKnownServers(t *testing.T) {
 	assert.Empty(t, ce.Hint, "a hint would contain auth set-default-profile, which agents never run")
 }
 
-// TestAuthCheckReportsCredentialProvenance asserts auth status names the
-// effective entry's provenance, owner, token, and expiry when they are
-// persisted, and omits the block for a pre-provenance entry.
+// TestAuthCheckReportsCredentialProvenance asserts auth status reports the
+// profile's credential (source, provenance, token and expiry) and its user
+// when they are recorded; under RANCHER_CLI_TOKEN the credential's source is
+// the variable with the record's values null and the user null; a profile
+// with no provenance and no token reference has the source none.
 func TestAuthCheckReportsCredentialProvenance(t *testing.T) {
 	t.Setenv("RANCHER_CLI_TOKEN", "")
 	dir := seedAuthedDir(t)
@@ -903,21 +905,27 @@ func TestAuthCheckReportsCredentialProvenance(t *testing.T) {
 		}}
 	res, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)
-	cred, ok := res.Data.(map[string]any)["credential"].(map[string]any)
+	data := res.Data.(map[string]any)
+	cred, ok := data["credential"].(config.CredentialReport)
 	require.True(t, ok)
-	assert.Equal(t, "derived", cred["provenance"])
-	assert.Equal(t, "user-a", cred["userId"])
-	assert.Equal(t, "2026-10-01T00:00:00Z", cred["expiresAt"])
-	assert.Equal(t, "token-live", cred["tokenRef"].(map[string]any)["name"])
-	assert.Contains(t, res.Text, "credential: derived (user user-a, token ext/token-live, expires 2026-10-01T00:00:00Z)")
+	assert.Equal(t, config.CredentialStored, cred.Source)
+	assert.Nil(t, cred.Helper)
+	assert.Equal(t, "derived", *cred.Provenance)
+	assert.Equal(t, "2026-10-01T00:00:00Z", *cred.ExpiresAt)
+	assert.Equal(t, "token-live", cred.TokenRef.Name)
+	assert.Equal(t, &config.UserReport{Kind: config.UserKindUser, ID: "user-a"}, data["user"])
+	assert.Contains(t, res.Text, "\nCREDENTIAL STORE\n  credential: stored (provenance derived, token ext/token-live, expires 2026-10-01T00:00:00Z)\n")
+	assert.Contains(t, res.Text, "\nIDENTITY\n  recorded user: user-a (no login name recorded)\n")
 
-	// An environment token is the effective credential: the block describes
-	// the stored one and is omitted.
+	// An environment token is the run's credential: nothing of the record is
+	// reported.
 	t.Setenv("RANCHER_CLI_TOKEN", "ext/other:secret")
 	res, err = cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)
-	_, has := res.Data.(map[string]any)["credential"]
-	assert.False(t, has)
+	assert.Equal(t, config.TokenCredentialReport(), res.Data.(map[string]any)["credential"])
+	assert.Nil(t, res.Data.(map[string]any)["user"])
+	assert.Contains(t, res.Text, "  recorded user: not read (RANCHER_CLI_TOKEN is set)\n")
+	assert.Contains(t, res.Text, "  credential: RANCHER_CLI_TOKEN\n")
 	t.Setenv("RANCHER_CLI_TOKEN", "")
 
 	plain := seedAuthedDir(t)
@@ -925,8 +933,7 @@ func TestAuthCheckReportsCredentialProvenance(t *testing.T) {
 	require.NoError(t, cmd.store.SetToken(config.ServerRef{Name: "default", URL: "https://rancher.test.invalid"}, "id:secret"))
 	res, err = cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)
-	_, has = res.Data.(map[string]any)["credential"]
-	assert.False(t, has, "a pre-provenance entry has no block")
+	assert.Equal(t, config.CredentialNone, res.Data.(map[string]any)["credential"].(config.CredentialReport).Source, "a profile that records no login")
 }
 
 // TestAuthCheckReportsTheRecordedAuthConfig asserts auth status shows the
@@ -951,18 +958,18 @@ func TestAuthCheckReportsTheRecordedAuthConfig(t *testing.T) {
 		}}
 	res, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)
-	cred, ok := res.Data.(map[string]any)["credential"].(map[string]any)
+	cred, ok := res.Data.(map[string]any)["credential"].(config.CredentialReport)
 	require.True(t, ok)
-	assert.Equal(t, "user-a", cred["userId"])
-	assert.Equal(t, "corp-ldap", cred["authConfig"])
-	assert.Contains(t, res.Text, "credential: derived (user user-a, auth config corp-ldap, token ext/token-live")
+	require.NotNil(t, cred.AuthConfig)
+	assert.Equal(t, "corp-ldap", *cred.AuthConfig)
+	assert.Contains(t, res.Text, "credential: stored (provenance derived, auth config corp-ldap, token ext/token-live")
 
 	s.AuthConfig = ""
 	cmdtest.SetEntry(cfg, "default", s)
 	require.NoError(t, cfg.Write())
 	res, err = cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)
-	cred = res.Data.(map[string]any)["credential"].(map[string]any)
-	assert.NotContains(t, cred, "authConfig")
+	cred = res.Data.(map[string]any)["credential"].(config.CredentialReport)
+	assert.Nil(t, cred.AuthConfig)
 	assert.NotContains(t, res.Text, "auth config corp-ldap")
 }

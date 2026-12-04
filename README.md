@@ -122,8 +122,11 @@ in its `access-key:secret-key` form.
     # (prompts for token, or pass via --token-stdin; --default makes prod the
     # default profile, which a login never does without it)
 
-    # Verify connectivity + credentials
+    # Verify connectivity and credentials of the default profile (for another profile: rancher auth status prod)
     rancher auth status
+
+    # Every profile with its server, user and credential, from config.yaml alone
+    rancher auth list-profiles
 
     # Read clusters (shows the cluster id for the next step)
     rancher get clusters

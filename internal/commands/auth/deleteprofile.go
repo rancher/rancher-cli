@@ -15,8 +15,6 @@ import (
 
 type deleteProfileCmd struct {
 	dir string
-	// selection is the profile the run named; the argument always wins.
-	selection config.Selection
 	// delete is the login-token delete, injectable for tests; defaults to
 	// config.DeleteLoginToken, which deletes it from every backend.
 	delete func(ctx context.Context, dir string, ref config.ServerRef, policy string) (from, notices []string, err error)
@@ -27,12 +25,7 @@ type deleteProfileCmd struct {
 // credentials and revoking on the server the tokens among them the CLI
 // created and can prove it created.
 func NewDeleteProfile(dir string) runtime.Command {
-	return NewDeleteProfileFor(dir, config.Selection{})
-}
-
-// NewDeleteProfileFor is NewDeleteProfile for a run that may name a profile.
-func NewDeleteProfileFor(dir string, sel config.Selection) runtime.Command {
-	return &deleteProfileCmd{dir: dir, selection: sel, delete: config.DeleteLoginToken}
+	return &deleteProfileCmd{dir: dir, delete: config.DeleteLoginToken}
 }
 
 // deleteProfileCommand is the command that removes the profile name.
@@ -87,12 +80,6 @@ func (deleteProfileCmd) Describe() runtime.Descriptor {
 // profile still configured, never the reverse.
 func (d deleteProfileCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
 	name := in.Args()[0]
-	// The argument wins over RANCHER_CLI_PROFILE with no warning; a typed
-	// --profile is refused unless it names the argument.
-	if sel := d.selection; sel.Source == config.SelectedByFlag && sel.Name != name {
-		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--profile "+clierr.ShellQuote(sel.Name)+" conflicts with the name argument "+clierr.ShellQuote(name)+"; remove one of them")
-	}
 	if config.IsExecLoginEntryName(name) {
 		return runtime.Result{}, clierr.New(clierr.CodeValidation, clierr.Text(
 			clierr.ShellQuote(name)+" is a kubectl login, not a profile; remove it",

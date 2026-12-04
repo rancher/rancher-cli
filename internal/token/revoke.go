@@ -147,6 +147,10 @@ type LoginCredential struct {
 	// create response's principal named it; empty when it named none (a
 	// pasted token, a login without ext tokens, a v3 token).
 	AuthConfig string
+	// LoginName is the user's login name as the create response's principal
+	// reported it; empty when it reported none. The plugin login does not
+	// record it.
+	LoginName string
 	// Ref identifies the transferred token for revocation; nil when the
 	// token is user-supplied or unidentified.
 	Ref *TokenRef

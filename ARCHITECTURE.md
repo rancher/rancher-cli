@@ -77,7 +77,7 @@ what drifted the previous revision of this doc).
 | `cmd/rancher-credential-vault` | The Vault credential helper binary over `credhelper`. |
 | `skills` | The agent skills this repository maintains, embedded as a tree (`go:embed` cannot climb out of its package directory) and read by `cmd/rancher`. |
 | `internal/cli` | The CLI's command tree, command-line parser and dispatcher: declarative entry table, per-invocation cluster-client factory, adapts commands into the runtime pipeline; owns the `completion` command and its embedded shell scripts (`internal/cli/completions`). `Run` records one usage event per command run through `internal/telemetry`, after the command has ended and its output is written; recording never changes the output or the exit code. After the event, within one 2 second deadline, it asks the server the command reached for each record that is due: the version and edition, and the install id when the command built the root client, when `auth login` or `auth status` registered the request (after `auth status` passed its check, or after `auth login` checked its token or an auth provider issued it), or when the exec plugin's cache miss registered it. `Run` registers the function a plugin sign-in calls for its facts requests, holds the answers that call got, and writes them in the same refresh. It writes the server's facts file once. After the refresh, a development build with the `telemetryupload` experiment may send stored events once an hour inside the same deadline, through `internal/telemetrysend`; the kubectl exec plugin never does. The first `auth login`, `auth get-token` or `token` run on a fresh install, which creates the config directory, writes the server's facts file and records no event. |
-| `internal/commands/auth` | `auth login/logout/check/set-server-ca/delete-profile`: the login flows (supplied token, SAML relay, guided TLS trust), logout, the credential check, the CA of a server and the removal of a profile, as local commands. `auth status` registers the install id request after its connectivity check passes; `auth login` registers it after it stores a token it checked or an auth provider issued. |
+| `internal/commands/auth` | `auth login/logout/status/list-profiles/set-server-ca/delete-profile`: the login flows (supplied token, SAML relay, guided TLS trust), logout, the credential check, the CA of a server and the removal of a profile, as local commands. `auth status` registers the install id request after the server answered its connectivity check, unless the server reported another user than the profile records; `auth login` registers it after it stores a token it checked or an auth provider issued. |
 | `internal/commands/configcmd` | The `config` group: `path`, `status`, `edit`, `set-completion`, `set-token-reuse`. |
 | `internal/commands/register` | Server URL and CA handling shared by `auth login` and `auth set-server-ca`: URL canonicalization, TLS preflight, CA selection, create under the config lock. |
 | `internal/commands/skill` | `skill install/uninstall/status` over `internal/skillinstall`. |
@@ -1367,6 +1367,27 @@ names no profile of its own and takes the chosen one is refused when the profile
 a user and the login is for another user or for a user the CLI cannot identify, and the
 token it created is revoked.
 
+**A command that takes a profile name gets the profile from its argument, through one
+check.** `auth login`, `auth logout`, `auth set-default-profile`, `auth set-server-ca`,
+`auth delete-profile` and `auth status` share one function for the argument: the argument
+is the profile, `RANCHER_CLI_PROFILE` is ignored with no warning, and a typed `--profile`
+that differs from the argument is `VALIDATION` before the command runs. Only `auth status` names the argument's profile in the remedies it shows for other commands; the others
+leave a profile out of those remedies unless `--profile` names it too, so without `--profile` a remedy never names a profile the command just deleted or logged out. None of the six builds a client
+through the client factory, which resolves only `--profile` and the variable; a test
+fails when one of them does, so a change that makes one reach the factory has to decide
+which selection it passes.
+
+**`auth list-profiles` reads only `config.yaml`, and `auth status <name>` checks only the
+named profile.** The list reads no credential, keychain entry, credential helper or
+identity record and sends no request: it works with a locked keychain or an unreachable
+server, and many processes listing at once add no keychain reads. `auth status <name>`
+refuses a name that is no profile, and a name beside `RANCHER_CLI_TOKEN` or beside a
+`RANCHER_CLI_URL` of another server, before it reads any credential; it reads only that
+profile's credential and sends it only to that profile's server. When the profile records
+a user id and the server reports another user, it fails with `AUTH` (exit 3) with both
+ids and prints no report, and the CLI sends no install id request. Every result that
+lists profiles (`auth list-profiles`, `config status`, `config set-token-reuse`) gives each profile as an object with its name under `name`.
+
 **A profile is one Rancher user on one server: no profile is written before its sign-in
 succeeds, and a login never changes its user or auth config.** Only `auth login` creates
 a profile, and a failed first login leaves none; its remedy repeats the `--url` and
@@ -1377,7 +1398,12 @@ token it created. A profile that records no user or auth config takes the first 
 login reports. `rancher kubeconfig` refuses a profile whose user is not known. Every
 kubeconfig it writes names the user with `--user-id`. When a profile name is later used
 for another user, the exec plugin's user check refuses calls from an older kubeconfig
-instead of signing in as the new user.
+instead of signing in as the new user. A login also records the login name the server
+reports, under the same test as the user id and auth config
+(`config.RecordableServerText`: at most 256 bytes, every character printable): a user id
+or auth config that fails it refuses the login, and a login name that fails it is not recorded. A login of the profile's user replaces the recorded name, and clears it when the
+server reports none; `--from-helper` never clears it, and a sign-in by the exec plugin records none.
+The login name is only shown: it never selects or checks a profile or a user.
 
 **One CA serves every profile at a server, and it enters only with a login or `auth
 set-server-ca`.** The CLI keeps no record of a server apart from its profiles: each

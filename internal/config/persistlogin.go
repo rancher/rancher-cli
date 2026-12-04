@@ -61,7 +61,14 @@ type PersistLoginInput struct {
 	// TokenAuthConfig is the auth config the token create response named;
 	// empty when it named none, which a login of a pasted token never does.
 	// An entry that records none gains it; an empty one keeps the entry's.
-	TokenAuthConfig   string
+	TokenAuthConfig string
+	// TokenLoginName is the user's login name as the server reported it;
+	// empty when it reported none or WithRecordableServerText dropped it.
+	// auth login records it beside TokenUserID: a login of the profile's
+	// user replaces the recorded name, and clears it when this is empty;
+	// --from-helper never clears it. The plugin login (provenance execLogin)
+	// records none and keeps the record's as it was.
+	TokenLoginName    string
 	Bearer, ExpiresAt string
 	// OwnsEntry allows creating an absent entry: the plugin login, and auth
 	// login of a name no profile has, which creates the profile only here,
@@ -663,8 +670,14 @@ func recordHelperLogin(dir string, cfg *Config, in PersistLoginInput, out *Persi
 			e.CAFromEnvironment = in.CAFromEnvironment
 		}
 	}
-	if e.User.ID == "" {
+	switch {
+	case e.User.ID == "":
 		e.User = e.User.WithID(in.TokenUserID)
+		if e.User.ID != "" {
+			e.User.Name = in.TokenLoginName
+		}
+	case e.User.ID == in.TokenUserID && in.TokenLoginName != "":
+		e.User.Name = in.TokenLoginName
 	}
 	e.LoggedOutAt = ""
 	if err := AdvanceCacheBinding(&e); err != nil {
@@ -874,6 +887,9 @@ func newEntry(in PersistLoginInput, snap *Server, now time.Time) Server {
 		}
 	}
 	e.Provenance, e.TokenRef, e.User, e.CredentialExpiresAt = in.Provenance, in.TokenRef, e.User.WithID(in.TokenUserID), in.ExpiresAt
+	if in.Provenance != clierr.ProvenanceExecLogin && e.User.ID != "" {
+		e.User.Name = in.TokenLoginName
+	}
 	if in.TokenAuthConfig != "" {
 		e.AuthConfig = in.TokenAuthConfig
 	}

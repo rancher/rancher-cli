@@ -20,6 +20,13 @@ const (
 	SelectedByFlag
 	// SelectedByVariable is a run with RANCHER_CLI_PROFILE set.
 	SelectedByVariable
+	// SelectedByArgument is the name argument of a command that takes a
+	// profile name: the variable is ignored and a typed --profile must equal
+	// it.
+	SelectedByArgument
+	// selectionSourceEnd follows the last source and is no source: a new
+	// source is declared above it.
+	selectionSourceEnd
 )
 
 // Selection is the profile one run uses, as typed: --profile, else
@@ -49,23 +56,50 @@ func NewSelection(flagValue string, flagTyped bool) (sel Selection, flagEmpty bo
 	return Selection{}, false
 }
 
+// NewArgumentSelection is the selection of a run whose command was given a
+// profile name as its argument.
+func NewArgumentSelection(name string) Selection {
+	return Selection{Name: name, Source: SelectedByArgument}
+}
+
 // Selected reports whether the run named a profile.
 func (s Selection) Selected() bool { return s.Source != SelectedByDefault }
 
-// Where is the flag or variable the name came from, for a message.
+// Where is the flag, variable or argument the name came from, for a
+// message.
 func (s Selection) Where() string {
-	if s.Source == SelectedByVariable {
+	switch s.Source {
+	case SelectedByVariable:
 		return EnvProfile
+	case SelectedByArgument:
+		return "the name argument"
+	case SelectedByFlag:
+		return "--profile"
+	default:
+		return "no selection"
 	}
-	return "--profile"
 }
 
 // typed is the name as the message says the run typed it.
 func (s Selection) typed() string {
-	if s.Source == SelectedByVariable {
+	switch s.Source {
+	case SelectedByVariable:
 		return EnvProfile + "=" + clierr.ShellQuote(s.Name)
+	case SelectedByArgument:
+		return "the name argument " + clierr.ShellQuote(s.Name)
+	case SelectedByFlag:
+		return "--profile " + clierr.ShellQuote(s.Name)
+	default:
+		return "no selection"
 	}
-	return "--profile " + clierr.ShellQuote(s.Name)
+}
+
+// given is how the unknown-name message says where the name came from.
+func (s Selection) given() string {
+	if s.Source == SelectedByArgument {
+		return "given as " + s.Where()
+	}
+	return "given with " + s.Where()
 }
 
 // profileNames is the names of the profiles, sorted.
@@ -84,30 +118,54 @@ func (c *Config) HasProfile(name string) bool {
 }
 
 // ErrUnknownProfile is the NOT_FOUND of a selection that names no entry,
-// with the entries that can be named as candidates.
+// with the entries that can be named as candidates and auth list-profiles,
+// which lists them. A name argument that is a plugin login's says so, says
+// that auth status, the one command that gives such a selection, does not
+// check it, and names the command that clears its stored credential.
 func (c *Config) ErrUnknownProfile(sel Selection) *clierr.Error {
 	names := c.profileNames()
-	msg := fmt.Sprintf("no profile named %s (given with %s)", clierr.ShellQuote(sel.Name), sel.Where())
+	head := fmt.Sprintf("no profile named %s (%s)", clierr.ShellQuote(sel.Name), sel.given())
+	// The plugin login's name is the key config.yaml records, which the
+	// remedy names.
+	pluginName := ""
+	if sel.Source == SelectedByArgument {
+		for n := range c.PluginLogins {
+			if n == sel.Name {
+				pluginName = n
+			}
+		}
+	}
+	plugin := pluginName != ""
+	pluginHead := head + "; " + clierr.ShellQuote(pluginName) + " is a kubectl login, which auth status does not check"
+	pluginLead := clierr.Lead("; the stored credential of a kubectl login is cleared with: ")
 	if len(names) == 0 {
 		login := clierr.NewCommand(LoginWords).Placeholder("<name>").FlagText(" --url <url>")
 		has := "the config directory has no profile yet"
 		if len(c.PluginLogins) > 0 {
 			has = "the config directory has only kubectl logins"
 		}
-		return clierr.New(clierr.CodeNotFound, clierr.Text(msg+"; "+has+"; <name> stands for a name of your choice and <url> for the address of your Rancher server",
-			clierr.Lead("; create one with: "), login))
+		tail := "; " + has + "; <name> stands for a name of your choice and <url> for the address of your Rancher server"
+		if plugin {
+			return clierr.New(clierr.CodeNotFound, clierr.Text(pluginHead, pluginLead, LogoutHintFor(pluginName), tail, clierr.Lead("; create one with: "), login))
+		}
+		return clierr.New(clierr.CodeNotFound, clierr.Text(head+tail, clierr.Lead("; create one with: "), login))
 	}
 	cands := make([]clierr.Candidate, 0, len(names))
 	for _, n := range names {
 		cands = append(cands, clierr.Candidate{ID: n, Name: n})
 	}
 	shown := names[:min(len(names), clierr.CandidateLimit)]
-	msg += "; the profiles are " + strings.Join(shown, ", ")
+	more := ""
 	if len(names) > len(shown) {
-		msg += fmt.Sprintf(" and %d more", len(names)-len(shown))
+		more = fmt.Sprintf(" and %d more", len(names)-len(shown))
 	}
-	list := clierr.NewCommand("config status")
-	return clierr.New(clierr.CodeNotFound, clierr.Text(msg, clierr.Lead("; list them with: "), list)).
+	list := clierr.NewCommand("auth list-profiles")
+	tail := "; the profiles are " + strings.Join(shown, ", ") + more
+	text := clierr.Text(head+tail, clierr.Lead("; list them with: "), list)
+	if plugin {
+		text = clierr.Text(pluginHead, pluginLead, LogoutHintFor(pluginName), tail, clierr.Lead("; list them with: "), list)
+	}
+	return clierr.New(clierr.CodeNotFound, text).
 		WithCandidatesCut(cands, clierr.CandidateLimit).WithHintCommand(list)
 }
 

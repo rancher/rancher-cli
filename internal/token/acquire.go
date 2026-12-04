@@ -184,8 +184,8 @@ func AcquireLoginCredential(ctx context.Context, client *http.Client, req LoginR
 			noun := FateOf(clierr.CreateKnown, s.Kind, s.Ref, s.Marked, s.CreatedAt, s.ExpiresAt, RevokeOutcome{}, st.session.Handoff).LoginTokenNoun()
 			p.Notice(legacyFallbackNotice(noun, s.ExpiresAt).Marked())
 			return LoginCredential{Token: s.Bearer, ExpiresAt: s.ExpiresAt, Provenance: ProvenanceLegacySession, Marker: marker,
-				UserID: s.UserID,
-				Ref:    s.Ref, SessionTokenUnmarked: !s.Marked, SessionTokenSearch: st.session.Handoff,
+				UserID: s.UserID, LoginName: s.LoginName,
+				Ref: s.Ref, SessionTokenUnmarked: !s.Marked, SessionTokenSearch: st.session.Handoff,
 				SessionCreatedAt: s.CreatedAt,
 				parent:           ctx, client: client, base: st.base}, nil
 		}
@@ -219,7 +219,7 @@ func AcquireLoginCredential(ctx context.Context, client *http.Client, req LoginR
 	sClean := revokeToken(c, client, st.base, *s.Ref, sBearer)
 	cancel()
 	return LoginCredential{Token: dr.Bearer, ExpiresAt: dr.ExpiresAt, Provenance: ProvenanceDerived, Marker: marker,
-		UserID: dr.UserID, AuthConfig: dr.AuthConfig,
+		UserID: dr.UserID, AuthConfig: dr.AuthConfig, LoginName: dr.LoginName,
 		Ref: dr.Ref, SessionTokenCleanup: sClean, SessionTokenUnmarked: !s.Marked, SessionTokenSearch: st.session.Handoff,
 		SessionCreatedAt: s.CreatedAt, SessionExpiresAt: s.ExpiresAt, DerivedCreatedAt: dr.CreatedAt,
 		parent: ctx, client: client, base: st.base}, nil

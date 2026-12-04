@@ -492,7 +492,7 @@ func secretOKRows() []secretOKRow {
 			secretOKRow{name: "config status, json, a recorded token, " + form.name, argv: []string{"-o", "json", "config", "status"}, stored: withToken,
 				check: func(t *testing.T, stdout, _ string, _ []string) {
 					t.Helper()
-					servers := dataOf(t, stdout).(map[string]any)["profiles"].(map[string]any)
+					servers := statusProfiles(t, stdout)
 					current := servers["x"].(map[string]any)["currentToken"].(map[string]any)
 					recovery, ok := current["recovery"].([]any)
 					require.True(t, ok, "recovery is an empty array, not null: %v", current)
@@ -864,7 +864,7 @@ func assertSequence(t *testing.T, text, server string, rec config.SupersededToke
 // config status, and its recovery.
 func recordJSON(t *testing.T, stdout, entry, name string) (state string, recovery []any) {
 	t.Helper()
-	servers := dataOf(t, stdout).(map[string]any)["profiles"].(map[string]any)
+	servers := statusProfiles(t, stdout)
 	for _, r := range servers[entry].(map[string]any)["supersededTokens"].([]any) {
 		rec := r.(map[string]any)
 		if rec["ref"].(map[string]any)["name"] == name {
@@ -1220,4 +1220,17 @@ func assertNoMisreadURL(t *testing.T, text string) {
 	for _, part := range []string{"admin", "1234", "recover-", "@x"} {
 		assert.NotContains(t, text, part)
 	}
+}
+
+// statusProfiles is the profiles of the JSON of config status, a list of
+// objects each naming its profile under name, by name.
+func statusProfiles(t *testing.T, stdout string) map[string]any {
+	t.Helper()
+	list, ok := dataOf(t, stdout).(map[string]any)["profiles"].([]any)
+	require.True(t, ok, "profiles is a list: %s", stdout)
+	out := map[string]any{}
+	for _, e := range list {
+		out[e.(map[string]any)["name"].(string)] = e
+	}
+	return out
 }

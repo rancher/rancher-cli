@@ -21,7 +21,8 @@ import (
 type authCheckCmd struct {
 	dir   string
 	store config.CredStore
-	// selection is the profile the run named; zero for the default.
+	// selection is the profile the run named, by the name argument, --profile
+	// or the variable; zero for the default.
 	selection config.Selection
 	// preflight is the server probe, injectable for tests; defaults to
 	// provider.Preflight in NewAuthCheck.
@@ -50,7 +51,7 @@ func NewCheck(dir string, store config.CredStore) runtime.Command {
 }
 
 // NewCheckFor is NewCheck for a run that may name a profile: the status is of
-// that entry in place of the default.
+// that profile in place of the default.
 func NewCheckFor(dir string, store config.CredStore, sel config.Selection) runtime.Command {
 	return &authCheckCmd{
 		dir: dir, store: store, selection: sel,
@@ -65,16 +66,27 @@ func NewCheckFor(dir string, store config.CredStore, sel config.Selection) runti
 func (authCheckCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:  "auth status",
-		Usage: "Verify connectivity and credentials against the server the run uses",
-		Desc: "Checks connectivity and the credential for the server the run uses (its profile's server, or RANCHER_CLI_URL) and reports the server and Rancher versions, the identity, the token and the credential store. " +
+		Usage: "Check the connection and credential of a profile (the default when none is named)",
+		Desc: "Checks the profile named by the argument, else by --profile or RANCHER_CLI_PROFILE, else the default profile, against the server of the profile, or the server RANCHER_CLI_URL names: connectivity, the credential, and the server and Rancher versions, the user id the server reports (identity), the token and the credential store. " +
+			"Reports the user the profile records (kind, id and login name as the server reported it at login; the login name is null when none is recorded: a v3 token, --no-verify, or a server that reported none; the whole user is null under RANCHER_CLI_TOKEN) and the credential, whose source is stored, helper, none or RANCHER_CLI_TOKEN. " +
+			"When the profile records a user id and the server reports another user, it fails with AUTH (exit 3) and prints no report: both user ids are in the message and in details. " +
+			"A name argument conflicts with RANCHER_CLI_TOKEN, with RANCHER_CLI_URL when it names another server, and with a --profile that has another value, whether or not that value names a profile; RANCHER_CLI_PROFILE has no effect. " +
 			"Also reports credentialStoreChange when the directory has a credential store change record, the same report config status gives. " +
 			"A failure before the report keeps its own hint and names an unfinished change in its message; while the change record cannot be read, `rancher config status` is the hint and the failure's own remedy stays in its message.",
+		Args:         []runtime.ArgSpec{{Name: "name", Type: "string", Desc: "the profile to check; the default profile when omitted"}},
 		CommandType:  runtime.Local,
-		Examples:     []string{"rancher auth status -o json"},
+		Examples:     []string{"rancher auth status -o json", "rancher auth status prod -o json"},
 		ServerAccess: runtime.ServerAccessRead,
 		Auth:         true,
 		Shape:        runtime.ShapeText,
 	}
+}
+
+// CompleteArgs implements runtime.ShellCompleter: `auth status <TAB>`
+// offers the profile names of the loaded config snapshot; plugin logins are
+// not profiles and auth status refuses them.
+func (authCheckCmd) CompleteArgs(_ context.Context, view runtime.ConfigView, _ []string) []string {
+	return profileNamesOf(view)
 }
 
 func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
@@ -88,6 +100,12 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 	// record cannot be read, names the status report as the hint and keeps
 	// the remedy in the message.
 	change := config.ChangeRecordStatusOf(a.dir, cfg)
+	// A name that is no profile, or a profile beside RANCHER_CLI_TOKEN or
+	// another server's RANCHER_CLI_URL, is refused before the store probe
+	// below reads credentials.yaml.
+	if err := cfg.SelectionError(a.selection); err != nil {
+		return runtime.Result{}, change.Pending().Apply(err)
+	}
 	// A declaration the variable disagrees with is not raised here: every
 	// path that reads a credential fails on it inside Effective below, and
 	// the one path that does not - a RANCHER_CLI_TOKEN run, which never
@@ -127,22 +145,17 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 	if err != nil {
 		return runtime.Result{}, change.Pending().Apply(err)
 	}
-	// The server answered the connectivity check: after the output the CLI
-	// may ask it for its install id with the token this command checked. The
-	// identity and token probes below only warn and never stop the request.
-	if base, fetch, err := provider.InstallIDFetchFor(eff.URL, eff.CA, eff.Token); err == nil {
-		httpx.RegisterInstallIDFetcher(base, fetch, false)
+	// The user and the credential come from the profile record, from the
+	// load this command made; under RANCHER_CLI_TOKEN the credential is not
+	// the profile's and nothing of the record is reported.
+	credential := config.TokenCredentialReport()
+	var user *config.UserReport
+	fromToken := os.Getenv(config.EnvToken) != ""
+	if !fromToken {
+		s, _ := cfg.LookupEntry(eff.ServerName)
+		credential, user = config.ReportCredential(s, credentialPolicy), config.ReportUser(s)
 	}
-
-	// credential describes the stored credential when it is the effective one
-	// (no RANCHER_CLI_TOKEN override) and has provenance (CLI-created).
-	var credential any
-	var credentialLine clierr.Filtered
-	if os.Getenv(config.EnvToken) == "" {
-		if s, ok := cfg.LookupEntry(eff.ServerName); ok && s.Provenance != "" {
-			credential, credentialLine = credentialReport(s)
-		}
-	}
+	credentialLine := credentialReport(credential)
 
 	// The three probes below are independent network calls (version, identity,
 	// token) with nothing but eff in common; run them concurrently via
@@ -161,6 +174,7 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 		supported      *bool
 		warning        string
 		identity       any
+		serverUserID   string
 		idWarning      string
 		tokenRaw       any
 		tokenErr       error
@@ -171,7 +185,7 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 		return nil
 	})
 	g.Go(func() error {
-		identity, idWarning = a.checkIdentity(gctx, eff)
+		identity, serverUserID, idWarning = a.checkIdentity(gctx, eff)
 		return nil
 	})
 	g.Go(func() error {
@@ -180,18 +194,32 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 	})
 	_ = g.Wait()
 
+	// A profile is for one user: a server that reports another user than
+	// the one the profile records fails the check, and no report is
+	// printed.
+	if user != nil && user.ID != "" && serverUserID != "" && serverUserID != user.ID {
+		return runtime.Result{}, change.Pending().Apply(userMismatchError(eff.ServerName, config.DisplayServerURL(eff.URL), user.ID, serverUserID, credential.Source))
+	}
+	// The server answered the connectivity check and the user check passed:
+	// after the output the CLI may ask it for its install id with the token
+	// this command checked. A failed identity or token probe only warns and
+	// never stops the request.
+	if base, fetch, err := provider.InstallIDFetchFor(eff.URL, eff.CA, eff.Token); err == nil {
+		httpx.RegisterInstallIDFetcher(base, fetch, false)
+	}
+
 	// tokenWarning needs supported (the version probe's floor verdict,
 	// only known once the goroutines above have joined) to classify a
 	// token-probe 404, so it happens here rather than inside probeToken.
 	token := tokenRaw
-	tokenWarn := tokenWarning(tokenErr, supported, os.Getenv(config.EnvToken) != "")
+	tokenWarn := tokenWarning(tokenErr, supported, fromToken)
 
 	conflict := ""
 	if storeConflict != nil {
 		conflict = storeConflict.Error()
 	}
 	text := renderAuthCheckText(true, eff.ServerName, ver, rancherVersion, supported, identity, token,
-		storeReport{policy: credentialPolicy, pinned: pinned, inUse: inUse, err: storeError, conflict: conflict}, credentialLine).
+		storeReport{policy: credentialPolicy, pinned: pinned, inUse: inUse, err: storeError, conflict: conflict}, credentialLine, userLine(user, fromToken)).
 		AppendString(renderChangeSection(change))
 	store := map[string]any{
 		"policy": credentialPolicy,
@@ -211,9 +239,7 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 		"rancherVersion": rancherVersion, "supported": supported,
 		"identity": identity, "token": token,
 		"credentialStore": store,
-	}
-	if credential != nil {
-		data["credential"] = credential
+		"user":            user, "credential": credential,
 	}
 	if change != nil {
 		data["credentialStoreChange"] = change
@@ -258,7 +284,7 @@ func renderAuthCheckText(
 	supported *bool,
 	identity, token any,
 	store storeReport,
-	credentialLine clierr.Filtered,
+	credentialLine, user clierr.Filtered,
 ) clierr.Filtered {
 	ptrStr := func(p *string) string {
 		if p == nil {
@@ -293,6 +319,9 @@ func renderAuthCheckText(
 	b.Printf("  supported: %s\n", ptrBool(supported))
 
 	b.Printf("\nIDENTITY\n")
+	if !user.IsEmpty() {
+		b.Printf("  %s\n", user)
+	}
 	if idMap, idOK := identity.(map[string]any); idOK {
 		userID, _ := idMap["userID"].(string)
 		b.Printf("  userID: %s\n", clierr.IDText(userID))
@@ -315,11 +344,11 @@ func renderAuthCheckText(
 	} else {
 		b.Printf("  token: unavailable\n")
 	}
+
+	b.Printf("\nCREDENTIAL STORE\n")
 	if !credentialLine.IsEmpty() {
 		b.Printf("  %s\n", credentialLine)
 	}
-
-	b.Printf("\nCREDENTIAL STORE\n")
 	b.Printf("  policy: %s\n", store.policy)
 	b.Printf("  pinned: %s\n", emptyStr(store.pinned))
 	if store.inUse != "" {
@@ -406,15 +435,15 @@ func (a authCheckCmd) checkMinRancherVersion(ctx context.Context, eff config.Eff
 // null - auth status's own success never depends on it either way. Any other
 // failure (RBAC denial, timeout, the ext.cattle.io group/resource being
 // absent) degrades to null plus a warning, never a check failure.
-func (a authCheckCmd) checkIdentity(ctx context.Context, eff config.Effective) (any, string) {
+func (a authCheckCmd) checkIdentity(ctx context.Context, eff config.Effective) (identity any, userID, warning string) {
 	if a.identity == nil {
-		return nil, ""
+		return nil, "", ""
 	}
 	userID, err := a.identity(ctx, eff)
 	if err != nil {
-		return nil, degradeWarning("identity", err)
+		return nil, "", degradeWarning("identity", err)
 	}
-	return map[string]any{"userID": userID}, ""
+	return map[string]any{"userID": userID}, userID, ""
 }
 
 // errV3TokenNotFound signals that Rancher's Norman token API responded with 404
@@ -564,31 +593,90 @@ func degradeWarning(field string, err error) string {
 	return fmt.Sprintf("%s metadata unavailable: %s", field, err)
 }
 
-// credentialReport projects the stored credential auth status reports when
-// the CLI created it: the JSON block and the one text line, built together
-// so the two cannot disagree.
-func credentialReport(s config.Server) (map[string]any, clierr.Filtered) {
-	m := map[string]any{"provenance": string(s.Provenance)}
+// credentialReport is the one text line of the credential report r, beside
+// its JSON form: the source with the credential helper's executable, then
+// the record's values, each with its label.
+func credentialReport(r config.CredentialReport) clierr.Filtered {
+	line := clierr.Plain("credential: " + string(r.Source))
+	if r.Helper != nil {
+		line = line.AppendString(" ").Append(output.FilterValue(*r.Helper))
+	}
 	var facts []clierr.Filtered
-	if s.User.ID != "" {
-		m["userId"] = s.User.ID
-		facts = append(facts, clierr.Plain("user "+clierr.IDText(s.User.ID)))
+	if r.Provenance != nil {
+		facts = append(facts, clierr.Plain("provenance "+*r.Provenance))
 	}
-	if s.AuthConfig != "" {
-		m["authConfig"] = s.AuthConfig
-		facts = append(facts, clierr.Plain("auth config ").Append(output.FilterValue(s.AuthConfig)))
+	if r.AuthConfig != nil {
+		facts = append(facts, clierr.Plain("auth config ").Append(output.FilterValue(*r.AuthConfig)))
 	}
-	if s.TokenRef != nil {
-		m["tokenRef"] = map[string]any{"kind": string(s.TokenRef.Kind), "name": s.TokenRef.Name}
-		facts = append(facts, clierr.Plain("token ").Append(output.FilterValue(s.TokenRef.String())))
+	if r.TokenRef != nil {
+		facts = append(facts, clierr.Plain("token ").Append(output.FilterValue(r.TokenRef.Kind+"/"+r.TokenRef.Name)))
 	}
-	if s.CredentialExpiresAt != "" {
-		m["expiresAt"] = s.CredentialExpiresAt
-		facts = append(facts, clierr.Plain("expires ").Append(output.FilterValue(s.CredentialExpiresAt)))
+	if r.ExpiresAt != nil {
+		facts = append(facts, clierr.Plain("expires ").Append(output.FilterValue(*r.ExpiresAt)))
 	}
-	line := clierr.Plain("credential: " + string(s.Provenance))
 	if len(facts) > 0 {
 		line = line.AppendString(" (").Append(clierr.JoinFiltered(facts, ", ")).AppendString(")")
 	}
-	return m, line
+	return line
+}
+
+// userLine is the text line of the user a profile records: the login name
+// and the user id, the login name alone when there is no id, the id alone
+// when no login name is recorded, or "none" when the profile records no user;
+// under RANCHER_CLI_TOKEN (fromToken) the record is not read, and the line
+// says "not read".
+func userLine(u *config.UserReport, fromToken bool) clierr.Filtered {
+	switch {
+	case fromToken:
+		return clierr.Plain("recorded user: not read (" + config.EnvToken + " is set)")
+	case u == nil:
+		return clierr.Plain("recorded user: none")
+	case u.Name != nil && u.ID == "":
+		return clierr.Plain("recorded user: ").Append(output.FilterValue(*u.Name))
+	case u.Name != nil:
+		return clierr.Plain("recorded user: ").Append(output.FilterValue(*u.Name)).AppendString(" (" + clierr.IDText(u.ID) + ")")
+	case u.ID != "":
+		return clierr.Plain("recorded user: " + clierr.IDText(u.ID) + " (no login name recorded)")
+	default:
+		return clierr.Plain("recorded user: none")
+	}
+}
+
+// UserMismatchDetails is the details of the refusal of a status whose
+// server reports another user than the profile records.
+type UserMismatchDetails struct {
+	RecordedUserID string `json:"recordedUserId"`
+	ServerUserID   string `json:"serverUserId"`
+}
+
+// TextDetails projects both user ids onto one line.
+func (d UserMismatchDetails) TextDetails() []clierr.DetailLine {
+	return []clierr.DetailLine{clierr.Line(clierr.ValuePart("recorded user: ", d.RecordedUserID), clierr.ValuePart(", server's user: ", d.ServerUserID))}
+}
+
+// userMismatchError is the AUTH failure of a status of profile name, at
+// serverURL, that records Rancher user recorded while the server reports
+// server: a profile is for one user. A credential helper returns the
+// credential on each read, and the error cannot tell whether it also stores
+// what auth login gives it: a plain login of the profile works only on a
+// helper that stores credentials, so the remedies for a helper name it as
+// that case, then making the helper return the recorded user's credential,
+// then making it return the other user's credential for a new name and a
+// --from-helper login under that name, which needs that credential.
+func userMismatchError(name, serverURL, recorded, server string, source config.CredentialSource) *clierr.Error {
+	head := "profile " + clierr.ShellQuote(name) + " records Rancher user " + clierr.IDText(recorded) + ", but the server reports that the credential belongs to Rancher user " +
+		clierr.IDText(server) + "; a profile is for one user"
+	var text string
+	if source == config.CredentialHelper {
+		text = clierr.Text(head+"; the credential comes from the credential helper; <new-name> stands for a name of your choice",
+			clierr.Lead("; if the credential helper stores credentials, log in to the profile again as its recorded user: "), clierr.NewCommand(config.LoginWords).Arg(name),
+			"; or make the credential helper return the credential of Rancher user "+clierr.IDText(recorded)+" and check the profile again",
+			clierr.Lead("; or, to keep both users, make the credential helper return the other user's credential for <new-name>, then record that user under it: "),
+			clierr.NewCommand(config.LoginWords).Placeholder("<new-name>").FlagValue("--url", serverURL).Flag("--from-helper"))
+	} else {
+		text = clierr.Text(head+"; <new-name> stands for a name of your choice",
+			clierr.Lead("; log in to the profile again with the credential of its recorded user: "), clierr.NewCommand(config.LoginWords).Arg(name),
+			clierr.Lead("; or log in under another name for the other user: "), clierr.NewCommand(config.LoginWords).Placeholder("<new-name>").FlagValue("--url", serverURL))
+	}
+	return clierr.New(clierr.CodeAuth, text).WithDetails(UserMismatchDetails{RecordedUserID: recorded, ServerUserID: server})
 }

@@ -1,8 +1,8 @@
 NAME:
-   rancher auth status - Verify connectivity and credentials against the server the run uses
+   rancher auth status - Check the connection and credential of a profile (the default when none is named)
 
 USAGE:
-   rancher auth status [flags]
+   rancher auth status [flags] [name]
 
 FLAGS:
    --help, -h  show help

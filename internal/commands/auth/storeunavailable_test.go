@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -74,7 +75,9 @@ func TestLoginFailsAsStoreUnavailable(t *testing.T) {
 			}
 			cmd := newPlainLoginCmd(dir, nil)
 			cmd.newStore = config.OpenResolvedStore
-			cmd.verify = func(context.Context, config.Effective) (string, error) { return "", nil }
+			cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+				return provider.TokenOwner{}, nil
+			}
 			_, err = cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
 
 			got, exit := cmdtest.RenderedError(t, err)
@@ -116,7 +119,10 @@ func TestFirstAutoLoginOnALockedKeychainRefuses(t *testing.T) {
 
 	reached := false
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
-	cmd.verify = func(context.Context, config.Effective) (string, error) { reached = true; return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		reached = true
+		return provider.TokenOwner{}, nil
+	}
 	_, err = cmd.Execute(t.Context(),
 		cmdtest.Input{Str: map[string]string{}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}},
 		cmdtest.StdinPrompter("id:sec\n"))

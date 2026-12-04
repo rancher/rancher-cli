@@ -14,18 +14,9 @@ import (
 	"github.com/rancher/rancher-cli/internal/ui"
 )
 
-// runDeleteProfileSelected runs auth delete-profile name for a run whose
-// selection is sel.
-func runDeleteProfileSelected(t *testing.T, dir string, sel config.Selection, name string) (runtime.Result, error) {
-	t.Helper()
-	return NewDeleteProfileFor(dir, sel).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{name}}, ui.Discard())
-}
-
-// TestDeleteProfileTakesTheProfileFromItsArgumentAlone asserts that a typed
-// --profile naming another profile than the argument is VALIDATION before
-// any change (both profiles keep their logins and config.yaml is unchanged),
-// that RANCHER_CLI_PROFILE naming another profile is ignored, and that a
-// typed --profile equal to the argument is accepted.
+// TestDeleteProfileTakesTheProfileFromItsArgumentAlone asserts that
+// RANCHER_CLI_PROFILE naming another profile is ignored. The CLI checks a
+// typed --profile against the argument before the command runs.
 func TestDeleteProfileTakesTheProfileFromItsArgumentAlone(t *testing.T) {
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "acme", "https://acme.example.com", "", true)
@@ -35,31 +26,14 @@ func TestDeleteProfileTakesTheProfileFromItsArgumentAlone(t *testing.T) {
 	}
 	require.NoError(t, store.SetToken(ref("acme"), "a-id:a-secret"))
 	require.NoError(t, store.SetToken(ref("beta"), "b-id:b-secret"))
-	before := mustReadFile(t, config.FilePath(dir))
 
-	_, err := runDeleteProfileSelected(t, dir, config.Selection{Name: "beta", Source: config.SelectedByFlag}, "acme")
-	ce, ok := errors.AsType[*clierr.Error](err)
-	require.True(t, ok, "%v", err)
-	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, "--profile 'beta' conflicts with the name argument 'acme'; remove one of them", ce.Message)
-	assert.Equal(t, before, mustReadFile(t, config.FilePath(dir)), "config.yaml is unchanged")
-	for _, name := range []string{"acme", "beta"} {
-		_, terr := store.GetToken(ref(name))
-		require.NoError(t, terr, "%s keeps its login", name)
-	}
-
-	_, err = runDeleteProfileSelected(t, dir, config.Selection{Name: "beta", Source: config.SelectedByVariable}, "acme")
+	t.Setenv(config.EnvProfile, "beta")
+	_, err := NewDeleteProfile(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"acme"}}, ui.Discard())
 	require.NoError(t, err, "the variable is ignored beside the argument")
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
 	assert.False(t, cfg.HasProfile("acme"))
 	assert.True(t, cfg.HasProfile("beta"), "the profile the variable names is kept")
-
-	_, err = runDeleteProfileSelected(t, dir, config.Selection{Name: "beta", Source: config.SelectedByFlag}, "beta")
-	require.NoError(t, err, "a --profile equal to the argument is accepted")
-	cfg, err = config.Load(config.FilePath(dir))
-	require.NoError(t, err)
-	assert.False(t, cfg.HasProfile("beta"))
 }
 
 // TestDeleteProfileRefusesAProfileWhoseRecordIsOfAnotherVersion asserts that

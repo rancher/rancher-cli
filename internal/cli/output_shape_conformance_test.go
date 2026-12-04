@@ -32,6 +32,7 @@ var outputShapeInventory = map[string]runtime.OutputShape{
 	"auth login":                        runtime.ShapeText,
 	"auth logout":                       runtime.ShapeText,
 	"auth status":                       runtime.ShapeText,
+	"auth list-profiles":                runtime.ShapeText,
 	"cluster clear-autoscaling":         runtime.ShapeText,
 	"cluster pause-autoscaling":         runtime.ShapeText,
 	"cluster resume-autoscaling":        runtime.ShapeText,

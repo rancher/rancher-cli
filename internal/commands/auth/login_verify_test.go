@@ -201,9 +201,9 @@ func TestLoginProviderFlowSkipsVerifyEvenWhenWired(t *testing.T) {
 	cmd := &loginCmd{
 		dir:      dir,
 		newStore: func(string, string) (config.CredStore, string, error) { return store, "", nil },
-		verify: func(context.Context, config.Effective) (string, error) {
+		verify: func(context.Context, config.Effective) (provider.TokenOwner, error) {
 			t.Fatal("verify must not run for a provider-issued token")
-			return "", nil
+			return provider.TokenOwner{}, nil
 		},
 	}
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "localProvider"}, Pos: []string{"prod"}}

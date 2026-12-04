@@ -349,8 +349,8 @@ $ rancher --profile gone get cluster
 config.yaml: "version: 2\ndefaultProfile: a\nprofiles:\n  a:\n    url: https://127.0.0.1:1\n"
 exit: 4
 stderr:
-> error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are a; list them with: rancher --config '<TMP>/cfg' config status
->   hint: rancher --config '<TMP>/cfg' config status
+> error (NOT_FOUND): no profile named 'gone' (given with --profile); the profiles are a; list them with: rancher --config '<TMP>/cfg' auth list-profiles
+>   hint: rancher --config '<TMP>/cfg' auth list-profiles
 >   candidates: a (a)
 
 $ rancher auth get-token --profile x

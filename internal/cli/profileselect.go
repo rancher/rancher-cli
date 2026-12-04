@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -47,7 +48,7 @@ var profileSilentCommands = map[string]string{
 var profileSelfCheckedCommands = map[string]string{
 	"auth login":               "creates the profile it is given when --url is typed",
 	"auth logout":              "names the entry to log out of by argument, --all or the selection",
-	"auth status":              "reads the entry of the selection and reports an unknown name as the error of a profile",
+	"auth status":              "takes the profile as its optional argument, else the selection, and reports an unknown name as the error of a profile",
 	"auth set-default-profile": "takes the profile to set as its argument or --clear; a typed --profile must equal the argument and the environment variable is ignored",
 	"auth set-server-ca":       "takes the profile as its argument; a typed --profile must equal the argument and the environment variable is ignored",
 	"auth delete-profile":      "takes the profile to delete as its argument; a typed --profile must equal the argument and the environment variable is ignored",
@@ -121,9 +122,15 @@ func (n *profileNotices) DrainNotices() []string {
 // profileRun is what a run does with its selection once the directory is
 // open, from the config the run already loaded (no read of its own).
 type profileRun struct {
+	// sel is the selection the command reads: the name argument's on a
+	// command that takes a profile name and was given one, else --profile
+	// or the variable.
 	sel config.Selection
+	// flagSel is the selection of --profile and the variable, which the
+	// client factory resolves for every command, a name argument or not.
+	flagSel config.Selection
 	// remedyProfile is the name every remedy of the run carries: the
-	// selection when it names an entry.
+	// selection when it names a profile.
 	remedyProfile string
 	notices       runtime.NoticeSource
 	err           error
@@ -135,7 +142,12 @@ type profileRun struct {
 // own resolution reports what it finds.
 func buildProfileRun(d runtime.Descriptor, in *Input, cfg *config.Config) profileRun {
 	sel, _ := config.NewSelection(in.String("profile"), in.IsSet("profile"))
-	run := profileRun{sel: sel}
+	if clierr.TakesProfileName(d.Name) {
+		if run, ok := nameArgumentRun(d, in, cfg, sel); ok {
+			return run
+		}
+	}
+	run := profileRun{sel: sel, flagSel: sel}
 	if !sel.Selected() || cfg == nil {
 		return run
 	}
@@ -152,4 +164,65 @@ func buildProfileRun(d runtime.Descriptor, in *Input, cfg *config.Config) profil
 			clierr.ShellQuote(sel.Name), sel.Where())}}
 	}
 	return run
+}
+
+// nameArgumentRun is the run of a command that takes a profile name
+// (clierr.TakesProfileName) when the line gives a name argument, or --all
+// or --clear: the argument is the profile and the variable is ignored with
+// no warning; a typed --profile that is not the argument, whether or not it
+// names a profile, or a typed --profile beside --all or --clear, is
+// VALIDATION before the command runs. The remedy profile is the argument
+// when it is a profile and remedyNamesTheArgument or --profile names it,
+// else none; never the variable. ok is false for a line with none of
+// them, which takes the selection as every other command does. A line with
+// both a name and --all or --clear is the command's own refusal.
+func nameArgumentRun(d runtime.Descriptor, in *Input, cfg *config.Config, flagSel config.Selection) (profileRun, bool) {
+	name := ""
+	if args := in.Args(); len(d.Args) > 0 && len(args) > 0 {
+		name = args[0]
+	}
+	flagTyped := flagSel.Source == config.SelectedByFlag
+	for _, f := range []string{"all", "clear"} {
+		if !declaresFlag(d, f) || !in.Bool(f) {
+			continue
+		}
+		if name != "" {
+			return profileRun{sel: flagSel, flagSel: flagSel}, true
+		}
+		run := profileRun{sel: flagSel, flagSel: flagSel}
+		if flagTyped {
+			run.err = clierr.New(clierr.CodeValidation, "--profile conflicts with --"+f+"; remove one of them")
+		}
+		return run, true
+	}
+	if name == "" {
+		return profileRun{}, false
+	}
+	if flagTyped && flagSel.Name != name {
+		return profileRun{err: clierr.New(clierr.CodeValidation,
+			"--profile "+clierr.ShellQuote(flagSel.Name)+" conflicts with the name argument "+clierr.ShellQuote(name)+"; remove one of them")}, true
+	}
+	sel := config.NewArgumentSelection(name)
+	run := profileRun{sel: sel, flagSel: flagSel}
+	if cfg != nil && cfg.HasProfile(name) && (flagTyped || remedyNamesTheArgument(d)) {
+		run.remedyProfile = name
+	}
+	return run, true
+}
+
+// remedyNamesTheArgument reports whether a remedy of another command, given
+// by a run of d with a name argument and no --profile, names the argument's
+// profile. auth status checks the profile and leaves it as it was. The other
+// commands that take a profile name log in to, log out of, delete or change
+// the profile they name, and their remedies of other commands are about
+// another server or a profile that is gone or holds no credential: they
+// name no profile, as with no name argument.
+func remedyNamesTheArgument(d runtime.Descriptor) bool {
+	return d.Name == "auth status"
+}
+
+// declaresFlag reports whether the command described by d declares the
+// boolean flag name.
+func declaresFlag(d runtime.Descriptor, name string) bool {
+	return slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Name == name })
 }

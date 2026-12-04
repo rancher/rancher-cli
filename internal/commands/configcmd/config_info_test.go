@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -332,8 +333,8 @@ func TestConfigInfoJSONAlwaysCarriesProfilesAndPluginLogins(t *testing.T) {
 			require.NoError(t, json.Unmarshal(raw, &data))
 			for key, want := range map[string]int{"profiles": len(tc.profiles), "pluginLogins": 0} {
 				require.Contains(t, data, key)
-				got, ok := data[key].(map[string]any)
-				require.True(t, ok, "%s is an object, as when it lists an entry: %T", key, data[key])
+				got, ok := data[key].([]any)
+				require.True(t, ok, "%s is a list, as when it lists an entry: %T", key, data[key])
 				assert.Len(t, got, want, key)
 				if want == 0 {
 					assert.NotContains(t, res.Text, key+":")
@@ -344,7 +345,7 @@ func TestConfigInfoJSONAlwaysCarriesProfilesAndPluginLogins(t *testing.T) {
 	reference, err := os.ReadFile(filepath.Join("..", "..", "..", "REFERENCE.md"))
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(strings.Fields(string(reference)), " "),
-		"`rancher config status -o json` always has `profiles` and `pluginLogins`, each an empty object when there are none.",
+		"`rancher config status -o json` always has `profiles` and `pluginLogins`, lists of objects in name order, each naming its profile or kubectl login under `name`, and each an empty list when there are none.",
 		"REFERENCE.md states the shape a reader can rely on")
 }
 
@@ -391,9 +392,9 @@ func TestConfigInfoReportsTokenReuseAndCLIOwnedEntries(t *testing.T) {
 	assert.Contains(t, data, "defaultProfile")
 	assert.NotContains(t, data, "currentServer")
 	assert.NotContains(t, data, "servers")
-	profiles := data["profiles"].(map[string]any)
+	profiles := entriesByName(t, data, "profiles")
 	assert.Len(t, profiles, 5, "every profile is listed")
-	logins := data["pluginLogins"].(map[string]any)
+	logins := entriesByName(t, data, "pluginLogins")
 	assert.Len(t, logins, 1)
 	noref := profiles["noref"].(map[string]any)
 	assert.Equal(t, "cannot revoke by name: no tokenRef recorded", noref["currentToken"].(map[string]any)["note"])
@@ -548,11 +549,31 @@ func TestConfigInfoShowsTheRecordedAuthConfig(t *testing.T) {
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res := execConfigInfoResult(t, dir)
-	logins := res.Data.(map[string]any)["pluginLogins"].(map[string]any)
+	logins := entriesByName(t, res.Data, "pluginLogins")
 	with := logins["exec-login-r.ex"].(map[string]any)
 	assert.Equal(t, "user-a", with["tokenUserId"])
 	assert.Equal(t, "corp-ldap", with["tokenAuthConfig"])
 	without := logins["exec-login-r.ex-2"].(map[string]any)
 	assert.NotContains(t, without, "tokenAuthConfig")
 	assert.Equal(t, 1, strings.Count(res.Text, "tokenAuthConfig: corp-ldap"), res.Text)
+}
+
+// entriesByName is the list key of the data of config status, a list of
+// objects in name order, each naming its profile or plugin login under
+// name, by name. It asserts the order and that no object names its entry
+// under server.
+func entriesByName(t *testing.T, data any, key string) map[string]any {
+	t.Helper()
+	list, ok := data.(map[string]any)[key].([]map[string]any)
+	require.True(t, ok, "%s is a list of objects: %T", key, data.(map[string]any)[key])
+	out := make(map[string]any, len(list))
+	var names []string
+	for _, e := range list {
+		name, _ := e["name"].(string)
+		assert.NotContains(t, e, "server", "the name of %s is under name", name)
+		names = append(names, name)
+		out[name] = e
+	}
+	assert.True(t, slices.IsSorted(names), "%s are in name order: %v", key, names)
+	return out
 }

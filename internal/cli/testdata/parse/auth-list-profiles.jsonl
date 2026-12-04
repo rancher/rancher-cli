@@ -1,0 +1,4 @@
+{"line":["auth","list-profiles"],"kind":"runs","command":"auth list-profiles","exit":0}
+{"line":["auth","list-profiles","--help"],"kind":"help","command":"auth list-profiles","exit":0,"helpPath":"auth-list-profiles.txt"}
+{"line":["auth","list-profiles","x"],"kind":"runs","command":"auth list-profiles","args":["x"],"exit":0}
+{"line":["auth","list-profiles","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}

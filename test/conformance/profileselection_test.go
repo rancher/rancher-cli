@@ -21,6 +21,7 @@ var profileVariableFiles = map[string]string{
 	"internal/commands/auth/setdefaultprofile.go": "the description of the command names the variable",
 	"internal/commands/auth/setserverca.go":       "the description of the command says it ignores the variable",
 	"internal/commands/auth/deleteprofile.go":     "the description of the command says it ignores the variable",
+	"internal/commands/auth/authcheck.go":         "the description of the command names the variable and says a name argument ignores it",
 	"internal/cli/adapter.go":                     "the usage of the flag names the variable",
 	"internal/commands/auth/login.go":             "the text of the --default and no-default lines names the variable",
 	"internal/clierr/clierr.go":                   "the description of NO_DEFAULT_PROFILE names the variable",
@@ -50,12 +51,22 @@ var selectionBuilders = map[string]string{
 	"internal/cli/record.go recordedServer":           "the profile of the line, for the server a usage fact records; never for the exec plugin",
 }
 
+// argumentSelectionBuilders are the functions that call
+// config.NewArgumentSelection outside internal/config, each as "path
+// function", with the reason: the selection of a name argument is built in
+// one place, for the commands clierr.TakesProfileName reports.
+var argumentSelectionBuilders = map[string]string{
+	"internal/cli/profileselect.go nameArgumentRun": "builds the selection of a name argument of a run, called only from buildProfileRun",
+}
+
 // TestOnlyTheSelectionFileReadsTheProfileVariable asserts that, in every
 // non-test Go file, RANCHER_CLI_PROFILE and EnvProfile appear only in the files
 // of profileVariableFiles; that no file of internal/token calls the selection
 // constructor or the selection-taking resolver forms (the exec plugin never
 // reads the selection); that config.NewSelection is called outside
-// internal/config only from the functions of selectionBuilders; that the one
+// internal/config only from the functions of selectionBuilders, and
+// config.NewArgumentSelection only from those of argumentSelectionBuilders;
+// that the one
 // call of buildProfileRun is inside an if whose condition calls
 // profileClassOf (the exec plugin builds no profile run); and that every
 // caller of the forms of the resolver that take no selection (Effective,
@@ -66,8 +77,8 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 	files, err := repositoryFiles()
 	require.NoError(t, err)
 	fset := token.NewFileSet()
-	var variable, plugin, zero, builders, unguarded []string
-	usedZero, usedBuilders := map[string]bool{}, map[string]bool{}
+	var variable, plugin, zero, builders, argumentBuilders, unguarded []string
+	usedZero, usedBuilders, usedArgumentBuilders := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, path := range files {
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			continue
@@ -119,7 +130,7 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 						}
 					}
 					switch v.Sel.Name {
-					case "NewSelection", "EffectiveFor", "EffectiveConnectionFor", "SelectionError", "Selection":
+					case "NewSelection", "NewArgumentSelection", "EffectiveFor", "EffectiveConnectionFor", "SelectionError", "Selection":
 						if inPlugin {
 							plugin = append(plugin, fset.Position(v.Pos()).String()+": ."+v.Sel.Name)
 						}
@@ -131,6 +142,13 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 								builders = append(builders, fset.Position(v.Pos()).String()+": ."+v.Sel.Name)
 							}
 							usedBuilders[key] = true
+						}
+					case "NewArgumentSelection":
+						if !inConfig {
+							if _, ok := argumentSelectionBuilders[key]; !ok {
+								argumentBuilders = append(argumentBuilders, fset.Position(v.Pos()).String()+": ."+v.Sel.Name)
+							}
+							usedArgumentBuilders[key] = true
 						}
 					case "Effective", "EffectiveConnection", "DefaultProfileEntry":
 						if _, call := parentIsCall(file, v); call && !inConfig {
@@ -149,6 +167,7 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 	assert.Empty(t, variable, "RANCHER_CLI_PROFILE is read only by %v", slices.Sorted(mapKeys(profileVariableFiles)))
 	assert.Empty(t, plugin, "the exec plugin never calls the selection")
 	assert.Empty(t, builders, "config.NewSelection is called only from the functions of selectionBuilders, each with a reason")
+	assert.Empty(t, argumentBuilders, "config.NewArgumentSelection is called only from the functions of argumentSelectionBuilders, each with a reason")
 	assert.Empty(t, unguarded, "buildProfileRun is called only under a check of profileClassOf, so the exec plugin builds no profile run")
 	assert.Empty(t, zero, "a command resolves with the selection of its run; a caller that passes no selection is in zeroSelectionCallers with a reason")
 	for key := range zeroSelectionCallers {
@@ -156,6 +175,9 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 	}
 	for key := range selectionBuilders {
 		assert.True(t, usedBuilders[key], "selectionBuilders row %q matched no call; remove it", key)
+	}
+	for key := range argumentSelectionBuilders {
+		assert.True(t, usedArgumentBuilders[key], "argumentSelectionBuilders row %q matched no call; remove it", key)
 	}
 }
 

@@ -34,7 +34,7 @@ func TestOwnerNamesTheFieldManager(t *testing.T) {
 	t.Cleanup(srv.Close)
 	got, err := Owner(t.Context(), config.Effective{URL: srv.URL, CA: serverCA(srv), Token: "id:secret"})
 	require.NoError(t, err)
-	assert.Equal(t, "u-abc12", got)
+	assert.Equal(t, "u-abc12", got.UserID)
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []string{kube.FieldManager}, managers)

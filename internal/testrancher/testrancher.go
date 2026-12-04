@@ -2727,10 +2727,14 @@ func (f *Facade) handleSelfSubjectReview(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	// Rancher's answer names the user's login name under extra.username
+	// beside the user id.
+	_, login := f.principalNames(owner)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview",
 		"status": map[string]any{"userInfo": map[string]any{
 			"username": owner, "groups": []string{"system:authenticated", "system:cattle:authenticated"},
+			"extra": map[string]any{"username": []string{login}},
 		}},
 	})
 }

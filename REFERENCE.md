@@ -336,6 +336,22 @@ server URL with different users. Kubectl logins are stored apart, under
   from. Without the name as its
   argument, an interactive login first prints the profile it logs in to and
   that profile's user.
+- A login records the user as `user: {kind, id, name}`, where `name` is the
+  login name as the server reports it: `spec.userPrincipal.loginName` of the
+  token it creates, or for a pasted token the first `extra.username` of the
+  SelfSubjectReview that checks it. A login records no login name when it
+  uses a v3 token or `--no-verify`, or when the server reports none. A login
+  of the profile's user replaces the recorded login name, and clears it when
+  the server reports none; `--from-helper` never clears it. A kubectl login
+  records none. The login name is display text: no command compares it or
+  uses it to find a profile.
+- The user id, the auth config and the login name are recorded only when each
+  is at most 256 bytes and has no character that cannot be shown (a control
+  or format character, a line or paragraph separator, invalid UTF-8). A login
+  name that fails this is not recorded. The login is refused with
+  `VALIDATION` when the user id or auth config fails this: nothing is stored,
+  the message shows the start of the value and its length, and the token the
+  login created is revoked.
 - `rancher auth login <name> --url <url> --from-helper` is for a credential
   helper that cannot store (it responds to `store` with `unsupported`): it
   reads the credential the helper has for the profile at that URL, asks the
@@ -381,6 +397,23 @@ server URL with different users. Kubectl logins are stored apart, under
   `NO_DEFAULT_PROFILE`. One run can use another profile with `--profile` or
   `RANCHER_CLI_PROFILE`, see
   [The profile of a run](#the-profile-of-a-run---profile).
+- `rancher auth list-profiles` lists every profile and every kubectl login,
+  from `config.yaml` alone (no credential is read and no request is sent):
+  the server, the user (login name and user id, "none recorded" when the
+  profile records none), the auth config ("none recorded" when there is
+  none) and the credential (the recorded expiry: `expires <time>`, or
+  `expired <time>` when it is before now; `none`; or the credential helper);
+  the DEFAULT column marks the default profile with `*`.
+  `-o json` gives `{defaultProfile, profiles, pluginLogins}`, each list in
+  name order, each object `{name, url, user, credential}`: `user` is
+  `{kind, id, name}` or `null`, with `name` the login name as the server
+  reported it at login and `null` when no login name is recorded (a v3
+  token, `--no-verify`, a server that reported none, or a kubectl login); `credential` is `{source, helper, provenance, authConfig, tokenRef,
+  expiresAt}` with every key present, `source` one of `stored`, `helper`
+  and `none` (a logged-out profile is `none`, under a helper too).
+  `defaultProfile` is the file's value, the empty string for none; a
+  default that names no profile is a warning. To check a profile against
+  its server, run `rancher auth status <name>`.
 - `rancher config status` shows the default profile and every profile under
   `profiles`, and under `pluginLogins` each kubectl login that has tokens
   the CLI created. Each profile or kubectl login that has such tokens lists
@@ -470,10 +503,20 @@ the directory sees it, and it takes no lock.
 - `RANCHER_CLI_TOKEN` with a profile from the flag or the variable is a
   VALIDATION error (the token may belong to another user). `RANCHER_CLI_URL`
   for another server than the profile's is a VALIDATION error too.
-- `auth login` and `auth logout` take a name argument (or `--all`), which takes
-  precedence over the variable with no warning; a `--profile` that differs from the
-  argument, or `--profile` with `--all`, is a VALIDATION error. With no
-  argument they act on the profile. `auth login --url <url>` with `--profile
+- `auth login`, `auth logout`, `auth status`, `auth set-default-profile`,
+  `auth set-server-ca` and `auth delete-profile` take a profile as their
+  `<name>` argument (the name argument), or `--all` on `auth logout` and
+  `--clear` on `auth set-default-profile`; either takes precedence over the
+  variable with no warning; a `--profile` that
+  differs from the argument, whether or not it names a profile, is a
+  VALIDATION error (`--profile 'x' conflicts with the name argument 'y';
+  remove one of them`), and so is `--profile` with `--all` or `--clear`. With
+  no argument `auth login`, `auth logout` and `auth status` act on the profile.
+- `auth status <name>` checks that profile: a name that no profile has is
+  NOT_FOUND listing the profiles (the message says when the name is a
+  kubectl login and gives the `auth logout <name>` command that clears its
+  stored credential), and `RANCHER_CLI_TOKEN`, or `RANCHER_CLI_URL` for
+  another server, set with a name argument is a VALIDATION error. `auth login --url <url>` with `--profile
   <name>` creates the profile `<name>` when none has it.
 - A login onto the profile as another user, or one whose user is not known
   when the profile records one, is refused (AUTH) and stores nothing, as for a
@@ -1074,10 +1117,10 @@ A command name the CLI does not know is reported as `unknown command` whatever
 you typed after it; a wrong name never shows up as a flag error. An empty name
 (`rancher get ""`, an unset variable) is also reported as `unknown command`.
 
-A profile name argument that is empty or only white space (`rancher auth logout ""`,
+A name argument that is empty or only white space (`rancher auth logout ""`,
 an unset variable in quotes) is refused with `VALIDATION` by `auth login`,
-`auth logout`, `auth set-default-profile`, `auth set-server-ca` and
-`auth delete-profile`.
+`auth logout`, `auth status`, `auth set-default-profile`, `auth set-server-ca`
+and `auth delete-profile`.
 
 ## Kinds & verbs
 
@@ -4336,8 +4379,18 @@ Graduation intent, not implemented today: refuse-with-escape-hatch (e.g. a
 `--allow-unsupported-server`-style flag) once there's real-use feedback on
 the warn-only period.
 
-**`auth status` enrichment.** Beyond connectivity, `auth status -o json` also
-reports `rancherVersion`/`supported` (the version-floor check above),
+**`auth status` enrichment.** `rancher auth status [name]` checks the named
+profile, else the profile `--profile` or `RANCHER_CLI_PROFILE` names, else the
+default profile. Beyond connectivity, `auth status -o json` also
+reports `user`, the user the profile records (`{kind, id, name}`, with `name`
+the login name as the server reported it at login and `null` when no login
+name is recorded (a v3 token, `--no-verify`, or a server that reported none);
+the whole `user` is `null` under `RANCHER_CLI_TOKEN` and when the profile
+records none), `credential` (always present: `{source, helper, provenance,
+authConfig, tokenRef, expiresAt}`, with `source` one of `stored`, `helper`,
+`none` and `RANCHER_CLI_TOKEN`, `helper` the credential helper under a helper
+store, and the record's values `null` under `RANCHER_CLI_TOKEN`),
+`rancherVersion`/`supported` (the version-floor check above),
 `identity` (the caller's `userID`, from a create-verb identity probe against
 `ext.cattle.io`), and `token` (the effective token's
 name/kind/provider/expiry/`current` marker). An `ext.cattle.io` token is read
@@ -4361,6 +4414,21 @@ Any of these fields degrading to `null` with a warning is expected, not a bug -
 including `identity` under a read-only-RBAC token, since the identity probe is
 itself a create-verb request. `auth status`'s connectivity result (`ok`) never
 depends on them.
+
+When the profile records a user id and the server's SelfUser response names
+another user, `auth status` fails with `AUTH` (exit 3) and prints no report:
+a profile is for one user. The message names both user ids, and `details`
+holds them as `recordedUserId` and `serverUserId`; the remedy is to log in to
+the profile again with the credential of the recorded user, or to log in
+under another name for the other user. For a profile on a credential helper
+the remedy is, when the credential helper stores credentials, to log in to
+the profile again as the recorded user with `auth login <name>`; or to make
+the credential helper return the credential of the recorded user and run
+`auth status` again; or, to keep both users, to make the credential helper
+return the other user's credential for a new name and record that user under
+it with `auth login <new-name> --url <url> --from-helper`. Under
+`RANCHER_CLI_TOKEN`, for a profile that records no user, and when the
+SelfUser request fails, nothing is compared.
 
 ## When login fails after a token was created
 
@@ -5047,7 +5115,9 @@ and for each superseded record it still names, a three-command recovery
 sequence that logs in to a new profile, revokes the token by name with
 `--profile` naming that profile, and logs out again.
 `rancher config status -o json` always has `profiles` and `pluginLogins`,
-each an empty object when there are none.
+lists of objects in name order, each naming its profile or kubectl login under
+`name`, and each an empty list when there are none. `rancher config
+set-token-reuse` names each kubectl login of `dormantLogins` under `name` too.
 A line before the commands says who logs in: the token's owner when the CLI
 knows it, else the token's owner or an administrator.
 A superseded record whose server the profile or kubectl login no longer names has the state
@@ -5141,7 +5211,8 @@ with `--project`. A command that names only the `local` cluster, such as
 for it with the token it stored, after it checked a pasted token or signed in
 through an auth provider; never for a pasted token stored with `--no-verify`.
 `auth status` asks with the token it checked, after the server answered its
-connectivity check. `auth get-token` and `token` ask for the install id only
+connectivity check, unless the server reported another user than the
+profile records. `auth get-token` and `token` ask for the install id only
 when they do not serve a cached credential, with the token they signed in with
 or the stored login. These requests go out after the output is written, add up
 to 2 seconds, and never change the output or the exit code. A fact is asked

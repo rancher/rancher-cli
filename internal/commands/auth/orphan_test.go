@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -32,7 +33,10 @@ func orphanDir(t *testing.T) string {
 func loginWithURL(t *testing.T, dir string, reached *bool) (map[string]any, []string, error) {
 	t.Helper()
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
-	cmd.verify = func(context.Context, config.Effective) (string, error) { *reached = true; return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		*reached = true
+		return provider.TokenOwner{}, nil
+	}
 	res, err := cmd.Execute(t.Context(),
 		cmdtest.Input{Str: map[string]string{"url": "https://acme.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}},
 		cmdtest.StdinPrompter("id:sec\n"))
@@ -123,14 +127,18 @@ func TestAnAbandonedURLLoginLeavesNoHelperOrphanToServe(t *testing.T) {
 
 	in := cmdtest.Input{Str: map[string]string{"url": "https://acme.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}}
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
-	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", errors.New("server unreachable") }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		return provider.TokenOwner{}, errors.New("server unreachable")
+	}
 	_, lerr := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
 	require.Error(t, lerr, "the login is abandoned before its sign-in finishes")
 	after, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
 	require.NotContains(t, after.EntryNames(), "acme", "an abandoned login writes no profile")
 
-	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		return provider.TokenOwner{}, nil
+	}
 	_, lerr = cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:new\n"))
 	require.NoError(t, lerr)
 	after, err = config.Load(config.FilePath(dir))
@@ -153,7 +161,10 @@ func TestARefusedURLLoginRemovesNothing(t *testing.T) {
 
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
 	reached := false
-	cmd.verify = func(context.Context, config.Effective) (string, error) { reached = true; return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		reached = true
+		return provider.TokenOwner{}, nil
+	}
 	_, err := cmd.Execute(t.Context(),
 		cmdtest.Input{Str: map[string]string{"url": "https://acme.ex", "credential-store": "keychain"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}},
 		cmdtest.StdinPrompter("id:sec\n"))
@@ -180,7 +191,9 @@ func TestAnAbandonedURLLoginKeepsAnExistingEntrysCredential(t *testing.T) {
 	require.NoError(t, config.NewFileStore(dir).SetToken(config.ServerRef{Name: "prod", URL: "https://prod.ex"}, "prod-tok"))
 
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
-	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", errors.New("server unreachable") }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		return provider.TokenOwner{}, errors.New("server unreachable")
+	}
 	_, err := cmd.Execute(t.Context(),
 		cmdtest.Input{Str: map[string]string{"url": "https://prod.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}},
 		cmdtest.StdinPrompter("id:sec\n"))
@@ -213,12 +226,16 @@ func TestAURLLoginErasesAnOrphanFromAHelperItDoesNotUse(t *testing.T) {
 
 	in := cmdtest.Input{Str: map[string]string{"url": "https://acme.ex"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{"acme"}}
 	cmd := &loginCmd{dir: dir, newStore: config.OpenResolvedStore}
-	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", errors.New("server unreachable") }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		return provider.TokenOwner{}, errors.New("server unreachable")
+	}
 	_, lerr := cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
 	require.Error(t, lerr, "the login is abandoned before its sign-in finishes")
 	assert.NotEmpty(t, cmdtest.HelperCreds(t, statePath), "an abandoned login erases nothing")
 
-	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		return provider.TokenOwner{}, nil
+	}
 	_, lerr = cmd.Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
 	require.NoError(t, lerr)
 	assert.Empty(t, cmdtest.HelperCreds(t, statePath), "the helper no longer holds the orphan")

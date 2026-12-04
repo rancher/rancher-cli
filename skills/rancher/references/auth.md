@@ -63,6 +63,13 @@ with the keychain reachable, then run the command again.
   with `AUTH` after the sign-in and stores nothing; log in under another name,
   as the message says, to keep both. Never delete the profile to get past
   the refusal unless the user asks you to.
+- Which user each profile belongs to: `rancher auth list-profiles -o json`
+  (from config.yaml alone; `user.name` is the login name, null when no
+  login name is recorded: a v3 token, `--no-verify`, or a server that reported
+  none).
+- `rancher auth status <name> -o json` checks the connection and credential
+  of one profile and reports the `user` it records; it fails with `AUTH`
+  (exit 3) when the server reports another user.
 - A credential helper that cannot store (`HELPER_CANNOT_STORE`, exit 2): the
   user logs in with `rancher auth login <name> --url <url> --from-helper`,
   which records the user of the credential the helper has and stores
@@ -128,7 +135,8 @@ with the keychain reachable, then run the command again.
   for a call with `--user-id` and `-<auth config>` after that when it names one;
   provenance `execLogin`)
   and create cluster tokens from it silently; `off` restores the default
-  without deleting it. `rancher config status` lists every profile and
+  without deleting it. `rancher auth list-profiles` lists every profile and
+  kubectl login; `rancher config status` lists every profile and
   every kubectl login whose CLI-created tokens are still live, with a
   three-command recovery sequence for each such token; run the sequence, never
   assume a replaced token is gone.

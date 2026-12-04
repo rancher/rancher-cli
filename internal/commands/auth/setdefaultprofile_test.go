@@ -33,10 +33,10 @@ func profileIDs(cands []clierr.Candidate) []string {
 	return ids
 }
 
-func runSetDefault(t *testing.T, dir string, sel config.Selection, clear bool, args ...string) (runtime.Result, error) {
+func runSetDefault(t *testing.T, dir string, clear bool, args ...string) (runtime.Result, error) {
 	t.Helper()
 	in := cmdtest.Input{Pos: args, Flag: map[string]bool{"clear": clear}}
-	return NewSetDefaultProfileFor(dir, sel).(runtime.ReadCommand).Execute(t.Context(), in, ui.Discard())
+	return NewSetDefaultProfile(dir).(runtime.ReadCommand).Execute(t.Context(), in, ui.Discard())
 }
 
 func defaultOnDisk(t *testing.T, dir string) string {
@@ -54,14 +54,14 @@ func TestSetDefaultProfileSetsTheDefaultAndRendersText(t *testing.T) {
 	dir := t.TempDir()
 	writeProfiles(t, dir, "acme", "acme", "beta")
 
-	res, err := runSetDefault(t, dir, config.Selection{}, false, "beta")
+	res, err := runSetDefault(t, dir, false, "beta")
 	require.NoError(t, err)
 	assert.Equal(t, "DefaultProfileSet", res.Kind)
 	assert.Equal(t, map[string]string{"defaultProfile": "beta"}, res.Data)
 	assert.Equal(t, "default profile set to beta\n", res.Text)
 	assert.Equal(t, "beta", defaultOnDisk(t, dir))
 
-	res, err = runSetDefault(t, dir, config.Selection{}, true)
+	res, err = runSetDefault(t, dir, true)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"defaultProfile": ""}, res.Data)
 	assert.Equal(t, "default profile cleared\n", res.Text)
@@ -87,7 +87,7 @@ func TestSetDefaultProfileUnknownNameListsProfiles(t *testing.T) {
 	writeProfiles(t, dir, "alpha", append(slicesClone(want), config.ExecLoginPrefix+"x")...)
 
 	for _, name := range []string{"nope", config.ExecLoginPrefix + "x"} {
-		_, err := runSetDefault(t, dir, config.Selection{}, false, name)
+		_, err := runSetDefault(t, dir, false, name)
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok)
 		assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -99,14 +99,15 @@ func TestSetDefaultProfileUnknownNameListsProfiles(t *testing.T) {
 func slicesClone(s []string) []string { return append([]string(nil), s...) }
 
 // TestSetDefaultProfileWithoutANameIsAmbiguousWhateverProfileTheRunNames asserts
-// that neither --profile nor RANCHER_CLI_PROFILE makes the command act: with no
-// argument and no --clear it is AMBIGUOUS_SELECTION with the candidates.
+// that RANCHER_CLI_PROFILE does not make the command act: with no argument
+// and no --clear it is AMBIGUOUS_SELECTION with the candidates. The command
+// is given no selection: --profile cannot make it act either.
 func TestSetDefaultProfileWithoutANameIsAmbiguousWhateverProfileTheRunNames(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	writeProfiles(t, dir, "alpha", "alpha", "bravo")
-	for _, sel := range []config.Selection{{}, {Name: "bravo", Source: config.SelectedByFlag}, {Name: "bravo", Source: config.SelectedByVariable}} {
-		_, err := runSetDefault(t, dir, sel, false)
+	for _, variable := range []string{"", "bravo"} {
+		t.Setenv(config.EnvProfile, variable)
+		_, err := runSetDefault(t, dir, false)
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok)
 		assert.Equal(t, clierr.CodeAmbiguousSelection, ce.Code)
@@ -115,29 +116,20 @@ func TestSetDefaultProfileWithoutANameIsAmbiguousWhateverProfileTheRunNames(t *t
 	}
 }
 
-// TestSetDefaultProfileRefusesNameWithClearAndAProfileThatDiffers asserts the
-// that a name with --clear, --profile with --clear, and a --profile that
-// differs from the name argument are VALIDATION; the variable is ignored.
+// TestSetDefaultProfileRefusesNameWithClearAndAProfileThatDiffers asserts
+// that a name with --clear is VALIDATION and the variable is ignored. The
+// CLI refuses a typed --profile beside --clear, or one that differs from the
+// name argument, before the command runs.
 func TestSetDefaultProfileRefusesNameWithClearAndAProfileThatDiffers(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	writeProfiles(t, dir, "alpha", "alpha", "bravo")
-	flag := func(name string) config.Selection { return config.Selection{Name: name, Source: config.SelectedByFlag} }
-	for name, call := range map[string]func() (runtime.Result, error){
-		"name and --clear":                              func() (runtime.Result, error) { return runSetDefault(t, dir, config.Selection{}, true, "bravo") },
-		"--profile and --clear":                         func() (runtime.Result, error) { return runSetDefault(t, dir, flag("bravo"), true) },
-		"--profile that differs from the name argument": func() (runtime.Result, error) { return runSetDefault(t, dir, flag("alpha"), false, "bravo") },
-		"--profile that names none":                     func() (runtime.Result, error) { return runSetDefault(t, dir, flag("gone"), false, "bravo") },
-	} {
-		_, err := call()
-		ce, ok := errors.AsType[*clierr.Error](err)
-		require.True(t, ok, name)
-		assert.Equal(t, clierr.CodeValidation, ce.Code, name)
-		assert.Equal(t, "alpha", defaultOnDisk(t, dir), name)
-	}
-	_, err := runSetDefault(t, dir, config.Selection{Name: "alpha", Source: config.SelectedByVariable}, false, "bravo")
+	_, err := runSetDefault(t, dir, true, "bravo")
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "alpha", defaultOnDisk(t, dir))
+	t.Setenv(config.EnvProfile, "alpha")
+	_, err = runSetDefault(t, dir, false, "bravo")
 	require.NoError(t, err, "the variable is ignored when an argument is given")
 	assert.Equal(t, "bravo", defaultOnDisk(t, dir))
-	_, err = runSetDefault(t, dir, flag("bravo"), false, "bravo")
-	require.NoError(t, err, "a --profile equal to the name argument is accepted")
 }

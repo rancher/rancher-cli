@@ -74,7 +74,7 @@ func (f serverFixture) expand(text string) string {
 // current server and C as an entry named named, and each server has a facts
 // file with its own version.
 func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
-	const config3 = "defaultProfile: cur\nprofiles:\n  cur:\n    url: {B}\n  named:\n    url: {C}\n"
+	const config3 = "defaultProfile: cur\nprofiles:\n  cur:\n    url: {B}\n  named:\n    url: {C}\npluginLogins:\n  exec-login-a:\n    url: {A}\n"
 	rows := []struct {
 		name string
 		args string
@@ -109,6 +109,10 @@ func TestTheRecordedServerIsTheOneEachCommandNames(t *testing.T) {
 		{"delete-profile absent entry", "auth delete-profile nope", "", ""},
 		{"auth status", "auth status", "", "B"},
 		{"auth status with the variable set", "auth status", "{A}", "A"},
+		{"auth status named profile", "auth status named", "", "C"},
+		{"auth status named profile with the variable set", "auth status named", "{A}", "C"},
+		{"auth status kubectl login name", "auth status exec-login-a", "", ""},
+		{"auth status absent profile", "auth status nope", "", ""},
 		{"kubeconfig", "kubeconfig", "", "B"},
 		{"engine command", "get cluster", "", "B"},
 		{"engine command with the variable set", "get cluster", "{A}", "A"},
@@ -227,12 +231,12 @@ func serverMapViolations(ds []runtime.Descriptor, current []string) []string {
 
 // entryArgumentCommands take a server entry as a positional argument.
 var entryArgumentCommands = []string{
-	"auth login", "auth logout", "auth delete-profile", "auth set-server-ca", "auth set-default-profile",
+	"auth login", "auth logout", "auth delete-profile", "auth set-server-ca", "auth set-default-profile", "auth status",
 }
 
 // TestTheServerMapCoversItsClass asserts every local command with server
-// access read or write is a row of the server map or one of the two that
-// use the current server, every command that declares a server or url flag
+// access read or write is a row of the server map or the one that uses the
+// current server, every command that declares a server or url flag
 // or takes an entry as an argument is a row or has no server access, and
 // every row names a registered command.
 func TestTheServerMapCoversItsClass(t *testing.T) {
@@ -242,7 +246,17 @@ func TestTheServerMapCoversItsClass(t *testing.T) {
 	for _, c := range wr.reg.Commands() {
 		ds = append(ds, c.Describe())
 	}
-	assert.Empty(t, serverMapViolations(ds, []string{"auth status", "kubeconfig"}))
+	assert.Empty(t, serverMapViolations(ds, []string{"kubeconfig"}))
+}
+
+// TestTheRecordedServerOfAuthStatusWithNoConfigIsNone asserts the auth
+// status row records no server when the run loaded no config, with or
+// without a name argument.
+func TestTheRecordedServerOfAuthStatusWithNoConfigIsNone(t *testing.T) {
+	t.Parallel()
+	row := serverRows["auth status"]
+	assert.Empty(t, row(serverInput{leaf: &lineLevel{}}))
+	assert.Empty(t, row(serverInput{leaf: &lineLevel{args: []string{"named"}}}))
 }
 
 // aboutFresh returns the lines that are about the command fresh command.

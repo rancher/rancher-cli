@@ -406,7 +406,8 @@ const UserKindUser = "user"
 // User is the Rancher user a stored login belongs to: its kind, its id and
 // its login name. Kind is UserKindUser for every user this build records; a
 // new kind comes with a new config.yaml version, never under version 2. Name
-// is written by a later build and kept as read.
+// is the login name auth login recorded as the server reported it: display
+// text that never selects or checks anything.
 type User struct {
 	Kind string `json:"kind,omitempty"`
 	ID   string `json:"id,omitempty"`

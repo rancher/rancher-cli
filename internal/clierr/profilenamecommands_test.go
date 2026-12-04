@@ -12,11 +12,11 @@ import (
 func TestTheCommandsThatTakeAProfileNameAreListedInOrder(t *testing.T) {
 	t.Parallel()
 	words := ProfileNameCommandWords()
-	assert.Equal(t, []string{"auth delete-profile", "auth login", "auth logout", "auth set-default-profile", "auth set-server-ca"}, words)
+	assert.Equal(t, []string{"auth delete-profile", "auth login", "auth logout", "auth set-default-profile", "auth set-server-ca", "auth status"}, words)
 	for _, w := range words {
 		assert.True(t, TakesProfileName(w), w)
 	}
-	for _, w := range []string{"auth status", "auth delete-token", "config status", "auth", "", "auth logout "} {
+	for _, w := range []string{"auth delete-token", "config status", "auth", "", "auth logout "} {
 		assert.False(t, TakesProfileName(w), "%q", w)
 	}
 }

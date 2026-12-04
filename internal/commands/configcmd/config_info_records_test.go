@@ -38,7 +38,7 @@ func TestConfigStatusListsWhatALogoutLeaves(t *testing.T) {
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res := execConfigInfoResult(t, dir)
-	servers := res.Data.(map[string]any)["profiles"].(map[string]any)
+	servers := entriesByName(t, res.Data, "profiles")
 	assert.ElementsMatch(t, []string{"logged-out", "logged-out-empty", "saml-in", "saml-out", "earlier-logout"}, slices.Collect(maps.Keys(servers)), "every profile is listed")
 	for _, name := range []string{"logged-out-empty", "saml-out"} {
 		assert.NotContains(t, servers[name].(map[string]any), "currentToken", name)
@@ -78,7 +78,7 @@ func TestConfigStatusShowsARecordOfAnotherServer(t *testing.T) {
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	res := execConfigInfoResult(t, dir)
-	recs := res.Data.(map[string]any)["profiles"].(map[string]any)["prod"].(map[string]any)["supersededTokens"].([]map[string]any)
+	recs := entriesByName(t, res.Data, "profiles")["prod"].(map[string]any)["supersededTokens"].([]map[string]any)
 	require.Len(t, recs, 2)
 	assert.Equal(t, "otherServer", recs[0]["state"])
 	assert.Equal(t, "https://old.ex", recs[0]["server"])

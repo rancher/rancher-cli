@@ -326,8 +326,8 @@ func TestEveryCommandRefusesAConfigFileOfAnotherVersionBeforeAnyCredentialRead(t
 }
 
 // TestTheCommandsThatTakeTheirProfileFromAnArgumentRefuseAConfigFileOfAnotherVersion
-// asserts that auth set-server-ca and auth delete-profile, given the profile
-// prod as their argument, refuse every config.yaml the test of every command
+// asserts that auth set-server-ca, auth delete-profile and auth status, given
+// the profile prod as their argument, refuse every config.yaml the test of every command
 // refuses, with the same code and exit status, before any credential read and
 // any request, and leave the file as it was. The test of every command runs
 // them with no argument.
@@ -344,6 +344,7 @@ func TestTheCommandsThatTakeTheirProfileFromAnArgumentRefuseAConfigFileOfAnother
 			for _, argv := range [][]string{
 				{"auth", "set-server-ca", "prod", "--cacert", caFile, "-o", "json"},
 				{"auth", "delete-profile", "prod", "-o", "json"},
+				{"auth", "status", "prod", "-o", "json"},
 			} {
 				got, code, stderr := runVersioned(t, versionedCommand{name: strings.Join(argv[:2], " "), argv: argv, json: true})
 				requests, ops := v.take()

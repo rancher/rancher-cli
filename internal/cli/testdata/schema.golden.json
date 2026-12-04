@@ -874,6 +874,21 @@
     {
       "auth": false,
       "commandType": "local",
+      "desc": "Lists every profile and every kubectl login of the config directory, from config.yaml alone: no credential is read or checked and no request is sent. Each has its name, its server URL, the user it records (its kind, id and login name; the login name is null when none is recorded, and a kubectl login records none) and its credential, whose source is stored, helper or none, with the credential helper's name, who created the credential (provenance), the auth config, the token (its kind and name) and the recorded expiry. defaultProfile is the default profile as config.yaml names it, the empty string for none. To check a profile against its server, run `rancher auth status <name>`.",
+      "examples": [
+        "rancher auth list-profiles",
+        "rancher auth list-profiles -o json"
+      ],
+      "group": "auth",
+      "name": "auth list-profiles",
+      "serverAccess": "none",
+      "shape": "text",
+      "toolset": "core",
+      "usage": "List every profile and kubectl login with its server, user and credential"
+    },
+    {
+      "auth": false,
+      "commandType": "local",
       "examples": [
         "rancher auth list-tokens -o json"
       ],
@@ -1062,18 +1077,26 @@
       "usage": "Set the CA of a profile's server; every profile at that server uses it"
     },
     {
+      "args": [
+        {
+          "desc": "the profile to check; the default profile when omitted",
+          "name": "name",
+          "type": "string"
+        }
+      ],
       "auth": true,
       "commandType": "local",
-      "desc": "Checks connectivity and the credential for the server the run uses (its profile's server, or RANCHER_CLI_URL) and reports the server and Rancher versions, the identity, the token and the credential store. Also reports credentialStoreChange when the directory has a credential store change record, the same report config status gives. A failure before the report keeps its own hint and names an unfinished change in its message; while the change record cannot be read, `rancher config status` is the hint and the failure's own remedy stays in its message.",
+      "desc": "Checks the profile named by the argument, else by --profile or RANCHER_CLI_PROFILE, else the default profile, against the server of the profile, or the server RANCHER_CLI_URL names: connectivity, the credential, and the server and Rancher versions, the user id the server reports (identity), the token and the credential store. Reports the user the profile records (kind, id and login name as the server reported it at login; the login name is null when none is recorded: a v3 token, --no-verify, or a server that reported none; the whole user is null under RANCHER_CLI_TOKEN) and the credential, whose source is stored, helper, none or RANCHER_CLI_TOKEN. When the profile records a user id and the server reports another user, it fails with AUTH (exit 3) and prints no report: both user ids are in the message and in details. A name argument conflicts with RANCHER_CLI_TOKEN, with RANCHER_CLI_URL when it names another server, and with a --profile that has another value, whether or not that value names a profile; RANCHER_CLI_PROFILE has no effect. Also reports credentialStoreChange when the directory has a credential store change record, the same report config status gives. A failure before the report keeps its own hint and names an unfinished change in its message; while the change record cannot be read, `rancher config status` is the hint and the failure's own remedy stays in its message.",
       "examples": [
-        "rancher auth status -o json"
+        "rancher auth status -o json",
+        "rancher auth status prod -o json"
       ],
       "group": "auth",
       "name": "auth status",
       "serverAccess": "read",
       "shape": "text",
       "toolset": "core",
-      "usage": "Verify connectivity and credentials against the server the run uses"
+      "usage": "Check the connection and credential of a profile (the default when none is named)"
     },
     {
       "auth": true,
@@ -15397,6 +15420,7 @@
         "auth login",
         "auth logout",
         "auth status",
+        "auth list-profiles",
         "auth get-token",
         "auth list-tokens",
         "auth delete-token",

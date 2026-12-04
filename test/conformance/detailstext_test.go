@@ -691,6 +691,7 @@ var detailsRows = map[string]detailsRow{
 			notShownFor(detailsNotRevokedNotShown, "NotRevoked[]"),
 		),
 	},
+	"internal/commands/auth UserMismatchDetails": {typ: reflect.TypeFor[auth.UserMismatchDetails](), variants: []detailsVariant{{name: "default"}}},
 	"internal/engine/observe BundleFailureDetails": {
 		typ:      reflect.TypeFor[observe.BundleFailureDetails](),
 		variants: []detailsVariant{{name: "default"}},
@@ -901,7 +902,7 @@ func TestEveryDetailsPayloadShowsItsValuesAsEscapes(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	require.Len(t, keys, 14, "the scan found the 14 payload types: %v", keys)
+	require.Len(t, keys, 15, "the scan found the 15 payload types: %v", keys)
 	for _, key := range keys {
 		assert.Contains(t, detailsRows, key, "%s has no row in detailsRows", key)
 	}
@@ -1281,7 +1282,7 @@ func TestNoDetailsBodyEscapesOrFiltersAValue(t *testing.T) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(loads)) {
 		findings, roots, labels := scanDetailsText(loads[name])
-		assert.Equal(t, 15, roots, "%s: the scan started from every TextDetails method of the production tree", name)
+		assert.Equal(t, 16, roots, "%s: the scan started from every TextDetails method of the production tree", name)
 		assert.Positive(t, labels, "%s: the scan read labels", name)
 		for _, f := range findings {
 			t.Errorf("%s: %s", name, f)

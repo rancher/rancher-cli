@@ -1,6 +1,6 @@
 {
   "cliVersion": "golden",
-  "commandCount": 274,
+  "commandCount": 275,
   "effectSchema": {
     "actions": [
       "create",
@@ -122,7 +122,7 @@
       ]
     },
     {
-      "commandCount": 9,
+      "commandCount": 10,
       "desc": "Authenticate with a Rancher server, manage API tokens, and inspect the session.",
       "name": "auth"
     },

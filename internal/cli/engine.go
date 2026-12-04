@@ -125,8 +125,16 @@ func (f *clientFactory) withSelection(sel config.Selection) *clientFactory {
 	return f
 }
 
+// factoryResolveHook is set by tests only. It is called each time a client
+// factory resolves the server and credential of its run, before the config
+// is read.
+var factoryResolveHook func()
+
 func (f *clientFactory) resolve() (config.Effective, error) {
 	f.once.Do(func() {
+		if factoryResolveHook != nil {
+			factoryResolveHook()
+		}
 		cfg, err := f.reading.Load(f.dir, "")
 		if err != nil {
 			f.resolveErr = err
@@ -719,7 +727,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			// handles for every notice recorded outside a Result, in that
 			// order - wired here so renderErr/renderResult can drain them
 			// ahead of rendering.
-			f := newClientFactory(dir, store).withReading(configReading(d)).withSelection(run.sel)
+			f := newClientFactory(dir, store).withReading(configReading(d)).withSelection(run.flagSel)
 			sources := noticeSources{f}
 			if run.notices != nil {
 				sources = append(sources, run.notices)

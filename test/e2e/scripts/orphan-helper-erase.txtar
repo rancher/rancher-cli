@@ -14,7 +14,7 @@ exec rancher config set-token-reuse on -o json
 ttyin -stdin creds.txt
 exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name first --auth-provider localProvider
 exec rancher config status -o json
-jsonget stdout 'data.pluginLogins|@keys|0' entry.txt
+jsonget stdout data.pluginLogins.0.name entry.txt
 setenvfrom ENTRY entry.txt
 stdin token.txt
 exec rancher auth login other --url https://127.0.0.1:1 --token-stdin --no-verify

@@ -28,6 +28,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/rancher/rancher-cli/internal/client/httpx"
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/client/tlstrust"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
@@ -564,30 +565,6 @@ func TestLoginDelegatedRejectsUnsupportedScheme(t *testing.T) {
 	assert.Empty(t, cfg.EntryNames(), "no entry written for an unsupported scheme")
 	_, terr := store.GetToken(config.ServerRef{Name: "qa1"})
 	assert.Error(t, terr, "no token stored either")
-}
-
-// TestLoginEmptyNameArgumentRefused asserts that an explicitly passed empty
-// name (an unset shell variable, usually) is a validation error, never a
-// silent fall-through to host derivation - and never an entry.
-func TestLoginEmptyNameArgumentRefused(t *testing.T) {
-	t.Parallel()
-	dir, store := cmdtest.FilePolicyDir(t)
-	_, err := newPlainLoginCmd(dir, store).Execute(t.Context(),
-		cmdtest.Input{Str: map[string]string{"url": "https://rancher.example.com"}, Flag: map[string]bool{"token-stdin": true}, Pos: []string{""}},
-		cmdtest.StdinPrompter("id:sec\n"))
-	var ce *clierr.Error
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Contains(t, ce.Message, "must not be empty")
-
-	cfg, cerr := config.Load(config.FilePath(dir))
-	require.NoError(t, cerr)
-	assert.Empty(t, cfg.EntryNames(), "no entry registered for an empty name")
-
-	_, err = newPlainLoginCmd(dir, store).Execute(t.Context(),
-		cmdtest.Input{Pos: []string{""}}, cmdtest.StdinPrompter(""))
-	require.ErrorAs(t, err, &ce)
-	assert.Equal(t, clierr.CodeValidation, ce.Code, "the refusal fires without --url too")
 }
 
 // TestLoginUnsupportedSchemeNamesTheFlagAndNotTheURL asserts that the scheme
@@ -2947,8 +2924,8 @@ func TestLoginEarlyFailureKeepsTheVersionWarning(t *testing.T) {
 	cmd := &loginCmd{
 		dir:      dir,
 		newStore: func(string, string) (config.CredStore, string, error) { return store, "", nil },
-		verify: func(context.Context, config.Effective) (string, error) {
-			return "", clierr.New(clierr.CodeAuth, "token rejected")
+		verify: func(context.Context, config.Effective) (provider.TokenOwner, error) {
+			return provider.TokenOwner{}, clierr.New(clierr.CodeAuth, "token rejected")
 		},
 	}
 	in := cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{"prod"}}
@@ -3099,7 +3076,9 @@ func TestLoginNamelessURLBesideAPluginEntryCreatesANormalEntry(t *testing.T) {
 	require.NoError(t, cfg.Write())
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-r.ex", URL: "https://r.ex"}, "ext/token-plugin:s"))
 	cmd := newPlainLoginCmd(dir, store)
-	cmd.verify = func(context.Context, config.Effective) (string, error) { return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		return provider.TokenOwner{}, nil
+	}
 	in := cmdtest.Input{Str: map[string]string{"url": "https://r.ex"}, Flag: map[string]bool{"token-stdin": true}}
 	_, err = cmd.Execute(t.Context(), in, ui.New(&bytes.Buffer{}, newLineReader("id:secret"), false, false))
 	require.NoError(t, err)
@@ -3244,7 +3223,10 @@ func unfinishedChangeLogin(t *testing.T, steps string) (dir string, cmd *loginCm
 	cmd = newPlainLoginCmd(dir, nil)
 	cmd.newStore = config.OpenResolvedStore
 	reached = new(bool)
-	cmd.verify = func(context.Context, config.Effective) (string, error) { *reached = true; return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		*reached = true
+		return provider.TokenOwner{}, nil
+	}
 	return dir, cmd, reached, in
 }
 
@@ -3366,7 +3348,10 @@ func TestLoginRefusesAStoreChangeBeforeTheSignIn(t *testing.T) {
 	// of the check is that nothing does.
 	reached := false
 	p := cmdtest.StdinPrompter("id:sec\n")
-	cmd.verify = func(context.Context, config.Effective) (string, error) { reached = true; return "", nil }
+	cmd.verify = func(context.Context, config.Effective) (provider.TokenOwner, error) {
+		reached = true
+		return provider.TokenOwner{}, nil
+	}
 
 	_, err = cmd.Execute(t.Context(), in, p)
 	require.Error(t, err)

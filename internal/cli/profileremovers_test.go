@@ -20,6 +20,7 @@ var profileKeepers = map[string]string{
 	"auth delete-token":        "deletes exec-credential cache records and the tokens they recorded; every profile stays",
 	"auth get-token":           "the kubectl plugin: it writes kubectl logins and cache records, never a profile",
 	"auth list-tokens":         "lists the exec-credential cache records",
+	"auth list-profiles":       "lists the profiles and kubectl logins from config.yaml; it writes nothing",
 	"auth login":               "creates or renews a profile; a failed login removes only the profile it created in the same run, which was never the default before it",
 	"auth logout":              "removes logins and their tokens; every profile stays",
 	"auth set-default-profile": "sets or clears the default; it removes no profile",

@@ -303,7 +303,7 @@ func (c Command) text() string {
 // name of its own.
 var profileNameCommands = map[CommandWord]bool{
 	"auth login": true, "auth logout": true, "auth set-default-profile": true,
-	"auth set-server-ca": true, "auth delete-profile": true,
+	"auth set-server-ca": true, "auth delete-profile": true, "auth status": true,
 }
 
 // TakesProfileName reports whether the command named by words takes a profile

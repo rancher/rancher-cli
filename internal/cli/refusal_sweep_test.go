@@ -126,6 +126,10 @@ var refusalSetup = map[string][]string{}
 // argValues builds: extension add-repository checks its name before any
 // request.
 var refusalPositionals = map[string][]string{
+	// With no name argument the run takes the server and token of the
+	// environment; a name argument beside RANCHER_CLI_TOKEN is refused before
+	// any request.
+	"auth status":              {},
 	"extension add-repository": {"partner-extensions"},
 }
 

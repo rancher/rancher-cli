@@ -24,11 +24,13 @@ func TestAuthStatusShowsAnOwnerWithHiddenRunesAsEscapes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := config.Server{Provenance: clierr.ProvenanceDerived, User: config.UserByID(tc.id)}
-			data, line := credentialReport(s)
-			assert.Equal(t, tc.id, data["userId"], "the data keeps the owner as it is")
-			assert.Equal(t, "credential: derived (user "+tc.shown+")", line.Marked())
+			user := config.ReportUser(s)
+			assert.Equal(t, tc.id, user.ID, "the data keeps the owner as it is")
+			line := userLine(user, false)
+			assert.Equal(t, "recorded user: "+tc.shown+" (no login name recorded)", line.Marked())
 
-			text := renderAuthCheckText(true, "default", "v1", nil, nil, map[string]any{"userID": tc.id}, nil, storeReport{policy: "auto"}, line).Marked()
+			text := renderAuthCheckText(true, "default", "v1", nil, nil, map[string]any{"userID": tc.id}, nil, storeReport{policy: "auto"},
+				credentialReport(config.ReportCredential(s, "auto")), line).Marked()
 			assert.Contains(t, text, "  userID: "+tc.shown+"\n")
 			if tc.id != tc.shown {
 				remedytest.AssertIDShownWithEscapes(t, text, tc.id)

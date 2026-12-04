@@ -75,6 +75,12 @@ var emptyNameForms = map[string][]emptyNameForm{
 		{label: "with --profile", words: []string{"auth", "set-server-ca", "--profile", "alice", "{name}", "--clear-cacert"}},
 		{label: "with the profile variable", words: []string{"auth", "set-server-ca", "{name}", "--clear-cacert"}, env: map[string]string{config.EnvProfile: "alice"}},
 	},
+	"auth status": {
+		{label: "bare", words: []string{"auth", "status", "{name}"}},
+		{label: "name after --", words: []string{"auth", "status", "--", "{name}"}},
+		{label: "with --profile", words: []string{"auth", "status", "--profile", "alice", "{name}"}},
+		{label: "with the profile variable", words: []string{"auth", "status", "{name}"}, env: map[string]string{config.EnvProfile: "alice"}},
+	},
 }
 
 // argv is the form's command line with name, url and cacert filled in. -o
