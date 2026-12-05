@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/output"
 	"github.com/rancher/rancher-cli/internal/output/style"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"github.com/rancher/rancher-cli/internal/secret"
@@ -260,17 +261,20 @@ func TestRenderEffectTableRendersDryRunTextWarningsToStderr(t *testing.T) {
 		eff: safety.Effect{
 			PreviewSource: safety.PreviewServerDryRun,
 			Action:        safety.ActionUpdate, Target: "x", DisplayKind: "widget", DisplayName: "x",
-			Server: "prod", Cluster: "c-x", Warnings: []string{"note-a"},
+			Cluster: "c-x", Warnings: []string{"note-a"},
 		},
 		exec: unusedExec(t),
 	}
+	profile := NewRunProfile(output.ProfileFull)
+	profile.Set(&output.Profile{Name: "prod", URL: "https://rancher.example.com", Credential: output.ProfileCredential{Source: "stored"}, ChosenBy: "default"}, false)
 	var out, errBuf bytes.Buffer
 	_, ce := Run(t.Context(), cmd, mapInput{},
-		IO{Out: &out, Err: &errBuf, Format: "", DryRun: true},
+		IO{Out: &out, Err: &errBuf, Format: "", DryRun: true, Profile: profile},
 		safety.Binding{Contract: safety.ContractPublic, Stability: safety.Stable})
 	require.Nil(t, ce)
 	assert.Equal(t, "update widget/x\n"+
-		"  server: prod\n"+
+		"  profile: prod\n"+
+		"  url: https://rancher.example.com\n"+
 		"  cluster: c-x\n"+
 		"  dry-run preview - re-run with --apply to apply the change\n", out.String())
 	assert.Equal(t, "# warning: note-a\n", errBuf.String())
@@ -519,21 +523,27 @@ func TestRunExecClosureResultRendered(t *testing.T) {
 	assert.Equal(t, "X", env["kind"])
 }
 
-func TestRunStampsEffectServer(t *testing.T) {
+// TestRunPreviewNamesTheProfileOutsideTheEffect asserts that the json
+// preview names the profile in the envelope's profile key and that the
+// Effect has no server field.
+func TestRunPreviewNamesTheProfileOutsideTheEffect(t *testing.T) {
 	t.Parallel()
 	cmd := fakeMutating{
 		d:    Descriptor{Name: "create widget", CommandType: Mutating},
 		eff:  safety.Effect{PreviewSource: safety.PreviewServerDryRun, Action: safety.ActionCreate, Cluster: "c-x", DisplayKind: "widget", DisplayName: "x"},
 		exec: func(context.Context) (Result, error) { return Result{Kind: "Widget"}, nil },
 	}
+	profile := NewRunProfile(output.ProfileFull)
+	profile.Set(&output.Profile{Name: "prod", URL: "https://rancher.example.com", Credential: output.ProfileCredential{Source: "stored"}, ChosenBy: "flag"}, false)
 	var out bytes.Buffer
-	io := IO{Out: &out, Err: &out, DryRun: true, Format: "json",
-		ServerIdentity: func() (string, error) { return "prod", nil }}
+	io := IO{Out: &out, Err: &out, DryRun: true, Format: "json", Profile: profile}
 	_, ce := Run(t.Context(), cmd, mapInput{}, io, safety.Binding{Contract: safety.ContractPublic, Stability: safety.Stable})
 	require.Nil(t, ce)
 	env := decodeEnvelope(t, out.Bytes())
 	data := env["data"].(map[string]any)
-	assert.Equal(t, "prod", data["server"])
+	assert.NotContains(t, data, "server")
+	assert.Equal(t, map[string]any{"name": "prod", "url": "https://rancher.example.com", "user": nil,
+		"credential": map[string]any{"source": "stored"}, "chosenBy": "flag"}, env["profile"])
 }
 
 func TestRunRejectsNilExecutor(t *testing.T) {

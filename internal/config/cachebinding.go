@@ -71,7 +71,10 @@ func AdvanceCacheBinding(e *Server) error {
 // command - including the login and logout that would rewrite the file,
 // and including the exec plugin, which must keep working from a bare
 // install where there is nothing to read. A damaged stamp file costs the
-// directory its warm cache and nothing else.
+// directory its warm cache, and the reads of a credential helper's token
+// and of a token stored in the keychain or the file store are refused
+// (checkBindingStampAfterGet) until a login rewrites the stamp file and
+// config.yaml; no command fails on the read of the stamp itself.
 //
 // The damage is reported beside the value rather than encoded in it. A
 // sentinel string would be a value a hand-edited config.yaml could carry

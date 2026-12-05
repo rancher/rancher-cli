@@ -112,9 +112,9 @@ func TestNoLoginRemedyNamesAPluginLoginEntry(t *testing.T) {
 			sel := Selection{Name: name, Source: SelectedByFlag}
 			return textOf((&Config{}).ErrUnknownProfile(sel))
 		},
-		"bindingStampMismatchError": func(*testing.T) []string {
+		"stampMismatchError": func(*testing.T) []string {
 			// A kubectl login's read gets the login with a placeholder.
-			return textOf(bindingStampMismatchError(dir, name))
+			return append(textOf(bindingStampMismatchError(dir, name)), textOf(storedStampMismatchError(dir, name))...)
 		},
 		"credentialReplacedError": func(*testing.T) []string { return textOf(credentialReplacedError(name)) },
 		"loginIncompleteError":    func(*testing.T) []string { return textOf(loginIncompleteError(name)) },

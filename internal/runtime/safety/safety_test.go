@@ -32,7 +32,7 @@ func TestEffectJSONShape(t *testing.T) {
 	t.Parallel()
 	eff := Effect{
 		Action: ActionDelete, Target: "projects/web",
-		Server: "prod", Cluster: "c-abc",
+		Cluster:         "c-abc",
 		ResourceVersion: "42", ConflictDetection: true,
 		Destructive: true,
 	}
@@ -41,7 +41,7 @@ func TestEffectJSONShape(t *testing.T) {
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(b, &m))
 	assert.Equal(t, "delete", m["action"])
-	assert.Equal(t, "prod", m["server"])
+	assert.NotContains(t, m, "server")
 	assert.Equal(t, "c-abc", m["cluster"])
 	// contract and stability are NOT in the serialized Effect (manifest is
 	// the single source).

@@ -12,6 +12,9 @@ var (
 	storedConfigMu  sync.RWMutex
 	storedConfig    *config.Config
 	storedConfigDir string
+	// storedConfigErr is why the root Before hook could not load the config
+	// of storedConfigDir; nil when it loaded it or loaded none.
+	storedConfigErr error
 )
 
 // setStoredConfig stores the config loaded by the root Before hook for use
@@ -21,6 +24,27 @@ func setStoredConfig(cfg *config.Config, dir string) {
 	defer storedConfigMu.Unlock()
 	storedConfig = cfg
 	storedConfigDir = dir
+	storedConfigErr = nil
+}
+
+// setStoredConfigError records that the root Before hook could not load the
+// config of dir, and why.
+func setStoredConfigError(err error, dir string) {
+	storedConfigMu.Lock()
+	defer storedConfigMu.Unlock()
+	storedConfig, storedConfigDir, storedConfigErr = nil, dir, err
+}
+
+// runConfigOf is the result of the root Before hook's load of dir's config:
+// the config or the error, and ok false when the hook loaded no config of
+// dir.
+func runConfigOf(dir string) (cfg *config.Config, err error, ok bool) {
+	storedConfigMu.RLock()
+	defer storedConfigMu.RUnlock()
+	if storedConfigDir != dir || storedConfig == nil && storedConfigErr == nil {
+		return nil, nil, false
+	}
+	return storedConfig, storedConfigErr, true
 }
 
 // storedConfigSnapshot returns the stored config pointer under the read lock,
@@ -48,17 +72,6 @@ func completionSelection() (sel config.Selection, ok bool) {
 	storedConfigMu.RUnlock()
 	sel, empty := config.NewSelection(value, typed)
 	return sel, !empty
-}
-
-// storedConfigOf returns the config the run loaded for dir, or nil when the
-// run has none for dir: the profile check reads no file of its own.
-func storedConfigOf(dir string) *config.Config {
-	storedConfigMu.RLock()
-	defer storedConfigMu.RUnlock()
-	if storedConfig == nil || storedConfigDir != dir {
-		return nil
-	}
-	return storedConfig
 }
 
 // loadedConfigView returns the stored ConfigView and true when the config has

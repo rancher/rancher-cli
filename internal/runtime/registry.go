@@ -284,7 +284,6 @@ func effectSchema() EffectSchema {
 			{Name: "displayKind", Type: "string"},
 			{Name: "displayName", Type: "string"},
 			{Name: "previewSource", Type: "string"},
-			{Name: "server", Type: "string"},
 			{Name: "cluster", Type: "string"},
 			{Name: "diff", Type: "array"},
 			{Name: "resourceVersion", Type: "string"},

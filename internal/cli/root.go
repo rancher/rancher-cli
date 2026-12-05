@@ -63,9 +63,21 @@ type entry struct {
 // kind).
 func buildEntries() []entry {
 	entries := []entry{
-		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewLoginFor(d.dir, d.selection) }},
-		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewLogoutFor(d.dir, d.selection) }},
-		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewCheckFor(d.dir, d.store, d.selection) }},
+		{group: "auth", make: func(d runDeps) runtime.Command {
+			if d.cfg == nil {
+				return auth.NewLoginFor(d.dir, d.selection)
+			}
+			return auth.NewLoginForRun(d.dir, d.selection, d.cfg.DefaultProfile)
+		}},
+		{group: "auth", make: func(d runDeps) runtime.Command {
+			if d.cfg == nil {
+				return auth.NewLogoutFor(d.dir, d.selection)
+			}
+			return auth.NewLogoutForRun(d.dir, d.selection, d.cfg.DefaultProfile)
+		}},
+		{group: "auth", make: func(d runDeps) runtime.Command {
+			return auth.NewCheckForRun(d.dir, d.store, d.selection, d.cfg, d.resolved)
+		}},
 		{group: "auth", make: func(d runDeps) runtime.Command { return auth.NewListProfiles(d.dir) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewTokenCommand(d.dir, d.store, d.anchor) }},
 		{group: "auth", make: func(d runDeps) runtime.Command { return token.NewListTokensCommand(d.dir, d.store) }},
@@ -158,7 +170,7 @@ func buildEntries() []entry {
 		{group: "", make: func(d runDeps) runtime.Command { return inspect.NewImages(d.clients, d.roots) }},
 		{group: "", make: func(d runDeps) runtime.Command { return inspect.NewUsage(d.clients, d.roots) }},
 		{group: "", make: func(d runDeps) runtime.Command {
-			return kubeconfig.NewCommandFor(d.dir, d.store, d.clients, d.roots, d.selection)
+			return kubeconfig.NewCommandForRun(d.dir, d.store, d.clients, d.roots, d.selection, d.cfg, d.resolved)
 		}},
 		{group: "", make: func(d runDeps) runtime.Command { return observe.NewLogs(d.clients, d.roots) }},
 	}

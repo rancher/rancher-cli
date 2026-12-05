@@ -58,7 +58,7 @@ func TestFactoryClientsAlwaysOfferObjectWatcher(t *testing.T) {
 				} else {
 					assert.NotContains(t, warnings, unknownWarning)
 				}
-				f := newClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
+				f := loadedClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
 
 				plain, err := f.Cluster(t.Context(), "local")
 				require.NoError(t, err)

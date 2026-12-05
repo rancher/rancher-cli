@@ -20,6 +20,11 @@ type logoutCmd struct {
 	dir string
 	// selection is the profile the run named; zero for none.
 	selection config.Selection
+	// runDefault is the default profile of the config the run loaded before
+	// the command ran, which a logout with no name, --all or selection acts
+	// on; nil for a command built without it, which takes the default of its
+	// own load.
+	runDefault *string
 }
 
 // NewLogout builds `auth logout` (local): delete the stored login token
@@ -34,6 +39,13 @@ func NewLogout(dir string) runtime.Command {
 // NewLogoutFor is NewLogout for a run that may name a profile.
 func NewLogoutFor(dir string, sel config.Selection) runtime.Command {
 	return &logoutCmd{dir: dir, selection: sel}
+}
+
+// NewLogoutForRun is NewLogoutFor for a run whose config named defaultProfile
+// as its default profile: a logout with no name, --all or selection acts on
+// that profile, whatever the default is when the command takes the lock.
+func NewLogoutForRun(dir string, sel config.Selection, defaultProfile string) runtime.Command {
+	return &logoutCmd{dir: dir, selection: sel, runDefault: &defaultProfile}
 }
 
 func (logoutCmd) Describe() runtime.Descriptor {
@@ -104,7 +116,11 @@ func (l logoutCmd) Execute(cmdCtx context.Context, in runtime.Input, _ runtime.P
 		if bySelection && !cfg.HasProfile(name) {
 			return cfg.ErrUnknownProfile(l.selection)
 		}
-		targets, err = logoutTargets(l.dir, cfg, all, name)
+		targetCfg, err := withRunDefault(cfg, l.runDefault, name == "" && !all)
+		if err != nil {
+			return err
+		}
+		targets, err = logoutTargets(l.dir, targetCfg, all, name)
 		if err != nil {
 			return err
 		}

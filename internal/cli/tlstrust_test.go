@@ -89,7 +89,7 @@ func TestRootClientClassifiesACertificateFailure(t *testing.T) {
 				t.Setenv(config.EnvURL, srv.URL)
 				t.Setenv(config.EnvToken, "tok:secret")
 			}
-			rc, err := newClientFactory(dir, config.NewFileStore(dir)).Root()
+			rc, err := loadedClientFactory(dir, config.NewFileStore(dir)).Root()
 			require.NoError(t, err)
 			_, err = rc.GetJSON(t.Context(), "/v1/anything")
 
@@ -119,7 +119,7 @@ func TestClusterClientClassifiesACertificateFailure(t *testing.T) {
 	t.Setenv(config.EnvToken, "")
 	t.Setenv(config.EnvCACert, "")
 
-	f := newClientFactory(dir, config.NewFileStore(dir))
+	f := loadedClientFactory(dir, config.NewFileStore(dir))
 	cc, err := f.Cluster(t.Context(), "c-1")
 	require.NoError(t, err)
 	remedy := "; <file> is a file that holds the server's CA certificate; save it for the profiles at this server with: rancher auth set-server-ca 'acme' --cacert <file>"

@@ -217,15 +217,15 @@ func dataShapes() []dataShape {
 			build: func(v dataValues) any {
 				return safety.Effect{
 					PreviewSource: safety.PreviewServerDryRun,
-					Action:        safety.ActionUpdate, Target: v.misread, DisplayKind: "Cluster", DisplayName: "c",
-					Server: v.marked, Cluster: v.planted, ResourceVersion: v.other,
+					Action:        safety.ActionUpdate, Target: v.misread, DisplayKind: "Cluster", DisplayName: v.marked,
+					Cluster: v.planted, ResourceVersion: v.other,
 					Objects: []safety.Object{{Kind: "cluster", Name: "c", Outcome: safety.OutcomeRancherKeeps, Message: v.plain}},
 				}
 			},
 			read: func(t *testing.T, data any, _ dataValues) dataValues {
 				t.Helper()
 				return dataValues{
-					misread: dataAt(t, data, "target"), marked: dataAt(t, data, "server"), planted: dataAt(t, data, "cluster"),
+					misread: dataAt(t, data, "target"), marked: dataAt(t, data, "displayName"), planted: dataAt(t, data, "cluster"),
 					other: dataAt(t, data, "resourceVersion"), plain: dataAt(t, data, "objects", 0, "message"),
 				}
 			}},

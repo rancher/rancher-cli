@@ -322,7 +322,7 @@ func extensionScrubDeps(prepare func(s *extensionServer)) func(t *testing.T, f *
 			f.scan(&unstructured.Unstructured{Object: obj})
 		}
 		dir := grConfigDir(t, s.srv)
-		factory := newClientFactory(dir, config.NewFileStore(dir))
+		factory := loadedClientFactory(dir, config.NewFileStore(dir))
 		return runDeps{clients: factory, roots: factory, actions: factory, serverBase: factory, sessionNamer: factory}
 	}
 }

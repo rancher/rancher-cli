@@ -101,7 +101,7 @@ func TestCredentialsFileIsJudgedByItsVersionFirst(t *testing.T) {
 			assertFileVersionRefusal(t, f.SetToken(ServerRef{Name: "prod"}, "new"), path, tc.found, CredentialsVersion)
 			assertFileVersionRefusal(t, f.DeleteToken(ServerRef{Name: "prod"}), path, tc.found, CredentialsVersion)
 			assert.Equal(t, tc.body, string(mustRead(t, path)), "a file of another version is never written")
-			assert.Empty(t, ReadFileTokenSilent(dir, "prod"), "completion reads no token from it")
+			assert.Empty(t, ReadFileTokenSilent(dir, &Config{}, "prod"), "completion reads no token from it")
 		})
 	}
 	for _, body := range []string{"version: 2.0\nprofiles:\n  prod: tok\n", "version: \"2\"\nprofiles:\n  prod: tok\n", "version:\nprofiles:\n  prod: tok\n"} {
@@ -171,8 +171,8 @@ func TestTheFileStoreReadsEachNameFromTheSectionOfItsKind(t *testing.T) {
 	}
 	_, err := f.GetToken(ServerRef{Name: "staging"})
 	require.ErrorIs(t, err, ErrNoToken, "a profile with no token")
-	assert.Equal(t, "p-tok", ReadFileTokenSilent(dir, "prod"))
-	assert.Empty(t, ReadFileTokenSilent(dir, "exec-login-r.ex"), "completion reads profiles only")
+	assert.Equal(t, "p-tok", ReadFileTokenSilent(dir, &Config{}, "prod"))
+	assert.Empty(t, ReadFileTokenSilent(dir, &Config{}, "exec-login-r.ex"), "completion reads profiles only")
 
 	require.NoError(t, f.SetToken(ServerRef{Name: "staging"}, "s-tok"))
 	require.NoError(t, f.SetToken(ServerRef{Name: "exec-login-two.ex"}, "two"))

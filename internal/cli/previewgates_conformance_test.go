@@ -104,6 +104,8 @@ func TestEveryMutatingCommandPreviewNamesItsGates(t *testing.T) {
 					lines := strings.Split(strings.TrimSuffix(run.stdout, "\n"), "\n")
 					assert.Equal(t, "  dry-run preview - re-run with "+strings.Join(want, " ")+" to apply the change",
 						lines[len(lines)-1], row.name())
+					assert.Contains(t, lines, "  profile: "+scrubProfile.Name, "%s: the text preview names the profile", row.name())
+					assert.Contains(t, lines, "  url: "+scrubProfile.URL, "%s: the text preview names the server URL", row.name())
 				case "json":
 					data, _ := decodeEnvelope(t, "json", run.stdout)["data"].(map[string]any)
 					got, _ := data["gates"].([]any)

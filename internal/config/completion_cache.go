@@ -161,7 +161,12 @@ func ReadOnlyCachedCred(dir, key string, anchor *CacheAnchor) (token string, exp
 // credentials.yaml WITHOUT calling warnLoosePerm. Used only on completion
 // paths where any stderr output would appear as a TAB candidate. Only the
 // profiles of a file of this version are read; anything else is no token.
-func ReadFileTokenSilent(dir, serverName string) string {
+// The token is used only while the binding stamp read after the read is the
+// one cfg, the config the caller resolved serverName from, carries, as
+// GetTokenFor judges a read of the file store: after the stamp moved the
+// token may be a later login's under the same name. A nil cfg gives no
+// token.
+func ReadFileTokenSilent(dir string, cfg *Config, serverName string) string {
 	path := CredentialsFilePath(dir)
 	b, err := readFile(path)
 	if err != nil || IsExecLoginEntryName(serverName) {
@@ -171,7 +176,11 @@ func ReadFileTokenSilent(dir, serverName string) string {
 	if err != nil {
 		return ""
 	}
-	return c.Profiles[serverName]
+	tok := c.Profiles[serverName]
+	if tok == "" || cfg == nil || checkBindingStampAfterGet(dir, cfg, serverName, true) != nil {
+		return ""
+	}
+	return tok
 }
 
 // CachedCredEntry is CachedCredInfo with the bearer token included.

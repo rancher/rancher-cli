@@ -15,6 +15,13 @@ type Envelope struct {
 	Summary  string   `json:"summary,omitempty" yaml:"summary,omitempty"`
 	Data     any      `json:"data,omitempty" yaml:"data,omitempty"`
 	Warnings []string `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	// Profile is the profile the run used and where its credential comes
+	// from, on every envelope of a command that acts with a profile, an
+	// error and a preview included; PluginLogin takes its place on the
+	// envelopes of a command that acted on a plugin login. At most one of
+	// them is set, and only by SetProfile. Additive, like Summary.
+	Profile     *Profile `json:"profile,omitempty" yaml:"profile,omitempty"`
+	PluginLogin *Profile `json:"pluginLogin,omitempty" yaml:"pluginLogin,omitempty"`
 }
 
 func NewEnvelope(kind string, data any) *Envelope {

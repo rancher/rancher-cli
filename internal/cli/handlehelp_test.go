@@ -81,7 +81,7 @@ func (r *projectsRoot) GetJSON(_ context.Context, path string) ([]byte, error) {
 func TestListProjectsReadsTheTypedClustersProjectsThroughSteve(t *testing.T) {
 	t.Parallel()
 	root := &projectsRoot{items: []map[string]any{projectItem("c-abc", "p-1", "Web Team"), projectItem("c-abc", "p-2", "Data")}}
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
+	f := loadedClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
 	f.rootOnce.Do(func() { f.root = root })
 
 	got, err := f.ListProjects(t.Context(), "c-abc")
@@ -94,7 +94,7 @@ func TestListProjectsReadsTheTypedClustersProjectsThroughSteve(t *testing.T) {
 // the caller to leave the original miss as it was.
 func TestListProjectsReturnsTheReadError(t *testing.T) {
 	t.Parallel()
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
+	f := loadedClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
 	f.rootOnce.Do(func() { f.root = &projectsRoot{} })
 	_, err := f.ListProjects(t.Context(), "c-other")
 	require.ErrorContains(t, err, "returned 404; Rancher's steve API does not return this status for this request")

@@ -119,7 +119,7 @@ func TestCompletionDebugTrace(t *testing.T) {
 		t.Setenv(config.EnvToken, "")
 		stdout, trace := runCompletionTraced(t, []string{"get", "cluster"})
 		assert.Empty(t, stdout)
-		assert.Contains(t, trace, `file store skipped: no login token stored for current server "srv"`)
+		assert.Contains(t, trace, `file store skipped: no login token stored for profile "srv"`)
 		assert.NotContains(t, trace, "GET ", "no request is issued without a token")
 		assert.Contains(t, trace, "stop: no token:")
 		assert.Contains(t, trace, "done: 0 candidates")

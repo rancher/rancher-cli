@@ -240,16 +240,20 @@ type Effective struct {
 	// for the NO_DEFAULT_PROFILE message; empty otherwise.
 	DanglingDefault string
 	// noTokenFrom is the config whose current server's entry has no stored
-	// credential, kept for UnfinishedChange; nil otherwise. The change
-	// record is read only when a caller builds the "not logged in" error,
-	// never here: the exec plugin takes this branch and goes on to serve
-	// its cache.
+	// credential, kept for UnfinishedChange and NoStoredToken; nil
+	// otherwise. The change record is read only when a caller builds the
+	// "not logged in" error, never here: the exec plugin takes this branch
+	// and goes on to serve its cache.
 	noTokenFrom *Config
 	// serverCAErr is the refusal of a run that reaches a server by
 	// RANCHER_CLI_URL alone when the profiles at that server hold different
 	// CAs; nil otherwise.
 	serverCAErr error
 }
+
+// NoStoredToken reports that the run's profile records a stored login and
+// its store held no token for it when this connection was resolved.
+func (e Effective) NoStoredToken() bool { return e.noTokenFrom != nil }
 
 // UnfinishedChange is what the "not logged in" error says about an
 // unfinished store change when the current server's entry has no stored
@@ -427,17 +431,18 @@ func (c *Config) Effective(store CredStore) (Effective, error) {
 // comes before the URL and the token are read, and the stored token is read
 // for that entry only.
 //
-// A credential helper's token is used only when config.yaml did not change
-// while it was read (GetTokenFor). When it did, the token is dropped and
-// config.yaml is loaded again, the way c was loaded: a file of another
-// version is refused there, and otherwise c becomes the file as it is now and
-// the connection is resolved once more against it. The run goes on with what
-// it finds as the same run would a moment later - a profile that is gone
-// is not found, a renewed profile's credential is read. The second
-// resolution reads the helper again and is judged the same way; a change
-// during it is the error, retryable, and there is no third. When nothing
-// moved during it, the stamp file and config.yaml disagree and stay so: that
-// is SecondReadError's refusal, whose remedy is a login.
+// A stored credential (a credential helper's token, or one of the keychain or
+// the file store) is used only when config.yaml did not change while it was
+// read (GetTokenFor). When it did, the token is dropped and config.yaml is
+// loaded again, the way c was loaded: a file of another version is refused
+// there, and otherwise c becomes the file as it is now and the connection is
+// resolved once more against it. The run goes on with what it finds as the
+// same run would a moment later - a profile that is gone is not found, a
+// renewed profile's credential is read. The second resolution reads the
+// credential again and is judged the same way; a change during it is the
+// error, retryable, and there is no third. When nothing moved during it, the
+// stamp file and config.yaml disagree and stay so: that is SecondReadError's
+// refusal, whose remedy is a login.
 func (c *Config) EffectiveFor(store CredStore, sel Selection) (Effective, error) {
 	eff, err := c.effectiveFor(store, sel)
 	if !IsConfigChangedDuringRead(err) || c.dir() == "" {
@@ -469,33 +474,18 @@ func reloadStamp(c *Config) string {
 // effectiveFor is one resolution of EffectiveFor, its stored token read for
 // a caller that resolved it from c.
 func (c *Config) effectiveFor(store CredStore, sel Selection) (Effective, error) {
-	if err := c.SelectionError(sel); err != nil {
-		return Effective{}, err
+	r := c.beforeToken(sel)
+	if r.refusal != nil {
+		return Effective{}, r.refusal
 	}
-	eff, name, s, serverErr := c.connection(sel)
-	// A refused URL ends the call before the token variable and before any
-	// credential store read: a refused entry never reaches a store or an
-	// exec helper.
-	if eff.URLErr != nil {
-		return Effective{}, eff.URLErr
-	}
-	if eff.serverCAErr != nil {
-		return Effective{}, eff.serverCAErr
-	}
-	// A profile whose server's profiles hold different CAs is refused before
-	// any credential read: which CA it should trust is not known.
-	if serverErr == nil && SameServerURL(eff.URL, s.URL) {
-		if err := c.CheckServerCA(name); err != nil {
-			return Effective{}, err
-		}
-	}
+	eff, name, s := r.eff, r.name, r.entry
 
 	// Token: env short-circuits the store entirely; otherwise read the
 	// stored token only when the effective URL still matches the configured
 	// server it was stored for.
 	if v := os.Getenv(EnvToken); v != "" {
 		eff.Token = v
-	} else if serverErr == nil && SameServerURL(eff.URL, s.URL) && IsSupportedSchemeURL(s.URL) {
+	} else if r.readsStoredToken() {
 		tok, terr := GetTokenFor(store, c, ServerRef{Name: name, URL: s.URL})
 		switch {
 		case terr == nil:

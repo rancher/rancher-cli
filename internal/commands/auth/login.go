@@ -64,6 +64,11 @@ type loginCmd struct {
 	// the current entry state, so a test can make a concurrent change land
 	// exactly in the window the snapshot check guards. nil in production.
 	beforeCommitHook func()
+	// runDefault is the default profile of the config the run loaded before
+	// the command ran, which a login with no name, --url or selection
+	// renews; nil for a command built without it, which takes the default of
+	// its own load.
+	runDefault *string
 }
 
 // idpClient resolves newIdPClient with its production default.
@@ -85,6 +90,34 @@ func NewLogin(dir string) runtime.Command {
 // NewLoginFor is NewLogin for a run that may name a profile.
 func NewLoginFor(dir string, sel config.Selection) runtime.Command {
 	return &loginCmd{dir: dir, selection: sel, newStore: config.OpenResolvedStore, tlsPreflight: register.TLSPreflight, verify: provider.Owner}
+}
+
+// NewLoginForRun is NewLoginFor for a run whose config named defaultProfile
+// as its default profile: a login with no name, --url or selection renews
+// that profile, whatever the default is when the command loads the config.
+func NewLoginForRun(dir string, sel config.Selection, defaultProfile string) runtime.Command {
+	l := NewLoginFor(dir, sel).(*loginCmd)
+	l.runDefault = &defaultProfile
+	return l
+}
+
+// withRunDefault is cfg for reading only, with the default profile the run's
+// config named in place of its own when byDefault is set and the run named
+// one (runDefault not nil). It is never written: the command writes cfg. A
+// profile the run's config named as its default and cfg no longer has (it
+// was deleted after the run loaded its config) is the NOT_FOUND of an
+// unknown profile, never the default cfg names now.
+func withRunDefault(cfg *config.Config, runDefault *string, byDefault bool) (*config.Config, error) {
+	if runDefault == nil || !byDefault {
+		return cfg, nil
+	}
+	if *runDefault != "" && !cfg.HasProfile(*runDefault) {
+		ce := register.ServerNotFound(cfg, *runDefault)
+		return nil, ce.WithMessage(ce.Message + ": it was the default profile when this command started, and config.yaml no longer has it")
+	}
+	view := *cfg
+	view.DefaultProfile = *runDefault
+	return &view, nil
 }
 
 // loginVerifyFunc matches provider.Owner's shape: an authenticated
@@ -379,7 +412,11 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 			return runtime.Result{}, err
 		}
 	}
-	target, err := resolveLoginTarget(cfg0, name, url, cacert)
+	targetCfg, err := withRunDefault(cfg0, l.runDefault, name == "" && url == "")
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	target, err := resolveLoginTarget(targetCfg, name, url, cacert)
 	if err != nil {
 		return runtime.Result{}, err
 	}

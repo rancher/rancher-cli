@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/output"
 	"github.com/rancher/rancher-cli/internal/output/style"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"github.com/stretchr/testify/assert"
@@ -194,9 +195,10 @@ func TestDryRunTextWritesHiddenCharactersAsEscapes(t *testing.T) {
 	t.Parallel()
 	const gate = "  dry-run preview - re-run with --apply to apply the change\n"
 	for _, tc := range []struct {
-		name string
-		set  func(*safety.Effect)
-		want string
+		name    string
+		set     func(*safety.Effect)
+		profile *output.Profile
+		want    string
 	}{
 		{
 			name: "a diff value with an escape sequence and a newline",
@@ -227,11 +229,12 @@ func TestDryRunTextWritesHiddenCharactersAsEscapes(t *testing.T) {
 			want: "create project/web\n" + `  /spec/x: "{\"k\":\"a\u200bb` + "\ufffd" + `\"}" -> "[\"x\u202e\"]"` + "\n" + gate,
 		},
 		{
-			name: "the kind, the name, the server and the cluster",
+			name: "the kind, the name, the profile, the URL and the cluster",
 			set: func(e *safety.Effect) {
-				e.DisplayKind, e.DisplayName, e.Server, e.Cluster = "pro\u200bject", "we\x1bb", "s\u2028", "c\xff"
+				e.DisplayKind, e.DisplayName, e.Cluster = "pro\u200bject", "we\x1bb", "c\xff"
 			},
-			want: `create "pro\u200bject"/"we\x1bb"` + "\n" + `  server: "s\u2028"` + "\n" + `  cluster: "c\xff"` + "\n" + gate,
+			profile: &output.Profile{Name: "s\u2028", URL: "https://r\u200b.example"},
+			want:    `create "pro\u200bject"/"we\x1bb"` + "\n" + `  profile: "s\u2028"` + "\n" + `  url: "https://r\u200b.example"` + "\n" + `  cluster: "c\xff"` + "\n" + gate,
 		},
 		{
 			name: "a single quote stays outside the quotes, the hidden character is quoted",
@@ -239,9 +242,10 @@ func TestDryRunTextWritesHiddenCharactersAsEscapes(t *testing.T) {
 			want: `create project/o'"b\u200b"` + "\n" + gate,
 		},
 		{
-			name: "a remedy command in the server stays as written",
-			set:  func(e *safety.Effect) { e.Server = "x\u200b; " + clierr.Rancher + " get pods" },
-			want: "create project/web\n" + `  server: "x\u200b"; ` + clierr.Rancher + " get pods\n" + gate,
+			name:    "a remedy command in the profile name stays as written",
+			set:     func(*safety.Effect) {},
+			profile: &output.Profile{Name: "x\u200b; " + clierr.Rancher + " get pods", URL: "https://rancher.example.com"},
+			want:    "create project/web\n" + `  profile: "x\u200b"; ` + clierr.Rancher + " get pods\n" + "  url: https://rancher.example.com\n" + gate,
 		},
 		{
 			name: "a name that is the escaped form of another prints as it is",
@@ -251,7 +255,7 @@ func TestDryRunTextWritesHiddenCharactersAsEscapes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, dryRunText(previewEffect(tc.set)))
+			assert.Equal(t, tc.want, dryRunText(previewEffect(tc.set), tc.profile))
 		})
 	}
 }
@@ -263,10 +267,10 @@ func TestDryRunTextKeepsDifferentValuesApart(t *testing.T) {
 	names := map[string]bool{}
 	values := map[string]bool{}
 	for _, v := range []string{"a\u200bb", "a\u200cb", "ab", "a\xffb"} {
-		names[dryRunText(previewEffect(func(e *safety.Effect) { e.DisplayName = v }))] = true
+		names[dryRunText(previewEffect(func(e *safety.Effect) { e.DisplayName = v }), nil)] = true
 		values[dryRunText(previewEffect(func(e *safety.Effect) {
 			e.Diff = []safety.DiffEntry{{Path: "/spec/x", To: v}}
-		}))] = true
+		}), nil)] = true
 	}
 	assert.Len(t, names, 4)
 	assert.Len(t, values, 4)

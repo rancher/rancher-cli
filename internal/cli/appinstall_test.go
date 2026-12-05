@@ -586,7 +586,7 @@ func TestAppInstallHelmWaitSpellings(t *testing.T) {
 // error, never a panic.
 func TestActionClientNeedsTheRootClient(t *testing.T) {
 	t.Parallel()
-	f := newClientFactory(t.TempDir(), nil)
+	f := loadedClientFactory(t.TempDir(), nil)
 	f.rootOnce.Do(func() { f.root = otherRoot{} })
 	_, err := f.Action()
 	require.ErrorContains(t, err, "internal error")

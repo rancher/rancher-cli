@@ -43,7 +43,7 @@ func TestServerBaseURLHTTP(t *testing.T) {
 		"defaultProfile: acme\nprofiles:\n  acme:\n    url: http://127.0.0.1:9999\n")
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "token-abc:secret"))
-	f := newClientFactory(dir, store)
+	f := loadedClientFactory(dir, store)
 	base, err := f.ServerBaseURL()
 	require.NoError(t, err)
 	assert.Equal(t, "http://127.0.0.1:9999", base)

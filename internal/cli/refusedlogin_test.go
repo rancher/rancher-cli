@@ -28,7 +28,7 @@ func seedStoredLogin(t *testing.T, srv *httptest.Server, entryLines string) *cli
 		"defaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n"+entryLines)
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "token-abc:secret"))
-	return newClientFactory(dir, store)
+	return loadedClientFactory(dir, store)
 }
 
 // TestRefusedStoredTokenNamesTheLoginCommandOnEveryClient asserts a 401 to
@@ -113,7 +113,7 @@ func TestRefusedStoredTokenNamesTheLoginCommandOnEveryClient(t *testing.T) {
 			"defaultProfile: exec-login-r.ex\npluginLogins:\n  exec-login-r.ex:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n    provenance: execLogin\n")
 		store := config.NewFileStore(dir)
 		require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-r.ex"}, "token-abc:secret"))
-		_, err := newClientFactory(dir, store).Root()
+		_, err := loadedClientFactory(dir, store).Root()
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, "got %v", err)
 		assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code, "the default names no profile: the plugin login's credential is never sent")

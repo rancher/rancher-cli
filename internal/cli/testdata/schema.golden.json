@@ -15024,10 +15024,6 @@
         "type": "string"
       },
       {
-        "name": "server",
-        "type": "string"
-      },
-      {
         "name": "cluster",
         "type": "string"
       },

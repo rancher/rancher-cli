@@ -130,7 +130,7 @@ func checkerFor(t *testing.T, srv *httptest.Server) *capabilityChecker {
 	}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
-	f := newClientFactory(dir, &countingStore{token: "id:secret"})
+	f := loadedClientFactory(dir, &countingStore{token: "id:secret"})
 	return newCapabilityChecker(f)
 }
 

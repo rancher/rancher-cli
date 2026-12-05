@@ -134,6 +134,9 @@ type profileRun struct {
 	remedyProfile string
 	notices       runtime.NoticeSource
 	err           error
+	// conflict is set when err is a usage conflict of --profile with the
+	// name argument, --all or --clear: no profile resolved.
+	conflict bool
 }
 
 // buildProfileRun builds the selection of a run of the command d (never an
@@ -192,6 +195,7 @@ func nameArgumentRun(d runtime.Descriptor, in *Input, cfg *config.Config, flagSe
 		run := profileRun{sel: flagSel, flagSel: flagSel}
 		if flagTyped {
 			run.err = clierr.New(clierr.CodeValidation, "--profile conflicts with --"+f+"; remove one of them")
+			run.conflict = true
 		}
 		return run, true
 	}
@@ -199,7 +203,7 @@ func nameArgumentRun(d runtime.Descriptor, in *Input, cfg *config.Config, flagSe
 		return profileRun{}, false
 	}
 	if flagTyped && flagSel.Name != name {
-		return profileRun{err: clierr.New(clierr.CodeValidation,
+		return profileRun{conflict: true, err: clierr.New(clierr.CodeValidation,
 			"--profile "+clierr.ShellQuote(flagSel.Name)+" conflicts with the name argument "+clierr.ShellQuote(name)+"; remove one of them")}, true
 	}
 	sel := config.NewArgumentSelection(name)

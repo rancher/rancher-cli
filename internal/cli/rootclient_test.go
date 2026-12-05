@@ -44,7 +44,7 @@ func seedRootConfig(t *testing.T, srv *httptest.Server) *clientFactory {
 		"defaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n    ca: "+certPath+"\n")
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "token-abc:secret"))
-	return newClientFactory(dir, store)
+	return loadedClientFactory(dir, store)
 }
 
 func TestRootClientSendsBearerAndCA(t *testing.T) {
@@ -74,7 +74,7 @@ func TestRootClientRejectsUnknownCA(t *testing.T) {
 		"defaultProfile: acme\nprofiles:\n  acme:\n    url: "+srv.URL+"\n")
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "acme"}, "t:s"))
-	rc, err := newClientFactory(dir, store).Root()
+	rc, err := loadedClientFactory(dir, store).Root()
 	require.NoError(t, err)
 	_, err = rc.GetJSON(t.Context(), "/x")
 	require.Error(t, err, "unknown CA must fail TLS verification, not fall back")

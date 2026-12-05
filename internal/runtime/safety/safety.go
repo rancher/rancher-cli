@@ -198,8 +198,7 @@ const (
 // the preview succeeds. Contract and Stability are NOT serialized - the
 // schema manifest is the single published source for those; the internal
 // Binding continues to drive the --allow-deprecated gate in the pipeline.
-// Server is stamped by the surface adapter (Branch 2); Cluster is set by the
-// command's Plan.
+// Cluster is set by the command's Plan.
 type Effect struct {
 	Action Action `json:"action"`
 	Target string `json:"target"`
@@ -220,7 +219,6 @@ type Effect struct {
 	// dry-run or from server reads. A Plan that leaves it empty is a
 	// command bug (checkPlan).
 	PreviewSource     PreviewSource `json:"previewSource"`
-	Server            string        `json:"server,omitempty"`
 	Cluster           string        `json:"cluster,omitempty"`
 	Diff              []DiffEntry   `json:"diff,omitempty"`
 	ResourceVersion   string        `json:"resourceVersion,omitempty"`

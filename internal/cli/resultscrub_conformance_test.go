@@ -17,6 +17,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/projects"
+	"github.com/rancher/rancher-cli/internal/output"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1000,7 +1001,7 @@ func appScrubDeps(prepare func(s *appServer)) func(t *testing.T, f *scrubFake, p
 			f.scan(&unstructured.Unstructured{Object: obj})
 		}
 		dir := grConfigDir(t, s.srv)
-		factory := newClientFactory(dir, config.NewFileStore(dir))
+		factory := loadedClientFactory(dir, config.NewFileStore(dir))
 		return runDeps{clients: factory, roots: factory, actions: factory, serverBase: factory, sessionNamer: factory}
 	}
 }
@@ -1326,12 +1327,31 @@ func runScrubRow(t *testing.T, reg *runtime.Registry, entries map[string]entry, 
 		cmd = row.wrap(cmd)
 	}
 	var out, errOut bytes.Buffer
+	profile := runtime.NewRunProfile(output.ProfileFull)
+	profile.Set(&scrubProfile, false)
 	status, ce := runtime.Run(t.Context(), cmd, input, runtime.IO{
 		Out: &out, Err: &errOut, Format: format,
 		Apply: true, Yes: true, AllowDeprecated: true, DryRun: row.dryRun,
 		Capability: scrubAllowAll{}, Projects: scrubProjects{},
+		Profile: profile,
 	}, reg.Binding(row.command))
+	if format == "json" && ce == nil {
+		env := decodeEnvelope(t, "json", out.String())
+		assertProfileObject(t, env, "profile", output.ProfileFull, true, row.name()+": "+out.String())
+		assert.Equal(t, scrubProfile.URL, env["profile"].(map[string]any)["url"], row.name())
+	}
 	return scrubRun{stdout: out.String(), stderr: errOut.String(), status: status, ce: ce, fake: f, absent: absent, intended: intended, shown: shown}
+}
+
+// scrubProfile is the profile object every result-scrub run carries: the
+// result and the preview of every mutating command carry it in the full
+// form.
+var scrubProfile = output.Profile{
+	Name:       "scrub",
+	URL:        "https://scrub.example.test",
+	User:       &output.ProfileUser{Kind: "user", ID: "u-scrub"},
+	Credential: output.ProfileCredential{Source: "stored"},
+	ChosenBy:   "default",
 }
 
 // forms are the spellings of a planted value the output must not hold: the

@@ -59,7 +59,7 @@ func factoryFor(t *testing.T, srvURL string) *clientFactory {
 	cfg := &config.Config{DefaultProfile: "srv", Profiles: map[string]config.Server{"srv": {URL: srvURL}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
-	return newClientFactory(dir, &countingStore{token: "tok"})
+	return loadedClientFactory(dir, &countingStore{token: "tok"})
 }
 
 func completeClusters(t *testing.T, src completion.Source, srv *httptest.Server, req completion.Request) ([]string, int) {

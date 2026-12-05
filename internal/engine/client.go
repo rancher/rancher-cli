@@ -147,9 +147,8 @@ type LogOptions struct {
 // ClusterClientFactory hands out per-cluster clients at call time (network
 // deferred; memoized per invocation).
 //
-// Server identity for Effect stamping is NOT part of this port: only the
-// surface adapter needs it, and it reads it off the concrete factory
-// (io.ServerIdentity) rather than through the engine-facing interface (ISP).
+// The profile a run uses is NOT part of this port: the surface adapter
+// builds the profile object from the run's config, outside the engine.
 type ClusterClientFactory interface {
 	Cluster(ctx context.Context, clusterID string) (ClusterClient, error)
 	// ImpersonatedCluster is Cluster with an Impersonate-User header on

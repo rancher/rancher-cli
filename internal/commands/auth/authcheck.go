@@ -24,6 +24,11 @@ type authCheckCmd struct {
 	// selection is the profile the run named, by the name argument, --profile
 	// or the variable; zero for the default.
 	selection config.Selection
+	// cfg is the config the run loaded, nil for a command built without it,
+	// which loads its own; resolved is called right after the connection is
+	// resolved from it, nil when nothing follows the resolution.
+	cfg      *config.Config
+	resolved func(config.Effective)
 	// preflight is the server probe, injectable for tests; defaults to
 	// provider.Preflight in NewAuthCheck.
 	preflight func(ctx context.Context, eff config.Effective) (string, error)
@@ -53,8 +58,15 @@ func NewCheck(dir string, store config.CredStore) runtime.Command {
 // NewCheckFor is NewCheck for a run that may name a profile: the status is of
 // that profile in place of the default.
 func NewCheckFor(dir string, store config.CredStore, sel config.Selection) runtime.Command {
+	return NewCheckForRun(dir, store, sel, nil, nil)
+}
+
+// NewCheckForRun is NewCheckFor for a run that loaded cfg: the status is
+// resolved from cfg with no load of its own, and resolved, when set, is
+// called with the connection right after it is resolved.
+func NewCheckForRun(dir string, store config.CredStore, sel config.Selection, cfg *config.Config, resolved func(config.Effective)) runtime.Command {
 	return &authCheckCmd{
-		dir: dir, store: store, selection: sel,
+		dir: dir, store: store, selection: sel, cfg: cfg, resolved: resolved,
 		preflight:      provider.Preflight,
 		rancherVersion: provider.RancherVersion,
 		identity:       provider.Identity,
@@ -90,9 +102,12 @@ func (authCheckCmd) CompleteArgs(_ context.Context, view runtime.ConfigView, _ [
 }
 
 func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
-	cfg, err := config.Load(config.FilePath(a.dir))
-	if err != nil {
-		return runtime.Result{}, err
+	cfg := a.cfg
+	if cfg == nil {
+		var err error
+		if cfg, err = config.Load(config.FilePath(a.dir)); err != nil {
+			return runtime.Result{}, err
+		}
 	}
 	// The credential store change record, read once: the report shows it,
 	// and an error returned before the report keeps its own remedy as the
@@ -131,6 +146,9 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 		}
 	}
 	eff, err := cfg.EffectiveFor(a.store, a.selection)
+	if a.resolved != nil {
+		a.resolved(eff)
+	}
 	if err != nil {
 		return runtime.Result{}, change.Pending().Apply(err)
 	}

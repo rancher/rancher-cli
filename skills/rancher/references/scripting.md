@@ -33,12 +33,16 @@ matter for triage:
         "version": { "gitVersion": "v1.35.5+k3s1" }
       }
     }
-  ]
+  ],
+  "profile": { "name": "prod", "credential": { "source": "stored" } }
 }
 ```
 
 `data[].metadata.name` is the id; `data[].spec.displayName` is the name shown
-in tables. `get pods -o json` follows the same shape, trimmed here to the
+in tables. `profile` gives the name of the profile the run used and where its
+credential came from, as the `config.yaml` the run loaded records them. A change,
+a preview and an error also give the profile's `url`, `user` and `chosenBy` (how
+the profile was chosen). `get pods -o json` follows the same shape, trimmed here to the
 fields most triage reads need:
 
 ```json

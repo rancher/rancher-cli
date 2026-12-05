@@ -71,7 +71,11 @@ func helperState(t *testing.T, url, token string) string {
 // profile goes on with prod's token; a renewal of prod goes on with the token
 // the second get returns, never the first; a delete of the profile the run
 // names is not found, with the profiles as candidates; a second change
-// during the second get is the retryable CONFLICT.
+// during the second get is the retryable CONFLICT. The profile object of the
+// envelope follows the config.yaml the connection was resolved from: after
+// the second load it names the profile as that file has it, through the
+// client factory and through auth status, and the object of a profile the
+// second load no longer finds is the name-only one of an unknown name.
 func TestACommandResolvesOnceMoreWhenConfigChangesDuringAHelperRead(t *testing.T) {
 	const (
 		first   = "prod-id:first-secret"
@@ -148,64 +152,106 @@ func TestACommandResolvesOnceMoreWhenConfigChangesDuringAHelperRead(t *testing.T
 			}
 		}},
 	}
+	lines := map[string][]string{"get cluster": {"get", "cluster", "a1", "-o", "json"}, "auth status": {"auth", "status", "-o", "json"}}
 	for _, tc := range rows {
-		t.Run(tc.name, func(t *testing.T) {
-			restoreRawArgv(t)
-			helperDir := cmdtest.BuildFakeHelper(t)
-			v := newVersionEnvironment(t)
-			t.Setenv("PATH", helperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			t.Setenv("FAKEHELPER_MODE", "ok")
-			state := filepath.Join(t.TempDir(), "state.json")
-			t.Setenv("FAKEHELPER_STATE", state)
-			t.Setenv(config.EnvCredentialStore, "")
-			require.NoError(t, os.Remove(config.CredentialsFilePath(v.dir)))
-			require.NoError(t, os.WriteFile(state, []byte(helperState(t, v.url, first)), 0o600))
-			require.NoError(t, os.WriteFile(config.BindingStampPath(v.dir), []byte(current+"\n"), 0o600))
-			v.write(t, stampedConfig(t, v, current, nil))
-			b, err := json.Marshal(tc.steps(t, v))
-			require.NoError(t, err)
-			onGet := filepath.Join(t.TempDir(), "on-get.json")
-			require.NoError(t, os.WriteFile(onGet, b, 0o600))
-			t.Setenv("FAKEHELPER_ON_GET", onGet)
-			if tc.stampFirst {
-				require.NoError(t, os.WriteFile(config.BindingStampPath(v.dir), []byte(moved+"\n"), 0o600))
+		for line, words := range lines {
+			if line == "auth status" && tc.name != "a renewal of the profile" && tc.name != "a delete of the profile" {
+				continue
 			}
+			t.Run(tc.name+"/"+line, func(t *testing.T) {
+				resolvesOnceMore(t, tc.name, tc.profile, tc.code, tc.sent, tc.stampFirst, line, words, func(t *testing.T, v *versionDirectory) []byte {
+					t.Helper()
+					b, err := json.Marshal(tc.steps(t, v))
+					require.NoError(t, err)
+					return b
+				})
+			})
+		}
+	}
+}
 
-			argv := []string{"get", "cluster", "a1", "-o", "json"}
-			if tc.profile != "" {
-				argv = append([]string{"--profile", tc.profile}, argv...)
-			}
-			_, stderr, code := runCaptured(t, mustBuildRoot(t), argv)
-			if tc.code == "" {
-				assert.True(t, v.sentBearer(tc.sent), "a request carries %s: exit %d: %s", tc.sent, code, stderr)
-				if tc.sent != first {
-					assert.False(t, v.sentBearer(first), "the token of the first get is never sent")
-				}
-				return
-			}
-			require.NotZero(t, code)
-			var env struct {
-				Data struct {
-					Error struct {
-						Code       string             `json:"code"`
-						Retryable  bool               `json:"retryable"`
-						Candidates []clierr.Candidate `json:"candidates"`
-					} `json:"error"`
-				} `json:"data"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(stderr), &env), stderr)
-			assert.Equal(t, tc.code, env.Data.Error.Code, stderr)
-			assert.False(t, v.sentBearer(first), "no request carries the dropped token")
-			assert.False(t, v.sentBearer(earlier), "no request carries the earlier version's token")
-			switch tc.code {
-			case clierr.CodeConfigVersion:
-				assert.Equal(t, 15, code)
-			case clierr.CodeConflict:
-				assert.True(t, env.Data.Error.Retryable)
-			case clierr.CodeNotFound:
-				assert.True(t, slices.ContainsFunc(env.Data.Error.Candidates, func(c clierr.Candidate) bool { return c.ID == "qa" }), stderr)
-			}
-		})
+// resolvesOnceMore is one row of
+// TestACommandResolvesOnceMoreWhenConfigChangesDuringAHelperRead.
+func resolvesOnceMore(t *testing.T, name, profile, wantCode, sent string, stampFirst bool, line string, words []string, steps func(t *testing.T, v *versionDirectory) []byte) {
+	t.Helper()
+	const (
+		first   = "prod-id:first-secret"
+		earlier = "earlier-id:earlier-secret"
+		moved   = "abababababababababababababababab"
+		current = "0101010101010101010101010101010a"
+	)
+	tc := struct {
+		profile, code, sent string
+		stampFirst          bool
+	}{profile, wantCode, sent, stampFirst}
+	restoreRawArgv(t)
+	helperDir := cmdtest.BuildFakeHelper(t)
+	v := newVersionEnvironment(t)
+	t.Setenv("PATH", helperDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKEHELPER_MODE", "ok")
+	state := filepath.Join(t.TempDir(), "state.json")
+	t.Setenv("FAKEHELPER_STATE", state)
+	t.Setenv(config.EnvCredentialStore, "")
+	require.NoError(t, os.Remove(config.CredentialsFilePath(v.dir)))
+	require.NoError(t, os.WriteFile(state, []byte(helperState(t, v.url, first)), 0o600))
+	require.NoError(t, os.WriteFile(config.BindingStampPath(v.dir), []byte(current+"\n"), 0o600))
+	v.write(t, stampedConfig(t, v, current, nil))
+	b := steps(t, v)
+	onGet := filepath.Join(t.TempDir(), "on-get.json")
+	require.NoError(t, os.WriteFile(onGet, b, 0o600))
+	t.Setenv("FAKEHELPER_ON_GET", onGet)
+	if tc.stampFirst {
+		require.NoError(t, os.WriteFile(config.BindingStampPath(v.dir), []byte(moved+"\n"), 0o600))
+	}
+
+	argv := words
+	if tc.profile != "" {
+		argv = append([]string{"--profile", tc.profile}, argv...)
+	}
+	stdout, stderr, code := runCaptured(t, mustBuildRoot(t), argv)
+	if env, ok := envelopeObject(stdout, stderr, code); ok && tc.code != clierr.CodeConfigVersion {
+		obj, _ := env["profile"].(map[string]any)
+		switch {
+		case tc.code == clierr.CodeNotFound:
+			assert.Equal(t, map[string]any{"name": "prod", "chosenBy": "flag"}, obj, "the name-only object of a profile the second load does not find: %s%s", stdout, stderr)
+		case name == "a renewal of the profile" && line == "get cluster" && code == 0:
+			assert.Equal(t, map[string]any{"name": "prod", "credential": map[string]any{"source": "helper", "helper": "fake"}}, obj, "%s", stdout)
+		default:
+			require.NotNil(t, obj, "%s%s", stdout, stderr)
+			assert.Equal(t, "prod", obj["name"], "%s%s", stdout, stderr)
+		}
+	}
+	if line == "auth status" {
+		return
+	}
+	if tc.code == "" {
+		assert.True(t, v.sentBearer(tc.sent), "a request carries %s: exit %d: %s", tc.sent, code, stderr)
+		if tc.sent != first {
+			assert.False(t, v.sentBearer(first), "the token of the first get is never sent")
+		}
+		return
+	}
+	require.NotZero(t, code)
+	var env struct {
+		Data struct {
+			Error struct {
+				Code       string             `json:"code"`
+				Retryable  bool               `json:"retryable"`
+				Candidates []clierr.Candidate `json:"candidates"`
+			} `json:"error"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stderr), &env), stderr)
+	assert.Equal(t, tc.code, env.Data.Error.Code, stderr)
+	assert.False(t, v.sentBearer(first), "no request carries the dropped token")
+	assert.False(t, v.sentBearer(earlier), "no request carries the earlier version's token")
+	switch tc.code {
+	case clierr.CodeConfigVersion:
+		assert.Equal(t, 15, code)
+	case clierr.CodeConflict:
+		assert.True(t, env.Data.Error.Retryable)
+	case clierr.CodeNotFound:
+		assert.True(t, slices.ContainsFunc(env.Data.Error.Candidates, func(c clierr.Candidate) bool { return c.ID == "qa" }), stderr)
 	}
 }
 

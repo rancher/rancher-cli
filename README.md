@@ -276,9 +276,19 @@ versioned by `apiVersion`, that agents can depend on (exceptions:
   "apiVersion": "cli.rancher.io/v1",
   "kind": "LoginResult",
   "data": { "server": "prod", "url": "https://rancher.example.com" },
-  "warnings": []
+  "warnings": [],
+  "profile": { "name": "prod", "chosenBy": "argument" }
 }
 ```
+
+A command that acts with a profile adds a `profile` key to the document: the
+profile's name, its server URL, its user (when the credential is the
+profile's stored login), where the credential comes from and how the profile
+was chosen. A read gives the name and the credential source. `auth login`,
+`auth logout`, `auth delete-profile`, `auth set-default-profile` and
+`auth set-server-ca` give the name and how the profile was chosen. The
+`profile` key reports what the `config.yaml` the command loaded says; it does
+not contact the server. Details: [REFERENCE.md](REFERENCE.md#output-formats).
 
 Formats: `-o table` (default) · `wide` · `json` · `yaml` · `name` ·
 `template=<go-template>`. Full format semantics:

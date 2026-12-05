@@ -226,18 +226,32 @@ whether it is for a profile or a kubectl login. With token reuse on, a
 plugin act as it does in a directory with no `config.yaml`: it keeps no
 kubectl login and writes no cache record.
 
-A credential helper's response is used only when `config.yaml` did not change
-while the helper ran. After each `get` the CLI reads `cachebinding-stamp`
-and compares it with the `bindingStamp` of the `config.yaml` it loaded. When
+A stored credential is a credential helper's response or a token in the
+keychain or the file store. The CLI uses it only when `config.yaml` did not
+change after the command loaded it. The keychain and the file store keep a
+profile's token under the profile's name, and a profile can be deleted and
+created again under that name for another user or with another URL; the
+token under the name can then belong to a later login than the one the
+loaded `config.yaml` records. After each read the CLI reads `cachebinding-stamp` and
+compares it with the `bindingStamp` of the `config.yaml` it loaded. When
 they differ, the token is dropped before anything is sent with it,
-`config.yaml` is loaded again and the credential is read once more with a
-second `get`; a change during that second `get` is a retryable `CONFLICT`.
-Sometimes nothing changed during the second `get` and the two files still
-disagree. Causes are a config write that failed between writing the two
-files, a `cachebinding-stamp` file that was damaged or removed, or a
-`config.yaml` with no `bindingStamp`. The token is then refused with a
-`CONFLICT` that is not retryable. Its message names `rancher auth login
-<profile>`, which rewrites both files.
+`config.yaml` is loaded again and the credential is read once more; a
+change during that second read is a retryable `CONFLICT`. Sometimes nothing
+changed during the second read and the two files still disagree. Causes are
+a config write that failed between writing the two files, a
+`cachebinding-stamp` file that was damaged or removed, or a `config.yaml`
+with no `bindingStamp`. The token is then refused with a `CONFLICT` that is
+not retryable. Until a login, every command that resolves a profile's stored
+credential in that directory, and the exec plugin, is refused the same way.
+The message names `rancher auth login <profile>`, which rewrites both
+files. `auth logout` and `auth delete-profile` read the keychain and the
+file store without that check and still run; a credential helper's read for
+them is refused the same way. A directory with neither a
+`cachebinding-stamp` file nor a `bindingStamp` has no stamp to compare, and
+the keychain and the file store are read with no check. Live completion does
+not use a file store token when `cachebinding-stamp` no longer matches the
+`bindingStamp` of the `config.yaml` it loaded, and then offers no
+candidates.
 
 Credential-store resolution: `credentialStore:
 keychain|file|auto|exec:<name>` in config is the directory's own choice,
@@ -4112,8 +4126,8 @@ treatment under every `-o` format. The dry-run preview writes its fields and
 values as they are, except that a field or value with a control character, an
 invisible format character, a line or paragraph separator or an invalid UTF-8
 byte is written as a double-quoted string with escapes, and nothing is
-removed. The fields and values are: the kind and name, the server and cluster,
-each changed field's path and values, and each object's kind, outcome, name
+removed. The fields and values are: the kind and name, the profile, the server
+URL and the cluster, each changed field's path and values, and each object's kind, outcome, name
 and message. A newline in one is the text `\n`: a value cannot add a line. The
 namespace lines of the `delete project` result are written the same way. In
 the text of `inspect cluster`, `inspect deployment`, `inspect project`,
@@ -4194,6 +4208,76 @@ script and a kubeconfig YAML file have their own formats to satisfy.
 kubectl's exec-credential plugin protocol requires. `rancher schema
 -o json`'s per-command `outputPolicy` field is the authoritative
 machine-readable source for which formats any given command accepts.
+
+The envelope of a command that acts with a profile has a top-level key
+`profile` under `-o json` and `-o yaml`, in a result, a dry-run preview and
+an error alike; no other format shows it. Its keys:
+
+- `name`: the profile's name. Absent when the run uses no profile:
+  `RANCHER_CLI_URL` names a server other than the profile's, or the directory
+  has no profile and the run uses `RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN`.
+- `url`: the server URL, scheme and host only.
+- `user`: `{kind, id}`, the user the profile records, when the credential
+  is the profile's stored login. It is `null` when the user is not known: the
+  credential comes from a credential helper or `RANCHER_CLI_TOKEN`, there is
+  no credential, or the profile records no user. The login name is never
+  given.
+- `credential`: where the run's credential comes from, `{source, helper}`.
+  `source` is one of `stored` (the profile's login in the keychain or the
+  file store), `helper` (a credential helper), `none` (the profile is logged
+  out, or its store has no token) and `RANCHER_CLI_TOKEN`. `helper` is the
+  credential helper's name, present only when `source` is `helper`.
+- `chosenBy`: how the profile was chosen: `flag` (`--profile`), `variable`
+  (`RANCHER_CLI_PROFILE`), `argument` (the profile name the command takes as
+  its argument) or `default`. Absent when `name` is absent.
+
+The object has three forms, which differ in the keys they have:
+
+- The full form has every key. It is on the result of a change, and on every
+  preview and every error of a command whose result has the full or the
+  short form, except the errors listed below.
+- The short form has `name` and `credential`. It is on the result of a read.
+- The name-only form has `name` and `chosenBy`. `auth login`, `auth logout`,
+  `auth delete-profile`, `auth set-default-profile` and `auth
+  set-server-ca` put it on their results, their previews and their errors: the profile they
+  act on is the one the run names, else the default profile, even when
+  `RANCHER_CLI_URL` names another server. Every other command puts it on an
+  error that refuses the profile:
+  - an unknown name;
+  - `--profile` beside `RANCHER_CLI_TOKEN` or beside another server's
+    `RANCHER_CLI_URL`;
+  - a refused URL;
+  - a run by the name of one of several profiles at the same server whose CAs
+    differ;
+  - a `credentialStore` in `config.yaml` that
+    `RANCHER_CLI_CREDENTIAL_STORE` contradicts.
+
+`auth logout` of a kubectl login gives the name-only form under
+`pluginLogin` in place of `profile`.
+
+There is no `profile` key when the run uses no profile:
+
+- there is no default profile, or no profile at all;
+- the directory has no `config.yaml` and `RANCHER_CLI_URL` and
+  `RANCHER_CLI_TOKEN` are not both set;
+- `config.yaml` cannot be read or is of another version;
+- the run is by `RANCHER_CLI_URL` alone, at a server whose profiles have
+  different CAs;
+- `RANCHER_CLI_URL` names another server and `RANCHER_CLI_TOKEN` is not set;
+- an error is raised before the run has a profile: a usage error, or
+  `--profile` beside `--all`, `--clear` or a different profile name
+  argument;
+- the command is `auth logout --all`, `auth set-default-profile --clear`,
+  `auth set-default-profile` with no name and no `--clear` (its refusal lists
+  the profiles), or `auth login --url` with no name and no `--profile`;
+- the command uses no profile (for example `rancher schema`);
+- the output is the kubeconfig that `kubeconfig` and `create kubeconfig`
+  write, or the kubectl plugin's output.
+
+The `profile` key is built from the `config.yaml` the run loaded, before the
+command runs. It reports what that file and the credential store setting say;
+it does not contact the server. The text of a dry-run preview names the
+profile and the server URL on its `profile:` and `url:` lines.
 
 Each command in `rancher schema -o json` also carries `serverAccess`, the
 most it may do on the Rancher server: `none` (never contacts it), `read`

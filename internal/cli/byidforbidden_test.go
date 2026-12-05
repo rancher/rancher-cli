@@ -70,7 +70,7 @@ func (s *byIDServer) factory(t *testing.T) *clientFactory {
 	t.Helper()
 	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
 	dir := grConfigDir(t, s.srv)
-	return newClientFactory(dir, config.NewFileStore(dir))
+	return loadedClientFactory(dir, config.NewFileStore(dir))
 }
 
 // flagInput is a runtime.Input that has one string flag.

@@ -555,8 +555,11 @@ type Config struct {
 	// BindingStamp is the value cachebinding-stamp held when this file was
 	// written. A cache reader compares it with the file before and after
 	// its own work, so a load that was overtaken by a login cannot judge a
-	// record against entries that have since moved. Written by the config
-	// write itself, never by hand.
+	// record against entries that have since moved. A stored credential
+	// read (a credential helper's, the keychain's or the file store's)
+	// compares it with the file after the read, so a token of a login that
+	// replaced the profile is never used for the profile this file records.
+	// Written by the config write itself, never by hand.
 	BindingStamp string `json:"bindingStamp,omitempty"`
 	// CredentialTransitionID names the credential store change this
 	// directory has in flight. It is what activates the manifest file:

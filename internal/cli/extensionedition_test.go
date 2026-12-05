@@ -55,7 +55,7 @@ func TestEditionDecodersAgree(t *testing.T) {
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
 
-			got, err := newClientFactory(dir, &countingStore{token: "id:secret"}).ServerEdition(t.Context())
+			got, err := loadedClientFactory(dir, &countingStore{token: "id:secret"}).ServerEdition(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got, "the factory's edition for %q", tt.raw)
 

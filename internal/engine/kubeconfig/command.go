@@ -33,6 +33,11 @@ type kubeconfigCmd struct {
 	// identity reads the Rancher user the server reports for the token of
 	// a run: the read auth status makes.
 	identity func(ctx context.Context, eff config.Effective) (string, error)
+	// cfg is the config the run loaded, nil for a command built without it,
+	// which loads its own; resolved is called after each resolution of the
+	// connection from it, nil when nothing follows one.
+	cfg      *config.Config
+	resolved func(config.Effective)
 }
 
 // NewKubeconfig builds the top-level `kubeconfig` command (local): it emits an
@@ -45,7 +50,14 @@ func NewCommand(dir string, store config.CredStore, clients engine.ClusterClient
 // NewCommandFor is NewCommand for a run that may name a profile: the
 // kubeconfig is written for that entry in place of the default.
 func NewCommandFor(dir string, store config.CredStore, clients engine.ClusterClientFactory, roots engine.RootClientFactory, sel config.Selection) runtime.Command {
-	return &kubeconfigCmd{dir: dir, store: store, clients: clients, roots: roots, selection: sel, identity: provider.Identity}
+	return NewCommandForRun(dir, store, clients, roots, sel, nil, nil)
+}
+
+// NewCommandForRun is NewCommandFor for a run that loaded cfg: the command
+// resolves its connection from cfg and loads no config of its own, and calls
+// resolved, when set, with each connection it resolves.
+func NewCommandForRun(dir string, store config.CredStore, clients engine.ClusterClientFactory, roots engine.RootClientFactory, sel config.Selection, cfg *config.Config, resolved func(config.Effective)) runtime.Command {
+	return &kubeconfigCmd{dir: dir, store: store, clients: clients, roots: roots, selection: sel, identity: provider.Identity, cfg: cfg, resolved: resolved}
 }
 
 func (kubeconfigCmd) Describe() runtime.Descriptor {
@@ -93,14 +105,20 @@ func (kubeconfigCmd) Describe() runtime.Descriptor {
 }
 
 func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Prompter) (runtime.Result, error) {
-	cfg, err := config.Load(config.FilePath(c.dir))
-	if err != nil {
-		return runtime.Result{}, err
+	cfg := c.cfg
+	if cfg == nil {
+		var err error
+		if cfg, err = config.Load(config.FilePath(c.dir)); err != nil {
+			return runtime.Result{}, err
+		}
 	}
 	// Effective (not CurrentServerEntry) so an env-only session (RANCHER_CLI_URL/
 	// RANCHER_CLI_TOKEN, no stored server) works exactly like every other
 	// command.
 	eff, err := cfg.EffectiveFor(c.store, c.selection)
+	if c.resolved != nil {
+		c.resolved(eff)
+	}
 	if err != nil {
 		return runtime.Result{}, err
 	}

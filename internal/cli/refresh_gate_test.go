@@ -166,7 +166,7 @@ func TestTheRootClientRegistersTheInstallIDFetcherWhenItIsBuilt(t *testing.T) {
 		t.Setenv(config.EnvConfigDir, dir)
 		t.Setenv(config.EnvURL, "")
 		t.Setenv(config.EnvToken, "")
-		_, err := newClientFactory(dir, config.NewFileStore(dir)).Root()
+		_, err := loadedClientFactory(dir, config.NewFileStore(dir)).Root()
 		require.Error(t, err)
 		_, ok := httpx.RegisteredInstallIDFetcher()
 		assert.False(t, ok)

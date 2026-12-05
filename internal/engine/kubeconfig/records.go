@@ -162,9 +162,10 @@ func (l lookupCall) lookup() token.StoredLogin {
 	}
 	lk := token.LookupStoredLogin(l.cfg, reader, l.server, l.name, l.clusterID, l.userID)
 	if lk.Outcome == token.LookupReadFailed {
-		// A credential helper's read refused while the binding stamp file
-		// and config.yaml disagree and stay so is the refusal whose remedy
-		// is a login, as the exec plugin gives it.
+		// A read refused while the binding stamp file and config.yaml
+		// disagree and stay so, of a credential helper or of a stored
+		// credential, is the refusal whose remedy is a login, as the exec
+		// plugin gives it.
 		lk.Err = config.OnePassReadError(l.dir, lk.Err)
 	}
 	return lk

@@ -56,11 +56,6 @@ type IO struct {
 	// "RANCHER_CLI_READONLY", "--read-only") for the refusal hint.
 	ReadOnlySources []string
 
-	// ServerIdentity, when set, resolves the server name for Effect.Server
-	// stamping after a successful Plan. AdaptEngine wires the factory's
-	// Identity; other adapters leave it nil.
-	ServerIdentity func() (string, error)
-
 	// Capability is the invocation-scoped capability checker, wired by
 	// adaptEntry's non-bare branch. Run invokes it only when the resolved
 	// command's Descriptor carries a CapabilityRequirement - ordinary
@@ -106,6 +101,12 @@ type IO struct {
 	// none. The profile part is independent of RemedyDir: a run against the
 	// default directory still names its profile.
 	RemedyProfile string
+
+	// Profile is the profile object of the run, which the json and yaml
+	// envelopes of its result, its preview and its errors carry at their top
+	// level; nil for a run that acts with no profile. It is never in table,
+	// wide, name or template output, which read only the envelope's data.
+	Profile *RunProfile
 
 	// Projects resolves a typed --project for a command that takes it,
 	// wired by adaptEntry's non-bare branch.
@@ -258,8 +259,8 @@ func Run(ctx context.Context, cmd Command, in Input, streams IO, b safety.Bindin
 	}
 }
 
-// runMutating drives the Plan → invariant checks → server stamping →
-// confirmation gate → Execute path for a mutating command.
+// runMutating drives the Plan → invariant checks → confirmation gate →
+// Execute path for a mutating command.
 func runMutating(ctx context.Context, c MutatingCommand, in Input, streams IO, b safety.Binding) (int, *clierr.Error) {
 	eff, exec, err := c.Plan(ctx, stdinInput{Input: in, terminal: streams.IsTTY})
 	if err != nil {
@@ -267,13 +268,6 @@ func runMutating(ctx context.Context, c MutatingCommand, in Input, streams IO, b
 	}
 	if ce := checkPlan(eff, exec); ce != nil {
 		return 0, renderErr(streams, ce)
-	}
-	if streams.ServerIdentity != nil {
-		server, err := streams.ServerIdentity()
-		if err != nil {
-			return 0, renderErr(streams, toClierr(ctx, err))
-		}
-		eff.Server = server
 	}
 	// eff.Gates is for the preview and the JSON; a value a Plan set is
 	// replaced, and the refusal below never reads it.
@@ -1113,6 +1107,7 @@ func renderResult(streams IO, d Descriptor, res Result) ([]string, *clierr.Error
 		return nil, nil
 	}
 	env := output.NewEnvelope(res.Kind, res.Data)
+	env.SetProfile(streams.Profile.forResult())
 	env.Warnings = res.Warnings
 	env.Summary = res.Summary
 	// The Summary annotation line prints over the table under both ""/
@@ -1160,7 +1155,7 @@ func renderEffect(streams IO, eff safety.Effect) *clierr.Error {
 	rawWarnings := append(drainNotices(streams), eff.Warnings...)
 	eff.Warnings = streams.expandAll(rawWarnings)
 	if textRenderFormat(streams.Format) {
-		if _, err := streams.Out.Write([]byte(streams.ExpandLines(output.PrintableLines(dryRunText(eff))))); err != nil {
+		if _, err := streams.Out.Write([]byte(streams.ExpandLines(output.PrintableLines(dryRunText(eff, streams.Profile.forPreviewText()))))); err != nil {
 			return clierr.From(err)
 		}
 		// Effect.Warnings are deliberately excluded from dryRunText's body -
@@ -1171,6 +1166,7 @@ func renderEffect(streams IO, eff safety.Effect) *clierr.Error {
 		return nil
 	}
 	env := output.NewEnvelope("Effect", eff)
+	env.SetProfile(streams.Profile.forPreview())
 	env.Warnings = append(env.Warnings, eff.Warnings...)
 	if err := output.RenderWith(plainRemedyWriter{streams.Out}, streams.Format, env, style.Style{}, streams.expandData); err != nil {
 		return clierr.From(err)
@@ -1188,21 +1184,26 @@ func renderEffect(streams IO, eff safety.Effect) *clierr.Error {
 
 // dryRunText renders --dry-run's default-format preview body: the action and
 // DisplayKind/DisplayName identity (a generateName preview may carry a
-// trailing "*" - never the committed success identity), the target
-// server/cluster when set, a change summary from the Effect's diff entries,
+// trailing "*" - never the committed success identity), the profile the run
+// used when it has a name and the server URL when the run has a profile
+// object (profile), the target cluster when set, a change summary from the Effect's diff entries,
 // and the confirmation gate line naming the flags of eff.Gates, the ones a
 // real run needs.
 // Effect.Warnings are deliberately NOT part of this body (see renderEffect).
 // Each field and value is written as clierr.ValueText writes it: one that has
 // a control character, an invisible format character, a line or paragraph
 // separator or an invalid UTF-8 byte shows as a double-quoted string with
-// escapes, and a remedy command in the server, cluster, kind or name stays
-// for renderEffect to expand. It reads eff.Gates, which runMutating sets
+// escapes, and a remedy command in the profile, cluster, kind or name stays
+// for renderEffect to expand; the URL is the display form, which has no
+// userinfo. It reads eff.Gates, which runMutating sets
 // before it renders the preview: an Effect with no Gates prints no flags.
-func dryRunText(eff safety.Effect) string {
+func dryRunText(eff safety.Effect, profile *output.Profile) string {
 	var lines []string
-	if eff.Server != "" {
-		lines = append(lines, "server: "+clierr.ValueText(eff.Server))
+	if profile != nil {
+		if profile.Name != "" {
+			lines = append(lines, "profile: "+clierr.ValueText(profile.Name))
+		}
+		lines = append(lines, "url: "+clierr.ValueText(profile.URL))
 	}
 	if eff.Cluster != "" {
 		lines = append(lines, "cluster: "+clierr.ValueText(eff.Cluster))
@@ -1310,10 +1311,11 @@ func RenderErrorStyled(w io.Writer, format string, ce *clierr.Error, s style.Sty
 }
 
 // RenderErrorFor is RenderErrorStyled for an invocation whose remedies name a
-// directory and a profile: only streams.RemedyDir and streams.RemedyProfile
-// are read.
+// directory and a profile: only streams.RemedyDir, streams.RemedyProfile and
+// the profile object, streams.Profile, which the json and yaml envelopes
+// carry, are read.
 func RenderErrorFor(w io.Writer, format string, ce *clierr.Error, s style.Style, remedy IO, notices ...string) error {
-	streams := IO{RemedyDir: remedy.RemedyDir, RemedyProfile: remedy.RemedyProfile}
+	streams := IO{RemedyDir: remedy.RemedyDir, RemedyProfile: remedy.RemedyProfile, Profile: remedy.Profile}
 	ce = ce.WithoutRemovalMark()
 	if len(notices) > 0 {
 		unmarked := make([]string, len(notices))
@@ -1325,6 +1327,7 @@ func RenderErrorFor(w io.Writer, format string, ce *clierr.Error, s style.Style,
 	if envelopeCarriesWarnings(format) {
 		ce = streams.ExpandError(ce)
 		env := output.ErrorEnvelope(ce)
+		env.SetProfile(streams.Profile.forError())
 		env.Warnings = append(append([]string{}, streams.expandAll(notices)...), ce.Warnings()...)
 		return output.Render(w, format, env)
 	}
@@ -1358,7 +1361,7 @@ func WriteErrorFor(w io.Writer, format string, ce *clierr.Error, s style.Style, 
 	if RenderErrorFor(cw, format, ce, s, remedy, notices...) == nil || cw.n > 0 {
 		return
 	}
-	streams := IO{RemedyDir: remedy.RemedyDir, RemedyProfile: remedy.RemedyProfile}
+	streams := IO{RemedyDir: remedy.RemedyDir, RemedyProfile: remedy.RemedyProfile, Profile: remedy.Profile}
 	ce, _ = streams.forErrorText(ce, nil)
 	line := "error (" + ce.Code + "): " + errorLineText(ce, ce.Message, streams.ExpandText) + "\n"
 	_, _ = io.WriteString(w, line)

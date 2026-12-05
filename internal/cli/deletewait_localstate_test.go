@@ -233,7 +233,7 @@ func runLocalStateDelete(t *testing.T, srv *lsServer, bearer, command string, in
 	require.NotNil(t, e, "no entry builds %s", command)
 
 	store := &lsStore{t: t, token: bearer}
-	f := newClientFactory(dir, store)
+	f := loadedClientFactory(dir, store)
 	deps := runDeps{clients: f, roots: f, actions: f, serverBase: f, store: store, dir: dir, sessionNamer: f}
 	var out, errOut bytes.Buffer
 	status, ce := runtime.Run(t.Context(), e.make(deps), in, runtime.IO{

@@ -247,7 +247,8 @@ func DeleteAndRecord(ctx context.Context, cfg *config.Config, req LocalDelete) (
 // that fails leaves the login unread, except a credential helper's read
 // refused while the binding stamp file and config.yaml disagree and stay
 // so: that refusal is the error, before anything is written or deleted,
-// since only a login clears it.
+// since only a login clears it. A keychain or file store read is made with
+// no stamp check here.
 func (d *Deletion) readLogins(cfg *config.Config, before map[string]config.Server) error {
 	var store config.CredStore
 	for _, n := range d.req.Targets {
@@ -345,9 +346,10 @@ func (d *Deletion) deleteLogins(ctx context.Context, cfg *config.Config, before 
 // loginGone reads, after a failed delete, the store readLogins read a
 // target's login token from, and reports whether it no longer holds the
 // token. A target whose token was not read, or a read that fails, counts
-// as still holding it. A credential helper's read refused while the binding
-// stamp file and config.yaml disagree and stay so is also returned: it is
-// the error the delete reports, since only a login clears it.
+// as still holding it. A read refused while the binding stamp file and
+// config.yaml disagree and stay so, of a credential helper, is also
+// returned: it is the error the delete reports, since only a login clears
+// it.
 func (d *Deletion) loginGone(ref config.ServerRef) (bool, error) {
 	if d.loginRead[ref.Name] == "" {
 		return false, nil

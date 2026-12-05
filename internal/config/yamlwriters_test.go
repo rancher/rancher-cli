@@ -402,7 +402,7 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 				c, err := newFileStore(dir, &noticeBuffer{}).readFile()
 				require.NoError(t, err)
 				for k, val := range c.Profiles {
-					assert.Equal(t, val, ReadFileTokenSilent(dir, k), "ReadFileTokenSilent")
+					assert.Equal(t, val, ReadFileTokenSilent(dir, &Config{}, k), "ReadFileTokenSilent")
 				}
 				return c
 			},
@@ -677,7 +677,7 @@ func TestYAMLWritersReadBackNamedFields(t *testing.T) {
 			m, err := f.read()
 			require.NoError(t, err)
 			assert.Equal(t, marker, m["prod"])
-			assert.Equal(t, marker, ReadFileTokenSilent(dir, "prod"))
+			assert.Equal(t, marker, ReadFileTokenSilent(dir, &Config{}, "prod"))
 		}},
 		{"fileStore.write", "entry name (key)", func(t *testing.T, marker string) {
 			t.Helper()
@@ -687,7 +687,7 @@ func TestYAMLWritersReadBackNamedFields(t *testing.T) {
 			m, err := f.read()
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{marker: "tok"}, m)
-			assert.Equal(t, "tok", ReadFileTokenSilent(dir, marker))
+			assert.Equal(t, "tok", ReadFileTokenSilent(dir, &Config{}, marker))
 		}},
 
 		yamlCacheRow("token", func(c *cachedCred, _ *string, m string) { c.Token = m }, func(_ string, c cachedCred) string { return c.Token }),

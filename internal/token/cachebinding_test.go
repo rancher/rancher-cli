@@ -500,7 +500,8 @@ func TestHotPathOperationCounts(t *testing.T) {
 
 	t.Run("a miss adds only the store check before its write", func(t *testing.T) {
 		// A whole plugin process on a miss: the root hook's stamp read and
-		// load, resolveDeps' load and lazy store, then the command. The
+		// load, resolveDeps' load and lazy store, then the command, whose
+		// read of the stored login reads the binding stamp once more. The
 		// counts are the base's plus the store check at the write: nothing
 		// for a declared store, a pin read for `auto`, and with no pin the
 		// unpinned decision's look at the identity records and its read of
@@ -514,13 +515,13 @@ func TestHotPathOperationCounts(t *testing.T) {
 			want            map[string]int
 		}{
 			{"a declared store", "file", "", false,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5, "tokencacheread": 2}},
+				map[string]int{"configload": 4, "stampread": 2, "credentialsread": 1, "versionread": 5, "tokencacheread": 2}},
 			{"auto, pinned", "auto", "file", false,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "pinread": 2, "versionread": 5, "tokencacheread": 2}},
+				map[string]int{"configload": 4, "stampread": 2, "credentialsread": 1, "pinread": 2, "versionread": 5, "tokencacheread": 2}},
 			{"auto, unpinned", "auto", "", false,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 3, "pinread": 2, "dirstat": 2, "versionread": 7, "tokencacheread": 2}},
+				map[string]int{"configload": 4, "stampread": 2, "credentialsread": 3, "pinread": 2, "dirstat": 2, "versionread": 7, "tokencacheread": 2}},
 			{"a declared store, token reuse on", "file", "", true,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 2, "manifeststat": 1, "versionread": 6, "tokencacheread": 2}},
+				map[string]int{"configload": 4, "stampread": 2, "credentialsread": 2, "manifeststat": 1, "versionread": 6, "tokencacheread": 2}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				mdir := t.TempDir()
@@ -560,7 +561,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// load, one look at the store change record - one stat, since
 		// config.yaml names none - and one write that resumes.
 		m := newMadeFrom(t)
-		base := map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5, "tokencacheread": 1}
+		base := map[string]int{"configload": 4, "stampread": 2, "credentialsread": 1, "versionread": 5, "tokencacheread": 1}
 		for _, tc := range []struct {
 			name   string
 			setup  func(t *testing.T, dir string)

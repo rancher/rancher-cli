@@ -72,6 +72,8 @@ var classifiedReads = map[string]classifiedRead{
 		"stays a string: the token is the bearer credential of the connection"},
 	"internal/config/selection.go:Config.SelectionError": {1, "refuses a selected profile when the token variable is set",
 		"no text: only whether the variable is set"},
+	"internal/config/resultprofile.go:Config.RunProfileFor": {1, "tells the profile object whether the token variable is set",
+		"no text: only whether the variable is set"},
 	"internal/cli/completion_token.go:resolveCompletionToken": {1, "reads the token variable for live completion",
 		"stays a string: the token is the bearer credential of the completion requests"},
 	"internal/cli/engine.go:clientFactory.StoredLoginName":                   {1, "checks that the token variable is set", classifiedPresence},

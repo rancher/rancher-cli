@@ -325,9 +325,9 @@ func fileStoreTokenSilentFor(dir, effectiveURL string, sel config.Selection) str
 		name, cur, err = sel.Name, cfg.Entry(sel.Name), nil
 	}
 	if err == nil && config.SameServerURL(cur.URL, effectiveURL) {
-		tok := config.ReadFileTokenSilent(dir, name)
+		tok := config.ReadFileTokenSilent(dir, cfg, name)
 		if tok == "" {
-			completionDebugf("file store skipped: no login token stored for current server %q", name)
+			completionDebugf("file store skipped: no login token stored for profile %q, or config.yaml changed after completion read it", name)
 		}
 		return tok
 	}
@@ -351,5 +351,5 @@ func fileStoreTokenSilentFor(dir, effectiveURL string, sel config.Selection) str
 		return ""
 	}
 	// Silent read: bypass NewFileStore.GetToken (which calls warnLoosePerm).
-	return config.ReadFileTokenSilent(dir, matchName)
+	return config.ReadFileTokenSilent(dir, cfg, matchName)
 }

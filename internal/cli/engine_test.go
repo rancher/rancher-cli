@@ -74,7 +74,7 @@ func TestFactoryResolvesEffectiveOnce(t *testing.T) {
 	t.Parallel()
 	dir := writeTestConfig(t) // temp dir with config.yaml: one server, current context
 	store := &countingStore{token: "id:secret"}
-	f := newClientFactory(dir, store)
+	f := loadedClientFactory(dir, store)
 	if _, err := f.Cluster(t.Context(), "local"); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestFactoryServerInfoFetchesOnce(t *testing.T) {
 	require.NoError(t, cfg.Write())
 	store := &countingStore{token: "id:secret"}
 
-	f := newClientFactory(dir, store)
+	f := loadedClientFactory(dir, store)
 	info1, err := f.ServerInfo(t.Context())
 	require.NoError(t, err)
 	info2, err := f.ServerInfo(t.Context())
@@ -121,7 +121,7 @@ func TestFactoryServerInfoFetchesOnce(t *testing.T) {
 
 	// A second clientFactory stands in for a second invocation: no
 	// cross-invocation cache.
-	f2 := newClientFactory(dir, store)
+	f2 := loadedClientFactory(dir, store)
 	_, err = f2.ServerInfo(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 2, hits, "a new invocation must fetch again - no cross-invocation caching")
@@ -129,25 +129,16 @@ func TestFactoryServerInfoFetchesOnce(t *testing.T) {
 
 func TestFactoryRejectsEmptyClusterID(t *testing.T) {
 	t.Parallel()
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
+	f := loadedClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
 	_, err := f.Cluster(t.Context(), "")
 	if ce, ok := errors.AsType[*clierr.Error](err); !ok || ce.Code != clierr.CodeValidation {
 		t.Errorf("empty cluster id: got %v, want VALIDATION error", err)
 	}
 }
 
-func TestFactoryIdentity(t *testing.T) {
-	t.Parallel()
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
-	server, err := f.Identity()
-	if err != nil || server == "" {
-		t.Fatalf("Identity() = %q, %v; want the configured server name", server, err)
-	}
-}
-
 func TestFactoryConcurrentAccess(t *testing.T) {
 	t.Parallel()
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
+	f := loadedClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
 	var wg sync.WaitGroup
 	for i := range 8 {
 		id := fmt.Sprintf("c-%d", i%3)
@@ -203,7 +194,7 @@ func (r *steveClustersRoot) requests() []string {
 // ResolveCluster reads steve without a real network call.
 func resolveFactory(t *testing.T, root *steveClustersRoot) *clientFactory {
 	t.Helper()
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
+	f := loadedClientFactory(writeTestConfig(t), &countingStore{token: "id:secret"})
 	f.rootOnce.Do(func() { f.root = root })
 	return f
 }
@@ -410,7 +401,7 @@ func TestJWTTokenIDEmpty(t *testing.T) {
 func TestActiveTokenIDV3JWT(t *testing.T) {
 	t.Parallel()
 	tok := makeJWT(map[string]any{"token": "session-token-xyz", "token_kind": "v3"})
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: tok})
+	f := loadedClientFactory(writeTestConfig(t), &countingStore{token: tok})
 	id, err := f.ActiveTokenID()
 	require.NoError(t, err)
 	assert.Equal(t, "session-token-xyz", id)
@@ -420,8 +411,22 @@ func TestActiveTokenIDV3JWT(t *testing.T) {
 // bearer - the id half is returned.
 func TestActiveTokenIDIDSecret(t *testing.T) {
 	t.Parallel()
-	f := newClientFactory(writeTestConfig(t), &countingStore{token: "mytoken:mysecret"})
+	f := loadedClientFactory(writeTestConfig(t), &countingStore{token: "mytoken:mysecret"})
 	id, err := f.ActiveTokenID()
 	require.NoError(t, err)
 	assert.Equal(t, "mytoken", id)
+}
+
+// loadedClientFactory is a client factory for dir that resolves from the
+// config it loads from dir, the way a run's factory resolves from the
+// config the run loaded; a load that fails is the error of its first
+// resolution.
+func loadedClientFactory(dir string, store config.CredStore) *clientFactory {
+	f := newClientFactory(dir, store)
+	cfg, err := config.ReadStrict.Load(dir, "")
+	if err != nil {
+		f.once.Do(func() { f.resolveErr = err })
+		return f
+	}
+	return f.withConfig(cfg, nil)
 }

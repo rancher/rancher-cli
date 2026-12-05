@@ -461,6 +461,7 @@ func assertStampMismatch(t *testing.T, ce *clierr.Error, dir, name string) {
 	assert.Contains(t, msg, "the file "+BindingStampPath(dir)+" does not match config.yaml")
 	assert.Contains(t, msg, "log in again to write both: rancher auth login '"+name+"'")
 	assert.NotContains(t, msg, "run the command again")
+	assert.NotContains(t, msg, "try again")
 	assert.Equal(t, "rancher auth login '"+name+"'", clierr.ExpandRemedies(ce.Hint, ""))
 }
 

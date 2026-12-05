@@ -285,7 +285,7 @@ func terminalRowNames() []string {
 // plants hostile text there, and the expected preview text shows it is replaced.
 var (
 	previewPrinted = []string{
-		"DisplayKind", "DisplayName", "Server", "Cluster",
+		"DisplayKind", "DisplayName", "Cluster",
 		"Diff[].Path", "Diff[].From", "Diff[].To",
 		"Objects[].Kind", "Objects[].Name", "Objects[].Role", "Objects[].Outcome", "Objects[].Message",
 	}
@@ -295,7 +295,7 @@ var (
 	previewByPipeline = []string{"Gates[]"}
 	// previewWithCommand are the printed paths that keep this process's
 	// marker, so a command of the CLI planted there expands.
-	previewWithCommand = []string{"DisplayKind", "DisplayName", "Server", "Cluster"}
+	previewWithCommand = []string{"DisplayKind", "DisplayName", "Cluster"}
 )
 
 // previewObjectText is the value planted at the name, the role and the message
@@ -306,7 +306,7 @@ func previewObjectText(p string) string {
 }
 
 // plantedEffect is an Effect with the hostile value in every text field, a
-// command of the CLI in the four fields that keep it, previewObjectText in the
+// command of the CLI in the three fields that keep it, previewObjectText in the
 // name, the role and the message of the object, with a valid action.
 func plantedEffect(t *testing.T) safety.Effect {
 	t.Helper()
@@ -333,7 +333,7 @@ func plantedEffect(t *testing.T) safety.Effect {
 // previewExpected is the dry-run preview of plantedEffect with the outcome of
 // its object set to outcome, and with its role when withRole is true (an
 // object with a role is a line of its own, with the role after the name). The
-// four fields that have a command are written as clierr.ValueText writes a
+// three fields that have a command are written as clierr.ValueText writes a
 // text with a remedy marker (each clause alone, the command outside the
 // quotes) and the command is expanded. The name, the role and the message of
 // the object are written the same way, with the command plain because the
@@ -354,7 +354,6 @@ func (e terminalEnv) previewExpected(outcome string, withRole bool) string {
 		object = "    " + outcome + ": " + named + " (" + objectText("Objects[].Message") + ")"
 	}
 	return "update " + e.lineExpected("DisplayKind") + "/" + e.lineExpected("DisplayName") + "\n" +
-		"  server: " + e.lineExpected("Server") + "\n" +
 		"  cluster: " + e.lineExpected("Cluster") + "\n" +
 		"  " + quoted("Diff[].Path") + ": " + quoted("Diff[].From") + " -> " + quoted("Diff[].To") + "\n" +
 		"  " + quoted("Objects[].Kind") + "s:\n" +

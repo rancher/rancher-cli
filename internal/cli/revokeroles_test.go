@@ -142,7 +142,7 @@ func TestRevokeNamesTheRoleOfEveryBinding(t *testing.T) {
 					}
 				}
 				assert.Equal(t, preview, lines, "the preview has a line for every binding")
-				assert.Len(t, all, len(want)+5, "the preview has no other line: a headline, the server, the cluster, the kind and the gate")
+				assert.Len(t, all, len(want)+6, "the preview has no other line: a headline, the profile, the URL, the cluster, the kind and the gate")
 
 				stdout, _, err = grRun(t, grRoot(t), dir, append(args, "--apply", "--yes", "-o", "json")...)
 				require.NoError(t, err)

@@ -156,7 +156,7 @@ var serverURLRouteAllowed = map[string]requestAllowance{
 	"internal/config/credstore_exec.go:wireRequest":                {1, "the exec helper's request; its error holds no part of the URL"},
 	"internal/config/resolve.go:Effective":                         {1, "the exec plugin form resolves with no selection"},
 	"internal/config/resolve.go:EffectiveFor":                      {2, "the Effective literals of the returns of a refused reload and of a refused second resolution"},
-	"internal/config/resolve.go:effectiveFor":                      {6, "the Effective literals of the selection, URL, CA of the profiles at the server a run that names no profile reaches by RANCHER_CLI_URL, CA of the profiles at the server, changed-config and store-error returns"},
+	"internal/config/resolve.go:effectiveFor":                      {3, "the Effective literals of the refusals before the token read, the changed-config return and the store-error return"},
 	"internal/config/selection.go:SelectionError":                  {4, "the URL variable compared with the selected entry and named in the refusal"},
 	"internal/config/resolve.go:EnvCACertFor":                      {1, "reads whether the variable names the server the CA applies to"},
 	"internal/config/resolve.go:IsSupportedSchemeURL":              {1, "a scheme check before a credential read; its error is discarded"},

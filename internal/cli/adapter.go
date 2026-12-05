@@ -185,6 +185,7 @@ func resolveReadOnly(in *Input) (bool, []string) {
 				sources = append(sources, "config setting readOnly")
 			}
 		} else {
+			setStoredConfigError(err, dir)
 			completionDebugf("config load failed: %v", err)
 		}
 		// A completion request records nothing: it decides nothing and
@@ -345,11 +346,30 @@ func resolveDeps(dir string, takesSecrets bool, reading config.Reading) (config.
 	// hit an extra file read for nothing. A caller that reached here
 	// without the root hook - a test, a direct construction - reads its
 	// own, before the load.
+	//
+	// The config is the one the root hook loaded for dir, with the same
+	// reading and stamp: one load serves the store, the profile object and
+	// the connection of the run. A caller without the root hook loads it here.
+	cfg, err, loaded := runConfigOf(dir)
+	if !loaded {
+		anchor := config.ProcessCacheAnchor()
+		if !anchor.SameDirectory(dir) {
+			anchor = config.NewCacheAnchor(dir)
+		}
+		cfg, store, err := config.LoadAndStoreWith(reading, dir, anchor.Stamp, takesSecrets)
+		if err != nil {
+			return nil, nil, err
+		}
+		return store, anchor.WithConfig(cfg), nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
 	anchor := config.ProcessCacheAnchor()
 	if !anchor.SameDirectory(dir) {
 		anchor = config.NewCacheAnchor(dir)
 	}
-	cfg, store, err := config.LoadAndStoreWith(reading, dir, anchor.Stamp, takesSecrets)
+	store, err := config.NewLazyStore(cfg, dir, takesSecrets)
 	if err != nil {
 		return nil, nil, err
 	}

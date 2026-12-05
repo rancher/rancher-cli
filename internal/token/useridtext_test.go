@@ -460,6 +460,7 @@ func TestEveryUserIDFieldHasASourceRowOrAReason(t *testing.T) {
 		"config.entryInputRow.owner":           {reason: "the owner recorded for an entry; written to config.yaml only"},
 		"config.CachedRecord.TokenUserID":      {rows: []string{"record owner, recovery advice"}},
 		"config.Server.User":                   {rows: configRows},
+		"config.RunProfile.User":               {reason: "the user the profile records, copied into the profile object of a JSON or YAML envelope, which encodes it as data; never placed in any text"},
 		"config.cachedCred.UserID":             {reason: "the owner of a cached credential; not placed in any text"},
 		"config.cachedCred.TokenUserID":        {reason: "the owner recorded for a cached credential; not placed in any text"},
 		"config.CachedCredInfo.TokenUserID":    {reason: "the owner recorded for a cached credential; reaches text through the revocation rows"},

@@ -351,7 +351,7 @@ func TestTheClusterClientCanDeleteWithAUIDPrecondition(t *testing.T) {
 	cfg := &config.Config{DefaultProfile: "acme", Profiles: map[string]config.Server{"acme": {URL: "https://rancher.invalid"}}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
-	c, err := newClientFactory(dir, &countingStore{token: "id:secret"}).Cluster(t.Context(), "c-test")
+	c, err := loadedClientFactory(dir, &countingStore{token: "id:secret"}).Cluster(t.Context(), "c-test")
 	require.NoError(t, err)
 	_, ok := c.(engine.UIDDeleter)
 	assert.True(t, ok, "%T implements engine.UIDDeleter", c)

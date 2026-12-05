@@ -41,9 +41,14 @@ var actionTimeout = 5 * time.Minute
 // one context snapshot per invocation - a concurrent `auth login` cannot
 // swap identity between Plan and Execute.
 type clientFactory struct {
-	dir     string
-	store   config.CredStore
-	reading config.Reading
+	dir   string
+	store config.CredStore
+	// cfg is the config the run loaded, which the factory resolves its
+	// server and credential from: it loads none of its own.
+	cfg *config.Config
+	// afterResolve is called with the connection right after it is
+	// resolved; nil when nothing follows the resolution.
+	afterResolve func(config.Effective)
 
 	once       sync.Once
 	eff        config.Effective
@@ -109,10 +114,10 @@ func newClientFactory(dir string, store config.CredStore) *clientFactory {
 	}
 }
 
-// withReading makes the factory load config.yaml the way the command reads it
-// (configReading); a factory built without it reads it strictly.
-func (f *clientFactory) withReading(r config.Reading) *clientFactory {
-	f.reading = r
+// withConfig makes the factory resolve from cfg, the config the run loaded,
+// and call afterResolve, when set, with the connection it resolves.
+func (f *clientFactory) withConfig(cfg *config.Config, afterResolve func(config.Effective)) *clientFactory {
+	f.cfg, f.afterResolve = cfg, afterResolve
 	return f
 }
 
@@ -124,8 +129,8 @@ func (f *clientFactory) withSelection(sel config.Selection) *clientFactory {
 }
 
 // factoryResolveHook is set by tests only. It is called each time a client
-// factory resolves the server and credential of its run, before the config
-// is read.
+// factory resolves the server and credential of its run, before the
+// connection is resolved from the run's config.
 var factoryResolveHook func()
 
 func (f *clientFactory) resolve() (config.Effective, error) {
@@ -133,12 +138,14 @@ func (f *clientFactory) resolve() (config.Effective, error) {
 		if factoryResolveHook != nil {
 			factoryResolveHook()
 		}
-		cfg, err := f.reading.Load(f.dir, "")
-		if err != nil {
-			f.resolveErr = err
+		if f.cfg == nil {
+			f.resolveErr = clierr.New(clierr.CodeGeneric, "internal error: no config was loaded to resolve the connection from")
 			return
 		}
-		f.eff, f.resolveErr = cfg.EffectiveFor(f.store, f.selection)
+		f.eff, f.resolveErr = f.cfg.EffectiveFor(f.store, f.selection)
+		if f.afterResolve != nil {
+			f.afterResolve(f.eff)
+		}
 	})
 	return f.eff, f.resolveErr
 }
@@ -429,20 +436,11 @@ func (f *clientFactory) StoredLoginName() (string, error) {
 	return eff.ServerName, nil
 }
 
-func (f *clientFactory) Identity() (string, error) {
-	eff, err := f.resolve()
-	if err != nil {
-		return "", err
-	}
-	return eff.ServerName, nil
-}
-
 // ServerBaseURL implements engine.ServerBaseURLProvider: the same
 // kube.BaseURL(eff.URL) value Root() bakes into rootClient.base - scheme
 // preserved, no trailing slash, honoring a RANCHER_CLI_URL override or an
-// http development server. Deliberately NOT eff.ServerName (Identity's
-// display-only value): that name is cleared under a URL override and
-// carries no scheme.
+// http development server. Deliberately NOT eff.ServerName (a display-only
+// value): that name is cleared under a URL override and carries no scheme.
 func (f *clientFactory) ServerBaseURL() (string, error) {
 	eff, err := f.resolve()
 	if err != nil {
@@ -636,6 +634,14 @@ type runDeps struct {
 	// selection is the profile the run named with --profile or
 	// RANCHER_CLI_PROFILE; zero for a bare command and for the exec plugin.
 	selection config.Selection
+	// cfg is the config the run loaded, which every command that resolves a
+	// connection resolves it from; nil for a bare command and for the
+	// registry probe.
+	cfg *config.Config
+	// resolved is called with each connection a command resolves from cfg
+	// itself, so the profile object follows the config the connection was
+	// resolved from; nil when the run carries no profile object.
+	resolved func(config.Effective)
 }
 
 // adaptEntry wires one declarative entry through the single run path: it
@@ -709,11 +715,17 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			}
 			// The exec plugin builds no profile run: the variable is never
 			// read and no remedy it prints carries --profile.
+			var cfg *config.Config
+			if anchor != nil {
+				cfg = anchor.Cfg
+			}
 			var run profileRun
 			if profileClassOf(d) != profileRefused {
-				run = buildProfileRun(d, in, storedConfigOf(dir))
+				run = buildProfileRun(d, in, cfg)
 			}
 			io.RemedyProfile = run.remedyProfile
+			object := newProfileObject(d, in, cfg, run)
+			io.Profile = object.forPipeline()
 			if run.err != nil {
 				return renderDepsError(c, io, run.err)
 			}
@@ -722,7 +734,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			// handles for every notice recorded outside a Result, in that
 			// order - wired here so renderErr/renderResult can drain them
 			// ahead of rendering.
-			f := newClientFactory(dir, store).withReading(configReading(d)).withSelection(run.flagSel)
+			f := newClientFactory(dir, store).withConfig(cfg, object.resolvedFunc()).withSelection(run.flagSel)
 			sources := noticeSources{f}
 			if run.notices != nil {
 				sources = append(sources, run.notices)
@@ -731,11 +743,10 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 				sources = append(sources, ns)
 			}
 			io.Notices = sources
-			io.ServerIdentity = f.Identity
 			io.Capability = newCapabilityChecker(f)
 			io.Projects = projectResolver{f}
 			view := experimentView()
-			cmd = make(runDeps{clients: f, roots: f, actions: f, nodeActions: f, cloudCreds: f, serverBase: f, src: newFileSource(io.In), dir: dir, store: store, anchor: anchor, version: version, sessionNamer: f, experiments: view, upload: commandUpload(c, dir, version, view), selection: run.sel})
+			cmd = make(runDeps{clients: f, roots: f, actions: f, nodeActions: f, cloudCreds: f, serverBase: f, src: newFileSource(io.In), dir: dir, store: store, anchor: anchor, version: version, sessionNamer: f, experiments: view, upload: commandUpload(c, dir, version, view), selection: run.sel, cfg: cfg, resolved: object.resolvedFunc()})
 		}
 		addExperimentNotices(&io, d.Name)
 		status, ce := runtime.Run(ctx, cmd, in, io, b)
