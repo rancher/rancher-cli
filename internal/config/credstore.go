@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,7 +19,6 @@ import (
 	"github.com/rancher/rancher-cli/credhelper"
 	"github.com/rancher/rancher-cli/internal/yamlwrite"
 	"github.com/zalando/go-keyring"
-	"sigs.k8s.io/yaml"
 )
 
 // ErrNoToken indicates no credential is stored for the server.
@@ -87,10 +87,14 @@ type CredStore interface {
 	DeleteToken(ref ServerRef) error
 	// GetCachedCred takes the anchor the hit is judged against: a record
 	// whose directory, entry or cache binding id does not match what the
-	// reader loaded is a miss, and one the reader can prove is not its
-	// own is deleted as cleanup. A reader that cannot judge - a broken
-	// config.yaml, or a stamp that disagrees with the config it loaded -
-	// misses without deleting anything.
+	// reader loaded is a miss. One the reader can prove is not its own to
+	// serve is moved to tokens-not-in-use.yaml when it holds a token the
+	// CLI created and this directory wrote it, deleted when another
+	// directory wrote it or it holds no such token; a move or such a delete
+	// is a *CacheRecordRemovedError, which is ErrNoToken to errors.Is. A
+	// reader that cannot judge - a broken config.yaml, or a stamp that
+	// disagrees with the config it loaded - misses without removing
+	// anything.
 	GetCachedCred(key string, anchor *CacheAnchor) (token string, expiry time.Time, err error)
 	// GetCachedCredDetail is GetCachedCred with the record's readiness
 	// fingerprints; the same expiry eviction, the same ErrNoToken.
@@ -106,15 +110,23 @@ type CredStore interface {
 	// record still holds token, under the cache lock, and reports whether
 	// it did; a record replaced or deleted by another process is left alone.
 	MarkCachedCredReady(key, token, fingerprint string) (bool, error)
-	DeleteAllCachedCreds() error
+	// DeleteAllCachedCreds removes the named cache files (TokenCacheFile,
+	// TokensNotInUseFile) under the cache lock, both when none is named.
+	DeleteAllCachedCreds(files ...string) error
+	// ListCachedCreds lists the unexpired records of both cache files and
+	// prunes the expired ones. When only tokens-not-in-use.yaml cannot be
+	// read, it lists the records of token-cache.yaml and returns them with
+	// a *CacheReadError that names that file.
 	ListCachedCreds() ([]CachedCredInfo, error)
-	// HoldCachedCreds runs fn under the cache lock with every record,
-	// deleting nothing; fn calls no store method.
-	HoldCachedCreds(fn func([]CachedRecord) error) error
-	// DeleteCachedCredsIfUnchanged deletes each record of want that still
-	// holds want's token, under the cache lock, and reports what it
-	// deleted and which records now hold another token, each list in key
-	// order.
+	// HoldCachedCreds runs fn under the cache lock with every record of
+	// each cache file it could read, and the read error of each it could
+	// not, deleting nothing; fn calls no store method.
+	HoldCachedCreds(fn func(recs []CachedRecord, unread []*CacheReadError) error) error
+	// DeleteCachedCredsIfUnchanged deletes each token of want (key to
+	// token) wherever it now is, at its key or under another key in either
+	// cache file, under the cache lock, and reports the keys whose token it
+	// deleted and the keys whose record now holds another token, each list
+	// in key order.
 	DeleteCachedCredsIfUnchanged(want map[string]string) (deleted, changed []string, err error)
 	// ResolvedBackend names the physical store login credentials are read
 	// from - file, keychain or exec:<name> - and reports whether one has
@@ -177,6 +189,11 @@ type cachedCred struct {
 	// TokenRef is never revoked: nothing proves the CLI created its token.
 	TokenRef    *clierr.TokenRef `json:"tokenRef,omitempty"`
 	TokenUserID string           `json:"tokenUserId,omitempty"`
+	// NotInUseReason and NotInUseMessage say why a record in
+	// tokens-not-in-use.yaml is not in use, set by the write that moved it
+	// there; a record in token-cache.yaml has neither.
+	NotInUseReason  NotInUseReason `json:"reason,omitempty"`
+	NotInUseMessage string         `json:"message,omitempty"`
 }
 
 // cachedEntry is one entry of a cache record's list: its name and the
@@ -215,6 +232,12 @@ type CachedCredInfo struct {
 	// TokenAuthConfig is the auth config the call named, which every token
 	// the record serves was made through; empty for a call without one.
 	TokenAuthConfig string `json:"tokenAuthConfig,omitempty"`
+	// File is the cache file the record is in: TokenCacheFile or
+	// TokensNotInUseFile.
+	File string `json:"-"`
+	// rec is the record as stored, which CacheAnchor.ListState judges; nil
+	// for an info a store did not read from a cache file.
+	rec *cachedCred
 }
 
 // CacheKey scopes an exec-credential cache entry by server identity and
@@ -281,8 +304,12 @@ func authConfigOfKey(key string) string {
 type fileStore struct {
 	path          string
 	cachePath     string
+	notInUsePath  string
 	cacheLockPath string
 	mu            sync.Mutex
+	// checkRead is what this store read of each cache file, by path, while
+	// a test's write check is installed (CheckCacheWritesForTest).
+	checkRead map[string]map[string]cachedCred
 	// notices is shared with any store wrapping this one (keyringStore's
 	// cache is a fileStore instance) so DrainNotices sees every notice
 	// recorded by either layer in true record order, from one buffer
@@ -305,7 +332,8 @@ func CredentialsFilePath(dir string) string { return filepath.Join(dir, "credent
 func newFileStore(dir string, nb *noticeBuffer) *fileStore {
 	return &fileStore{
 		path:          CredentialsFilePath(dir),
-		cachePath:     filepath.Join(dir, "token-cache.yaml"),
+		cachePath:     filepath.Join(dir, TokenCacheFile),
+		notInUsePath:  filepath.Join(dir, TokensNotInUseFile),
 		cacheLockPath: filepath.Join(dir, "token-cache.lock"),
 		notices:       nb,
 	}
@@ -524,28 +552,11 @@ func (f *fileStore) DeleteToken(ref ServerRef) error {
 	return f.write(c)
 }
 
+// readCache reads token-cache.yaml, the one file the cache hit, the
+// readiness mark and the cache write read.
 func (f *fileStore) readCache() (map[string]cachedCred, error) {
-	m := map[string]cachedCred{}
-	b, err := readFile(f.cachePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return m, nil
-		}
-		return nil, err
-	}
-	f.notices.record(warnLoosePerm(f.cachePath))
-	if err := yaml.Unmarshal(b, &m); err != nil {
-		return nil, err
-	}
-	return m, nil
-}
-
-func (f *fileStore) writeCache(m map[string]cachedCred) error {
-	b, err := yamlwrite.Marshal(m)
-	if err != nil {
-		return err
-	}
-	return atomicWriteFile(f.cachePath, b, 0600)
+	observeIdentity("tokencacheread")
+	return f.readCacheFileChecked(f.cachePath)
 }
 
 func (f *fileStore) GetCachedCred(key string, anchor *CacheAnchor) (string, time.Time, error) {
@@ -576,8 +587,8 @@ func (f *fileStore) GetCachedCredDetail(key string, anchor *CacheAnchor) (Cached
 		// good one.
 		return CachedCredDetail{}, ErrNoToken
 	}
-	// Expired, or bound to a login this directory no longer has: prune
-	// under the flock. Re-read under the lock so the written
+	// Expired, or bound to a login this directory no longer has: move or
+	// delete under the flock. Re-read under the lock so the written
 	// snapshot includes any concurrent SetCachedCred writes that landed since
 	// the lock-free read above - without the re-read, pruning without the lock
 	// is a read-modify-write that clobbers concurrent writes (lost-update).
@@ -589,6 +600,7 @@ func (f *fileStore) GetCachedCredDetail(key string, anchor *CacheAnchor) (Cached
 		getCachedPruneHook()
 	}
 	var refreshed *cachedCred
+	var removed *CacheRecordRemovedError
 	if werr := f.withCacheLock(func() error {
 		m2, rerr := f.readCache()
 		if rerr != nil {
@@ -604,20 +616,53 @@ func (f *fileStore) GetCachedCredDetail(key string, anchor *CacheAnchor) (Cached
 			return nil
 		}
 		if live && !anchor.staleRecord(key, c) {
-			// Served to nobody and not deleted by a read: a record that names
+			// Served to nobody and not removed by a read: a record that names
 			// an entry whose URL cannot be used, where only the revoke plan
 			// reaches the token it caches, and any live record while the
 			// reader ignores a config file of another version, which that
 			// version may still serve.
 			return nil
 		}
-		delete(m2, key)
-		return f.writeCache(m2)
+		act, unknown := anchor.readerActionFor(c, live)
+		switch act {
+		case readerLeave:
+			return nil
+		case readerDelete:
+			delete(m2, key)
+			return f.writeCacheFiles(cacheWrite{inUse: m2})
+		case readerDeleteOtherDirectory:
+			// A copied or moved directory may still serve the token: a copy
+			// here would let this directory's logout --all revoke it.
+			delete(m2, key)
+			removed = &CacheRecordRemovedError{Key: key, Name: c.Name, Server: c.Server, Cluster: c.Cluster, TokenRef: *c.TokenRef, Dir: c.Dir}
+			return f.writeCacheFiles(cacheWrite{inUse: m2, reason: "another directory"})
+		}
+		notInUse, nerr := f.readNotInUse()
+		if nerr != nil {
+			return cacheFileError(TokensNotInUseFile, nerr)
+		}
+		reason, message := anchor.Cfg.notInUseReason(c)
+		if unknown {
+			reason, message = NotInUseConfigChanged, configChangedMessage
+		}
+		kept := anchor.moveNotInUse(m2, notInUse, key, reason, message)
+		// No reason: a move leaves the token in tokens-not-in-use.yaml, and
+		// the settle removes only a copy of a token the other file holds.
+		if err := f.writeCacheFiles(cacheWrite{inUse: m2, notInUse: notInUse}); err != nil {
+			return err
+		}
+		stored := notInUse[kept]
+		removed = &CacheRecordRemovedError{Moved: true, Key: kept, Name: c.Name, Server: c.Server, Cluster: c.Cluster, TokenRef: *c.TokenRef,
+			Dir: c.Dir, Reason: stored.NotInUseReason, Message: stored.NotInUseMessage}
+		return nil
 	}); werr != nil {
 		return CachedCredDetail{}, werr
 	}
 	if refreshed != nil {
 		return CachedCredDetail{Token: refreshed.Token, Expiry: refreshed.Expiry, ReadyEndpoints: refreshed.ReadyEndpoints}, nil
+	}
+	if removed != nil {
+		return CachedCredDetail{}, removed
 	}
 	return CachedCredDetail{}, ErrNoToken
 }
@@ -642,7 +687,7 @@ func (f *fileStore) MarkCachedCredReady(key, token, fingerprint string) (bool, e
 		c.ReadyEndpoints = append(c.ReadyEndpoints, fingerprint)
 		m[key] = c
 		marked = true
-		return f.writeCache(m)
+		return f.writeCacheFiles(cacheWrite{inUse: m})
 	})
 	return marked, err
 }
@@ -663,17 +708,24 @@ func KeptTokenKey(server string, ref clierr.TokenRef) string {
 	return KeptTokenKeyPrefix + identity + "/" + string(ref.Kind) + "/" + ref.Name
 }
 
-// keepCachedRecord stores the record, which has a token reference, under its
-// kept key in m and returns that key. A key that holds another token is
-// never overwritten: the record takes the next free key with a numeric
-// suffix. The same token again takes its own key.
-func keepCachedRecord(m map[string]cachedCred, rec cachedCred) string {
+// keepCachedRecord stores the record, which has a token reference (the
+// caller checks), under its kept key in m and returns that key. A key that
+// holds another token in m or in any of others (the other cache file) is
+// never taken: the record takes the next free key with a numeric suffix, so
+// one key names one token across both files. The same token again takes its
+// own key.
+func keepCachedRecord(m map[string]cachedCred, rec cachedCred, others ...map[string]cachedCred) string {
 	base := KeptTokenKey(rec.Server, *rec.TokenRef)
 	kept := base
-	for i := 2; ; i++ {
-		if prev, taken := m[kept]; !taken || prev.Token == rec.Token {
-			break
+	free := func(key string) bool {
+		for _, mm := range append([]map[string]cachedCred{m}, others...) {
+			if prev, taken := mm[key]; taken && prev.Token != rec.Token {
+				return false
+			}
 		}
+		return true
+	}
+	for i := 2; !free(kept); i++ {
 		kept = base + "-" + strconv.Itoa(i)
 	}
 	m[kept] = rec
@@ -704,29 +756,35 @@ func (f *fileStore) SetCachedCred(key, token string, expiry time.Time, name, ser
 			// whose logout still revokes the token the record caches. Either
 			// way the token is revoked only through the record: the write that
 			// replaces it moves it, in this same write, to a key no lookup
-			// reads, where the revoke plan still finds it.
-			keepCachedRecord(m, old)
+			// reads, where the revoke plan still finds it. The kept key is
+			// free in tokens-not-in-use.yaml too, which only this rule reads
+			// here.
+			notInUse, nerr := f.readNotInUse()
+			if nerr != nil {
+				return cacheFileError(TokensNotInUseFile, nerr)
+			}
+			keepCachedRecord(m, old, notInUse)
 		}
 		m[key] = binding.record(token, expiry, name, serverHost, cluster)
-		return f.writeCache(m)
+		return f.writeCacheFiles(cacheWrite{inUse: m})
 	})
 }
 
-func (f *fileStore) DeleteAllCachedCreds() error {
+func (f *fileStore) DeleteAllCachedCreds(files ...string) error {
+	reason := "unreadable file removed by auth delete-token --all"
+	if len(files) == 0 {
+		files, reason = []string{TokenCacheFile, TokensNotInUseFile}, "user request"
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	// The wipe honors the same cross-process lock as every other
-	// token-cache.yaml write: an unlocked Remove can interleave with a
-	// concurrent flock-held read-modify-write, whose write-back then
-	// silently resurrects the "deleted" entries - the lost-update class the
-	// flock exists to close. The lock file is separate from the data file,
-	// so removing the data file under the lock is safe.
+	// The wipe honors the same cross-process lock as every other cache
+	// file write: an unlocked Remove can interleave with a concurrent
+	// flock-held read-modify-write, whose write-back then silently
+	// resurrects the "deleted" entries - the lost-update class the flock
+	// exists to close. The lock file is separate from the data files, so
+	// removing a data file under the lock is safe.
 	return f.withCacheLock(func() error {
-		err := removeFile(f.cachePath)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
+		return f.writeCacheFiles(cacheWrite{remove: files, reason: reason})
 	})
 }
 
@@ -735,57 +793,61 @@ func (f *fileStore) ListCachedCreds() ([]CachedCredInfo, error) {
 	defer f.mu.Unlock()
 	// Lock-free read: no flock needed for a pure read - atomic-rename writes
 	// keep reads consistent.
-	m, err := f.readCache()
-	if err != nil {
+	files := []struct {
+		name string
+		m    map[string]cachedCred
+	}{{name: TokenCacheFile}, {name: TokensNotInUseFile}}
+	var err, notInUseErr error
+	if files[0].m, err = f.readCache(); err != nil {
 		return nil, err
 	}
-	out := make([]CachedCredInfo, 0, len(m))
-	var expiredKeys []string
-	for key, cred := range m {
-		if !cred.Expiry.IsZero() && time.Now().After(cred.Expiry) {
-			expiredKeys = append(expiredKeys, key)
-			continue
-		}
-		info := CachedCredInfo{
-			Key:             key,
-			Name:            cred.Name,
-			Server:          cred.Server,
-			Cluster:         cred.Cluster,
-			Expiry:          cred.Expiry,
-			TokenRef:        cred.TokenRef,
-			TokenUserID:     cred.TokenUserID,
-			TokenAuthConfig: cred.AuthConfig,
-		}
-		if info.Name == "" {
-			// Legacy bare entry: no record fields - surface the raw key as the name.
-			info.Name = key
-		}
-		out = append(out, info)
+	if files[1].m, err = f.readNotInUse(); err != nil {
+		notInUseErr = cacheFileError(TokensNotInUseFile, err)
 	}
-	if len(expiredKeys) > 0 {
+	var out []CachedCredInfo
+	expired := false
+	for _, file := range files {
+		for key, cred := range file.m {
+			if !cred.Expiry.IsZero() && time.Now().After(cred.Expiry) {
+				expired = true
+				continue
+			}
+			info := CachedCredInfo{
+				Key:             key,
+				Name:            cred.Name,
+				Server:          cred.Server,
+				Cluster:         cred.Cluster,
+				Expiry:          cred.Expiry,
+				TokenRef:        cred.TokenRef,
+				TokenUserID:     cred.TokenUserID,
+				TokenAuthConfig: cred.AuthConfig,
+				File:            file.name,
+				rec:             &cred,
+			}
+			if info.Name == "" {
+				// Legacy bare entry: no record fields - surface the raw key as the name.
+				info.Name = key
+			}
+			out = append(out, info)
+		}
+	}
+	if expired {
 		// Prune under the flock. Re-read under the lock so the written snapshot
-		// includes any entries from concurrent SetCachedCred calls that landed
-		// since the lock-free read above. Re-check expiry in the re-read: a key
-		// that was expired at scan time may have been refreshed by a concurrent
-		// write and must not be deleted. Best-effort: a failed write leaves
-		// expired entries on disk for the next pass; never fail the list for it.
+		// includes any entries from concurrent writes that landed since the
+		// lock-free read above. Re-check expiry in the re-read: a key that was
+		// expired at scan time may have been refreshed by a concurrent write
+		// and must not be deleted. Best-effort: a failed write leaves expired
+		// entries on disk for the next pass; never fail the list for it.
 		_ = f.withCacheLock(func() error {
-			m2, rerr := f.readCache()
+			inUse, rerr := f.readCache()
 			if rerr != nil {
 				return rerr
 			}
-			now := time.Now()
-			changed := false
-			for _, key := range expiredKeys {
-				if c, ok := m2[key]; ok && !c.Expiry.IsZero() && now.After(c.Expiry) {
-					delete(m2, key)
-					changed = true
-				}
+			notInUse, rerr := f.readNotInUse()
+			if rerr != nil {
+				return rerr
 			}
-			if !changed {
-				return nil
-			}
-			return f.writeCache(m2)
+			return f.writeCacheFiles(cacheWrite{inUse: pruneExpired(inUse), notInUse: pruneExpired(notInUse)})
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -794,7 +856,22 @@ func (f *fileStore) ListCachedCreds() ([]CachedCredInfo, error) {
 		}
 		return out[i].Key < out[j].Key
 	})
-	return out, nil
+	if out == nil {
+		out = []CachedCredInfo{}
+	}
+	return out, notInUseErr
+}
+
+// pruneExpired deletes m's expired records and returns m when it deleted
+// one, nil (nothing to write) when it did not.
+func pruneExpired(m map[string]cachedCred) map[string]cachedCred {
+	now := time.Now()
+	n := len(m)
+	maps.DeleteFunc(m, func(_ string, c cachedCred) bool { return !c.Expiry.IsZero() && now.After(c.Expiry) })
+	if len(m) == n {
+		return nil
+	}
+	return m
 }
 
 // keyringStore keeps long-lived login tokens in the OS keychain, but forwards
@@ -1051,7 +1128,9 @@ func (k *keyringStore) SetCachedCred(key, token string, expiry time.Time, name, 
 func (k *keyringStore) MarkCachedCredReady(key, token, fingerprint string) (bool, error) {
 	return k.cache.MarkCachedCredReady(key, token, fingerprint)
 }
-func (k *keyringStore) DeleteAllCachedCreds() error                { return k.cache.DeleteAllCachedCreds() }
+func (k *keyringStore) DeleteAllCachedCreds(files ...string) error {
+	return k.cache.DeleteAllCachedCreds(files...)
+}
 func (k *keyringStore) ListCachedCreds() ([]CachedCredInfo, error) { return k.cache.ListCachedCreds() }
 
 // DeleteLoginToken deletes a server's login token from the keychain, file

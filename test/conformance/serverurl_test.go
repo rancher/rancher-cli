@@ -84,7 +84,7 @@ var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/config/cachebinding.go:usableEntryNames":              {1, "the entries' URLs, checked so a record is bound to the entries the lookup reads; never shown"},
 	"internal/config/cachebinding.go:recordNamesUnusableEntry":      {1, "the entries' URLs, checked so a record that names an unusable entry is kept; never shown"},
 	"internal/config/cachebinding.go:servesRecord":                  {1, "the identified entry's URL, checked so a record bound to an unusable entry is a miss; never shown"},
-	"internal/token/cachekeyshown.go:misreadEntryURL":               {1, "the entry's URL, handed to config.DisplayStoredRecordServer with the cache record's server; never shown"},
+	"internal/config/cachekeyshown.go:MisreadEntryURL":              {1, "the entry's URL, handed to config.DisplayStoredRecordServer with the cache record's server; never shown"},
 	"internal/token/entry.go:readEntryCredential":                   {1, "credential store reference, never shown"},
 	"internal/token/noterminal.go:NoTerminalLogin":                  {1, "comparison"},
 	"internal/token/revocation.go:deleteLogins":                     {1, "credential store reference, never shown"},

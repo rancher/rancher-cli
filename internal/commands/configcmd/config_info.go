@@ -3,8 +3,10 @@ package configcmd
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -59,6 +61,13 @@ func (configInfoCmd) Describe() runtime.Descriptor {
 			"the record's id, the id config.yaml names, the file, and under remaining each piece of work left: " +
 			"kind (delete or pin), entry (the profile or kubectl login a delete is for), store, cannotFinish when no retry can finish it, and lastError. " +
 			"A change whose last step finished is not reported. " +
+			"Also reports tokensNotInUse: the records of " + config.TokensNotInUseFile + ", where the exec plugin moves a cached kubectl credential it no longer serves; its token may still work. " +
+			"It gives count and at most " + strconv.Itoa(tokensNotInUseShown) + " items, soonest expiry first, " +
+			"each with key (the form `rancher auth delete-token` takes), tokenRef, server, cluster, owner, expiry, reason and message, " +
+			"and, when count is larger, more, which names `rancher auth list-tokens -o json`; that command lists them all. " +
+			"reason is one of " + config.NotInUseReasonsText() + ". " +
+			"If " + config.TokensNotInUseFile + " cannot be read, tokensNotInUse has unreadable true, no count, no items and a warning. " +
+			"`rancher auth list-tokens` also lists the records of token-cache.yaml, in use or not. " +
 			"The first place to check when " +
 			"tab-completion shows no candidates.",
 		CommandType: runtime.Local,
@@ -201,13 +210,67 @@ func (c configInfoCmd) Execute(_ context.Context, _ runtime.Input, _ runtime.Pro
 		renderFields(sections, "  ", &text)
 	}
 
+	notInUse, notInUseErr := config.TokensNotInUse(c.dir)
+	notInUse = shownNotInUse(cfg, notInUse)
+	text.WriteString(tokensNotInUseLine(notInUse, notInUseErr) + "\n")
+	var warnings []string
+	if notInUseErr != nil {
+		warnings = append(warnings, "the cached kubectl credentials not in use could not be counted: "+notInUseErr.Error())
+	}
+
 	rendered := text.Filtered()
 	return runtime.Result{
 		Kind:       "ConfigInfo",
-		Data:       configData(cfg, fields, change, paused, profileNames, pluginLoginNames),
+		Data:       configData(cfg, fields, change, paused, profileNames, pluginLoginNames, tokensNotInUseReport(notInUse, notInUseErr)),
 		Text:       rendered.Marked(),
 		StyledText: func(s style.Style) string { return styleConfigInfoText(rendered.WithoutMark(), s) },
+		Warnings:   warnings,
 	}, nil
+}
+
+// tokensNotInUseShown bounds the items of tokensNotInUse; auth list-tokens
+// lists them all.
+const tokensNotInUseShown = 100
+
+// shownNotInUse is items with each server, and the server each key holds, as
+// auth list-tokens shows them (config.MaskedCacheServer, config.MaskedCacheKey).
+// auth delete-token takes the shown key as it takes the stored one.
+func shownNotInUse(cfg *config.Config, items []config.TokenNotInUse) []config.TokenNotInUse {
+	out := slices.Clone(items)
+	for i, it := range out {
+		if shown, masked := config.MaskedCacheServer(cfg, it.Server); masked {
+			out[i].Server, out[i].Key = shown, config.MaskedCacheKey(cfg, it.Server, it.Key)
+		}
+	}
+	return out
+}
+
+// tokensNotInUseLine is the text line of tokensNotInUse: the count and the
+// command that lists the records, or why the count is unknown.
+func tokensNotInUseLine(items []config.TokenNotInUse, err error) string {
+	switch {
+	case err != nil:
+		return "tokensNotInUse: unknown (" + config.TokensNotInUseFile + " could not be read)"
+	case len(items) == 0:
+		return "tokensNotInUse: 0"
+	}
+	return clierr.Text(fmt.Sprintf("tokensNotInUse: %d", len(items)), clierr.Lead("; list them with: "), clierr.NewCommand("auth list-tokens"))
+}
+
+// tokensNotInUseReport is the JSON of tokensNotInUse: count and at most
+// tokensNotInUseShown items, soonest expiry first, with more naming the
+// command that lists them all when count is larger; unreadable, no count
+// and no items when the file cannot be read.
+func tokensNotInUseReport(items []config.TokenNotInUse, err error) map[string]any {
+	if err != nil {
+		return map[string]any{"unreadable": true, "items": []config.TokenNotInUse{}}
+	}
+	shown := slices.Clone(items[:min(len(items), tokensNotInUseShown)])
+	report := map[string]any{"count": len(items), "items": shown}
+	if len(items) > len(shown) {
+		report["more"] = clierr.NewCommand("auth list-tokens").FlagText(" -o json").Field()
+	}
+	return report
 }
 
 // tokenHolders is the names, sorted, of the entries in m that have
@@ -224,13 +287,15 @@ func tokenHolders(m map[string]config.Server) []string {
 }
 
 // configData is the json projection of config status: the fields, the
-// change record, the paused entries, the profiles and the plugin logins. It
+// change record, the paused entries, the profiles, the plugin logins and
+// tokensNotInUse. It
 // writes no text. profiles and pluginLogins are always there, lists of
 // objects in name order, each naming its entry under name, and empty when
 // there is no profile or no plugin login has tokens the CLI created, for a
 // shape a reader can rely on.
-func configData(cfg *config.Config, fields []field, change *config.ChangeRecordStatus, paused []config.PausedEntry, profileNames, pluginLoginNames []string) map[string]any {
+func configData(cfg *config.Config, fields []field, change *config.ChangeRecordStatus, paused []config.PausedEntry, profileNames, pluginLoginNames []string, notInUse map[string]any) map[string]any {
 	data := projectFields(fields)
+	data["tokensNotInUse"] = notInUse
 	if change != nil {
 		data["credentialStoreChange"] = change
 	}

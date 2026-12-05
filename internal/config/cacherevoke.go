@@ -27,7 +27,10 @@ const (
 // revokes its token reads it: the token, what the record names about it,
 // and the entries its binding names.
 type CachedRecord struct {
-	Key     string
+	Key string
+	// File is the cache file the record is in: TokenCacheFile or
+	// TokensNotInUseFile.
+	File    string
 	Token   string
 	Expiry  time.Time
 	Name    string
@@ -51,8 +54,8 @@ type CachedRecord struct {
 	bound cachedCred
 }
 
-func cachedRecordOf(key string, c cachedCred) CachedRecord {
-	r := CachedRecord{Key: key, Token: c.Token, Expiry: c.Expiry, Name: c.Name, Server: c.Server, Cluster: c.Cluster,
+func cachedRecordOf(key, file string, c cachedCred) CachedRecord {
+	r := CachedRecord{Key: key, File: file, Token: c.Token, Expiry: c.Expiry, Name: c.Name, Server: c.Server, Cluster: c.Cluster,
 		TokenUserID: c.TokenUserID, Identified: c.Identified, bound: c}
 	if c.TokenRef != nil {
 		ref := *c.TokenRef
@@ -76,64 +79,112 @@ func (r CachedRecord) NamesEntry(entry string) bool {
 	return r.Identified == entry || slices.Contains(r.Entries, entry)
 }
 
-// CacheReadError is a cache file that could not be read or parsed: what a
-// hold returns, before its callback runs, when the lock was taken and the
-// file was not usable. Any other hold failure - the lock not taken above
-// all - is not one.
-type CacheReadError struct{ Err error }
+// CacheReadError is a cache file that could not be read or parsed: File
+// names it (TokenCacheFile or TokensNotInUseFile).
+type CacheReadError struct {
+	File string
+	Err  error
+}
 
-func (e *CacheReadError) Error() string { return "reading token-cache.yaml: " + e.Err.Error() }
+func (e *CacheReadError) Error() string { return "reading " + e.File + ": " + e.Err.Error() }
 func (e *CacheReadError) Unwrap() error { return e.Err }
 
-// HoldCachedCreds runs fn under the token-cache lock with every record the
-// cache holds, deleting nothing. fn runs with the store's mutex held, so it
-// calls no store method; a config write is allowed, since the config lock,
-// which a caller holds already, is the outer one. A cache file that cannot
-// be read is a *CacheReadError, before fn runs.
-func (f *fileStore) HoldCachedCreds(fn func([]CachedRecord) error) error {
+// HoldCachedCreds runs fn under the token-cache lock with every record of
+// each cache file it could read, token-cache.yaml's first, each file's in
+// key order, and the read error of each file it could not read, deleting
+// nothing. fn runs whenever the lock is taken, with the store's mutex held,
+// so it calls no store method; a config write is allowed, since the config
+// lock, which a caller holds already, is the outer one. The hold returns
+// fn's error or the lock's.
+func (f *fileStore) HoldCachedCreds(fn func(recs []CachedRecord, unread []*CacheReadError) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.withCacheLock(func() error {
-		m, err := f.readCache()
-		if err != nil {
-			return &CacheReadError{Err: err}
+		var recs []CachedRecord
+		var unread []*CacheReadError
+		for _, file := range []struct {
+			name string
+			read func() (map[string]cachedCred, error)
+		}{{TokenCacheFile, f.readCache}, {TokensNotInUseFile, f.readNotInUse}} {
+			m, err := file.read()
+			if err != nil {
+				unread = append(unread, cacheFileError(file.name, err))
+				continue
+			}
+			for _, key := range sortedKeys(m) {
+				recs = append(recs, cachedRecordOf(key, file.name, m[key]))
+			}
 		}
-		recs := make([]CachedRecord, 0, len(m))
-		for _, key := range slices.Sorted(maps.Keys(m)) {
-			recs = append(recs, cachedRecordOf(key, m[key]))
-		}
-		return fn(recs)
+		return fn(recs, unread)
 	})
 }
 
 // DeleteCachedCredsIfUnchanged deletes, under the token-cache lock, each
-// record of want whose token is still want's, and reports the keys it
-// deleted and the keys whose record now holds another token, which it
-// leaves in place. A key with no record is in neither list: a reader
-// already removed it.
+// token of want wherever it now is: at its key, or, for a record with a
+// token reference, under another key in either cache file, where a reader
+// moved it since the plan read it. It
+// reports the keys whose token it deleted, and the keys whose record now
+// holds another token, which it leaves in place. A key whose token is in
+// neither file is in neither list: a reader already removed it. A cache file
+// that cannot be read fails the delete when a key of want may be in it and
+// was not found in the other: token-cache.yaml may hold any key, and
+// tokens-not-in-use.yaml only kept-token: keys. A file that cannot be read
+// holds no moved copy, since a move reads both files.
 func (f *fileStore) DeleteCachedCredsIfUnchanged(want map[string]string) (deleted, changed []string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	err = f.withCacheLock(func() error {
-		m, rerr := f.readCache()
-		if rerr != nil {
-			return rerr
-		}
+		inUse, ierr := f.readCache()
+		notInUse, nerr := f.readNotInUse()
+		files := []map[string]cachedCred{inUse, notInUse}
+		touched := []bool{false, false}
 		for _, key := range slices.Sorted(maps.Keys(want)) {
-			c, ok := m[key]
-			switch {
-			case !ok:
-			case c.Token != want[key]:
-				changed = append(changed, key)
-			default:
-				delete(m, key)
-				deleted = append(deleted, key)
+			tok := want[key]
+			found, gone, server := false, false, ""
+			for _, m := range files {
+				if c, ok := m[key]; ok {
+					found = true
+					if c.Token != tok {
+						changed = append(changed, key)
+					} else {
+						server = c.Server
+					}
+				}
+			}
+			for i, m := range files {
+				for k, c := range m {
+					// Under another key only a record with a token reference,
+					// of the same server when the record at the key names one:
+					// the token the CLI created is that record's alone, while a
+					// stored login served as it is can be cached for several
+					// clusters.
+					if c.Token == tok && (k == key || c.TokenRef != nil && (server == "" || c.Server == server)) {
+						delete(m, k)
+						touched[i], gone = true, true
+					}
+				}
+			}
+			if found || gone {
+				if gone {
+					deleted = append(deleted, key)
+				}
+				continue
+			}
+			if ierr != nil {
+				return cacheFileError(TokenCacheFile, ierr)
+			}
+			if nerr != nil && strings.HasPrefix(key, KeptTokenKeyPrefix) {
+				return cacheFileError(TokensNotInUseFile, nerr)
 			}
 		}
-		if len(deleted) == 0 {
-			return nil
+		w := cacheWrite{reason: "planned by a revoke command"}
+		if touched[0] {
+			w.inUse = inUse
 		}
-		return f.writeCache(m)
+		if touched[1] {
+			w.notInUse = notInUse
+		}
+		return f.writeCacheFiles(w)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -141,7 +192,7 @@ func (f *fileStore) DeleteCachedCredsIfUnchanged(want map[string]string) (delete
 	return deleted, changed, nil
 }
 
-func (k *keyringStore) HoldCachedCreds(fn func([]CachedRecord) error) error {
+func (k *keyringStore) HoldCachedCreds(fn func([]CachedRecord, []*CacheReadError) error) error {
 	return k.cache.HoldCachedCreds(fn)
 }
 
@@ -149,7 +200,7 @@ func (k *keyringStore) DeleteCachedCredsIfUnchanged(want map[string]string) (del
 	return k.cache.DeleteCachedCredsIfUnchanged(want)
 }
 
-func (s *execStore) HoldCachedCreds(fn func([]CachedRecord) error) error {
+func (s *execStore) HoldCachedCreds(fn func([]CachedRecord, []*CacheReadError) error) error {
 	return s.cache.HoldCachedCreds(fn)
 }
 
@@ -157,7 +208,7 @@ func (s *execStore) DeleteCachedCredsIfUnchanged(want map[string]string) (delete
 	return s.cache.DeleteCachedCredsIfUnchanged(want)
 }
 
-func (l *lazyStore) HoldCachedCreds(fn func([]CachedRecord) error) error {
+func (l *lazyStore) HoldCachedCreds(fn func([]CachedRecord, []*CacheReadError) error) error {
 	s, err := l.backend()
 	if err != nil {
 		return err

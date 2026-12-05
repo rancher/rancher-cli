@@ -313,10 +313,18 @@ func (it *revocationItem) judgeV3(out RevokeOutcome) {
 }
 
 // plan classifies every token the delete removes. before holds the
-// targets' entries as loaded; recs are every cache record.
+// targets' entries as loaded; recs are every cache record of both cache
+// files. A token of one server in both files (a move whose second write
+// failed) is planned once; the second hold removes it from both.
 func (d *Deletion) plan(cfg *config.Config, before map[string]config.Server, recs []config.CachedRecord) {
+	planned := map[string]bool{}
 	for _, r := range recs {
 		if d.selects(cfg, r) {
+			same := r.Server + "\x00" + r.Token
+			if r.TokenRef != nil && planned[same] {
+				continue
+			}
+			planned[same] = r.TokenRef != nil
 			d.items = append(d.items, d.planCacheRecord(cfg, r))
 		} else if d.req.Command == DeleteForLogout {
 			d.noteLeftRecord(cfg, before, r)
@@ -352,7 +360,7 @@ func (d *Deletion) noteLeftRecord(cfg *config.Config, before map[string]config.S
 		return
 	}
 	it := &revocationItem{source: sourceCache, server: config.CanonicalServerIdentity(r.Server), recorded: r.Server, cacheKey: r.Key}
-	it.maskURL, _ = misreadEntryURL(cfg, r.Server)
+	it.maskURL, _ = config.MisreadEntryURL(cfg, r.Server)
 	key := r.Key
 	if it.server != "" {
 		key = strings.Replace(key, it.server, d.shownServer(it), 1)
@@ -374,7 +382,7 @@ func (d *Deletion) selects(cfg *config.Config, r config.CachedRecord) bool {
 func (d *Deletion) planCacheRecord(cfg *config.Config, r config.CachedRecord) *revocationItem {
 	it := &revocationItem{source: sourceCache, ref: r.TokenRef, server: config.CanonicalServerIdentity(r.Server), recorded: r.Server, cluster: r.Cluster,
 		owner: r.TokenUserID, cacheKey: r.Key, cacheToken: r.Token}
-	it.maskURL, _ = misreadEntryURL(cfg, r.Server)
+	it.maskURL, _ = config.MisreadEntryURL(cfg, r.Server)
 	if !r.Expiry.IsZero() {
 		it.expiresAt = r.Expiry.UTC().Format(time.RFC3339)
 	}

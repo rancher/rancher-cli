@@ -390,7 +390,7 @@ func testAnchor(t *testing.T, dir string) *CacheAnchor {
 // that identified no entry, bound exactly to the server's entries. Any of
 // them disagreeing means the credential is not this reader's to serve.
 func TestCacheRecordValidity(t *testing.T) {
-	const dir = "/tmp/dir"
+	dir, other := t.TempDir(), t.TempDir()
 	cfg := func(stamp string, servers map[string]Server) *Config {
 		c := &Config{BindingStamp: stamp}
 		for n, s := range servers {
@@ -418,81 +418,90 @@ func TestCacheRecordValidity(t *testing.T) {
 		rec   cachedCred
 		a     *CacheAnchor
 		valid bool
+		// withRef is what a reader does with the record, live, when it
+		// holds a token the CLI created; without one, a move or a delete
+		// with a notice is a plain delete.
+		withRef string
 	}{
 		{
-			name:  "the entry and its binding agree",
+			name: "the entry and its binding agree", withRef: "served",
 			rec:   own(nil),
 			a:     &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 			valid: true,
 		},
 		{
-			name: "the entry's binding has advanced",
-			rec:  own(func(r *cachedCred) { r.BindingID = "b0" }),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			name: "the entry's binding has advanced", withRef: "moved",
+			rec: own(func(r *cachedCred) { r.BindingID = "b0" }),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 		},
 		{
-			name: "the entry is gone",
-			rec:  own(nil),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", nil)},
+			name: "the entry is gone", withRef: "moved",
+			rec: own(nil),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", nil)},
 		},
 		{
-			name: "another directory created it",
-			rec:  own(func(r *cachedCred) { r.Dir = "/tmp/other" }),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			name: "another directory created it", withRef: "deleted with a notice",
+			rec: own(func(r *cachedCred) { r.Dir = other }),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 		},
 		{
-			name: "it names no directory at all",
-			rec:  own(func(r *cachedCred) { r.Dir = "" }),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			name: "a directory that no longer exists created it", withRef: "deleted with a notice",
+			rec: own(func(r *cachedCred) { r.Dir = filepath.Join(other, "gone") }),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 		},
 		{
-			name: "a record written before the binding fields existed",
-			rec:  own(func(r *cachedCred) { r.Version = 0 }),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			name: "it names no directory at all", withRef: "moved",
+			rec: own(func(r *cachedCred) { r.Dir = "" }),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 		},
 		{
-			name: "a record written in the shape before this one",
-			rec:  cachedCred{Version: 1, Dir: dir, Name: "prod", Server: "https://r.ex", Entry: "prod", BindingID: "b1"},
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			name: "a record written before the binding fields existed", withRef: "moved",
+			rec: own(func(r *cachedCred) { r.Version = 0 }),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 		},
 		{
-			name: "the load was overtaken by a binding change",
-			rec:  own(nil),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s0", Cfg: cfg("s1", bound)},
+			name: "a record written in the shape before this one", withRef: "moved",
+			rec: cachedCred{Version: 1, Dir: dir, Name: "prod", Server: "https://r.ex", Entry: "prod", BindingID: "b1"},
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 		},
 		{
-			name: "the config could not be read",
-			rec:  own(nil),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1"},
+			name: "the load was overtaken by a binding change", withRef: "left",
+			rec: own(nil),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s0", Cfg: cfg("s1", bound)},
 		},
 		{
-			name: "no anchor at all",
-			rec:  own(nil),
+			name: "the config could not be read", withRef: "left",
+			rec: own(nil),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1"},
+		},
+		{
+			name: "no anchor at all", withRef: "left",
+			rec: own(nil),
 		},
 		{
 			// An entry with no binding id comes from a hand edit or another
 			// version: two empty ids are not the same binding.
-			name: "an entry with no binding id",
-			rec:  own(func(r *cachedCred) { r.BindingID = "" }),
+			name: "an entry with no binding id", withRef: "moved",
+			rec: own(func(r *cachedCred) { r.BindingID = "" }),
 			a: &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1",
 				map[string]Server{"prod": {URL: "https://r.ex"}})},
 		},
 		{
-			name:  "no entry, and the server has none either",
+			name: "no entry, and the server has none either", withRef: "served",
 			rec:   unnamed("https://r.ex"),
 			a:     &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", nil)},
 			valid: true,
 		},
 		{
-			name: "no entry, and the server has a user entry now",
-			rec:  unnamed("https://r.ex"),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			name: "no entry, and the server has a user entry now", withRef: "served",
+			rec: unnamed("https://r.ex"),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 			// A call that names no entry reads no user entry: only the
 			// plugin logins at the server are inputs of its record.
 			valid: true,
 		},
 		{
-			name: "no entry, setting on, and the server has a plugin login now",
+			name: "no entry, setting on, and the server has a plugin login now", withRef: "moved",
 			rec: func() cachedCred {
 				r, on := unnamed("https://r.ex"), true
 				r.TokenReuse = &on
@@ -502,15 +511,15 @@ func TestCacheRecordValidity(t *testing.T) {
 				PluginLogins: map[string]Server{"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, CacheBindingID: "b2"}}}},
 		},
 		{
-			name: "no entry, and another server's entry exists",
-			rec:  unnamed("https://other.ex"),
-			a:    &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
+			name: "no entry, and another server's entry exists", withRef: "served",
+			rec: unnamed("https://other.ex"),
+			a:   &CacheAnchor{Dir: dir, Stamp: "s1", Cfg: cfg("s1", bound)},
 			// The entry that exists answers for a different server, so
 			// this record's "the directory had no entry" still holds.
 			valid: true,
 		},
 		{
-			name:  "the bare install: no stamp anywhere, no entries",
+			name: "the bare install: no stamp anywhere, no entries", withRef: "served",
 			rec:   unnamed("https://r.ex"),
 			a:     &CacheAnchor{Dir: dir, Cfg: cfg("", nil)},
 			valid: true,
@@ -525,8 +534,28 @@ func TestCacheRecordValidity(t *testing.T) {
 			if !tc.a.judgeable() {
 				assert.False(t, tc.a.staleRecord("k", tc.rec), "a reader that cannot judge deletes nothing")
 			}
+			withRef := tc.rec
+			withRef.TokenRef = &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-v1"}
+			assert.Equal(t, tc.withRef, readerOutcome(tc.a, withRef), "with a token reference")
+			without := map[string]string{"moved": "deleted", "deleted with a notice": "deleted"}[tc.withRef]
+			if without == "" {
+				without = tc.withRef
+			}
+			assert.Equal(t, without, readerOutcome(tc.a, tc.rec), "without one")
 		})
 	}
+}
+
+// readerOutcome is what a reader does with a live record at key k.
+func readerOutcome(a *CacheAnchor, rec cachedCred) string {
+	switch {
+	case a.validFor("k", rec):
+		return "served"
+	case !a.staleRecord("k", rec):
+		return "left"
+	}
+	act, _ := a.readerActionFor(rec, true)
+	return map[readerAction]string{readerDelete: "deleted", readerMove: "moved", readerDeleteOtherDirectory: "deleted with a notice", readerLeave: "left"}[act]
 }
 
 // TestCachedHitBoundsItsRetry asserts the shape of the protocol around

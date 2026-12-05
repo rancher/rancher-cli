@@ -854,7 +854,11 @@ func (t tokenCmd) cachedResultQ(ctx context.Context, key string, quiet bool, p r
 func (t tokenCmd) cachedResultOnce(ctx context.Context, key string, quiet bool, p runtime.Prompter, direct *execCluster, entry string, anchor *config.CacheAnchor) (runtime.Result, bool, error) {
 	d, err := t.store.GetCachedCredDetail(key, anchor)
 	if err != nil {
-		if !errors.Is(err, config.ErrNoToken) && !quiet {
+		if removed, ok := errors.AsType[*config.CacheRecordRemovedError](err); ok {
+			// Printed whatever quiet says: the record has left its key, so
+			// no later read reports it again.
+			p.Notice(removedRecordNotice(removed, shownCacheKey(anchor, removed)))
+		} else if !errors.Is(err, config.ErrNoToken) && !quiet {
 			p.Notice("cache read failed: " + err.Error())
 		}
 		return runtime.Result{}, false, nil
@@ -886,6 +890,38 @@ func (t tokenCmd) cachedResultOnce(ctx context.Context, key string, quiet bool, 
 		return runtime.Result{}, false, werr
 	}
 	return r, true, nil
+}
+
+// shownCacheKey is the key auth list-tokens shows for the record the reader
+// removed, with its server masked as the config requires, and the server in
+// the same form.
+func shownCacheKey(anchor *config.CacheAnchor, r *config.CacheRecordRemovedError) shownRecord {
+	cfg := &config.Config{}
+	if anchor != nil && anchor.Cfg != nil {
+		cfg = anchor.Cfg
+	}
+	server, _ := config.MaskedCacheServer(cfg, r.Server)
+	return shownRecord{key: config.MaskedCacheKey(cfg, r.Server, r.Key), server: server}
+}
+
+// shownRecord is a removed record's key and server as output shows them.
+type shownRecord struct{ key, server string }
+
+// removedRecordNotice is the notice for a cache record a reader moved to
+// tokens-not-in-use.yaml, or deleted as another directory's: its token may
+// still work, so the notice names the command that revokes it. For another
+// directory's record that command names the directory the record names:
+// the record is gone from this one, and the run's own directory would find
+// nothing to revoke.
+func removedRecordNotice(r *config.CacheRecordRemovedError, shown shownRecord) string {
+	token := string(r.TokenRef.Kind) + "/" + r.TokenRef.Name
+	if r.Moved {
+		return clierr.Text(fmt.Sprintf("the cached kubectl credential %s for %s (cluster %s) is not in use (%s); its token %s may still work",
+			r.Name, shown.server, r.Cluster, r.Message, token), clierr.Lead("; revoke it with: "), clierr.NewCommand("auth delete-token").Arg(shown.key))
+	}
+	return clierr.Text(fmt.Sprintf("the cached kubectl credential %s was written in %s, not this directory, and was removed here; its token %s may still work",
+		r.Name, r.Dir, token), clierr.Lead("; to revoke it in that directory, run: "), clierr.FileCommandIn(r.Dir, "auth delete-token").Arg(shown.key),
+		clierr.Lead("; if that directory no longer exists, run: "), clierr.Revoke(r.TokenRef))
 }
 
 // directNotReadyWarning names the endpoint that has not accepted the
@@ -949,6 +985,9 @@ func (t tokenCmd) probeFlagCache(name, server, cluster, userID, authConfig strin
 		got, ok, err := config.CachedHit(t.anchor, func(a *config.CacheAnchor) (read, bool, error) {
 			tok, expiry, gerr := t.store.GetCachedCred(k, a)
 			if gerr != nil {
+				if removed, ok := errors.AsType[*config.CacheRecordRemovedError](gerr); ok {
+					p.Notice(removedRecordNotice(removed, shownCacheKey(a, removed)))
+				}
 				if errors.Is(gerr, config.ErrNoToken) {
 					return read{}, false, nil
 				}

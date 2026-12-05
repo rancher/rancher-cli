@@ -463,6 +463,7 @@ func TestEveryUserIDFieldHasASourceRowOrAReason(t *testing.T) {
 		"config.cachedCred.UserID":             {reason: "the owner of a cached credential; not placed in any text"},
 		"config.cachedCred.TokenUserID":        {reason: "the owner recorded for a cached credential; not placed in any text"},
 		"config.CachedCredInfo.TokenUserID":    {reason: "the owner recorded for a cached credential; reaches text through the revocation rows"},
+		"config.TokenNotInUse.Owner":           {reason: "the owner recorded for a cached credential not in use; a field of config status JSON, never placed in any text"},
 		"config.PersistLoginInput.TokenUserID": {reason: "the owner a login records; written to config.yaml only"},
 		"clierr.SupersededToken.UserID":        {rows: []string{"superseded record owner, kept warning"}},
 		"clierr.PriorEntry.TokenUserID":        {rows: []string{"prior entry of an auth login failure"}},

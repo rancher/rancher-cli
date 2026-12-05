@@ -4808,6 +4808,47 @@ record's `tokenRef`, or `-`. In JSON a record adds `tokenRef` (`{kind, name}`),
 only for a token it created in the same call, never for the stored login it
 hands out as is on a Rancher without `ext.cattle.io` tokens.
 
+An `auth login`, the exec plugin's own sign-in or a config change can leave a
+cached kubectl credential that the exec plugin no longer serves to any kubectl
+call in this config directory. Its token may still work. The next kubectl call that meets such a record moves
+it to `tokens-not-in-use.yaml` in the config directory (0600, guarded by the
+same lock as `token-cache.yaml`) under a `kept-token:` key, and prints on
+stderr: `the cached kubectl credential <name> for <server> (cluster
+<cluster>) is not in use (<message>); its token <kind/name> may still work;
+revoke it with: rancher auth delete-token '<key>'`. A record another config
+directory wrote (a copied or moved directory) is removed instead, with a
+notice that names that directory and the commands that revoke its token
+with that directory or, when it no longer exists, on the server. A record with no
+`tokenRef`, or that has expired, is removed. A record whose
+directory is this directory under another path (a symlink, a Windows directory link (NTFS junction), a
+drive letter of another case) is still served. Each kubectl call then looks that
+directory up on disk (`stat`). When the directory is on a network share or
+automount that does not respond, the call waits until the share fails.
+
+`rancher auth list-tokens` lists both files, one item per token. Every JSON
+item has `inUse`. It is false for a record in `tokens-not-in-use.yaml` (under a
+`kept-token:` key) and for a record in `token-cache.yaml` that the exec plugin
+would not serve with the current config; the command decides this the way the
+plugin does and moves nothing. It is true for every other record, and for every
+record of `token-cache.yaml` while the CLI cannot tell, for example because
+config.yaml changed while it was read. An item not in use adds `reason` and
+`message`, and the table's `STATE` column says `not in use` (it is empty for a
+record in use). `reason` is one of
+`login` (an `auth login`, the exec plugin's own sign-in or an `auth logout`
+changed a profile or kubectl login it is bound to), `tokenReuse` (the token-reuse setting changed),
+`authConfigRecorded` (a profile or kubectl login it lists recorded an auth
+config since it was cached), `otherVersion` (another version of the CLI wrote it),
+`configChanged` (the profiles and kubectl logins changed in another way),
+`otherDirectory` (another config directory wrote it) or `entryURLUnusable`
+(it names a profile or kubectl login whose URL cannot be used).
+`rancher auth delete-token '<key>'`, `auth logout`, `auth delete-profile`
+and `auth logout --all` read both files and revoke such a token; a file that
+cannot be read is named in their warning. When `tokens-not-in-use.yaml`
+cannot be read, `auth list-tokens` lists the records of `token-cache.yaml`
+with a warning that names the file and `rancher auth delete-token --all`,
+which removes that file and every cached credential. The warning says the
+tokens of the unreadable file are not revoked.
+
 A superseded record carries `server`, the canonical URL of the server the
 token lives on. `rancher config status` shows it, gives a record whose server
 the profile or kubectl login no longer names the state `otherServer`, and
@@ -5232,6 +5273,18 @@ and nothing about what the stored token can do on the server.
 deletes nothing. Its output lists every dormant kubectl login and the
 commands that remove each: `rancher auth logout <name>`, then removing
 `pluginLogins.<name>` with `rancher config edit`.
+
+`rancher config status` reports `tokensNotInUse`: the records in
+`tokens-not-in-use.yaml`, where the exec plugin moves a cached kubectl
+credential it no longer serves. In text it shows the count and names `rancher
+auth list-tokens`, which lists them. In JSON it gives `count`; at most 100
+`items` (`key`, `tokenRef`, `server`, `cluster`, `owner`, `expiry`, `reason`,
+`message`), soonest expiry first, with `key` and `server` shown as `rancher
+auth list-tokens` shows them; and, when `count` is larger, `more`, which names
+`rancher auth list-tokens -o json`. When the file cannot be read,
+`tokensNotInUse` has `unreadable: true`, no `count`, no items and a warning
+that names the file. `rancher auth list-tokens` also lists the records of
+`token-cache.yaml`, in use or not.
 
 `rancher config status` lists every profile under `profiles`, and under
 `pluginLogins` every kubectl login whose CLI-created tokens are still live on

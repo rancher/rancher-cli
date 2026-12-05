@@ -303,7 +303,7 @@ func unusableEntryError(cfg *config.Config, name, server, clusterID string, name
 	}
 	vouched := usableEntryAtServer(cfg, server)
 	shown := server
-	if masked, hidden := maskedCacheServer(cfg, server); hidden && !vouched {
+	if masked, hidden := config.MaskedCacheServer(cfg, server); hidden && !vouched {
 		// The call's server is the host read from the entry's URL: the start of
 		// a user name and password, shown as the list of cached tokens shows it.
 		shown = masked

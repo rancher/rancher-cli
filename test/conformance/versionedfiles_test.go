@@ -355,18 +355,18 @@ func checkEncodedValues(values []encodedValue, rows []unversionedWriteRow) []str
 // records that each have one, except in a reviewed row; and that the files
 // this build versions are found versioned: config.yaml, credentials.yaml, the
 // credential store change record and an identity record at file level,
-// token-cache.yaml per record.
+// token-cache.yaml and tokens-not-in-use.yaml per record.
 func TestEveryStructWrittenToTheConfigDirectoryHasAVersion(t *testing.T) {
 	t.Parallel()
 	values := encodedValues(t)
 	require.NotEmpty(t, values)
 	assert.Empty(t, checkEncodedValues(values, unversionedWriteRows))
 	want := map[string]string{
-		"internal/config/config.go:Config.Write":             "file",
-		"internal/config/credstoreid.go:writeIdentityRecord": "file",
-		"internal/config/credstore.go:fileStore.write":       "file",
-		"internal/config/credtransition.go:writeTransition":  "file",
-		"internal/config/credstore.go:fileStore.writeCache":  "record",
+		"internal/config/config.go:Config.Write":                     "file",
+		"internal/config/credstoreid.go:writeIdentityRecord":         "file",
+		"internal/config/credstore.go:fileStore.write":               "file",
+		"internal/config/credtransition.go:writeTransition":          "file",
+		"internal/config/tokensnotinuse.go:fileStore.writeCacheFile": "record",
 	}
 	found := map[string]string{}
 	for _, v := range values {

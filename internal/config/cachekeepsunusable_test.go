@@ -115,6 +115,30 @@ func TestARecordBoundToAnEntryThatCannotBeUsedIsServedToNobodyAndKept(t *testing
 		require.NoError(t, lerr)
 		assert.Empty(t, recs, "another stale reason still prunes")
 	})
+
+	t.Run("a record with a token reference whose identified entry is gone is moved", func(t *testing.T) {
+		dir := t.TempDir()
+		cfg := base(false)
+		cfg.SetPath(FilePath(dir))
+		require.NoError(t, cfg.Write())
+		loaded, err := Load(FilePath(dir))
+		require.NoError(t, err)
+		key := CacheKeyFor("y", identity, "c-1", "", "")
+		store := NewFileStore(dir)
+		ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-cch02"}
+		require.NoError(t, store.SetCachedCred(key, "ext/token-cch02:s", time.Now().Add(time.Hour), "y", server, "c-1",
+			CacheBindingFor(CanonicalDir(dir), loaded, "y").WithCreatedToken(ref, "u-a")))
+		cfg.DeleteEntry("y")
+		require.NoError(t, cfg.Write())
+		_, _, err = store.GetCachedCred(key, testAnchor(t, dir))
+		require.ErrorIs(t, err, ErrNoToken)
+		recs, lerr := readCacheRecords(store)
+		require.NoError(t, lerr)
+		assert.Empty(t, recs, "the record left its key")
+		notInUse, nerr := store.(*fileStore).readNotInUse()
+		require.NoError(t, nerr)
+		assert.Equal(t, "ext/token-cch02:s", notInUse[KeptTokenKey(server, *ref)].Token, "and is kept in tokens-not-in-use.yaml")
+	})
 }
 
 // readCacheRecords is the keys the cache holds, read with no judgement.

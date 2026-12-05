@@ -59,7 +59,7 @@ func (d deleteTokenCmd) Execute(ctx context.Context, in runtime.Input, _ runtime
 		if sel := req.Select; sel != nil {
 			// The key list-tokens shows for a record names its server in the
 			// masked form; it selects the record the stored key does.
-			req.Select = func(r config.CachedRecord) bool { return sel(r) || maskedCacheKey(cfg, r.Server, r.Key) == name }
+			req.Select = func(r config.CachedRecord) bool { return sel(r) || config.MaskedCacheKey(cfg, r.Server, r.Key) == name }
 		}
 		del, localErr = DeleteAndRecord(ctx, cfg, req)
 		if del == nil {
@@ -84,8 +84,12 @@ func (d deleteTokenCmd) Execute(ctx context.Context, in runtime.Input, _ runtime
 	for _, k := range kept {
 		warnings = append(warnings, fmt.Sprintf("the cached credential %s was kept: the exec plugin wrote a new token to it while it was being deleted", k))
 	}
-	if del.CacheUnreadable {
-		warnings = append(warnings, "token-cache.yaml could not be read; it was removed, and the tokens it held could not be revoked or recorded")
+	for _, file := range del.CacheUnreadable {
+		if all {
+			warnings = append(warnings, file+" could not be read; it was removed, and the tokens in it could not be revoked or recorded")
+		} else {
+			warnings = append(warnings, file+" could not be read; the cached kubectl credentials in it were not searched, deleted or revoked")
+		}
 	}
 	warnings = append(warnings, del.Warnings()...)
 

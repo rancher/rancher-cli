@@ -9,12 +9,22 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// ReadOnlyCachedCreds returns all unexpired exec-credential cache entries
-// without pruning expired ones from disk. The existing
-// ListCachedCreds prunes on read; this function is the strictly-read-only
-// counterpart used on every completion path.
+// ReadOnlyCachedCreds returns all unexpired exec-credential cache entries of
+// both cache files without pruning expired ones from disk: the names auth
+// delete-token completion offers, which include the records not in use. A
+// tokens-not-in-use.yaml that cannot be read adds nothing, so the records of
+// token-cache.yaml are still offered. The existing ListCachedCreds prunes on
+// read; this function is the strictly-read-only counterpart.
 func ReadOnlyCachedCreds(dir string) ([]CachedCredInfo, error) {
-	return readCacheROFromFile(filepath.Join(dir, "token-cache.yaml"))
+	out, err := readCacheROFromFile(filepath.Join(dir, TokenCacheFile))
+	if err != nil {
+		return nil, err
+	}
+	notInUse, err := readCacheROFromFile(filepath.Join(dir, TokensNotInUseFile))
+	if err != nil {
+		return out, nil
+	}
+	return append(out, notInUse...), nil
 }
 
 // loadCacheMap reads and unmarshals token-cache.yaml at path. A missing

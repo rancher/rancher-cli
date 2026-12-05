@@ -61,6 +61,7 @@ func TestDeleteProfileValidatesBeforeThePrelude(t *testing.T) {
 // credentials.yaml once more, for the identity record and the file version it
 // checks before any revoke or delete. Each config load and each
 // credentials.yaml read parses the file once for its version.
+// The cache hold reads each of the two cache files once.
 func TestDeleteProfileWithNoChangeRecordTakesNoTransitionLock(t *testing.T) {
 	dir := cmdtest.PreludeDir(t)
 	c := cmdtest.CountOperations(t, func() {
@@ -68,7 +69,7 @@ func TestDeleteProfileWithNoChangeRecordTakesNoTransitionLock(t *testing.T) {
 		require.NoError(t, err)
 	})
 	assert.Zero(t, c.TransitionLocks)
-	assert.Equal(t, map[string]int{"configload": 2, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 5}, c.Ops)
+	assert.Equal(t, map[string]int{"configload": 2, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 5, "tokencacheread": 1, "notinuseread": 1}, c.Ops)
 	assert.Zero(t, c.Keychain)
 }
 

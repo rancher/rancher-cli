@@ -1102,7 +1102,15 @@ is reported as `unproven` and never sent.
 **Exec-credential cache.** `auth get-token` caches short-lived bearer tokens as records
 (`{Name, Server, Cluster, Token, Expiry}` plus the binding above) keyed
 `<name>@<serverHost>/<cluster>` in `token-cache.yaml` (0600), separate from login tokens
-in `credentials.yaml`. A **flags-first fast path** serves a warm hit from
+in `credentials.yaml`. A live record holding a token the CLI created that no lookup in
+this directory serves any more is moved, by the reader that meets it, to
+`tokens-not-in-use.yaml` (0600) under its `kept-token:` key with a reason, and the caller
+prints one notice; the cache hit, the readiness mark and the cache write read
+`token-cache.yaml` only. Every move writes `tokens-not-in-use.yaml` first, so a failed
+second write leaves the token in both files, never in neither; the next move settles it
+to one record. A record another directory wrote is deleted with a notice. The revoke
+commands, `auth list-tokens`, `config status` and `delete-token` completion read both
+files; `fileStore.writeCacheFiles` is the one writer of both files. A **flags-first fast path** serves a warm hit from
 `--name`/`--server`/`--cluster` and the invocation's config load, with no config read of
 its own; full connection resolution runs only on a miss. `config.IdentifyEntry` turns
 `--name` into one profile or kubectl login - the exact name, else `<entry>` for `<entry>-<cluster>` -
@@ -1177,7 +1185,8 @@ respective files via `flock` (released by the OS on process exit):
 
 - `<dir>/config.lock` - guards `config.yaml` and `credentials.yaml` writes; taken at
   command level via `config.WithLock`.
-- `<dir>/token-cache.lock` - guards every cache write: `SetCachedCred`,
+- `<dir>/token-cache.lock` - guards every write of `token-cache.yaml` and
+  `tokens-not-in-use.yaml`: `SetCachedCred`,
   `MarkCachedCredReady`, `DeleteCachedCredsIfUnchanged`, `DeleteAllCachedCreds`,
   and the prune paths of `GetCachedCred` and `ListCachedCreds`, plus the local
   delete's read hold (`HoldCachedCreds`); taken by `withCacheLock`. Plain
@@ -2164,3 +2173,24 @@ Threading a context through that interface would make them interruptible.
 Waits are bounded at 60 s; a many-server `logout --all` can legitimately
 exceed it (each helper call takes up to 30 s inside the lock);
 `RANCHER_CLI_CONFIG_NO_LOCK` skips the locks for that case.
+
+**A cached kubectl credential that is not in use is kept until a command revokes it or its token expires.**
+A record in `token-cache.yaml` whose token the CLI created can reach a state
+where the exec plugin no longer serves it to any kubectl call in this config
+directory, while its token still works (after another `auth login`, a
+changed profile, `config set-token-reuse` or another CLI version). The exec
+plugin then moves it to `tokens-not-in-use.yaml` under its `kept-token:` key
+with a reason and prints one notice that names the command that revokes it.
+It does not delete such a record before its token expires; the one exception
+is a record another config directory wrote, which it deletes with a notice
+that names the commands that revoke its token. No lookup serves a record
+under a `kept-token:` key. Only `fileStore.writeCacheFiles` writes the two
+files, under the token-cache lock and with `tokens-not-in-use.yaml` first, so
+a failed second write leaves the token in both files, never in neither.
+Every package whose tests can write them installs a check that fails the test
+run when a write deletes a record whose token has not expired, leaves that
+token in neither file, and gives no reason. `auth list-tokens` and `config
+status` list these records, and the commands that revoke cache records (`auth
+delete-token`, `auth logout`, `auth delete-profile`, `auth logout --all`)
+read both files. Only those commands revoke it; a config change or a login
+does not.

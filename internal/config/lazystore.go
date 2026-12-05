@@ -187,12 +187,12 @@ func (l *lazyStore) MarkCachedCredReady(key, token, fingerprint string) (bool, e
 	return s.MarkCachedCredReady(key, token, fingerprint)
 }
 
-func (l *lazyStore) DeleteAllCachedCreds() error {
+func (l *lazyStore) DeleteAllCachedCreds(files ...string) error {
 	s, err := l.backend()
 	if err != nil {
 		return err
 	}
-	return s.DeleteAllCachedCreds()
+	return s.DeleteAllCachedCreds(files...)
 }
 
 func (l *lazyStore) ListCachedCreds() ([]CachedCredInfo, error) {

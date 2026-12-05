@@ -522,13 +522,13 @@ type failingWriteStore struct {
 	dir string
 }
 
-func (s failingWriteStore) HoldCachedCreds(fn func([]config.CachedRecord) error) error {
-	return s.CredStore.HoldCachedCreds(func(recs []config.CachedRecord) error {
+func (s failingWriteStore) HoldCachedCreds(fn func([]config.CachedRecord, []*config.CacheReadError) error) error {
+	return s.CredStore.HoldCachedCreds(func(recs []config.CachedRecord, unread []*config.CacheReadError) error {
 		if err := os.Chmod(s.dir, 0o500); err != nil {
 			return err
 		}
 		defer func() { _ = os.Chmod(s.dir, 0o700) }()
-		return fn(recs)
+		return fn(recs, unread)
 	})
 }
 

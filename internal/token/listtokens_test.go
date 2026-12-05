@@ -41,7 +41,7 @@ func TestListTokensShowsTheTokenEachRecordNames(t *testing.T) {
 	res, err := NewListTokensCommand(dir, store).(runtime.ReadCommand).Execute(t.Context(), tin{}, ui.Discard())
 	require.NoError(t, err)
 	list := res.Data.(credList)
-	assert.Equal(t, []string{"NAME", "SERVER", "CLUSTER", "TOKEN", "EXPIRY"}, list.Columns())
+	assert.Equal(t, []string{"NAME", "SERVER", "CLUSTER", "TOKEN", "EXPIRY", "STATE"}, list.Columns())
 	rows := list.Rows()
 	require.Len(t, rows, 2)
 	assert.Equal(t, []string{"dev", "https://r.ex", "c-2", "-"}, rows[0][:4])
@@ -77,7 +77,7 @@ func TestListTokensShowsTheAuthConfigTheRecordServes(t *testing.T) {
 	}
 	res, err := NewListTokensCommand(dir, store).(runtime.ReadCommand).Execute(t.Context(), tin{}, ui.Discard())
 	require.NoError(t, err)
-	assert.Equal(t, []string{"NAME", "SERVER", "CLUSTER", "TOKEN", "EXPIRY"}, res.Data.(credList).Columns())
+	assert.Equal(t, []string{"NAME", "SERVER", "CLUSTER", "TOKEN", "EXPIRY", "STATE"}, res.Data.(credList).Columns())
 	raw, err := json.Marshal(res.Data)
 	require.NoError(t, err)
 	var decoded []map[string]any

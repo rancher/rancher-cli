@@ -1637,9 +1637,11 @@ func (unsupportedStore) MarkCachedCredReady(string, string, string) (bool, error
 func (unsupportedStore) SetCachedCred(string, string, time.Time, string, string, string, config.CacheBinding) error {
 	return nil
 }
-func (unsupportedStore) DeleteAllCachedCreds() error                             { return nil }
-func (unsupportedStore) ListCachedCreds() ([]config.CachedCredInfo, error)       { return nil, nil }
-func (unsupportedStore) HoldCachedCreds(func([]config.CachedRecord) error) error { return nil }
+func (unsupportedStore) DeleteAllCachedCreds(...string) error              { return nil }
+func (unsupportedStore) ListCachedCreds() ([]config.CachedCredInfo, error) { return nil, nil }
+func (unsupportedStore) HoldCachedCreds(func([]config.CachedRecord, []*config.CacheReadError) error) error {
+	return nil
+}
 func (unsupportedStore) DeleteCachedCredsIfUnchanged(map[string]string) ([]string, []string, error) {
 	return nil, nil, nil
 }

@@ -82,7 +82,12 @@ carries no token, a person with a working profile can run
 `rancher --profile <profile> create kubeconfig`. `--name` values starting with `user-id:` are
 reserved.
 Cached credentials: `rancher auth list-tokens` (a TOKEN column names each
-record's token) / `rancher auth delete-token` (deletes the cache records,
+record's token; STATE says `not in use`, and JSON `inUse` is false with
+`reason` and `message`, for a record the exec plugin no longer serves to
+kubectl in this config directory; the next kubectl call that meets it moves
+it to `tokens-not-in-use.yaml`, where it stays while its token may still
+work; the exec plugin's stderr notice gives the key `rancher auth delete-token`
+takes) / `rancher auth delete-token` (deletes the cache records,
 then revokes the cluster tokens the plugin created and recorded; one that
 could not be revoked stays valid until `rancher delete token <name>`, or
 expiry; the plugin's default interactive sign-in (`--cluster` or `--user-id`,

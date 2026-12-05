@@ -71,14 +71,15 @@ func TestLogoutValidatesBeforeThePrelude(t *testing.T) {
 // logout under the file store reads credentials.yaml once more, for the
 // version it checks at the same point. Each config load and each
 // credentials.yaml read parses the file once for its version.
+// The cache hold reads each of the two cache files once.
 func TestLogoutWithNoChangeRecordTakesNoTransitionLock(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		all  bool
 		want map[string]int
 	}{
-		{"by name", false, map[string]int{"configload": 1, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 4}},
-		{"--all", true, map[string]int{"configload": 1, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 4}},
+		{"by name", false, map[string]int{"configload": 1, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 4, "tokencacheread": 1, "notinuseread": 1}},
+		{"--all", true, map[string]int{"configload": 1, "credentialsread": 3, "dirstat": 2, "manifeststat": 2, "versionread": 4, "tokencacheread": 1, "notinuseread": 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := cmdtest.PreludeDir(t)

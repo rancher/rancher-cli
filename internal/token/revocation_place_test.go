@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -352,9 +353,10 @@ func TestARecordWithAnOlderBindingIDIsInTheNextLogoutsScope(t *testing.T) {
 }
 
 // TestAReaderAfterTheAdvanceFindsTheRecordsPlanned asserts that a reader
-// evicting a record right after the first write cannot strand its token:
-// the record was planned and recorded under the first hold, and its token
-// is revoked though the second hold finds it gone.
+// moving a record to tokens-not-in-use.yaml right after the first write
+// cannot strand its token: the record was planned and recorded under the
+// first hold, its token is revoked, and the second hold removes the copy the
+// reader moved.
 func TestAReaderAfterTheAdvanceFindsTheRecordsPlanned(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
 	x.login("prod", "alice")
@@ -365,12 +367,14 @@ func TestAReaderAfterTheAdvanceFindsTheRecordsPlanned(t *testing.T) {
 		anchor := config.NewCacheAnchor(x.dir).WithConfig(x.load())
 		_, _, gerr := x.store.GetCachedCred("ct", anchor)
 		require.ErrorIs(t, gerr, config.ErrNoToken, "the advanced binding makes the record a miss")
-		assert.Empty(t, x.cacheKeys(), "the reader evicted it")
+		assert.Equal(t, []string{config.KeptTokenKey(x.url, *ct.Ref)}, x.cacheKeys(), "the reader moved it to tokens-not-in-use.yaml")
 		return x.deleteLogin(ctx, ref)
 	}
-	_, rep, err := x.run(req)
+	d, rep, err := x.run(req)
 	require.NoError(t, err)
 	assert.Contains(t, revokedNames(rep), ct.Ref.Name)
+	assert.Empty(t, x.cacheKeys(), "the second hold removed the moved copy")
+	assert.Equal(t, []string{"ct"}, d.DeletedCache)
 }
 
 // TestDeleteTokenKeepsARecordRewrittenBetweenTheHolds asserts auth
@@ -447,18 +451,36 @@ func TestDeleteTokenWithoutConfig(t *testing.T) {
 	assert.True(t, os.IsNotExist(serr), "no config is written")
 }
 
-// TestDeleteTokenAllWithAnUnreadableCache asserts that --all removes a
-// cache file it cannot read and says so, revoking and recording nothing.
+// TestDeleteTokenAllWithAnUnreadableCache asserts that --all removes each
+// cache file it cannot read and says so, revoking and recording nothing of
+// it, and still revokes the records of the other file.
 func TestDeleteTokenAllWithAnUnreadableCache(t *testing.T) {
-	x := newRevFixture(t, testrancher.Options{})
-	require.NoError(t, os.WriteFile(x.dir+"/token-cache.yaml", []byte("{not yaml"), 0o600))
-	d, rep, err := x.run(x.req(DeleteForDeleteToken))
-	require.NoError(t, err)
-	assert.True(t, d.CacheUnreadable)
-	assert.Empty(t, rep.Revoked)
-	assert.Empty(t, rep.NotRevoked)
-	_, serr := os.Stat(x.dir + "/token-cache.yaml")
-	assert.True(t, os.IsNotExist(serr))
+	for _, bad := range []string{config.TokenCacheFile, config.TokensNotInUseFile} {
+		t.Run(bad, func(t *testing.T) {
+			x := newRevFixture(t, testrancher.Options{})
+			x.login("prod", "alice")
+			in, out := x.token("alice"), x.token("alice")
+			x.cache("in", in, x.own("prod"), true)
+			x.cache("out", out, x.own("prod"), true)
+			_, err := config.SeedTokensNotInUseForTest(x.dir, "out")
+			require.NoError(t, err)
+			good := map[string]LoginCredential{config.TokenCacheFile: in, config.TokensNotInUseFile: out}
+			other := config.TokensNotInUseFile
+			if bad == config.TokensNotInUseFile {
+				other = config.TokenCacheFile
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(x.dir, bad), []byte("{not yaml"), 0o600))
+			mark := len(x.f.DeleteRequests())
+			d, rep, err := x.run(x.req(DeleteForDeleteToken))
+			require.NoError(t, err)
+			assert.Equal(t, []string{bad}, d.CacheUnreadable)
+			assert.Len(t, rep.Revoked, 1)
+			assert.Equal(t, 1, x.sentWithOwnBearer(good[other], mark), "the readable file's token is revoked")
+			assert.Zero(t, x.sentWithOwnBearer(good[bad], mark))
+			_, serr := os.Stat(filepath.Join(x.dir, bad))
+			assert.True(t, os.IsNotExist(serr), "the unreadable file is removed")
+		})
+	}
 }
 
 // TestRemovedEntryRecordsAreManual asserts delete-server's report: tokens

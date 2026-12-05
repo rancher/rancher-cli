@@ -3,12 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -786,6 +788,12 @@ type CacheAnchor struct {
 	// a reader whose directory has a damaged stamp file judges nothing,
 	// whatever the config happens to say.
 	damaged bool
+	// dirStat is the stat of Dir, taken once on first use and shared by
+	// every anchor derived from this one (WithConfig, reload): a record
+	// whose directory is spelled another way is compared with it by
+	// os.SameFile. Nil for an anchor built as a literal, which stats Dir
+	// on each use.
+	dirStat func() (os.FileInfo, error)
 }
 
 // NewCacheAnchor reads the directory's binding stamp and pairs it with a
@@ -798,7 +806,64 @@ type CacheAnchor struct {
 // and one os.Getwd for a relative one.
 func NewCacheAnchor(dir string) *CacheAnchor {
 	stamp, ok := readBindingStamp(dir)
-	return &CacheAnchor{Dir: CanonicalDir(dir), Stamp: stamp, damaged: !ok}
+	canon := CanonicalDir(dir)
+	return &CacheAnchor{Dir: canon, Stamp: stamp, damaged: !ok, dirStat: sync.OnceValues(func() (os.FileInfo, error) {
+		return statCacheDir(canon)
+	})}
+}
+
+// statCacheDir stats a directory a cache record is judged by.
+func statCacheDir(dir string) (os.FileInfo, error) {
+	observeIdentity("cachedirstat")
+	return cacheDirStat(dir)
+}
+
+// cacheDirStat is os.Stat; a test replaces it to fail the stat of one
+// directory in a way the file system does not let a test cause.
+var cacheDirStat = os.Stat
+
+// dirVerdict is what the stats say about the directory a record names,
+// against this anchor's.
+type dirVerdict int
+
+const (
+	dirThis dirVerdict = iota
+	dirOther
+	// dirMissing is a recorded directory that does not exist, while this
+	// directory's stat succeeds: a moved directory, or a removed copy. A
+	// path that runs below a plain file counts, as Windows reports it.
+	dirMissing
+	// dirUnknown is any other failed stat: this directory's, or the
+	// recorded directory's with an error other than not-exist (no
+	// permission, a share that does not answer). It proves nothing.
+	dirUnknown
+)
+
+// recordDirectory compares the directory a record names with this anchor's:
+// equal strings are this directory with no stat; otherwise the record's
+// directory is stat'ed on each call and this directory once per anchor, and
+// os.SameFile decides. Both must be non-empty.
+func (a *CacheAnchor) recordDirectory(recDir string) dirVerdict {
+	if recDir == a.Dir {
+		return dirThis
+	}
+	rs, rerr := statCacheDir(recDir)
+	stat := a.dirStat
+	if stat == nil {
+		stat = func() (os.FileInfo, error) { return statCacheDir(a.Dir) }
+	}
+	ts, terr := stat()
+	switch {
+	case terr != nil:
+		return dirUnknown
+	case errors.Is(rerr, fs.ErrNotExist) || errors.Is(rerr, syscall.ENOTDIR):
+		return dirMissing
+	case rerr != nil:
+		return dirUnknown
+	case os.SameFile(rs, ts):
+		return dirThis
+	}
+	return dirOther
 }
 
 // SameDirectory reports whether this anchor was built for dir. The
@@ -852,8 +917,14 @@ func (a *CacheAnchor) judgeable() bool {
 	return a != nil && !a.damaged && a.Cfg != nil && a.Stamp == a.Cfg.BindingStamp
 }
 
-// valid reports whether a cache record may be served. It performs no I/O:
-// every value it compares was read before the credential was looked up.
+// valid reports whether a cache record may be served. Every config value it
+// compares was read before the credential was looked up. A record whose
+// directory string equals this directory's costs no I/O; one whose string
+// differs costs a stat of the recorded directory on each call, and of this
+// directory once per anchor, and is this directory's when os.SameFile says
+// so (a symlinked path, a Windows drive-letter case or a junction). A
+// recorded directory on a network share or automount that does not answer
+// blocks that stat until the share fails; a failed stat is never served.
 func (a *CacheAnchor) valid(rec cachedCred) bool {
 	if !a.judgeable() {
 		return false
@@ -861,7 +932,7 @@ func (a *CacheAnchor) valid(rec cachedCred) bool {
 	if rec.Version != cacheRecordVersion {
 		return false
 	}
-	if rec.Dir == "" || a.Dir == "" || rec.Dir != a.Dir {
+	if rec.Dir == "" || a.Dir == "" || a.recordDirectory(rec.Dir) != dirThis {
 		return false
 	}
 	return a.Cfg.servesRecord(rec)
@@ -871,9 +942,11 @@ func (a *CacheAnchor) valid(rec cachedCred) bool {
 // auth config the key carries must be the ones the record carries, so a
 // record of a call with --user-id serves only a call with that user, and
 // never one without, and a record of a call with an auth config serves only
-// a call with that auth config.
+// a call with that auth config. A kept-token: key is never served: no lookup
+// builds one, and the record under it is not in use whatever the config
+// says now.
 func (a *CacheAnchor) validFor(key string, rec cachedCred) bool {
-	return userIDOfKey(key) == rec.UserID && authConfigOfKey(key) == rec.AuthConfig && a.valid(rec)
+	return !strings.HasPrefix(key, KeptTokenKeyPrefix) && userIDOfKey(key) == rec.UserID && authConfigOfKey(key) == rec.AuthConfig && a.valid(rec)
 }
 
 // servesRecord reports whether the exec plugin's lookup for the record's
@@ -1116,6 +1189,10 @@ func (a *CacheAnchor) reload(r retry) (*CacheAnchor, error) {
 	next := &CacheAnchor{Dir: a.Dir, Stamp: r.stamp}
 	if !r.seen {
 		next = NewCacheAnchor(a.Dir)
+	}
+	// Same directory: the stat already taken, or still to take, is shared.
+	if a.dirStat != nil {
+		next.dirStat = a.dirStat
 	}
 	// The reload reads the file the way the first load did: the exec plugin's
 	// reading builds its config again with the new stamp.

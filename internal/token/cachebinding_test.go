@@ -1,9 +1,11 @@
 package token
 
 import (
+	"bytes"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/ui"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -217,6 +220,9 @@ func TestHotPathOperationCounts(t *testing.T) {
 		})
 		assert.Equal(t, 1, ops["stampread"],
 			"one before the credential is returned; the one before the config load was the invocation's")
+		assert.Equal(t, 1, ops["tokencacheread"], "a hit reads token-cache.yaml once")
+		assert.Zero(t, ops["cachedirstat"], "a record whose directory is spelled as this one's costs no stat")
+		assert.Zero(t, ops["notinuseread"], "and never tokens-not-in-use.yaml")
 		assert.Zero(t, ops["configload"], "a hit adds no config load")
 		assert.Zero(t, keyringOps, "a cache hit never opens the keychain")
 		assert.Zero(t, locks, "and never takes the config lock")
@@ -276,7 +282,13 @@ func TestHotPathOperationCounts(t *testing.T) {
 					}
 					require.True(t, hit)
 				})
-				assert.Equal(t, map[string]int{"stampread": 1}, ops, "the confirmation only: no config load, no identity or change record read")
+				want := map[string]int{"stampread": 1, "tokencacheread": 1}
+				if k.shim {
+					// The shim's probe opens token-cache.yaml itself, outside
+					// the store.
+					delete(want, "tokencacheread")
+				}
+				assert.Equal(t, want, ops, "the confirmation and the store's one read of token-cache.yaml: no config load, no identity or change record read")
 				assert.Zero(t, keyringOps)
 				assert.Zero(t, locks)
 				assert.Zero(t, flocks)
@@ -312,7 +324,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 			served = cred.Status.Token
 		})
 		assert.Equal(t, "cached-tok", served, "the record is served")
-		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "versionread": 1}, ops,
+		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "tokencacheread": 1, "versionread": 1}, ops,
 			"the connection's config load, then the confirmation; no credential read, no change record stat")
 		assert.Zero(t, keyringOps)
 		assert.Zero(t, locks)
@@ -331,10 +343,10 @@ func TestHotPathOperationCounts(t *testing.T) {
 				config.CacheBindingForSeedOf(config.CanonicalDir(dir), loaded, "prod", "https://r.ex", "c-1", "u-abc12", authConfig)))
 			for _, resolved := range []bool{false, true} {
 				t.Run(map[bool]string{false: "flag fast path", true: "resolved path"}[resolved]+", auth config "+authConfig, func(t *testing.T) {
-					want := map[string]int{"stampread": 1}
+					want := map[string]int{"stampread": 1, "tokencacheread": 1}
 					if resolved {
 						t.Setenv(execInfoEnv, execInfoFor(t, "https://r.ex/k8s/clusters/c-1", nil))
-						want = map[string]int{"configload": 1, "stampread": 1, "versionread": 1}
+						want = map[string]int{"configload": 1, "stampread": 1, "tokencacheread": 1, "versionread": 1}
 					}
 					var served string
 					ops, keyringOps, locks, flocks := count(t, anchorFor(dir), func(anchor *config.CacheAnchor) {
@@ -386,7 +398,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 			served = cred.Status.Token
 		})
 		assert.Equal(t, "cached-tok", served, "the record is served")
-		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "versionread": 1}, ops,
+		assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "tokencacheread": 1, "versionread": 1}, ops,
 			"the connection's config load, then the confirmation; no credential read, no change record stat")
 		assert.Zero(t, keyringOps)
 		assert.Zero(t, locks)
@@ -502,13 +514,13 @@ func TestHotPathOperationCounts(t *testing.T) {
 			want            map[string]int
 		}{
 			{"a declared store", "file", "", false,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5}},
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5, "tokencacheread": 2}},
 			{"auto, pinned", "auto", "file", false,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "pinread": 2, "versionread": 5}},
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "pinread": 2, "versionread": 5, "tokencacheread": 2}},
 			{"auto, unpinned", "auto", "", false,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 3, "pinread": 2, "dirstat": 2, "versionread": 7}},
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 3, "pinread": 2, "dirstat": 2, "versionread": 7, "tokencacheread": 2}},
 			{"a declared store, token reuse on", "file", "", true,
-				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 2, "manifeststat": 1, "versionread": 6}},
+				map[string]int{"configload": 4, "stampread": 1, "credentialsread": 2, "manifeststat": 1, "versionread": 6, "tokencacheread": 2}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				mdir := t.TempDir()
@@ -530,7 +542,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 					_, err := cmd.Execute(t.Context(), tin{s: map[string]string{"server": m.URL, "name": "prod", "cluster": "local"}}, ui.Discard())
 					require.NoError(t, err)
 				})
-				assert.Equal(t, tc.want, ops)
+				assert.Equal(t, tc.want, ops, "the probe and the record write each read token-cache.yaml, and nothing reads tokens-not-in-use.yaml")
 				assert.Zero(t, keyringOps)
 				assert.Zero(t, locks, "an unpaused miss never takes the config lock")
 				assert.Equal(t, 1, flocks, "the record write takes the cache flock, once")
@@ -548,7 +560,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		// load, one look at the store change record - one stat, since
 		// config.yaml names none - and one write that resumes.
 		m := newMadeFrom(t)
-		base := map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5}
+		base := map[string]int{"configload": 4, "stampread": 1, "credentialsread": 1, "versionread": 5, "tokencacheread": 1}
 		for _, tc := range []struct {
 			name   string
 			setup  func(t *testing.T, dir string)
@@ -628,6 +640,79 @@ func TestHotPathOperationCounts(t *testing.T) {
 
 		_, gerr := pstore.GetCachedCredDetail(key, anchorFor(pruned))
 		require.ErrorIs(t, gerr, config.ErrNoToken, "and the record is gone")
+	})
+
+	t.Run("moving a record not in use is one locked write of each file", func(t *testing.T) {
+		// The twin of the prune above for a record that holds a token the
+		// CLI created: the config change is written raw, with no stamped
+		// write, so the reader is what moves it.
+		moved := t.TempDir()
+		mcfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "bind-one"}}}
+		mcfg.SetPath(config.FilePath(moved))
+		require.NoError(t, mcfg.Write())
+		mstore := config.NewFileStore(moved)
+		ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-mv01"}
+		require.NoError(t, mstore.SetCachedCred(key, "ext/token-mv01:s", time.Now().Add(time.Hour), "prod", "https://r.ex", "c-1",
+			testBindingFor(t, moved, "prod", "https://r.ex", "c-1", "").WithCreatedToken(&ref, "u-1")))
+		raw, rerr := os.ReadFile(config.FilePath(moved))
+		require.NoError(t, rerr)
+		require.Contains(t, string(raw), "bind-one")
+		require.NoError(t, config.WriteRawConfig(config.FilePath(moved), []byte(strings.ReplaceAll(string(raw), "bind-one", "bind-two"))))
+
+		var writes []string
+		restoreWrites := config.SetAfterWriteHookForTest(func(what string) { writes = append(writes, what) })
+		defer restoreWrites()
+		var buf bytes.Buffer
+		ops, keyringOps, locks, flocks := count(t, anchorFor(moved), func(a *config.CacheAnchor) {
+			cmd := tokenCmd{dir: moved, store: mstore, anchor: a}
+			_, _, _, hit := cmd.probeFlagCache("prod", "https://r.ex", "c-1", "", "", ui.New(&buf, nil, true, false))
+			require.False(t, hit)
+		})
+		assert.Equal(t, 1, flocks, "the move takes the token-cache flock, once")
+		assert.Zero(t, locks, "and never the config lock")
+		assert.Zero(t, keyringOps)
+		assert.Zero(t, ops["configload"])
+		assert.Equal(t, 1, ops["notinuseread"], "the move reads tokens-not-in-use.yaml once, under the lock")
+		assert.Equal(t, []string{config.TokensNotInUseFile, config.TokenCacheFile}, writes, "one write of each file, tokens-not-in-use.yaml first")
+		assert.Len(t, strings.Split(strings.TrimSpace(buf.String()), "\n"), 1, "one notice: %q", buf.String())
+	})
+
+	t.Run("a hit on a record of this directory spelled another way stats it per judgement", func(t *testing.T) {
+		real := t.TempDir()
+		alias := filepath.Join(t.TempDir(), "alias")
+		if testfs.OnWindows() {
+			testfs.Junction(t, real, alias)
+		} else {
+			testfs.Symlink(t, real, alias)
+		}
+		acfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://r.ex", CacheBindingID: "b1"}}}
+		acfg.SetPath(config.FilePath(real))
+		require.NoError(t, acfg.Write())
+		astore := config.NewFileStore(real)
+		loaded, lerr := config.Load(config.FilePath(real))
+		require.NoError(t, lerr)
+		require.NoError(t, astore.SetCachedCred(key, "cached-tok", time.Now().Add(time.Hour), "prod", "https://r.ex", "c-1",
+			config.CacheBindingFor(config.CanonicalDir(alias), loaded, "prod")))
+		ops, _, _, _ := count(t, anchorFor(real), func(a *config.CacheAnchor) {
+			for range 2 {
+				_, err := astore.GetCachedCredDetail(key, a)
+				require.NoError(t, err, "served: the two spellings are one directory")
+			}
+		})
+		assert.Equal(t, 3, ops["cachedirstat"], "the record's directory on each of the two judgements, this directory once")
+	})
+
+	t.Run("the readiness mark reads token-cache.yaml only", func(t *testing.T) {
+		ops, keyringOps, locks, flocks := count(t, nil, func(*config.CacheAnchor) {
+			marked, err := store.MarkCachedCredReady(key, "cached-tok", "fp-1")
+			require.NoError(t, err)
+			require.True(t, marked)
+		})
+		assert.Equal(t, 1, ops["tokencacheread"])
+		assert.Zero(t, ops["notinuseread"], "the mark never reads tokens-not-in-use.yaml")
+		assert.Equal(t, 1, flocks)
+		assert.Zero(t, locks)
+		assert.Zero(t, keyringOps)
 	})
 }
 

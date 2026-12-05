@@ -16,7 +16,9 @@ func TestMain(m *testing.M) {
 	} {
 		_ = os.Unsetenv(v)
 	}
+	finishCacheWriteCheck := CheckCacheWritesForTest()
 	code := m.Run()
+	code = finishCacheWriteCheck(code, os.Stderr)
 	if fakeHelperRoot != "" {
 		_ = os.RemoveAll(fakeHelperRoot)
 	}

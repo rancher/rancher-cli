@@ -51,7 +51,9 @@ const (
 // rather than its wall time. Nil in production; set via
 // SetIdentityObserverForTest. Operations: "dirstat", "diropen",
 // "recordstat", "recordread", "recordwrite", "recordremove", "list",
-// "stampread", "manifeststat", "configload".
+// "stampread", "manifeststat", "configload", the store's reads of the two
+// cache files, "tokencacheread" and "notinuseread", and "cachedirstat", a
+// stat of a directory a cache record is judged by.
 var identityObserverFn func(op string)
 
 // SetIdentityObserverForTest installs the identity-operation observer for

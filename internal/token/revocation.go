@@ -119,10 +119,10 @@ type Deletion struct {
 	LeftCache []string
 	// Notices are the delete's notices for the command's warnings.
 	Notices []string
-	// CacheUnreadable is set when the cache file could not be read: no
-	// record was planned, and under the --all commands its tokens are
+	// CacheUnreadable names each cache file that could not be read: no
+	// record of it was planned, and under the --all commands its tokens are
 	// neither revoked nor recorded.
-	CacheUnreadable bool
+	CacheUnreadable []string
 	// LoginErr is the login delete that failed, nil when none did; the
 	// deletes after it were not attempted.
 	LoginErr *LoginDeleteError
@@ -182,25 +182,30 @@ func DeleteAndRecord(ctx context.Context, cfg *config.Config, req LocalDelete) (
 	}
 
 	var cacheErr error
-	herr := req.Cache.HoldCachedCreds(func(recs []config.CachedRecord) error {
+	var unread []*config.CacheReadError
+	byName := req.Command == DeleteForDeleteToken && req.Select != nil
+	if herr := req.Cache.HoldCachedCreds(func(recs []config.CachedRecord, u []*config.CacheReadError) error {
+		unread = u
+		for _, e := range u {
+			if byName && e.File == config.TokenCacheFile {
+				// A delete by name or key cannot tell what it would leave
+				// in a cache it cannot read: nothing is written.
+				return e
+			}
+		}
+		// A file that could not be read has nothing of it planned, and the
+		// records of the other file and the login deletes still go ahead.
 		return d.planAndWrite(cfg, before, recs)
-	})
-	_, unreadable := errors.AsType[*config.CacheReadError](herr)
-	switch {
-	case herr != nil && !unreadable:
-		// The first write failed, or the hold did not run (the cache lock
-		// not taken above all): nothing is deleted. Only a hold that could
-		// not read the file returns a *CacheReadError.
+	}); herr != nil {
+		// The first write failed, the hold did not run (the cache lock not
+		// taken above all), or a delete by name could not read
+		// token-cache.yaml: nothing is deleted.
 		return nil, herr
-	case herr != nil && req.Command == DeleteForDeleteToken && req.Select != nil:
-		return nil, herr
-	case herr != nil:
-		// The cache file could not be read: nothing of it is planned, and
-		// the login deletes still go ahead.
-		d.CacheUnreadable = true
-		cacheErr = herr
-		if werr := d.planAndWrite(cfg, before, nil); werr != nil {
-			return nil, werr
+	}
+	for _, e := range unread {
+		d.CacheUnreadable = append(d.CacheUnreadable, e.File)
+		if !byName {
+			cacheErr = errors.Join(cacheErr, e)
 		}
 	}
 
@@ -210,16 +215,16 @@ func DeleteAndRecord(ctx context.Context, cfg *config.Config, req LocalDelete) (
 			loginErr = errors.Join(loginErr, rerr)
 		}
 	}
-	if cerr := d.deleteCacheRecords(); cerr != nil {
-		cacheErr = cerr
-	}
+	deleteErr := d.deleteCacheRecords()
+	cacheErr = errors.Join(cacheErr, deleteErr)
 	d.markNotDeleted()
-	if d.CacheUnreadable && req.Command == DeleteForDeleteToken {
-		// auth delete-token --all removes a file it cannot read and says
-		// its tokens can be neither revoked nor recorded: the removal
-		// answers the read error, and only its own failure is the
-		// command's.
-		cacheErr = req.Cache.DeleteAllCachedCreds()
+	if len(d.CacheUnreadable) > 0 && req.Command == DeleteForDeleteToken && !byName {
+		// auth delete-token --all removes each file it cannot read and says
+		// their tokens can be neither revoked nor recorded: the removal
+		// answers the read error. Its own failure is the command's, and so
+		// is a failed delete of the readable file's records, whose tokens
+		// stay cached and unrevoked.
+		cacheErr = errors.Join(deleteErr, req.Cache.DeleteAllCachedCreds(d.CacheUnreadable...))
 	}
 	d.CacheErr = cacheErr
 	d.LoginErr, _ = errors.AsType[*LoginDeleteError](loginErr)

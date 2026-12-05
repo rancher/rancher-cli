@@ -26,7 +26,9 @@ func TestMain(m *testing.M) {
 	}
 	restore := testtransport.GuardDefaultTransport()
 	pluginErrorHook = judgePluginError
+	finishCacheWriteCheck := config.CheckCacheWritesForTest()
 	code := m.Run()
+	code = finishCacheWriteCheck(code, os.Stderr)
 	code = testrancher.FailOnWritesWithoutFieldManager(code, os.Stderr)
 	code = failOnPluginErrorViolations(code, os.Stderr)
 	if err := restore(); err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 )
 
 // The forms of entry x's URL the rows use. {url} and {host} are the stub's
@@ -29,6 +30,8 @@ const (
 	// rulesOther is a second server: the stub has one address, so a record at
 	// another server is one no request reaches.
 	rulesOther = "https://198.51.100.9"
+	// rulesAuthConfig is the auth config of an "ownerAuth" record.
+	rulesAuthConfig = "localProvider"
 )
 
 // rulesMisreadHost finds what no output holds for the entry of canaryURLMisread:
@@ -82,11 +85,14 @@ type ruleEntry struct{ name, url, owner string }
 // ruleRec is one cached token a row makes.
 type ruleRec struct {
 	// kind is the call: "server" (a --name that identifies no entry), "owner"
-	// (a --user-id), "own" (--name x) or "ownY" (--name y).
+	// (a --user-id), "own" (--name x), "ownY" (--name y) or "ownerAuth" (a
+	// --user-id, with the auth config rulesAuthConfig).
 	kind string
 	// how is "call" (the plugin made it, so it is served), "earlier" (written
-	// while x was usable and listing it, as an earlier build did) or "kept" (an
-	// earlier record that a later call replaced, which moved it to its kept key).
+	// while x was usable and listing it, as an earlier build did), "kept" (an
+	// earlier record that a later call replaced, which moved it to its kept key)
+	// or "hand" (written under the config as it is, for a call the stub cannot
+	// answer).
 	how string
 	// other puts the record at another server, bound to an entry w there that
 	// is usable when it is written and has an @ after the host when the change
@@ -104,17 +110,21 @@ type ruleRec struct {
 
 // ruleWant is what a row requires. before and after are "S" (the exec plugin
 // serves the token: a repeat of the call sends no request) or "M" (it does
-// not). source is where the token can still be revoked after the change:
+// not); before is "L" for a record whose call the stub cannot answer: the
+// exec plugin's lookup of its key serves it. source is where the token can
+// still be revoked after the change:
 // "rec(E)" (recorded on E as
 // manual), "DEL(E)" (one DELETE with its own bearer, in the change itself
 // or, with "@LA", in a later logout --all), "live" (the record stays under its lookup
-// key), "kept" (the record stays under a kept key) or "once" (named only in
-// the change's own result). listed names where the token shows: R (the
-// change's result), St (config status), LT (auth list-tokens) and LA (a
-// later logout --all).
+// key), "kept" (the record stays under a kept key), "moved" (the plugin's
+// read moved the record to tokens-not-in-use.yaml under a kept key, with the
+// reason in reason) or "once" (named only in the change's own result).
+// listed names where the token shows: R (the change's result), St (config
+// status), LT (auth list-tokens) and LA (a later logout --all).
 type ruleWant struct {
 	before, after string
 	source        string
+	reason        config.NotInUseReason
 	listed        string
 }
 
@@ -125,6 +135,12 @@ type ruleRow struct {
 	// act is the change; nil for none (the hand edit alone).
 	act  []string
 	want ruleWant
+	// stdin is the standard input of act.
+	stdin string
+	// change makes the change instead of act, for a case no command of a test
+	// without a terminal makes: the config write that case makes, through the
+	// function that makes it where it is exported.
+	change func(r *ruleRun)
 	// actFn builds the change from the run, when it names something only the run
 	// knows (a shown key).
 	actFn func(r *ruleRun) []string
@@ -147,16 +163,25 @@ type ruleRow struct {
 
 // ruleRun is one row being run.
 type ruleRun struct {
-	t       *testing.T
-	f       repairFixture
-	row     ruleRow
-	toks    []string
+	t    *testing.T
+	f    repairFixture
+	row  ruleRow
+	toks []string
+	// secrets is the bearer of each token a "call" record holds, by the
+	// record's index among them.
+	secrets []string
 	keys    map[string]string
 	actArgv []string
 	// act is the result of the change; la of the logout --all that follows;
 	// status of config status after the change; lt of auth list-tokens.
 	act, la, status, lt string
 	actReqs, laReqs     []repairRequest
+	// readErrs is the error of the plugin's read of each record's key, by
+	// the record's index.
+	readErrs []error
+	// moved is the content of tokens-not-in-use.yaml after that read, for a
+	// row whose source is "moved".
+	moved map[string]notInUseRecord
 }
 
 func jsonOf(t *testing.T, stdout string) map[string]any {
@@ -226,8 +251,17 @@ func (r *ruleRun) callFor(kind string) []string {
 		return []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--name", r.row.world.name("x")}
 	case "ownY":
 		return []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--name", r.row.world.name("y")}
+	case "ownerAuth":
+		return []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--user-id", cacheListOwner, "--auth-provider", rulesAuthConfig}
 	}
 	return []string{"auth", "get-token", "--server", "{url}", "--cluster", "c-x", "--name", "prod-cluster"}
+}
+
+// tokenNameOf is the name of the token a bearer of the form ext/<name>:<secret>
+// holds.
+func tokenNameOf(bearer string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(bearer, "ext/"), ":")
+	return name
 }
 
 // tokenOf is the name of the token an ExecCredential holds.
@@ -370,6 +404,13 @@ func (r *ruleRun) addEntries(cfg *config.Config) {
 // recKey is the name and user a record's call has, its server and its key.
 func (r *ruleRun) recKey(rec ruleRec) (name, user, server, key string) {
 	name = "prod-cluster"
+	server = r.f.srvURL
+	if rec.other {
+		server = rulesOther
+	}
+	if rec.kind == "ownerAuth" {
+		return "", cacheListOwner, server, config.CacheKeyFor("", config.CanonicalServerIdentity(server), rulesCluster, cacheListOwner, rulesAuthConfig)
+	}
 	switch rec.kind {
 	case "owner":
 		name, user = "", cacheListOwner
@@ -377,10 +418,6 @@ func (r *ruleRun) recKey(rec ruleRec) (name, user, server, key string) {
 		name = r.row.world.name("x")
 	case "ownY":
 		name = r.row.world.name("y")
-	}
-	server = r.f.srvURL
-	if rec.other {
-		server = rulesOther
 	}
 	return name, user, server, config.CacheKeyFor(name, config.CanonicalServerIdentity(server), rulesCluster, user, "")
 }
@@ -403,7 +440,11 @@ func (r *ruleRun) writeRecord(rec ruleRec, ref *clierr.TokenRef, secret string) 
 	require.NoError(t, err)
 	name, user, server, key := r.recKey(rec)
 	cluster := rulesCluster
-	binding := config.CacheBindingForSeedOf(config.CanonicalDir(f.dir), loaded, name, server, cluster, user, "").WithCreatedToken(ref, cacheListOwner)
+	auth := ""
+	if rec.kind == "ownerAuth" {
+		auth = rulesAuthConfig
+	}
+	binding := config.CacheBindingForSeedOf(config.CanonicalDir(f.dir), loaded, name, server, cluster, user, auth).WithCreatedToken(ref, cacheListOwner)
 	require.NoError(t, config.NewFileStore(f.dir).SetCachedCred(key, secret, time.Now().Add(time.Hour), name, server, cluster, binding))
 	return ref.Name
 }
@@ -520,7 +561,11 @@ func (r *ruleRun) makeRecords() {
 	for i, rec := range row.recs {
 		switch rec.how {
 		case "call":
-			r.toks = append(r.toks, tokenOf(r.t, r.run(r.callFor(rec.kind)...)))
+			name, secret := credOf(r.t, r.run(r.callFor(rec.kind)...))
+			r.toks = append(r.toks, name)
+			r.secrets = append(r.secrets, "ext/"+name+":"+secret)
+		case "hand":
+			r.toks = append(r.toks, r.writeEarlier(rec, i+1, "secret"))
 		case "earlier", "kept":
 			// An earlier record is the one the plugin writes while x is usable
 			// and listed; the stub holds the token, so a revoke of it is
@@ -556,8 +601,10 @@ func (r *ruleRun) makeRecords() {
 	}
 }
 
-// read is the plugin's read of each record's lookup key, which deletes a
-// record that is not served and names no unusable entry.
+// read is the plugin's read of each record's lookup key, which moves a
+// record that is not served and names no unusable entry to
+// tokens-not-in-use.yaml when it holds a token the CLI created, and deletes
+// it otherwise.
 func (r *ruleRun) read() {
 	cfg, err := config.Load(config.FilePath(r.f.dir))
 	require.NoError(r.t, err)
@@ -565,13 +612,56 @@ func (r *ruleRun) read() {
 	store := config.NewFileStore(r.f.dir)
 	for _, rec := range r.row.recs {
 		_, _, _, key := r.recKey(rec)
-		_, _, _ = store.GetCachedCred(key, anchor)
+		_, _, err := store.GetCachedCred(key, anchor)
+		r.readErrs = append(r.readErrs, err)
 	}
+}
+
+// lookup is the token the exec plugin's lookup of the record's key serves,
+// empty for a miss.
+func (r *ruleRun) lookup(rec ruleRec) string {
+	cfg, err := config.Load(config.FilePath(r.f.dir))
+	require.NoError(r.t, err)
+	anchor := config.NewCacheAnchor(config.CanonicalDir(r.f.dir)).WithConfig(cfg)
+	_, _, _, key := r.recKey(rec)
+	tok, _, err := config.NewFileStore(r.f.dir).GetCachedCred(key, anchor)
+	if err != nil {
+		return ""
+	}
+	return tok
+}
+
+// notInUse is the token name and the stored reason of each record in
+// tokens-not-in-use.yaml, by key.
+func (r *ruleRun) notInUse() map[string]notInUseRecord {
+	b, err := os.ReadFile(filepath.Join(r.f.dir, config.TokensNotInUseFile))
+	require.NoError(r.t, err, "a moved record is in tokens-not-in-use.yaml")
+	var recs map[string]struct {
+		TokenRef *clierr.TokenRef      `json:"tokenRef"`
+		Reason   config.NotInUseReason `json:"reason"`
+	}
+	require.NoError(r.t, yaml.Unmarshal(b, &recs))
+	out := map[string]notInUseRecord{}
+	for k, c := range recs {
+		if c.TokenRef != nil {
+			out[k] = notInUseRecord{token: c.TokenRef.Name, reason: c.Reason}
+		}
+	}
+	return out
+}
+
+// notInUseRecord is a record of tokens-not-in-use.yaml: its token's name
+// and the reason stored with it.
+type notInUseRecord struct {
+	token  string
+	reason config.NotInUseReason
 }
 
 func (r *ruleRun) beforeCheck() {
 	t, want := r.t, r.row.want
 	switch want.before {
+	case "L":
+		assert.Equal(t, r.toks[0], tokenNameOf(r.lookup(r.row.recs[0])), "the lookup of the record's key serves it")
 	case "S":
 		mark := r.f.mark()
 		out := r.run(r.callFor(r.row.recs[0].kind)...)
@@ -634,6 +724,9 @@ func (r *ruleRun) doAct() {
 		argv = row.actFn(r)
 	}
 	switch {
+	case row.change != nil:
+		row.change(r)
+		return
 	case row.editAs != "":
 		r.setX(row.editAs)
 		return
@@ -650,7 +743,7 @@ func (r *ruleRun) doAct() {
 	}
 	r.actArgv = argv
 	mark := r.f.mark()
-	r.act = r.run(append([]string{"-o", "json"}, argv...)...)
+	r.act = r.f.run(r.t, row.stdin, append([]string{"-o", "json"}, argv...)...)
 	r.actReqs = r.f.requestsSince(mark)
 	if argv[0] == "auth" && argv[1] == "set-server-ca" {
 		// Rule 3: set-server-ca sends no DELETE, and no request that carries a
@@ -673,6 +766,9 @@ func (r *ruleRun) check() {
 	r.beforeCheck()
 	r.doAct()
 	r.read()
+	if row.want.source == "moved" {
+		r.moved = r.notInUse()
+	}
 	r.lt = r.listTokens()
 	r.status = r.run("-o", "json", "config", "status")
 	if r.isLogoutAll() {
@@ -736,6 +832,18 @@ func (r *ruleRun) checkSource() {
 			assert.False(t, strings.HasPrefix(r.ltKeys(r.lt)[tok], config.KeptTokenKeyPrefix), "under its own key")
 		case src == "kept":
 			assert.True(t, strings.HasPrefix(r.ltKeys(r.lt)[tok], config.KeptTokenKeyPrefix), "kept under a kept key: %v", r.ltKeys(r.lt))
+		case src == "moved":
+			key := r.ltKeys(r.lt)[tok]
+			require.True(t, strings.HasPrefix(key, config.KeptTokenKeyPrefix), "moved under a kept key: %v", r.ltKeys(r.lt))
+			moved, ok := r.moved[key]
+			require.True(t, ok, "%s is in tokens-not-in-use.yaml: %v", key, r.moved)
+			assert.Equal(t, tok, moved.token)
+			assert.Equal(t, row.want.reason, moved.reason, "the reason stored with %s", tok)
+			i := slices.Index(r.toks, tok)
+			removed, ok := errors.AsType[*config.CacheRecordRemovedError](r.readErrs[i])
+			require.True(t, ok, "the plugin's read moved the record: %v", r.readErrs[i])
+			assert.True(t, removed.Moved, "the plugin's read moved the record, not deleted it")
+			assert.Equal(t, key, removed.Key)
 		case src == "once":
 			assert.Contains(t, itemsNamed(t, r.act, "notRevoked"), tok)
 		}
@@ -856,6 +964,70 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 	serverHand := func(how string) ruleRec { return ruleRec{kind: "server", how: how, handFirst: true} }
 	owner := func(how string) ruleRec { return ruleRec{kind: "owner", how: how} }
 	own := func(how string) ruleRec { return ruleRec{kind: "own", how: how} }
+	ownY := ruleRec{kind: "ownY", how: "call"}
+	loginY := []string{"-o", "json", "auth", "login", "y", "--token-stdin"}
+	// moved is what a row wants for a record a config change leaves not in
+	// use: the plugin's next read moves it with reason, config status and
+	// auth list-tokens list it, and logout --all revokes its token.
+	moved := func(reason config.NotInUseReason) ruleWant {
+		return ruleWant{before: "S", after: "M", source: "moved", reason: reason, listed: "St LT LA"}
+	}
+	// failedLogin is a login to y whose first config write after its
+	// credential commit fails: the undo puts y's credential back and keeps
+	// the cache binding id the login gave y.
+	failedLogin := func(r *ruleRun) {
+		committed, failed := false, false
+		restoreWrites := config.SetAfterWriteHookForTest(func(what string) {
+			if what == "credentials.yaml" {
+				committed = true
+			}
+		})
+		restoreSteps := config.SetPersistWriteHookForTest(func(step string) error {
+			if committed && !failed && step != "rollback" {
+				failed = true
+				return errors.New("the config write failed")
+			}
+			return nil
+		})
+		_, _, code := runWithStdin(r.t, fillAll(r.f.fill, loginY), secretBearer+"\n")
+		restoreSteps()
+		restoreWrites()
+		require.NotZero(r.t, code, "the login fails")
+		require.True(r.t, failed, "a config write after the commit failed")
+	}
+	// lateWrite is a call that loaded the config before a login to y and
+	// writes its record after it, bound to the cache binding ids of its load.
+	lateWrite := func(r *ruleRun) {
+		loaded, err := config.Load(config.FilePath(r.f.dir))
+		require.NoError(r.t, err)
+		r.f.run(r.t, secretBearer+"\n", loginY...)
+		rec := r.row.recs[0]
+		name, user, server, key := r.recKey(rec)
+		secret := r.secrets[0]
+		binding := config.CacheBindingForSeedOf(config.CanonicalDir(r.f.dir), loaded, name, server, rulesCluster, user, "").
+			WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: r.toks[0]}, cacheListOwner)
+		require.NoError(r.t, config.NewFileStore(r.f.dir).SetCachedCred(key, secret, time.Now().Add(time.Hour), name, server, rulesCluster, binding))
+	}
+	// refresh is the plugin's sign-in again for the entry y after the server
+	// refused its login: the entry's cache binding id moves.
+	refresh := func(r *ruleRun) {
+		cfg, err := config.Load(config.FilePath(r.f.dir))
+		require.NoError(r.t, err)
+		name := r.row.world.name("y")
+		e := cfg.Entry(name)
+		require.NoError(r.t, config.AdvanceCacheBinding(&e))
+		setEntry(cfg, name, e)
+		require.NoError(r.t, cfg.Write())
+	}
+	// recordAuthConfig is the plugin's record of the auth config of a
+	// sign-in on the entry y, which records the owner and had no auth config.
+	recordAuthConfig := func(r *ruleRun) {
+		cfg, err := config.Load(config.FilePath(r.f.dir))
+		require.NoError(r.t, err)
+		name := r.row.world.name("y")
+		_, wrote := config.CacheBindingFor(config.CanonicalDir(r.f.dir), cfg, name).ReadFrom(config.NewFileStore(r.f.dir)).RecordAuthConfig(r.f.dir, name, rulesAuthConfig)
+		require.True(r.t, wrote, "the auth config is recorded on %s", name)
+	}
 	rows := []ruleRow{
 		{id: "set-server-ca, every kind", world: ruleWorld{owned: true, plugins: "y", entries: []ruleEntry{{"z", "{url}", cacheListOwner}}}, recs: []ruleRec{server("call"), owner("call"), {kind: "ownY", how: "call"}}, all: true,
 			actFn: func(r *ruleRun) []string {
@@ -924,6 +1096,23 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 			want: ruleWant{before: "M", after: "M", source: "kept", listed: "LT LA"}},
 		{id: "plugin write over a record naming an unusable entry, server record", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, recs: []ruleRec{serverHand("kept")},
 			want: ruleWant{before: "M", after: "M", source: "kept", listed: "LT LA"}},
+		{id: "login again to y, own credential of y", recs: []ruleRec{ownY},
+			act: []string{"auth", "login", "y", "--token-stdin"}, stdin: secretBearer + "\n", want: moved(config.NotInUseLogin)},
+		{id: "login to y that fails after its commit, own credential of y", recs: []ruleRec{ownY}, change: failedLogin,
+			want: moved(config.NotInUseLogin)},
+		{id: "login of another profile of the owner, owner record", recs: []ruleRec{owner("call")},
+			act: []string{"auth", "login", "z", "--url", "{url}", "--token-stdin"}, stdin: secretBearer + "\n", want: moved(config.NotInUseConfigChanged)},
+		{id: "sign-in again for the plugin login entry, server record", world: ruleWorld{owned: true, plugins: "y"}, recs: []ruleRec{server("call")},
+			change: refresh, want: moved(config.NotInUseLogin)},
+		{id: "call that loaded before a login writes after it, own credential of y", recs: []ruleRec{ownY}, change: lateWrite,
+			want: moved(config.NotInUseLogin)},
+		{id: "set-token-reuse off, server record bound to the usable entry", world: ruleWorld{owned: true, plugins: "y"}, recs: []ruleRec{server("call")},
+			act: []string{"config", "set-token-reuse", "off"}, want: moved(config.NotInUseTokenReuse)},
+		{id: "login of a profile the call names, server record", world: ruleWorld{owned: true, plugins: "y"}, recs: []ruleRec{server("call")},
+			act: []string{"auth", "login", "prod-cluster", "--url", "{url}", "--token-stdin"}, stdin: secretBearer + "\n", want: moved(config.NotInUseConfigChanged)},
+		{id: "auth config recorded on the usable entry, owner record with an auth config",
+			recs: []ruleRec{{kind: "ownerAuth", how: "hand"}}, change: recordAuthConfig,
+			want: ruleWant{before: "L", source: "moved", reason: config.NotInUseAuthConfigRecorded, listed: "St LT LA"}},
 		{id: "logout --all, kept records of one name at two servers", world: ruleWorld{x: rulesRawAt, owned: true, plugins: "xy"}, act: logoutAll, custom: true,
 			recs: []ruleRec{{kind: "server", how: "kept", hand: true, sameName: true}, {kind: "server", how: "kept", other: true, sameName: true}},
 			extra: func(t *testing.T, r *ruleRun) {

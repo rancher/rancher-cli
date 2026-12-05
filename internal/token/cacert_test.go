@@ -256,7 +256,7 @@ func TestAResolvedPathHitWithTheVariableSetIsServedFromTheCache(t *testing.T) {
 			ops, res, err := run(t, v, anchorFor(dir))
 			require.NoError(t, err)
 			assert.Equal(t, "cached-tok", res.Data.(*execCredential).Status.Token)
-			assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "versionread": 1}, ops)
+			assert.Equal(t, map[string]int{"configload": 1, "stampread": 1, "tokencacheread": 1, "versionread": 1}, ops)
 		})
 	}
 	t.Run("an unreadable path fails the hit", func(t *testing.T) {

@@ -152,7 +152,7 @@ func TestDeleteTokenRevokesNothingUnderTheConfigLock(t *testing.T) {
 
 // TestDeleteTokenAllRemovesAnUnreadableCacheAndSaysSo asserts that --all
 // removes a cache file it cannot read, exits 0 with nothing listed, and
-// warns that the tokens it held could be neither revoked nor recorded.
+// warns that the tokens in it could be neither revoked nor recorded.
 func TestDeleteTokenAllRemovesAnUnreadableCacheAndSaysSo(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
 	require.NoError(t, os.WriteFile(x.dir+"/token-cache.yaml", []byte("\t: not yaml ["), 0o600))
@@ -160,7 +160,7 @@ func TestDeleteTokenAllRemovesAnUnreadableCacheAndSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	data, _ := decodeDeleteToken(t, res)
 	assert.Equal(t, []string{}, data.Deleted)
-	assert.Contains(t, res.Warnings, "token-cache.yaml could not be read; it was removed, and the tokens it held could not be revoked or recorded")
+	assert.Contains(t, res.Warnings, "token-cache.yaml could not be read; it was removed, and the tokens in it could not be revoked or recorded")
 	_, serr := os.Stat(x.dir + "/token-cache.yaml")
 	assert.True(t, os.IsNotExist(serr))
 }

@@ -468,6 +468,7 @@ var leftoverNotMessages = map[string]string{
 	"token.RetireSuperseded":             "the literal is the reason keptWarning wraps; the message itself is built by keptWarning, v3Remedy and unusableServerKept",
 	"token.clusterSignIn.warning":        "the sign-in's warning for its login token, built only through LoginTokenWarning and signInLeftover, whose rows assert the noun, the command and the person",
 	"token.deleteTokenCmd.Execute":       "the literal is the warning for an unreadable cache; no token is known to name",
+	"token.removedRecordNotice":          "the exec plugin's notice of a cache record it moved to tokens-not-in-use.yaml or deleted as another directory's; it never tried to revoke the token, and TestTheReaderNoticesArePrintedOnce asserts the key and the commands of each notice",
 	"token.recoveryHint":                 "returns the hint command only, not a message",
 	"token.residualRecovery":             "the body of ResidualRecovery, with the login a failed first login names in place of a login of the name alone; the rows that cover ResidualRecovery and the failed-login golden files assert its text",
 	"token.recoveryText":                 "joins the recovery of ResidualRecovery for each token of a failed login; the failed-login golden files assert the whole text",

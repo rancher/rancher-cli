@@ -408,25 +408,34 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 			},
 		}.run(t)
 	})
-	t.Run("token-cache.yaml", func(t *testing.T) {
-		yamlWriter[map[string]cachedCred]{
-			name:       "fileStore.writeCache",
-			jsonExempt: map[string]string{"{}.expiry": "the fixed time the fill sets"},
-			fix:        func(*map[string]cachedCred) {},
-			file: func(dir string, _ *map[string]cachedCred) string {
-				return filepath.Join(dir, "token-cache.yaml")
-			},
-			write: func(dir string, v *map[string]cachedCred) error {
-				return newFileStore(dir, &noticeBuffer{}).writeCache(*v)
-			},
-			read: func(t *testing.T, dir string, _ *map[string]cachedCred) *map[string]cachedCred {
-				t.Helper()
-				m, err := newFileStore(dir, &noticeBuffer{}).readCache()
-				require.NoError(t, err)
-				return &m
-			},
-		}.run(t)
-	})
+	for _, file := range []struct {
+		name  string
+		write func(m map[string]cachedCred) cacheWrite
+		read  func(f *fileStore) (map[string]cachedCred, error)
+	}{
+		{TokenCacheFile, func(m map[string]cachedCred) cacheWrite { return cacheWrite{inUse: m} }, (*fileStore).readCache},
+		{TokensNotInUseFile, func(m map[string]cachedCred) cacheWrite { return cacheWrite{notInUse: m} }, (*fileStore).readNotInUse},
+	} {
+		t.Run(file.name, func(t *testing.T) {
+			yamlWriter[map[string]cachedCred]{
+				name:       "fileStore.writeCacheFiles",
+				jsonExempt: map[string]string{"{}.expiry": "the fixed time the fill sets"},
+				fix:        func(*map[string]cachedCred) {},
+				file: func(dir string, _ *map[string]cachedCred) string {
+					return filepath.Join(dir, file.name)
+				},
+				write: func(dir string, v *map[string]cachedCred) error {
+					return newFileStore(dir, &noticeBuffer{}).writeCacheFiles(file.write(*v))
+				},
+				read: func(t *testing.T, dir string, _ *map[string]cachedCred) *map[string]cachedCred {
+					t.Helper()
+					m, err := file.read(newFileStore(dir, &noticeBuffer{}))
+					require.NoError(t, err)
+					return &m
+				},
+			}.run(t)
+		})
+	}
 	t.Run("credential identity record", func(t *testing.T) {
 		yamlWriter[identityRecord]{
 			name: "writeIdentityRecord",
@@ -594,14 +603,14 @@ func yamlStepRow(field string, set func(s *transitionStep, marker string), get f
 }
 
 func yamlCacheRow(field string, set func(c *cachedCred, key *string, marker string), get func(key string, c cachedCred) string) yamlRow {
-	return yamlRow{"fileStore.writeCache", field, func(t *testing.T, marker string) {
+	return yamlRow{"fileStore.writeCacheFiles", field, func(t *testing.T, marker string) {
 		t.Helper()
 		dir := t.TempDir()
 		key := "k"
 		c := cachedCred{Token: "t", Expiry: yamlFixedTime}
 		set(&c, &key, marker)
 		f := newFileStore(dir, &noticeBuffer{})
-		require.NoError(t, f.writeCache(map[string]cachedCred{key: c}))
+		require.NoError(t, f.writeCacheFiles(cacheWrite{inUse: map[string]cachedCred{key: c}}))
 		m, err := f.readCache()
 		require.NoError(t, err)
 		require.Len(t, m, 1)

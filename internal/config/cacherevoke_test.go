@@ -45,8 +45,9 @@ func revokeFixture(t *testing.T) (string, *Config) {
 func TestHoldCachedCredsReadsEveryRecordUnderTheLock(t *testing.T) {
 	dir, _ := revokeFixture(t)
 	var got []CachedRecord
-	require.NoError(t, NewFileStore(dir).HoldCachedCreds(func(recs []CachedRecord) error {
+	require.NoError(t, NewFileStore(dir).HoldCachedCreds(func(recs []CachedRecord, unread []*CacheReadError) error {
 		got = recs
+		assert.Empty(t, unread)
 		locked, err := flock.New(filepath.Join(dir, "token-cache.lock")).TryLock()
 		require.NoError(t, err)
 		assert.False(t, locked, "the token-cache lock is held while fn runs")
@@ -81,16 +82,52 @@ func TestHoldCachedCredsReadsEveryRecordUnderTheLock(t *testing.T) {
 	assert.Len(t, creds, 3, "the hold deletes nothing")
 }
 
-// TestHoldCachedCredsFailsOnAnUnreadableCache asserts that a cache file
-// that cannot be parsed fails the hold before fn runs.
-func TestHoldCachedCredsFailsOnAnUnreadableCache(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "token-cache.yaml"), []byte("{not yaml"), 0o600))
-	called := false
-	err := NewFileStore(dir).HoldCachedCreds(func([]CachedRecord) error { called = true; return nil })
-	require.Error(t, err)
-	assert.False(t, called)
+// TestHoldCachedCredsNamesEachUnreadableFile asserts that a cache file that
+// cannot be parsed is handed to fn as a read error naming that file, with the
+// records of the other file, and that the hold returns fn's error only.
+func TestHoldCachedCredsNamesEachUnreadableFile(t *testing.T) {
+	for _, bad := range []string{TokenCacheFile, TokensNotInUseFile} {
+		t.Run(bad, func(t *testing.T) {
+			dir, _ := revokeFixture(t)
+			_, err := SeedTokensNotInUseForTest(dir, "own")
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, bad), []byte("{not yaml"), 0o600))
+			var files []string
+			var unread []*CacheReadError
+			require.NoError(t, NewFileStore(dir).HoldCachedCreds(func(recs []CachedRecord, u []*CacheReadError) error {
+				for _, r := range recs {
+					files = append(files, r.File)
+				}
+				unread = u
+				return nil
+			}))
+			require.Len(t, unread, 1)
+			assert.Equal(t, bad, unread[0].File)
+			require.ErrorContains(t, unread[0], "reading "+bad+": ")
+			require.NotEmpty(t, files)
+			assert.NotContains(t, files, bad, "no record of the unreadable file")
+		})
+	}
+}
+
+// TestDeleteCachedCredsIfUnchangedRemovesAMovedCopy asserts that the
+// second hold removes a planned token that a reader moved to
+// tokens-not-in-use.yaml since the plan read it, and reports its key as
+// deleted.
+func TestDeleteCachedCredsIfUnchangedRemovesAMovedCopy(t *testing.T) {
+	dir, _ := revokeFixture(t)
+	kept, err := SeedTokensNotInUseForTest(dir, "own")
+	require.NoError(t, err)
+	deleted, changed, err := NewFileStore(dir).DeleteCachedCredsIfUnchanged(map[string]string{"own": "ext/token-own:s"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"own"}, deleted)
+	assert.Empty(t, changed)
+	creds, err := NewFileStore(dir).ListCachedCreds()
+	require.NoError(t, err)
+	for _, c := range creds {
+		assert.NotEqual(t, kept[0], c.Key, "the moved copy is gone")
+	}
+	assert.Len(t, creds, 2)
 }
 
 // TestDeleteCachedCredsIfUnchangedComparesTheToken asserts the second
@@ -130,7 +167,7 @@ func TestEveryStoreForwardsTheRevocationHolds(t *testing.T) {
 			dir, _ := revokeFixture(t)
 			store := open(dir)
 			var n int
-			require.NoError(t, store.HoldCachedCreds(func(recs []CachedRecord) error { n = len(recs); return nil }))
+			require.NoError(t, store.HoldCachedCreds(func(recs []CachedRecord, _ []*CacheReadError) error { n = len(recs); return nil }))
 			assert.Equal(t, 3, n)
 			deleted, _, err := store.DeleteCachedCredsIfUnchanged(map[string]string{"server": "t-srv"})
 			require.NoError(t, err)

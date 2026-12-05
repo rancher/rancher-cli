@@ -211,7 +211,7 @@ different actor for a different purpose:
 
   | Command | Scope | Manages |
   |---|---|---|
-  | `auth list-tokens` / `auth delete-token` | local | the exec-credential cache (`token-cache.yaml`); `delete-token` also revokes the tokens the CLI created in it |
+  | `auth list-tokens` / `auth delete-token` | local | the exec-credential cache (`token-cache.yaml` and `tokens-not-in-use.yaml`); `delete-token` also revokes the tokens the CLI created in it |
   | `get tokens` / `get token <name>` | server | `ext.Token` objects |
   | `create token` | server | creates a derived `ext.Token` |
   | `delete token <name>` | server | revokes an `ext.Token` |

@@ -1,0 +1,43 @@
+# A cached kubectl credential that a login leaves not in use, end to end:
+# auth login again to the same profile gives it a new cache binding id, the
+# next kubectl call moves the record to tokens-not-in-use.yaml and says so,
+# auth list-tokens lists it as not in use with its reason, and auth
+# delete-token with the key the notice names revokes its token. The calls
+# name the entry with --name <entry>-<cluster>, which a stored login answers.
+stdin token.txt
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin --default
+
+env RANCHER_CLI_CACERT=
+exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e-c-test
+jsonquery stdout kind ExecCredential
+exec rancher auth list-tokens -o json
+jsonquery stdout 'data.#' 1
+jsonquery stdout data.0.inUse true
+jsonquery stdout data.0.reason ''
+jsonquery stdout data.0.message ''
+
+stdin token.txt
+exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
+
+exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e-c-test
+jsonquery stdout kind ExecCredential
+stderr 'is not in use \(the credential of e2e changed since it was cached\)'
+stderr 'revoke it with: rancher .*auth delete-token ''kept-token:'
+exists $RANCHER_CLI_CONFIG_DIR/tokens-not-in-use.yaml
+
+exec rancher auth list-tokens -o json
+jsonquery stdout 'data.#' 2
+jsonquery stdout 'data.#(inUse==false).reason' login
+jsonget stdout 'data.#(inUse==false).key' key.txt
+setenvfrom KEY key.txt
+
+exec rancher auth delete-token $KEY -o json
+jsonquery stdout 'data.revoked.#' 1
+jsonquery stdout 'data.deleted.0' $KEY
+
+exec rancher auth list-tokens -o json
+jsonquery stdout 'data.#' 1
+jsonquery stdout data.0.inUse true
+
+-- token.txt --
+e2e:secret

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
+	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/engine/provisioning"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/rancher/rancher-cli/internal/testtransport"
@@ -81,7 +82,9 @@ func TestMain(m *testing.M) {
 	since := cmdtest.NewFiles()
 	restore := testtransport.GuardDefaultTransport()
 	execErrorHook = judgeExecExit
+	finishCacheWriteCheck := config.CheckCacheWritesForTest()
 	code := m.Run()
+	code = finishCacheWriteCheck(code, os.Stderr)
 	code = testrancher.FailOnWritesWithoutFieldManager(code, os.Stderr)
 	code = failOnExecExitViolations(code, os.Stderr)
 	if err := restore(); err != nil {

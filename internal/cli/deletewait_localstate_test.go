@@ -86,9 +86,9 @@ func (s *lsStore) SetCachedCred(string, string, time.Time, string, string, strin
 	s.wrote("SetCachedCred")
 	return nil
 }
-func (s *lsStore) DeleteAllCachedCreds() error                       { s.wrote("DeleteAllCachedCreds"); return nil }
+func (s *lsStore) DeleteAllCachedCreds(...string) error              { s.wrote("DeleteAllCachedCreds"); return nil }
 func (s *lsStore) ListCachedCreds() ([]config.CachedCredInfo, error) { return nil, nil }
-func (s *lsStore) HoldCachedCreds(func([]config.CachedRecord) error) error {
+func (s *lsStore) HoldCachedCreds(func([]config.CachedRecord, []*config.CacheReadError) error) error {
 	s.wrote("HoldCachedCreds")
 	return nil
 }
