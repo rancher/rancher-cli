@@ -193,6 +193,7 @@ func TestWiredCompletersAreDeclaredInCompletePackages(t *testing.T) {
 		"auth login", "auth get-token", "token",
 		"node drain", "node stop-drain", "extension add-repository", "extension install", "extension upgrade", "extension uninstall",
 		"create cloud-credential", "get cloud-credential", "patch cloud-credential", "delete cloud-credential",
+		"get token", "get management-token",
 	}, owners)
 	_, err := BuildRoot("v-test")
 	require.NoError(t, err)

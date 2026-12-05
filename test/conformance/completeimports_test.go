@@ -49,6 +49,7 @@ var completePackages = map[string]bool{
 var completeImportAllowlist = map[string]bool{
 	"context": true, "errors": true, "fmt": true, "maps": true, "slices": true, "sort": true, "strconv": true, "strings": true,
 	modulePrefix + "internal/runtime/completion":                  true,
+	"k8s.io/apimachinery/pkg/util/validation":                     true,
 	modulePrefix + "internal/engine/kinds":                        true,
 	modulePrefix + "internal/clierr":                              true,
 	modulePrefix + "internal/engine/provisioning/clusterops":      true,

@@ -1,5 +1,5 @@
 NAME:
-   rancher inspect user - Inspect a user: id and names, groups, and role bindings at global, cluster and project level
+   rancher inspect user - Inspect a user: id and names, groups, role bindings at global, cluster and project level, and tokens
 
 USAGE:
    rancher inspect user [flags] <user>

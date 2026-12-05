@@ -9,6 +9,7 @@ FLAGS:
    --help, -h                        show help
    --selector selector, -l selector  filter a list by Kubernetes label selector, e.g. app=web,tier!=cache (kubectl's -l)
    --timeout timeout                 wait timeout, e.g. 5m (default 120s; starts the wait)
+   --user id                         list only the tokens of the user with this id; omit for all users; if you may not list another user's tokens, you get an empty list or a refusal
    --wait                            wait for the resource to reach its default wait condition, or --for, before returning
 
 GLOBAL FLAGS:

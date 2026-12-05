@@ -172,25 +172,33 @@ rancher access who-can list secrets --cluster <c> -A -o 'template={{range .subje
 
 - Removing all of a user's access has three parts; do and report each:
   1. Bindings: `rancher inspect user <username> -o json` lists them at global, cluster
-     and project scope, and gives the user id in `data.user.id`. `revoke` at each scope,
-     then read `inspect user` again. In a project entry, `project` is
+     and project scope, gives the user id in `data.user.id`, the account state in
+     `data.user.enabled` and the user's tokens of both kinds in `data.tokens`. `revoke`
+     at each scope, then read `inspect user` again. In a project entry, `project` is
      `<cluster id>:<project id>` and `cluster` is the cluster id; pass `cluster` to
      `--cluster` and `project` to `--project`.
-  2. Tokens: read both kinds, as an administrator. `rancher get management-tokens -l
-     authn.management.cattle.io/token-userId=<user id> -o json` lists the user's v3
-     tokens (the `management-token` kind); `rancher get tokens -l
-     cattle.io/user-id=<user id> -o json` lists the user's ext tokens (the `token` kind,
-     which `rancher create token` creates). A token still authenticates after every
-     binding is revoked. Delete the user's tokens (`rancher delete management-token <name>
-     --allow-deprecated`, `rancher delete token <name>`; preview each with `--dry-run`
-     first, then apply with `--apply --yes`), or say which of the two reads you could not
-     make. "None found" is a claim about both kinds.
-  3. The account: a user with no bindings can still log in and still has what their
-     groups give them. Disabling is `rancher patch user <id> --type merge --patch
-     '{"enabled":false}'` (preview with `--dry-run` first, then apply with
-     `--apply --yes`). Disable only when the request says to close, disable or deactivate
-     the account. "Remove their access" and "has left" are not that: leave the account as
-     it is and report that it is still enabled.
+  2. Tokens: read both kinds, as an administrator. `data.tokens` of `inspect user` has
+     both, or names in `data.degraded` the kind it could not read. For a user other
+     than the caller, a caller who may not list every resource gets `token` in
+     `data.degraded` with the code `RBAC`. Rancher lists only that caller's own ext
+     tokens and does not list another user's. `get tokens --user <user id>` then shows
+     an empty list, which does not mean the user has no ext tokens: `inspect user
+     <user id>` names the gap in `data.degraded`. `rancher get management-tokens
+     --user <user id> -o json` lists the user's v3 tokens (the `management-token`
+     kind); `rancher get tokens --user <user id> -o json` lists the user's ext tokens
+     (the `token` kind, which `rancher create token` creates); use them when a kind
+     has more than 25 tokens (`total` is above 25; a warning says so). A token still
+     authenticates after every binding is revoked. Delete the user's tokens (`rancher
+     delete management-token <name> --allow-deprecated`, `rancher delete token
+     <name>`; preview each with `--dry-run` first, then apply with `--apply --yes`),
+     or say which of the two reads you could not make. "None found" is a claim about
+     both kinds.
+  3. The account: `data.user.enabled` is `true` or `false`. A user with no bindings can
+     still log in and still has what their groups give them. Disabling is
+     `rancher patch user <id> --type merge --patch '{"enabled":false}'` (preview with
+     `--dry-run` first, then apply with `--apply --yes`). Disable only when the request
+     says to close, disable or deactivate the account. "Remove their access" and "has
+     left" are not that: leave the account as it is and report that it is still enabled.
 
   Rancher creates the ClusterRoleBinding `grb-<user id>-view` on the local cluster so
   the user can read their own User object. It is deleted with the user; it is not a

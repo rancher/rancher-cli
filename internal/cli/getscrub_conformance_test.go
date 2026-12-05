@@ -102,6 +102,7 @@ var getFlagsNotRowed = map[string]string{
 	"timeout":        "sets how long the wait lasts; the wait rows run the wait itself",
 	"project":        "keeps the listed objects that lie in one project's namespaces; it never changes an object's content",
 	"include-system": "keeps or drops listed objects; it never changes an object's content",
+	"user":           "keeps the listed tokens that belong to one user; it never changes a token's content",
 }
 
 // getFlagInput is the flags one get row sets. A flag is a field, so a

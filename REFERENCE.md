@@ -3611,13 +3611,53 @@ read, it shows a warning and the other sections still show.
 what role bindings they have at global, cluster and project level - never what
 they can actually do (only the server can answer that, and no command in this
 CLI asks it). The output puts the user's id and names, group memberships (as
-Rancher last refreshed them, which also happens at login) and role bindings at
-global, cluster and project level into one document. If reading group
-memberships fails, the role binding sections are left out too, because without
-the groups the CLI cannot confirm the role bindings are complete. A project
-entry has `project`, written `<cluster id>:<project id>`, and `cluster`, the
-cluster id. `cluster` is left out when the `projectName` of the entry's
+Rancher last refreshed them, which also happens at login), role bindings at
+global, cluster and project level, and tokens into one document. If reading
+group memberships fails, the role binding sections are left out too, because
+without the groups the CLI cannot confirm the role bindings are complete. A
+project entry has `project`, written `<cluster id>:<project id>`, and `cluster`,
+the cluster id. `cluster` is left out when the `projectName` of the entry's
 bindings has no cluster id or no project id.
+
+`data.user.enabled` is always `true` or `false`: a User object with no
+`enabled` field is enabled, which is Rancher's default for the field. In
+`-o json`, `data.tokens` is always there and has the user's tokens of both
+kinds. `token` is the ext.cattle.io Token (`get tokens`, which `create token`
+creates) and `managementToken` is the management.cattle.io v3 Token
+(`get management-tokens`). Each is `{total, items}`: `items` lists 25 tokens at
+most, in the order of their names, and `total` is how many the user has. A
+token has `name`, `description`, `kind` (ext.cattle.io only), `authProvider`
+(v3 only), `clusterName`, `enabled`, `expired`, `expiresAt` and `lastUsedAt`,
+and never its value. `enabled` and `expired` are always there, true or false.
+`expired` of a v3 token is worked out as Rancher works it out for its API: the
+token's `ttl` (milliseconds, 0 for none) against its creation time. The CLI does
+not read the stored field, which `get management-tokens -o json` shows as it was
+written. `expired` of an ext.cattle.io token is the field the server sets. A
+kind the CLI could not read is left out of `data.tokens` and named in
+`data.degraded` as `token` or `managementToken`. A kind with no tokens for the
+user has `total` 0 and an empty `items`. Rancher lists only the caller's own ext
+tokens unless the caller may list every resource. The CLI asks the server who
+the caller is and, for a user other than the caller, whether the caller may list
+every resource. When the caller may not, or either question fails, `token` is
+left out and named in `data.degraded` (code `RBAC` when the caller may not),
+never shown as an empty list. When a kind has more than 25 tokens, a warning
+says how many are listed and gives the `get` command that lists them all. The
+text output has a TOKENS block with one list for each kind, headed `TOKEN` (the
+ext.cattle.io Token) and `MANAGEMENT-TOKEN` (the v3 Token).
+
+`get tokens` and `get management-tokens` take `--user <id>` to list one user's
+tokens of that kind, by the label whose value is the user id; Rancher sets that
+label on every token. For a caller who can read users, an id that no user has
+fails with `NOT_FOUND` instead of printing an empty list; the error names the
+user when the text is a username. A caller who cannot read users gets the empty
+list for an id that no user has. A value that cannot be an id (a username with
+an at sign or a space, or more than 63 characters) is `NOT_FOUND` for every
+caller, and the CLI sends no token list; it reads the list of users only to name
+the user whose username it is. A value with a comma, an equals sign or an
+exclamation mark is a usage error. A caller who cannot list another user's
+tokens gets the server's response: for `get tokens`, an empty list, because
+Rancher lists only the caller's own tokens there; for `get management-tokens`,
+the tokens Kubernetes access control lets the caller list, or a refusal.
 
 ## Access management
 

@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -60,6 +62,13 @@ func userAttributeFacade(level *atomic.Int32, impersonate *atomic.Bool) func(*te
 				w.WriteHeader(http.StatusCreated)
 				_ = json.NewEncoder(w).Encode(map[string]any{"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview",
 					"status": map[string]any{"userInfo": map[string]any{"username": r.Header.Get("Impersonate-User"), "groups": []any{"system:authenticated"}}}})
+			case r.Method == http.MethodPost && strings.HasPrefix(p, "/k8s/clusters/local/") && strings.HasSuffix(p, "/authorization.k8s.io/v1/selfsubjectaccessreviews") && strings.Contains(string(reviewBody(r)), `"resource":"*"`):
+				// The question whether the caller may list every resource, which inspect
+				// user asks about a user other than the caller: yes.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
+					"status": map[string]any{"allowed": true}})
 			case r.Method == http.MethodGet && strings.HasSuffix(p, "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"):
 				list("rbac.authorization.k8s.io/v1", "ClusterRoleBinding", map[string]any{
 					"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": meta("crb-eng", ""),
@@ -79,6 +88,13 @@ func userAttributeFacade(level *atomic.Int32, impersonate *atomic.Bool) func(*te
 			}
 		})
 	}
+}
+
+// reviewBody reads the body of a request and puts it back for the next handler.
+func reviewBody(r *http.Request) []byte {
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body
 }
 
 func envelopeOf(t *testing.T, out string) (data map[string]any, warnings []string) {
@@ -226,7 +242,9 @@ func TestUserAttributeReadsGoThroughSteveForEveryCommand(t *testing.T) {
 				return
 			}
 			assert.True(t, hasGroups)
-			assert.Empty(t, d["degraded"])
+			// The fixture's proxy refuses this caller the v3 token list; no
+			// other section is degraded.
+			assert.Equal(t, []any{map[string]any{"section": "managementToken", "state": "unavailable", "code": "RBAC"}}, d["degraded"])
 		}},
 		{"inspect cluster", "inspect cluster prod -o json", false, membersCheck},
 		{"inspect project", "inspect project web --cluster prod -o json", false, membersCheck},

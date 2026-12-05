@@ -71,6 +71,24 @@ type fakeClient struct {
 
 	logs    map[string]string
 	logErrs map[string]error
+
+	// reviews are the scripted responses of PostReview by review kind; a kind
+	// with none fails as an unscripted request. reviewCalls records each
+	// request: its kind and its spec.
+	reviews     map[engine.ReviewKind]reviewAnswer
+	reviewCalls []reviewCall
+}
+
+// reviewAnswer is what a scripted PostReview returns: the response, or err.
+type reviewAnswer struct {
+	resp engine.ReviewResponse
+	err  error
+}
+
+// reviewCall is one PostReview request the fake received.
+type reviewCall struct {
+	kind engine.ReviewKind
+	spec map[string]any
 }
 
 func newFakeClient() *fakeClient {
@@ -82,7 +100,29 @@ func newFakeClient() *fakeClient {
 		listErrs:  map[schema.GroupVersionResource]error{},
 		logs:      map[string]string{},
 		logErrs:   map[string]error{},
+		reviews:   map[engine.ReviewKind]reviewAnswer{},
 	}
+}
+
+// withReview scripts the response of every review of a kind.
+func (f *fakeClient) withReview(kind engine.ReviewKind, resp engine.ReviewResponse, err error) *fakeClient {
+	f.reviews[kind] = reviewAnswer{resp: resp, err: err}
+	return f
+}
+
+// withCaller scripts the identity the server reports for the caller.
+func (f *fakeClient) withCaller(username string) *fakeClient {
+	return f.withReview(engine.ReviewSelfSubjectIdentity, engine.ReviewResponse{Status: 200, Object: &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{"userInfo": map[string]any{"username": username}},
+	}}}, nil)
+}
+
+// withListEveryResource scripts the response to the question whether the
+// caller may list every resource.
+func (f *fakeClient) withListEveryResource(allowed bool) *fakeClient {
+	return f.withReview(engine.ReviewSelfSubjectAccess, engine.ReviewResponse{Status: 200, Object: &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{"allowed": allowed},
+	}}}, nil)
 }
 
 func (f *fakeClient) withObject(gvr schema.GroupVersionResource, ns, name string, obj *unstructured.Unstructured) *fakeClient {
@@ -247,7 +287,14 @@ var (
 	_ engine.ServerVersionProvider = (*fakeFactory)(nil)
 )
 
-func (*fakeClient) PostReview(context.Context, engine.ReviewRequest) (engine.ReviewResponse, error) {
+func (f *fakeClient) PostReview(_ context.Context, req engine.ReviewRequest) (engine.ReviewResponse, error) {
+	spec, _, _ := unstructured.NestedMap(req.Object.Object, "spec")
+	f.mu.Lock()
+	f.reviewCalls = append(f.reviewCalls, reviewCall{kind: req.Kind, spec: spec})
+	f.mu.Unlock()
+	if a, ok := f.reviews[req.Kind]; ok {
+		return a.resp, a.err
+	}
 	return engine.ReviewResponse{}, errors.New("PostReview not scripted in this fake")
 }
 

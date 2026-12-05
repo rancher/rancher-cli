@@ -91,6 +91,7 @@ func TestCommandSitesFullCallback(t *testing.T) {
 	s := newCommandSitesServer(t)
 	globalRoles := []string{"admin:Administrator", "user-base:User-Base"}
 	users := []string{"alice", "bob", "sameid:sameid (Same Id)", "u-alice:alice (Alice Smith)", "u-badname:bad name!", "u-bob:bob"}
+	userIDs := []string{"sameid:sameid (Same Id)", "u-alice:alice (Alice Smith)", "u-badname:bad name!", "u-bob:bob", "u-nopids:nopids"}
 	credentials := []string{"aws-prod", "cc-abc12", "cc-collide", "cc-dup1", "cc-dup2", "cc-hostile", "cc-noannotation", "marker-only"}
 	// The ids a mutation that takes a cloud credential accepts, with the
 	// display name as the description: cc-abc12 is left out, because it is
@@ -361,6 +362,13 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "create user --global-role= equals form", words: []string{"create", "user", "alice"}, cur: "--global-role=", want: []string{"--global-role=admin:Administrator", "--global-role=user-base:User-Base"}, hits: map[string]int{globalRolesPath: 1}},
 		{name: "create user --global-role repeated", words: []string{"create", "user", "alice", "--global-role", "admin", "--global-role"}, want: globalRoles, hits: map[string]int{globalRolesPath: 1}},
 		{name: "create user --global-role with the network off", words: []string{"create", "user", "alice", "--global-role"}, noNet: true, hits: map[string]int{}},
+		// get token and get management-token --user
+		{name: "get token --user", words: []string{"get", "token", "--user"}, want: userIDs, hits: map[string]int{mgmtUsersPath: 1}},
+		{name: "get management-token --user", words: []string{"get", "management-token", "--user"}, want: userIDs, hits: map[string]int{mgmtUsersPath: 1}},
+		{name: "get tokens --user= equals form", words: []string{"get", "tokens"}, cur: "--user=", want: []string{"--user=sameid:sameid (Same Id)", "--user=u-alice:alice (Alice Smith)", "--user=u-badname:bad name!", "--user=u-bob:bob", "--user=u-nopids:nopids"}, hits: map[string]int{mgmtUsersPath: 1}},
+		{name: "get token --user with the network off", words: []string{"get", "token", "--user"}, noNet: true, hits: map[string]int{}},
+		{name: "token --user offers nothing", words: []string{"token", "--user"}, hits: map[string]int{}},
+		{name: "auth get-token --user-id offers nothing", words: []string{"auth", "get-token", "--user-id"}, hits: map[string]int{}},
 		{name: "create user --description is no global role site", words: []string{"create", "user", "alice", "--description"}, hits: map[string]int{}},
 		{name: "create user username is no completion site", words: []string{"create", "user"}, hits: map[string]int{}},
 		// the oidc-client secret name

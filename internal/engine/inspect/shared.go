@@ -39,6 +39,7 @@ const (
 	sectionRolesProjects   = "rolesProjects"
 	sectionLogs            = "logs"
 	sectionMachines        = "machines"
+	sectionManagementToken = "managementToken"
 	sectionMembers         = "members"
 	sectionMetrics         = "metrics"
 	sectionNamespaces      = "namespaces"
@@ -47,6 +48,7 @@ const (
 	sectionPods            = "pods"
 	sectionProvisioning    = "provisioning"
 	sectionRegistration    = "registration"
+	sectionToken           = "token"
 	sectionUsage           = "usage"
 )
 
@@ -79,6 +81,7 @@ var sectionTargetRules = map[string]targetRule{
 	sectionRolesProjects:   targetNone,
 	sectionLogs:            targetToken,
 	sectionMachines:        targetNone,
+	sectionManagementToken: targetNone,
 	sectionMembers:         targetNone,
 	sectionMetrics:         targetNone,
 	sectionNamespaces:      targetNone,
@@ -87,6 +90,7 @@ var sectionTargetRules = map[string]targetRule{
 	sectionPods:            targetNone,
 	sectionProvisioning:    targetNone,
 	sectionRegistration:    targetNone,
+	sectionToken:           targetNone,
 	sectionUsage:           targetNone,
 }
 

@@ -1,6 +1,7 @@
 package complete
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/engine"
@@ -106,4 +107,61 @@ func TestUserIDSourceDescribesWithTheLookupFieldsOnly(t *testing.T) {
 	]}`)
 	got := UserIDSource().Complete(t.Context(), s.Conn(1), completion.Request{})
 	assert.Equal(t, map[string]string{"u-1": "alice (Alice Smith)"}, got.Descriptions)
+}
+
+// TestUserIDFlagSourceClaimsTheFlagValueAlone asserts the source claims the
+// --user value with a management need, no cluster need and one listing,
+// and declines the positional and every other flag.
+func TestUserIDFlagSourceClaimsTheFlagValueAlone(t *testing.T) {
+	t.Parallel()
+	for _, req := range []completion.Request{
+		{Flag: "user"},
+		{Flag: "user", Cluster: "prod", Tail: []string{"--selector", "app=web"}},
+	} {
+		reqs, ok := UserIDFlagSource().Claim(req)
+		require.True(t, ok, "%+v", req)
+		assert.Equal(t, completion.ManagementListing(), reqs, "%+v", req)
+	}
+	for _, req := range []completion.Request{
+		{},
+		{Index: 0},
+		{Flag: "selector"},
+		{Flag: "user-id"},
+		{Flag: "as"},
+	} {
+		_, ok := UserIDFlagSource().Claim(req)
+		assert.False(t, ok, "%+v", req)
+	}
+}
+
+// TestUserIDFlagSourceCompletesTheUserIDs asserts completion of --user offers
+// the ids that completion of the user argument offers.
+func TestUserIDFlagSourceCompletesTheUserIDs(t *testing.T) {
+	t.Parallel()
+	s := completiontest.NewFixed(t, `{"items":[
+		{"metadata":{"name":"u-alice"},"username":"alice","principalIds":["local://u-alice"]},
+		{"metadata":{"name":"u-sys"},"username":"system-svc","principalIds":["system://u-sys"]}
+	]}`)
+	got := UserIDFlagSource().Complete(t.Context(), s.Conn(1), completion.Request{Flag: "user"})
+	assert.Equal(t, []string{"u-alice"}, got.Names)
+	assert.Equal(t, []string{"/k8s/clusters/local/apis/management.cattle.io/v3/users"}, s.Requested())
+}
+
+// TestUserIDFlagSourceOffersNoValueTheFlagRefuses asserts completion of --user
+// never offers an id that is not a label value (the flag matches the id as
+// one), while completion of the user argument still offers it.
+func TestUserIDFlagSourceOffersNoValueTheFlagRefuses(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 64)
+	s := completiontest.NewFixed(t, `{"items":[
+		{"metadata":{"name":"u-alice"},"username":"alice"},
+		{"metadata":{"name":"`+long+`"},"username":"bob"},
+		{"metadata":{"name":"`+strings.Repeat("b", 63)+`"},"username":"carol"}
+	]}`)
+	got := UserIDFlagSource().Complete(t.Context(), s.Conn(1), completion.Request{Flag: "user"})
+	assert.Equal(t, []string{"u-alice", strings.Repeat("b", 63)}, got.Names)
+	assert.NotContains(t, got.Descriptions, long)
+
+	all := UserIDSource().Complete(t.Context(), s.Conn(1), completion.Request{})
+	assert.Contains(t, all.Names, long)
 }

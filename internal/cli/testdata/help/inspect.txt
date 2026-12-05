@@ -9,7 +9,7 @@ COMMANDS:
    deployment, deployments, deploy:  Inspect a deployment and the pods it selects
    pod, pods, po:                    Inspect a pod: owners, metrics, and container logs
    project, projects:                Inspect a project: namespaces, members, resource quota, and usage
-   user, users:                      Inspect a user: id and names, groups, and role bindings at global, cluster and project level
+   user, users:                      Inspect a user: id and names, groups, role bindings at global, cluster and project level, and tokens
 
 FLAGS:
    --help, -h  show help

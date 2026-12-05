@@ -7503,6 +7503,11 @@
           "type": "string"
         },
         {
+          "desc": "list only the management-tokens of the user with this `id`; omit for all users; if you may not list another user's management-tokens, you get an empty list or a refusal",
+          "name": "user",
+          "type": "string"
+        },
+        {
           "desc": "wait for the resource to reach its default wait condition, or --for, before returning",
           "name": "wait",
           "type": "bool"
@@ -8983,6 +8988,11 @@
           "type": "string"
         },
         {
+          "desc": "list only the tokens of the user with this `id`; omit for all users; if you may not list another user's tokens, you get an empty list or a refusal",
+          "name": "user",
+          "type": "string"
+        },
+        {
           "desc": "wait for the resource to reach its default wait condition, or --for, before returning",
           "name": "wait",
           "type": "bool"
@@ -9479,14 +9489,14 @@
       "auth": true,
       "commandType": "readOnly",
       "contract": "internal",
-      "desc": "If you cannot read part of the data, the command still exits 0: each section it could not read in full is named in data.degraded ({section, state, code, target}), and each entry has one warning. Finding the user and reading it are required: the command fails when any of them fails; every other section can be unavailable. The argument accepts a user id, a username, or a user principal (local://<id>, <provider>_user://<id>). An argument that is not a principal is matched by user id, then by username. A display name is never matched: when the value is the display name of one or more users and the user id or username of no user, the command fails with NOT_FOUND and lists those users with their user ids. data.user carries id, username, displayName, enabled, principals, created, and system, plus everything Rancher records per user in UserAttributes: groups (the group memberships as Rancher last refreshed them, which also happens at login; a flat array of {principal, displayName, provider}), lastLogin, lastRefresh and needsRefresh (when Rancher last refreshed the user's group memberships, and whether they need a refresh), disableAfter and deleteAfter (per-user values that override the disable-inactive-user-after and delete-inactive-user-after settings), and extra (extra information for audit logs, listed by provider, then key, with a list of values for each key; Rancher writes principalid and username today). These fields are read together: when reading the UserAttributes fails for any reason other than the object not existing (a user who has never logged in has none), all of them are left out of the output - never shown as an empty list - and the failure is recorded in data.degraded; on a successful read, an optional field that is left out was not set. data.roles.{global,clusters,projects} lists the role bindings that exist for the user or any of their group principals. They show which role bindings exist and do not say what the user can do; only the server can answer that, and this command does not ask it. Each row has the same fields as a member row in inspect cluster and inspect project (principal, displayName, role, binding (the name of the GlobalRoleBinding, ClusterRoleTemplateBinding or ProjectRoleTemplateBinding), and system); clusters and projects group the rows by cluster or project, with a displayName when it can be looked up for that entry. A project entry has project, which is <cluster id>:<project id> (the form --project takes), and cluster, the cluster id. Roles can be bound to the user's groups; when reading the groups fails, all three role sections are left out too (they could not be complete) and are recorded in data.degraded with groups.",
+      "desc": "If you cannot read part of the data, the command still exits 0: each section it could not read in full is named in data.degraded ({section, state, code, target}), and each entry has one warning. Finding the user and reading it are required: the command fails when any of them fails; every other section can be unavailable. The argument accepts a user id, a username, or a user principal (local://<id>, <provider>_user://<id>). An argument that is not a principal is matched by user id, then by username. A display name is never matched: when the value is the display name of one or more users and the user id or username of no user, the command fails with NOT_FOUND and lists those users with their user ids. data.user carries id, username, displayName, enabled (true or false: a User with no enabled field is enabled, which is Rancher's default for the field), principals, created, and system, plus everything Rancher records per user in UserAttributes: groups (the group memberships as Rancher last refreshed them, which also happens at login; a flat array of {principal, displayName, provider}), lastLogin, lastRefresh and needsRefresh (when Rancher last refreshed the user's group memberships, and whether they need a refresh), disableAfter and deleteAfter (per-user values that override the disable-inactive-user-after and delete-inactive-user-after settings), and extra (extra information for audit logs, listed by provider, then key, with a list of values for each key; Rancher writes principalid and username today). These fields are read together: when reading the UserAttributes fails for any reason other than the object not existing (a user who has never logged in has none), all of them are left out of the output - never shown as an empty list - and the failure is recorded in data.degraded; on a successful read, an optional field that is left out was not set. data.roles.{global,clusters,projects} lists the role bindings that exist for the user or any of their group principals. They show which role bindings exist and do not say what the user can do; only the server can answer that, and this command does not ask it. Each row has the same fields as a member row in inspect cluster and inspect project (principal, displayName, role, binding (the name of the GlobalRoleBinding, ClusterRoleTemplateBinding or ProjectRoleTemplateBinding), and system); clusters and projects group the rows by cluster or project, with a displayName when it can be looked up for that entry. A project entry has project, which is <cluster id>:<project id> (the form --project takes), and cluster, the cluster id. Roles can be bound to the user's groups; when reading the groups fails, all three role sections are left out too (they could not be complete) and are recorded in data.degraded with groups. data.tokens lists the user's tokens of both kinds: token (an ext.cattle.io Token, listed by get tokens) and managementToken (a management.cattle.io v3 Token, listed by get management-tokens). Each kind is {total, items}. total is how many tokens of that kind the user has; items lists 25 of them at most, in the order of their names. A token has name, description, kind (ext.cattle.io only), authProvider (v3 only), clusterName, enabled, expired, expiresAt and lastUsedAt. It never has the token's value. expired of a v3 token is worked out from its ttl and creation time, as Rancher works it out for its API. A kind that cannot be read is left out of data.tokens and recorded in data.degraded as token or managementToken; a kind with no tokens has total 0 and an empty items list. Rancher lists only your own ext tokens unless you may list every resource. The command asks the server who you are and, for a user other than you, whether you may list every resource. When you may not, or either question fails, token is left out and recorded in data.degraded, with the code RBAC when you may not.",
       "group": "inspect",
       "name": "inspect user",
       "serverAccess": "read",
       "shape": "text",
       "stability": "beta",
       "toolset": "core",
-      "usage": "Inspect a user: id and names, groups, and role bindings at global, cluster and project level"
+      "usage": "Inspect a user: id and names, groups, role bindings at global, cluster and project level, and tokens"
     },
     {
       "auth": true,

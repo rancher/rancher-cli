@@ -51,8 +51,14 @@ func newUserCmdFake(c *fakeClient) *userCmd {
 	return newUserCmdFakeRoot(c, &fakeRoot{})
 }
 
+// newUserCmdFakeRoot gives a client with no scripted reviews a caller, u-admin,
+// who may list every resource. A test that does not look at tokens then needs
+// no review script.
 func newUserCmdFakeRoot(c *fakeClient, root *fakeRoot) *userCmd {
 	root.attrSource = c
+	if len(c.reviews) == 0 {
+		c.withCaller("u-admin").withListEveryResource(true)
+	}
 	return &userCmd{clients: &fakeFactory{client: c}, roots: fakeRoots{rc: root}}
 }
 
@@ -247,16 +253,19 @@ func TestInspectUserGroupsForbiddenBlocksAllThreeHeldSections(t *testing.T) {
 	assert.Contains(t, res.Text, "GLOBAL: unavailable")
 }
 
-func TestInspectUserEnabledTriState(t *testing.T) {
+// TestInspectUserEnabledIsAlwaysWritten asserts data.user.enabled is a bool in
+// the result and is in the JSON, true or false: a User with no enabled field
+// is enabled, as Rancher's default says, and only an explicit false is
+// disabled.
+func TestInspectUserEnabledIsAlwaysWritten(t *testing.T) {
 	userKind, grbKind, crtbKind, prtbKind, _ := userGVR()
 	tests := []struct {
 		name       string
 		mutate     func(*unstructured.Unstructured)
-		wantNil    bool
 		wantVal    bool
 		wantMarker bool
 	}{
-		{name: "absent means enabled", mutate: func(*unstructured.Unstructured) {}, wantNil: true},
+		{name: "absent means enabled", mutate: func(*unstructured.Unstructured) {}, wantVal: true},
 		{name: "explicit true", mutate: func(u *unstructured.Unstructured) { u.Object["enabled"] = true }, wantVal: true},
 		{name: "explicit false", mutate: func(u *unstructured.Unstructured) { u.Object["enabled"] = false }, wantVal: false, wantMarker: true},
 	}
@@ -274,14 +283,14 @@ func TestInspectUserEnabledTriState(t *testing.T) {
 			res, err := cmd.Execute(t.Context(), input{args: []string{"u-abc"}}, nil)
 			require.NoError(t, err)
 			r := res.Data.(userResult)
-			if tt.wantNil {
-				assert.Nil(t, r.User.Enabled)
-				assert.Contains(t, res.Text, "enabled: true", "the card states the effective value even when the wire omits the field")
-				assert.NotContains(t, res.Text, "[disabled]")
-				return
+			assert.Equal(t, tt.wantVal, r.User.Enabled)
+			raw, err := json.Marshal(res.Data)
+			require.NoError(t, err)
+			var wire struct {
+				User map[string]any `json:"user"`
 			}
-			require.NotNil(t, r.User.Enabled)
-			assert.Equal(t, tt.wantVal, *r.User.Enabled)
+			require.NoError(t, json.Unmarshal(raw, &wire))
+			assert.Equal(t, tt.wantVal, wire.User["enabled"], "the field is present in the JSON, true or false")
 			if tt.wantMarker {
 				assert.Contains(t, res.Text, "enabled: false")
 				assert.Contains(t, res.Text, "[disabled]")
@@ -551,9 +560,8 @@ func TestInspectUserMalformedProjectBindingSurfacesWarning(t *testing.T) {
 // line - plus the strip invariant and the inactive-style identity.
 func TestStyleUserTextStripInvariant(t *testing.T) {
 	t.Parallel()
-	disabled := false
 	r := userResult{
-		User: userIdentity{ID: "u-1", Username: "alice", System: true, Enabled: &disabled},
+		User: userIdentity{ID: "u-1", Username: "alice", System: true},
 		Roles: rolesResult{
 			Global: &[]rbac.MemberRow{{Principal: "local://u-1", Role: "admin", Binding: "grb-1"}},
 			Clusters: &[]rolesCluster{{Cluster: "c-1", DisplayName: "prod", Roles: []rbac.MemberRow{
@@ -562,6 +570,10 @@ func TestStyleUserTextStripInvariant(t *testing.T) {
 			Projects: &[]rolesProject{{Project: "p-1", Roles: []rbac.MemberRow{
 				{Principal: "local://u-1", Role: "project-member", Binding: "prtb-1"},
 			}}},
+		},
+		Tokens: tokensResult{
+			Token:           &userTokenList{Total: 1, Items: []userToken{{Name: "token-a", Enabled: true}}},
+			ManagementToken: &userTokenList{},
 		},
 	}
 	own := map[string]bool{"local://u-1": true}
@@ -580,7 +592,11 @@ func TestStyleUserTextStripInvariant(t *testing.T) {
 	assert.Contains(t, styled, "\x1b[1m  GLOBAL\x1b[0m\n")
 	assert.Contains(t, styled, "\x1b[1m  CLUSTER prod (c-1)\x1b[0m\n")
 	assert.Contains(t, styled, "\x1b[1m  PROJECT p-1\x1b[0m\n")
+	assert.Contains(t, styled, "\x1b[1mTOKENS\x1b[0m\n")
+	assert.Contains(t, styled, "\x1b[1m  TOKEN\x1b[0m\n")
+	assert.Contains(t, styled, "\x1b[1m  MANAGEMENT-TOKEN: none\x1b[0m\n")
 	assert.NotContains(t, styled, "\x1b[1m    admin", "a role row must not be styled")
+	assert.NotContains(t, styled, "\x1b[1m    token-a", "a token row must not be styled")
 }
 
 // TestStyleUserTextGroupRowNeverTakesSubheaderBold asserts the role

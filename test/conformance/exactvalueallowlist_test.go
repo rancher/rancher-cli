@@ -188,6 +188,7 @@ var evFilterRows = []evFilterRow{
 	{"internal/engine/inspect.renderMembersSection", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
 	{"internal/engine/inspect.renderProjectText", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
 	{"internal/engine/inspect.renderRoleRow", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
+	{"internal/engine/inspect.renderTokenRow", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
 	{"internal/engine/inspect.renderUserGroups", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
 	{"internal/engine/inspect.renderUserIdentity", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
 	{"internal/engine/inspect.scopeLabel", evFilterValue, false, "", "a scope id the server sent"},

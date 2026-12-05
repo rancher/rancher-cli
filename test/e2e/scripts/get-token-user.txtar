@@ -1,0 +1,90 @@
+env RANCHER_CLI_URL=$TEST_RANCHER_URL
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+
+# A user and two v3 tokens: one of that user (its label has the user id, and
+# its ttl of one millisecond has run out) and one of another user.
+exec rancher create resource -f user.yaml --apply --yes
+seedobj management.cattle.io/v3/tokens . mtoken-of-user.yaml
+seedobj management.cattle.io/v3/tokens . mtoken-of-other.yaml
+
+# --user lists the tokens of that user and no other.
+exec rancher get management-token --user u-tok1 -o json
+jsonquery stdout 'data.#' 1
+jsonquery stdout 'data.0.metadata.name' tok-of-user
+
+# A user with no token of the kind: an empty list, not an error.
+exec rancher create resource -f user-none.yaml --apply --yes
+exec rancher get management-token --user u-tok3 -o json
+jsonquery stdout 'data.#' 0
+
+# An id that no user has is NOT_FOUND; the username names the id.
+! exec rancher get management-token --user u-nobody -o json
+jsonquery stderr data.error.code NOT_FOUND
+! exec rancher get management-token --user tokuser -o json
+jsonquery stderr data.error.code NOT_FOUND
+jsonquery stderr data.error.candidates.0.id u-tok1
+
+# A value that cannot be an id is refused or NOT_FOUND,
+# and never reaches the server as a selector.
+! exec rancher get management-token --user 'u-tok1,app=web' -o json
+jsonquery stderr data.error.code VALIDATION
+! exec rancher get management-token --user 'tok user' -o json
+jsonquery stderr data.error.code NOT_FOUND
+
+# inspect user lists the token of that user in both forms.
+exec rancher inspect user u-tok1 -o json
+jsonquery stdout 'data.tokens.managementToken.total' 1
+jsonquery stdout 'data.tokens.managementToken.items.0.name' tok-of-user
+jsonquery stdout 'data.tokens.managementToken.items.0.authProvider' local
+jsonquery stdout 'data.tokens.managementToken.items.0.enabled' true
+jsonquery stdout 'data.tokens.managementToken.items.0.expired' true
+jsonquery stdout 'data.tokens.token.total' 0
+jsonquery stdout 'data.user.enabled' true
+exec rancher inspect user u-tok1
+stdout 'TOKENS'
+stdout 'MANAGEMENT-TOKEN'
+stdout 'tok-of-user'
+stdout '\[expired\]'
+
+-- user.yaml --
+apiVersion: management.cattle.io/v3
+kind: User
+metadata:
+  name: u-tok1
+displayName: Token User
+username: tokuser
+principalIds:
+  - local://u-tok1
+
+-- user-none.yaml --
+apiVersion: management.cattle.io/v3
+kind: User
+metadata:
+  name: u-tok3
+displayName: No Token User
+username: notokenuser
+principalIds:
+  - local://u-tok3
+
+-- mtoken-of-user.yaml --
+apiVersion: management.cattle.io/v3
+kind: Token
+metadata:
+  name: tok-of-user
+  labels:
+    authn.management.cattle.io/token-userId: u-tok1
+userId: u-tok1
+authProvider: local
+ttl: 1
+description: e2e-user-token
+
+-- mtoken-of-other.yaml --
+apiVersion: management.cattle.io/v3
+kind: Token
+metadata:
+  name: tok-of-other
+  labels:
+    authn.management.cattle.io/token-userId: u-tok2
+userId: u-tok2
+authProvider: local
+description: e2e-other-token

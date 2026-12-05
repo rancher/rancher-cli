@@ -45,8 +45,12 @@ access and is never combined with `--cluster`. No other flag selects clusters. `
 workspace.
 
 Kept on purpose: the flags of `auth get-token` and `token`, which are the flags of the `exec` block of a kubeconfig;
-Rancher writes them, and existing kubeconfig files have them. `--current-context` makes one of the clusters the
-command selects the current context of the kubeconfig it writes; it never selects a cluster.
+Rancher writes them, and existing kubeconfig files have them. The `user` row of the concept table names two concepts:
+`--user` of `token`, the kubeconfig user name, and `--user` of `get token` and `get management-token`, a Rancher user id.
+`--user-id` of `auth get-token` is a flag of the exec block and takes a Rancher user id, like `--user` on `get token`
+and `get management-token`. It keeps its name because Rancher writes it into kubeconfig files that already exist.
+`--current-context` makes one of the clusters the command selects the current context of the kubeconfig it writes; it
+never selects a cluster.
 
 Checked by: `TestEveryFlagNameIsInTheConceptTable` (internal/cli/surfaceconventions_test.go)
 
@@ -65,7 +69,9 @@ commands (the install location, which coding-agent harnesses call a scope); `--f
 `node drain` (kubectl drain); `--profile` names a profile, not kubectl's `--profile` (the profile to
 capture) or the `--profile` of `kubectl debug`; `--from-file` takes `<field>=<path>` on `create cloud-credential` and `patch
 cloud-credential` (the field of the credential) and `[key=]path` on `create secret` (the form of `kubectl create
-secret generic`), and `-` as the path reads stdin.
+secret generic`), and `-` as the path reads stdin; `--user` on `get token` and `get management-token` is the id of the Rancher user whose
+tokens the command lists. `--user` of the `token` command is a kubeconfig user name, as in kubectl; Rancher generates
+the name.
 
 Not checked yet: a test is added with one shared description per flag name used on two or more commands.
 

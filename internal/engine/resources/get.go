@@ -4,6 +4,7 @@ package resources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,10 +14,13 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/projects"
+	usercomplete "github.com/rancher/rancher-cli/internal/engine/user/complete"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/runtime/completion"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Flag names shared across the generic verbs. Flag generation (getFlags),
@@ -41,6 +45,9 @@ const (
 	// as flagIncludeSystem: a delete or patch addresses one named object.
 	// Exported for the bespoke get overrides that mirror this descriptor.
 	FlagSelector = "selector"
+	// FlagUser lists only the objects of one user. It is generated only on
+	// kinds with a UserLabel, on the get path only.
+	FlagUser = "user"
 )
 
 const defaultWaitTimeout = 120 * time.Second
@@ -67,7 +74,11 @@ func NewGet(k kinds.Kind, clients engine.ClusterClientFactory, enrich ...GetEnri
 	if k.ServerTable && len(enrich) > 0 {
 		panic("resources.NewGet: " + k.Key + " is a ServerTable kind and takes no enrichers")
 	}
-	return &getCmd{k: k, clients: clients, enrich: enrich}
+	c := getCmd{k: k, clients: clients, enrich: enrich}
+	if k.UserLabel != "" {
+		return &userGetCmd{c}
+	}
+	return &c
 }
 
 // enrichWarnings runs every enricher against obj, collecting every warning
@@ -82,12 +93,26 @@ func (c getCmd) enrichWarnings(ctx context.Context, obj *unstructured.Unstructur
 	return out
 }
 
+// userGetCmd is the generated get of a kind with a UserLabel: the get, and the
+// live completion of its --user value.
+type userGetCmd struct{ getCmd }
+
+// LiveSource completes the --user value with the ids of the users. It claims no
+// other site: the name positional and the other flags complete through the
+// sources of the surface.
+func (userGetCmd) LiveSource() completion.Source { return usercomplete.UserIDFlagSource() }
+
 func (c getCmd) Describe() runtime.Descriptor {
 	// --selector sits with the routing flags, ahead of the named-only wait
 	// trio getFlags appends last, so help reads list flags then wait flags.
 	flags := getFlags(c.k)
 	flags = slices.Insert(flags, len(flags)-3, runtime.ArgSpec{Name: FlagSelector, Type: "string", Aliases: []string{"l"},
 		Desc: "filter a list by Kubernetes label `selector`, e.g. app=web,tier!=cache (kubectl's -l)"})
+	if c.k.UserLabel != "" {
+		flags = slices.Insert(flags, len(flags)-3, runtime.ArgSpec{Name: FlagUser, Type: "string",
+			Desc: "list only the " + kinds.Plural(c.k.Name) + " of the user with this `id`; omit for all users; " +
+				"if you may not list another user's " + kinds.Plural(c.k.Name) + ", you get an empty list or a refusal"})
+	}
 	desc := c.k.GetDesc
 	if c.k.SystemFilter != nil {
 		flags = append(flags, runtime.ArgSpec{Name: flagIncludeSystem, Type: "bool",
@@ -218,6 +243,16 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	if err != nil {
 		return runtime.Result{}, err
 	}
+	userID, userNotID, err := c.userFilter(in, named)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	if userID != "" && !userNotID {
+		labelSelector = joinSelectors(c.k.UserLabel+"="+userID, labelSelector)
+		if listSelector, err = ParseListSelector(c.k.Name, false, labelSelector); err != nil {
+			return runtime.Result{}, err
+		}
+	}
 	if !wait && in.IsSet(flagWait) && (forExpr != "" || timeoutStr != "") {
 		return runtime.Result{}, clierr.New(clierr.CodeValidation,
 			"--wait=false conflicts with "+givenWaitFlag(forExpr)+"; remove one")
@@ -249,6 +284,9 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	client, err := c.clients.Cluster(ctx, clusterID)
 	if err != nil {
 		return runtime.Result{}, err
+	}
+	if userNotID {
+		return runtime.Result{}, c.userNotFound(ctx, client, userID)
 	}
 	var tables engine.TableReader
 	if tt, ok := in.(runtime.TextTableInput); ok && c.k.ServerTable && tt.TextTable() {
@@ -376,6 +414,11 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 		viaSteve = true
 	}
 	items := inScopeItems(listed, scope)
+	if userID != "" && len(items) == 0 {
+		if err := c.requireUser(ctx, client, userID); err != nil {
+			return runtime.Result{}, err
+		}
+	}
 	var warnings []string
 	if viaSteve {
 		items, warnings = c.steveListAnswer(items, listSelector, clusterID, scope)
@@ -391,6 +434,66 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 		warnings = append(warnings, c.enrichWarnings(ctx, &items[i])...)
 	}
 	return runtime.Result{Kind: title + "List", Data: newTable(c.k, items, false), Warnings: warnings}, nil
+}
+
+// userFilter reads --user of a kind with a UserLabel and returns the user
+// id to list by, or "" when the flag is not typed. It refuses the flag on a get
+// of one object. It also refuses a value with a comma, an equals sign or an
+// exclamation mark, which would add requirements of its own to the selector.
+// A value that is not a label value for any other reason (a username with an
+// at sign or a space) can never be a user id. For it the second result is true,
+// the command sends no list, and Execute returns NOT_FOUND, and names the user
+// when one has that username. An empty value never gets here: the pipeline
+// refuses it first.
+func (c getCmd) userFilter(in runtime.Input, named bool) (string, bool, error) {
+	if c.k.UserLabel == "" || !in.IsSet(FlagUser) {
+		return "", false, nil
+	}
+	if named {
+		return "", false, clierr.New(clierr.CodeValidation,
+			"--"+FlagUser+" does not apply to a get of one "+c.k.Name+"; it returns that object, and the flag filters a list")
+	}
+	id := in.String(FlagUser)
+	if strings.ContainsAny(id, ",=!") {
+		return "", false, clierr.New(clierr.CodeValidation,
+			clierr.Text(fmt.Sprintf("--%s %q is not a user id; it has a comma, an equals sign or an exclamation mark", FlagUser, id),
+				clierr.Lead("; the id is the NAME column of: "), clierr.NewCommand("get users")))
+	}
+	return id, len(validation.IsValidLabelValue(id)) > 0, nil
+}
+
+// requireUser turns the empty list of a --user into NOT_FOUND when no user
+// has that id. Without this a typo would read as a user with no objects. When
+// the typed text is the username or display name of a user, the error names
+// that user's id. When the user exists, or the read is refused or fails, the
+// empty list is the result, except that a read stopped because the caller
+// canceled or the deadline passed is the command's error.
+func (c getCmd) requireUser(ctx context.Context, client engine.ClusterClient, id string) error {
+	userKind, ok := kinds.Lookup("user")
+	if !ok {
+		return nil
+	}
+	_, err := client.Get(ctx, userKind.GVR, "", id)
+	if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return err
+	}
+	if clierr.AsNotFound(err) == nil {
+		return nil
+	}
+	return c.userNotFound(ctx, client, id)
+}
+
+// userNotFound is the NOT_FOUND of an id that no user has. The users whose
+// username or display name is the typed text are its candidates (lookupHandle),
+// and the message names the user when the text is a username.
+func (c getCmd) userNotFound(ctx context.Context, client engine.ClusterClient, id string) error {
+	userKind, ok := kinds.Lookup("user")
+	if !ok {
+		return clierr.New(clierr.CodeNotFound, fmt.Sprintf("no user has the id %q", id))
+	}
+	notFound := clierr.New(clierr.CodeNotFound, fmt.Sprintf("no user has the id %q", id)).
+		WithHintCommand(clierr.NewCommand("get users"))
+	return lookupHandle(ctx, c.clients, client, userKind, "", id, notFound)
 }
 
 // inScope reports whether obj belongs to the project scope, nil meaning

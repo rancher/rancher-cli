@@ -33,7 +33,7 @@ outright.
 - `rancher inspect pod <name>` - status, owners, events, logs, metrics
 - `rancher inspect deployment <name>` - rollout + its pods (the pods its selector matches)
 - `rancher inspect project <name-or-id>` - project namespaces, workload counts, members, resource quota, usage
-- `rancher inspect user <id|username|principal>` - id and names, groups, and role bindings at global, cluster and project level; bindings that exist only, never permissions
+- `rancher inspect user <id|username|principal>` - id and names, groups, role bindings at global, cluster and project level, and tokens of both kinds; bindings that exist only, never permissions
 - `rancher usage` - capacity and consumption, grouped by `--by namespace|project|node|pod` and narrowed by `--namespace`/`--project`/`--node`; a `--namespace` or `--node` that matches no pods is read; a missing one is NOT_FOUND (a warning when you cannot read it, an RBAC error when you cannot list pods there)
 - `rancher images [--by image|workload] [--match substr]` - active-pod image inventory; repeatable `--match` substring-filters (OR), `--by workload` maps each image to its owning workload (CVE blast radius: `--match <affected-repo>: --by workload --all-clusters`)
 - `rancher get projects` - without `--cluster`, lists the projects you can read on every cluster; `rancher get project <id>` needs `--cluster`. Only `rancher images` takes `--all-clusters`.

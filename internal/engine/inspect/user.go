@@ -50,7 +50,7 @@ func (c *userCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:    "inspect user",
 		Aliases: k.Aliases,
-		Usage:   "Inspect a user: id and names, groups, and role bindings at global, cluster and project level",
+		Usage:   "Inspect a user: id and names, groups, role bindings at global, cluster and project level, and tokens",
 		Desc: degradedContractDesc +
 			"Finding the user and reading it are required: the command fails when any of them fails; " +
 			"every other section can be unavailable. " +
@@ -58,7 +58,8 @@ func (c *userCmd) Describe() runtime.Descriptor {
 			"An argument that is not a principal is matched by user id, then by username. " +
 			"A display name is never matched: when the value is the display name of one or more users and the user id " +
 			"or username of no user, the command fails with NOT_FOUND and lists those users with their user ids. " +
-			"data.user carries id, username, displayName, enabled, principals, created, and system, " +
+			"data.user carries id, username, displayName, enabled (true or false: a User with no enabled field " +
+			"is enabled, which is Rancher's default for the field), principals, created, and system, " +
 			"plus everything Rancher records per user in UserAttributes: groups (the group memberships " +
 			"as Rancher last refreshed them, which also happens at login; a flat array of {principal, displayName, " +
 			"provider}), lastLogin, lastRefresh and needsRefresh (when Rancher last refreshed the user's group " +
@@ -79,7 +80,19 @@ func (c *userCmd) Describe() runtime.Descriptor {
 			"with a displayName when it can be looked up for that entry. A project entry has project, which is " +
 			"<cluster id>:<project id> (the form --project takes), and cluster, the cluster id. " +
 			"Roles can be bound to the user's groups; when reading the groups fails, all three role sections " +
-			"are left out too (they could not be complete) and are recorded in data.degraded with groups.",
+			"are left out too (they could not be complete) and are recorded in data.degraded with groups. " +
+			"data.tokens lists the user's tokens of both kinds: token (an ext.cattle.io Token, listed by get tokens) " +
+			"and managementToken (a management.cattle.io v3 Token, listed by get management-tokens). " +
+			"Each kind is {total, items}. total is how many tokens of that kind the user has; items lists 25 of them at most, " +
+			"in the order of their names. A token has name, description, kind (ext.cattle.io only), " +
+			"authProvider (v3 only), clusterName, enabled, expired, expiresAt and lastUsedAt. It never has the token's value. " +
+			"expired of a v3 token is worked out from its ttl and creation time, as Rancher works it out for its API. " +
+			"A kind that cannot be read is left out of data.tokens and recorded in data.degraded as token or managementToken; " +
+			"a kind with no tokens has total 0 and an empty items list. " +
+			"Rancher lists only your own ext tokens unless you may list every resource. " +
+			"The command asks the server who you are and, for a user other than you, whether you may list every resource. " +
+			"When you may not, or either question fails, token is left out and recorded in data.degraded, " +
+			"with the code RBAC when you may not.",
 		CommandType: runtime.ReadOnly,
 		Args:        []runtime.ArgSpec{{Name: "user", Type: "string", Required: true, Desc: "id|username|principal"}},
 		Auth:        true,
@@ -104,7 +117,7 @@ func (c *userCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Promp
 	}
 	identity := userIdentityFrom(obj)
 
-	sec := newSections(ctx, sectionGroups, sectionRolesGlobal, sectionRolesClusters, sectionRolesProjects)
+	sec := newSections(ctx, sectionGroups, sectionRolesGlobal, sectionRolesClusters, sectionRolesProjects, sectionToken, sectionManagementToken)
 
 	groupPrincipals, blocked, err := userAttributes(ctx, steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), mgmt), sec, rs.UserID, &identity)
 	if err != nil {
@@ -123,9 +136,15 @@ func (c *userCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Promp
 		extraWarnings = roleWarnings
 	}
 
+	tokens, tokenWarnings, err := collectUserTokens(ctx, mgmt, sec, rs.UserID)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+
 	degraded, warnings := sec.Finalize()
 	warnings = append(warnings, extraWarnings...)
-	result := userResult{User: identity, Roles: roles, Degraded: degraded}
+	warnings = append(warnings, tokenWarnings...)
+	result := userResult{User: identity, Roles: roles, Tokens: tokens, Degraded: degraded}
 	text := renderUserText(result, rbac.OwnIdentitySet(rs.UserID, rs.PrincipalIDs))
 	return runtime.Result{
 		Kind:       "UserInspection",
@@ -387,10 +406,10 @@ func projectDisplayName(ctx context.Context, mgmt engine.ClusterClient, clusterI
 }
 
 // userIdentityFrom reads exactly what the User CRD exposes at its root
-// (norman-style: no spec/status nesting). Enabled preserves the raw
-// presence/absence distinction as an omitempty *bool on the wire; the
-// text card always states the effective value (absent means enabled);
-// only explicit false renders the disabled marker. System is the
+// (norman-style: no spec/status nesting). Enabled is always written, true
+// or false, on the wire and in the text: a User with no enabled field is
+// enabled (Rancher's default for the field, and what User.GetEnabled returns);
+// only an explicit false is disabled. System is the
 // user-store hide-system predicate (system:// principal), deliberately
 // narrower than the RBAC-facing engine.IsSystemPrincipal.
 func userIdentityFrom(obj *unstructured.Unstructured) userIdentity {
@@ -400,9 +419,9 @@ func userIdentityFrom(obj *unstructured.Unstructured) userIdentity {
 	if principals == nil {
 		principals = []string{}
 	}
-	var enabled *bool
+	enabled := true
 	if v, found, _ := unstructured.NestedBool(obj.Object, "enabled"); found {
-		enabled = &v
+		enabled = v
 	}
 	return userIdentity{
 		ID:          obj.GetName(),
@@ -434,7 +453,7 @@ type userIdentity struct {
 	ID           string                         `json:"id"`
 	Username     string                         `json:"username"`
 	DisplayName  string                         `json:"displayName,omitempty"`
-	Enabled      *bool                          `json:"enabled,omitempty"`
+	Enabled      bool                           `json:"enabled"`
 	Principals   []string                       `json:"principals"`
 	Created      string                         `json:"created"`
 	System       bool                           `json:"system,omitempty"`
@@ -476,11 +495,12 @@ type rolesResult struct {
 type userResult struct {
 	User     userIdentity     `json:"user"`
 	Roles    rolesResult      `json:"roles"`
+	Tokens   tokensResult     `json:"tokens"`
 	Degraded []sectionOutcome `json:"degraded,omitempty"`
 }
 
 // renderUserText is the default rendering: an IDENTITY block, a GROUPS
-// block, then a tri-state ROLE BINDINGS block per collector.
+// block, a tri-state ROLE BINDINGS block per collector, then a TOKENS block.
 // renderUserText receives the RESOLVE-TIME own-identity set - the same
 // snapshot heldRow classified against - never a set rebuilt from the
 // identity section's own, later Get: two reads of the same user can
@@ -491,6 +511,7 @@ func renderUserText(r userResult, own map[string]bool) clierr.Filtered {
 	renderUserIdentity(&b, r.User)
 	renderUserGroups(&b, r.User)
 	renderRoles(&b, r, own)
+	renderTokens(&b, r)
 	return b.Filtered()
 }
 
@@ -500,14 +521,14 @@ func renderUserText(r userResult, own map[string]bool) clierr.Filtered {
 // qualifiers) and the role sub-headers (dynamic scope labels, matched by
 // prefix below the ROLE BINDINGS header - see userRoleSubheaderPrefixes) are
 // handled separately in styleUserText.
-var userSectionHeaders = map[string]bool{"GROUPS": true, "ROLE BINDINGS": true}
+var userSectionHeaders = map[string]bool{"GROUPS": true, "ROLE BINDINGS": true, "TOKENS": true}
 
-// userRoleSubheaderPrefixes are the literal tokens renderRoles always emits
-// first for a role sub-header, whose full line varies (a scope label after
-// GLOBAL/CLUSTER/PROJECT, or ": unavailable" when that scope's read
-// failed). A role ROW never collides with these - it renders four-space
-// indented, not two.
-var userRoleSubheaderPrefixes = []string{"  GLOBAL", "  CLUSTER", "  PROJECT"}
+// userRoleSubheaderPrefixes are the literal line beginnings renderRoles and
+// renderTokens always emit for a sub-header, whose full line varies (a scope
+// label after GLOBAL/CLUSTER/PROJECT, or ": unavailable" or ": none" when that
+// scope's or kind's read failed or found nothing). A role or token ROW never
+// collides with these - it renders four-space indented, not two.
+var userRoleSubheaderPrefixes = []string{"  GLOBAL", "  CLUSTER", "  PROJECT", "  TOKEN", "  MANAGEMENT-TOKEN"}
 
 // styleUserText applies inspect user's bold spans to text, the plain
 // rendering renderUserText already produced: the USER header (always the
@@ -551,15 +572,12 @@ func renderUserIdentity(b *clierr.Builder, u userIdentity) {
 	if u.System {
 		header += " [system]"
 	}
-	if u.Enabled != nil && !*u.Enabled {
+	if !u.Enabled {
 		header += " [disabled]"
 	}
 	b.Printf("%s\n  id: %s\n  username: %s\n  displayName: %s\n",
 		header, u.ID, output.FilterValue(u.Username), output.FilterValue(u.DisplayName))
-	// Text always states the effective value: an absent wire field means
-	// enabled in Rancher, and the card should say so rather than stay
-	// silent. The wire keeps the raw presence/absence tri-state.
-	b.Printf("  enabled: %t\n", u.Enabled == nil || *u.Enabled)
+	b.Printf("  enabled: %t\n", u.Enabled)
 	b.Printf("  principals: %s\n  created: %s\n",
 		output.FilterValue(strings.Join(u.Principals, ", ")), output.FilterValue(u.Created))
 	switch {

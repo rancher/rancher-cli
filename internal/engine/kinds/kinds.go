@@ -274,6 +274,13 @@ type Kind struct {
 	// Matching: any element of the string array at Path has Prefix.
 	// Independent of the Columns axes: it filters rows, not cells.
 	SystemFilter *PrefixFilter
+	// UserLabel, when set, is the label whose value is the id of the user an
+	// object belongs to; Rancher sets it on every object of the kind and lists
+	// a user's objects by it. The generated get then takes --user, which
+	// lists the objects whose label has that value, and inspect user lists a
+	// user's objects of the kind the same way. validateKinds accepts it only
+	// on a Management row with no namespace and no ServerTable.
+	UserLabel string
 	// Capability is this kind's capability requirement (the zero value means
 	// none). Declared once here; get/patch/delete each copy it into their own
 	// Descriptor so the manifest, help, and runtime pipeline cannot drift.
@@ -1456,6 +1463,8 @@ var table = []Kind{
 		// get; the store responds to a caller without access to another user's
 		// object with NOT_FOUND, not 403.
 		DeleteNeedsGet: "the ext.cattle.io store checks the uid precondition in its own code",
+		// Rancher sets this label on every ext token and lists a user's tokens by it.
+		UserLabel: "cattle.io/user-id",
 		Columns: []Column{
 			// USER/KIND/EXPIRES/DESCRIPTION are plain strings on the wire;
 			// there is still no EXPIRED bool column - EXPIRES carries the
@@ -1481,6 +1490,8 @@ var table = []Kind{
 		GVR:    schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "tokens"},
 		Policy: NSNone, K8sKind: "Token", Scope: Management, Deletable: true, Sensitive: true,
 		Binding: safety.Binding{Contract: safety.ContractInternal, Stability: safety.Deprecated},
+		// Rancher sets this label on every v3 token and lists a user's tokens by it.
+		UserLabel: "authn.management.cattle.io/token-userId",
 		DeleteDesc: "When the token to delete is the token this command uses (from a login or RANCHER_CLI_TOKEN) and Rancher marks it as derived, the command sends the delete and does not wait: " +
 			"the server refuses every read made with a deleted token. The result is deletion started with a note: log in again or, " +
 			"if RANCHER_CLI_TOKEN holds the token, set it to another token or unset it. " +
@@ -1837,6 +1848,14 @@ func validateKinds(ts []Kind) error {
 			}
 			if k.SystemFilter.Label == "" {
 				return fmt.Errorf("kind %q SystemFilter has an empty Label", k.Key)
+			}
+		}
+		if k.UserLabel != "" {
+			if k.Scope != Management || k.Policy != NSNone || k.ServerTable {
+				return fmt.Errorf("kind %q sets UserLabel on a row that is not Management with no namespace, or that sets ServerTable", k.Key)
+			}
+			if len(validation.IsQualifiedName(k.UserLabel)) > 0 {
+				return fmt.Errorf("kind %q UserLabel %q is not a valid label key", k.Key, k.UserLabel)
 			}
 		}
 		if err := validateHandle(k); err != nil {

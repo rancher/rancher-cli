@@ -39,6 +39,7 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/inspect/usage.go:collectByNamespace":                    reasonWholeCluster,
 	"internal/engine/inspect/usage_node.go:collectByNode":                    reasonWholeCluster,
 	"internal/engine/inspect/usage_project.go:collectByProject":              "lists the namespaces of the cluster for usage --by project; a caller who cannot list them is refused",
+	"internal/engine/inspect/usertokens.go:collectUserTokens":                reasonAcrossTheCluster,
 	"internal/engine/observe/bundle.go:collectCluster":                       reasonAcrossTheCluster,
 	"internal/engine/observe/bundle.go:collectFeatures":                      reasonAcrossTheCluster,
 	"internal/engine/provisioning/cloudcredwrite.go:listClusters":            reasonAcrossTheCluster,

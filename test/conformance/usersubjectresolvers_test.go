@@ -37,6 +37,8 @@ var userLookups = map[string]string{
 	"internal/engine/inspect.systemPrincipalPrefix":  userLookupReadsByID + "reads the user kind row's system filter prefix, no user objects",
 	"internal/engine/inspect.userCmd.Describe":       userLookupReadsByID + "reads the user kind row's aliases for the command description",
 	"internal/engine/inspect.userCmd.Execute":        userLookupReadsByID + "resolves its argument through rbac.ResolveInspectUser, which has a row, then gets the User by the resolved id",
+	"internal/engine/resources.getCmd.userNotFound":  userLookupReadsByID + "the NOT_FOUND of a --user value that no user has as an id: it names the users whose username or display name is the typed text through lookupHandle, matches none by that text and never picks one",
+	"internal/engine/resources.getCmd.requireUser":   userLookupReadsByID + "gets the User whose id is the --user value of get token and get management-token; when none has that id, the NOT_FOUND names the users whose username or display name is the typed text and never picks one",
 	"internal/engine/rbac.resolveUserDisplayNames":   userLookupReadsByID + "lists users to show the display names of bindings' users and principals, matched by id and principal id",
 	"internal/engine/rbac/complete.completeSubjects": userLookupReadsByID + "offers ids and usernames for completion; the completion parity tests assert each value resolves to its user",
 	"internal/engine/user.userKind":                  userLookupReadsByID + "returns the user kind row for create user, no user objects",

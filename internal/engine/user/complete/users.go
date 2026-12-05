@@ -5,6 +5,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // UserIDSource is the user kind's name source on the generated verbs, on
@@ -18,11 +19,30 @@ func UserIDSource() completion.Source {
 	return completion.Source{Claim: claimUsers, Complete: completeUserIDs}
 }
 
+// UserIDFlagSource is the --user source of the generated get of a kind
+// whose objects belong to a user: the same ids as UserIDSource, claimed for
+// that flag alone. It offers only an id the flag accepts: the flag matches the
+// id as a label value, and an id that is not one (for example, over 63
+// characters) is left out.
+func UserIDFlagSource() completion.Source {
+	return completion.Source{Claim: claimUserIDFlag, Complete: completeUserIDs}
+}
+
 func claimUsers(completion.Request) (completion.Requirements, bool) {
 	return completion.ManagementListing(), true
 }
 
-func completeUserIDs(ctx context.Context, conn *completion.Connection, _ completion.Request) completion.Result {
+func claimUserIDFlag(req completion.Request) (completion.Requirements, bool) {
+	if req.Flag != "user" {
+		return completion.Requirements{}, false
+	}
+	return completion.ManagementListing(), true
+}
+
+func completeUserIDs(ctx context.Context, conn *completion.Connection, req completion.Request) completion.Result {
+	// The --user value is matched as a label value; an id that is not one is
+	// left out.
+	labelValueOnly := req.Flag == "user"
 	k, ok := kinds.ByKey("user")
 	if !ok {
 		return completion.Result{}
@@ -42,7 +62,7 @@ func completeUserIDs(ctx context.Context, conn *completion.Connection, _ complet
 		if k.SystemFilter.Matches(item) {
 			continue
 		}
-		if id := completion.ItemName(item); id != "" {
+		if id := completion.ItemName(item); id != "" && (!labelValueOnly || len(validation.IsValidLabelValue(id)) == 0) {
 			ids = append(ids, id)
 			if _, ok := descriptions[id]; !ok {
 				if d := completion.ItemDescription(item, paths); d != "" {
