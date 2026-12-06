@@ -197,30 +197,13 @@ type fieldWord struct {
 // flag, never by what the user typed: a pasted secret that has "=" splits into
 // a field part and a value part.
 func (w fieldWord) argument() string {
-	return fmt.Sprintf("the %s --%s", ordinal(w.position), w.flag)
+	return fmt.Sprintf("the %s --%s", clierr.Ordinal(w.position), w.flag)
 }
 
 // named writes the text for the field part of the argument: the name in the
 // argument, by its flag and position.
 func (w fieldWord) named() string {
 	return "the name in " + w.argument()
-}
-
-// ordinal returns n with its English suffix: 1st, 2nd, 3rd, 4th, 11th, 12th,
-// 13th, 21st. It takes the numbers of the arguments of a flag, from 1.
-func ordinal(n int) string {
-	suffix := "th"
-	if n%100 < 11 || n%100 > 13 {
-		switch n % 10 {
-		case 1:
-			suffix = "st"
-		case 2:
-			suffix = "nd"
-		case 3:
-			suffix = "rd"
-		}
-	}
-	return strconv.Itoa(n) + suffix
 }
 
 // splitFieldWords splits the occurrences of a flag into field and value. A
@@ -236,11 +219,11 @@ func splitFieldWords(flag string, words []secret.Value) ([]fieldWord, error) {
 		field, value, ok := w.Cut("=")
 		switch {
 		case !ok:
-			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s must be <field>=<%s>", ordinal(i+1), flag, valuePart))
+			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s must be <field>=<%s>", clierr.Ordinal(i+1), flag, valuePart))
 		case field.IsZero():
-			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s has an empty field name", ordinal(i+1), flag))
+			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s has an empty field name", clierr.Ordinal(i+1), flag))
 		case value.IsZero():
-			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s has an empty %s", ordinal(i+1), flag, valuePart))
+			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s has an empty %s", clierr.Ordinal(i+1), flag, valuePart))
 		}
 		out = append(out, fieldWord{flag: flag, field: field, value: value, position: i + 1})
 	}
@@ -390,7 +373,7 @@ func readFieldFlags(in runtime.Input) (sets, files []fieldWord, err error) {
 			if first.field.Equal(w.field) {
 				return nil, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf(
 					"the %s --%s and the %s --%s give the same field; give each field once",
-					ordinal(first.position), first.flag, ordinal(w.position), w.flag))
+					clierr.Ordinal(first.position), first.flag, clierr.Ordinal(w.position), w.flag))
 			}
 		}
 	}
@@ -542,7 +525,7 @@ func readWords(src engine.FileSource, d cloudcredfields.Driver, sets, files []fi
 		fromStdin := path == "-"
 		value, err := secret.Read(src.Read, path)
 		if err != nil {
-			return nil, nil, clierr.New(clierr.CodeValidation, engine.UnreadableFileText(w.argument(), fromStdin, err))
+			return nil, nil, clierr.New(clierr.CodeValidation, clierr.UnreadableFileText(w.argument(), fromStdin, err))
 		}
 		cleaned, problem, trimmed := cleanValue(f, value, true)
 		if err := valueProblemError(problem, f, w.origin(fromStdin)); err != nil {

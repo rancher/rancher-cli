@@ -1,9 +1,6 @@
 package engine
 
-import (
-	"errors"
-	"io/fs"
-)
+import "errors"
 
 // ErrFileIsTerminal is the error of a ValueFile for a path that opens to a
 // terminal: reading it would wait for typed input.
@@ -33,22 +30,4 @@ type ValueFile interface {
 	// reached by a path such as /dev/stdin. A character device never is, and
 	// on Windows only a regular file is.
 	WasStdin(path string) bool
-}
-
-// UnreadableFileText is the text of the refusal of a file, or of stdin, that
-// cannot be read. argument is the text that names the --from-file argument by
-// its flag and position, such as "--from-file argument #2" or "the 2nd
-// --from-file". The text never quotes what the user typed, because a path that
-// names no file may be a pasted secret. For a file the text adds the reason the
-// operating system gives, never the path; the reason differs between operating
-// systems. fromStdin is true when the argument read stdin.
-func UnreadableFileText(argument string, fromStdin bool, err error) string {
-	if fromStdin {
-		return "cannot read stdin for " + argument
-	}
-	text := argument + " cannot be read"
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		text += ": " + pe.Err.Error()
-	}
-	return text
 }

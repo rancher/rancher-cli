@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -108,7 +109,7 @@ type files map[string]string
 func (f files) Read(p string) ([]byte, error) {
 	b, ok := f[p]
 	if !ok {
-		return nil, os.ErrNotExist
+		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
 	}
 	return []byte(b), nil
 }

@@ -592,7 +592,8 @@ func TestPatchReadsOpsFromPatchFile(t *testing.T) {
 		"cluster": "prod", "namespace": "ns1", "patch-file": "absent.json",
 	}})
 	requireValidation(t, err)
-	require.ErrorContains(t, err, `cannot read patch "absent.json"`)
+	require.ErrorContains(t, err, "--patch-file cannot be read: file does not exist")
+	assert.NotContains(t, err.Error(), "absent.json")
 }
 
 func TestPatchInvalidOpsRejected(t *testing.T) {

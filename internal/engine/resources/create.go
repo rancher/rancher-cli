@@ -280,7 +280,7 @@ func (c *createCmd) readAndResolve(path string) (*unstructured.Unstructured, kin
 	b, err := c.src.Read(path)
 	if err != nil {
 		return nil, kinds.Kind{}, clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("cannot read manifest %q: %v", path, err))
+			clierr.UnreadableFileText("--"+flagFilename, path == "-", err))
 	}
 	b = engine.DropLeadingByteOrderMarks(b)
 	n, derr := countDocs(b)

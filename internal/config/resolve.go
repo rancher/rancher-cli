@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -128,7 +129,8 @@ func IsDefaultDir(dir string) (bool, error) {
 
 // ResolveCA turns a --cacert value or config CA (pem-or-path) into a PEM
 // string. An inline PEM (has a BEGIN header) passes through; anything else is
-// a file path.
+// a file path. The error of a file that cannot be read is a *CAFileError, which
+// never has the path.
 func ResolveCA(s string) (string, error) {
 	if s == "" {
 		return "", nil
@@ -138,10 +140,71 @@ func ResolveCA(s string) (string, error) {
 	}
 	data, err := os.ReadFile(s)
 	if err != nil {
-		return "", fmt.Errorf("reading CA file %q: %w", s, err)
+		return "", newCAFileError(err)
 	}
 	return string(data), nil
 }
+
+// CAFileError is the error of ResolveCA for a CA file that cannot be read. It
+// has the reason the operating system gives and never the path, because a
+// value that names no file may be a pasted secret. It is not a clierr.Error:
+// each caller gives it the code it gives any other failure.
+type CAFileError struct {
+	reason error
+	// source is the text that says where the CA came from, when the error
+	// comes from ResolveCAFrom; empty for ResolveCA.
+	source string
+}
+
+// newCAFileError keeps the operation and the reason of a path error, with the
+// path removed. An error that is not a path error gives a CAFileError with no
+// reason.
+func newCAFileError(err error) *CAFileError {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return &CAFileError{reason: &fs.PathError{Op: pe.Op, Err: pe.Err}}
+	}
+	return &CAFileError{}
+}
+
+func (e *CAFileError) Error() string {
+	if e.source != "" {
+		return clierr.UnreadableFileText(e.source, false, e.reason)
+	}
+	return clierr.UnreadableFileText("the CA file", false, e.reason)
+}
+
+// Unwrap returns the path error without its path; errors.Is finds
+// fs.ErrNotExist and the like through it.
+func (e *CAFileError) Unwrap() error { return e.reason }
+
+// Name is the text that says where a CA came from: the flag,
+// RANCHER_CLI_CACERT, or the profile or kubectl login that saves it.
+func (s CASource) Name() string {
+	switch s.Kind {
+	case CASourceVariable:
+		return EnvCACert
+	case CASourceEntry:
+		return "the CA of " + EntryLabel(s.Entry)
+	case CASourceFlag, CASourceLoginFlag:
+		return "--cacert"
+	}
+	return "the CA file"
+}
+
+// ResolveCAFrom is ResolveCA for a CA that has a known source. The error of a
+// file that cannot be read names that source and gives the reason the operating
+// system gives, never the path (clierr.UnreadableFileText).
+func ResolveCAFrom(selector string, source CASource) (string, error) {
+	pem, err := ResolveCA(selector)
+	if cafe, unreadable := errors.AsType[*CAFileError](err); unreadable {
+		return "", &CAFileError{reason: cafe.reason, source: source.Name()}
+	}
+	return pem, err
+}
+
+// ResolveCA is ResolveCAFrom for the CA of the connection: the file of
+// RANCHER_CLI_CACERT, or the CA the profile saves.
+func (e Effective) ResolveCA() (string, error) { return ResolveCAFrom(e.CA, e.CASource) }
 
 // SameServerURL reports whether a and b address the same server. Defined as
 // equality of credhelper.CanonicalServerURL outputs - the one server-identity

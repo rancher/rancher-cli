@@ -206,7 +206,7 @@ func (c patchCmd) decodePatch(in runtime.Input) (patchDoc, error) {
 	case file != "":
 		b, err := c.src.Read(file)
 		if err != nil {
-			return patchDoc{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("cannot read patch %q: %v", file, err))
+			return patchDoc{}, clierr.New(clierr.CodeValidation, clierr.UnreadableFileText("--"+flagPatchFile, file == "-", err))
 		}
 		raw = engine.DropLeadingByteOrderMarks(b)
 	default:

@@ -104,6 +104,7 @@ func TestRevokesConnectWithTheCAOfTheEntry(t *testing.T) {
 			n := notRevoked(t, rep, login.Ref.Name)
 			assert.Equal(t, "failed", n.Reason)
 			assert.Contains(t, n.Error, tc.wantErrContains)
+			assert.NotContains(t, n.Error, "missing.pem", "the note never has the path the variable names")
 		})
 	}
 }

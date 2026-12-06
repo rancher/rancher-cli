@@ -173,7 +173,7 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 	// from the stored server - every command sharing this choke point, not
 	// just kubeconfig, so there is nothing kubeconfig-specific left to check
 	// here.
-	caPEM, err := config.ResolveCA(eff.CA)
+	caPEM, err := eff.ResolveCA()
 	if err != nil {
 		return runtime.Result{}, err
 	}

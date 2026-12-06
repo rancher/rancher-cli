@@ -342,6 +342,7 @@ func secretRows() []secretRow {
 	)
 
 	add(cloudCredentialPathRows()...)
+	add(connectingPathRows()...)
 
 	bad := map[string]string{
 		"a scalar that does not fit its tag": secretManifest("!!int " + c),
@@ -622,10 +623,10 @@ var secretValueFlags = map[string]secretValueFlag{
 	"set":              {reason: "a field=value pair; a credential field is refused"},
 	"url":              {reason: "a server URL; one that has a user name or password is refused", kind: secretKindPublic},
 	"server":           {reason: "a server URL; one that has a user name or password is refused", kind: secretKindPublic},
-	"cacert":           {reason: "the path or PEM text of a CA certificate, public data", kind: secretKindPublic},
-	"cacerts":          {reason: "the path or PEM text of CA certificates, public data", kind: secretKindPublic},
-	"filename":         {reason: "a path, or - for stdin", kind: secretKindPublic},
-	"patch-file":       {reason: "a path, or - for stdin", kind: secretKindPublic},
+	"cacert":           {reason: "the path or PEM text of a CA certificate; a path that cannot be read is named by the flag or the variable and never by the path, which may be a pasted secret"},
+	"cacerts":          {reason: "the path of CA certificates; a path that cannot be read is named by the flag and never by the path, which may be a pasted secret"},
+	"filename":         {reason: "a path, or - for stdin; a path that cannot be read is named by the flag and never by the path, which may be a pasted secret"},
+	"patch-file":       {reason: "a path, or - for stdin; a path that cannot be read is named by the flag and never by the path, which may be a pasted secret"},
 	"credential-store": {reason: "the name of a credential store, or exec:<name>", kind: secretKindPublic},
 	"user-id":          {reason: "a Rancher user id", kind: secretKindPublic},
 	"auth-provider":    {reason: "an auth config name, or an auth provider type", kind: secretKindPublic},
@@ -1909,6 +1910,12 @@ var secretStringFlags = map[string]string{
 	"create machine-config --set":  "machine config fields; a credential field is refused; stays a string: the values go into the machine config object, which the kind's redaction hides",
 	"create secret --from-literal": "key=value pairs of Secret data; stays a string: the values go into the Secret object, which the kind's redaction hides",
 	"patch * --patch":              "a JSON patch decoded into the object; the kind's redaction hides secret fields",
+	"create resource --filename":   "the path of a manifest; stays a string: it is a path, and the error for a file that cannot be read names the flag, never the path",
+	"patch * --patch-file":         "the path of a patch; stays a string: it is a path, and the error for a file that cannot be read names the flag, never the path",
+	"auth login --cacert":          "the path or text of a CA certificate; stays a string: it is a path, and the error for a file that cannot be read names the flag, never the path",
+	"auth get-token --cacert":      "the path or text of a CA certificate; stays a string: it is a path, and the error for a file that cannot be read names the flag, never the path",
+	"auth set-server-ca --cacert":  "the path or text of a CA certificate; stays a string: it is a path, and the error for a file that cannot be read names the flag, never the path",
+	"token --cacerts":              "the path of CA certificates; stays a string: it is a path, and the error for a file that cannot be read names the flag, never the path",
 }
 
 // secretStringFlagMatches reports whether the entry key of secretStringFlags
@@ -2008,6 +2015,11 @@ var secretFlagForms = map[string]secretFlagForm{
 	"create cloud-credential --set": {reason: "a public field only; a secret field is refused and goes in --from-file"},
 	"patch cloud-credential --set":  {reason: "a public field only; a secret field is refused and goes in --from-file"},
 	"create machine-config --set":   {reason: "a credential field is refused; a machine config takes no secret"},
+	"create resource --filename":    {reason: "it is the file form: the manifest is read from the file, or from stdin with -"},
+	"auth login --cacert":           {reason: "a CA certificate is public; the flag takes the text itself or the path of a file to read"},
+	"auth get-token --cacert":       {reason: "a CA certificate is public; the flag takes the text itself or the path of a file to read"},
+	"auth set-server-ca --cacert":   {reason: "a CA certificate is public; the flag takes the text itself or the path of a file to read"},
+	"token --cacerts":               {reason: "a CA certificate is public; the flag takes the path of a file to read"},
 }
 
 // secretFlagFormGaps reports each flag of a command in cmds that has a row in

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ type mapFileSource map[string][]byte
 func (m mapFileSource) Read(path string) ([]byte, error) {
 	b, ok := m[path]
 	if !ok {
-		return nil, fmt.Errorf("no such file: %s", path)
+		return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
 	}
 	return b, nil
 }

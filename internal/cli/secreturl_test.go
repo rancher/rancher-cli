@@ -79,6 +79,9 @@ type secretStored struct {
 	// stubCA saves the stub's CA on the entry, so an unguarded dial reaches
 	// the stub.
 	stubCA bool
+	// ca is the CA the entry saves, a path or PEM text; {pem} stands for the
+	// stub's certificate.
+	ca string
 	// token records a token the CLI created for the entry and stores a login
 	// for it, so a revoke has something to send.
 	token bool
@@ -129,6 +132,9 @@ func writeSecretStored(t *testing.T, dir string, st secretStored, fill func(stri
 	e := config.Server{URL: fill(st.url), CacheBindingID: "b-" + cmp.Or(st.name, "x")}
 	if st.stubCA {
 		e.CA = fill("{pem}")
+	}
+	if st.ca != "" {
+		e.CA = fill(st.ca)
 	}
 	for _, rec := range st.records {
 		rec.Server = fill(rec.Server)

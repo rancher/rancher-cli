@@ -2,6 +2,9 @@ package provider
 
 import (
 	"encoding/pem"
+	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -245,4 +248,21 @@ func TestRancherVersionTrailingSlashURL(t *testing.T) {
 	got, err := RancherVersion(t.Context(), eff)
 	require.NoError(t, err)
 	assert.Equal(t, "v2.15.0", got)
+}
+
+// TestRancherVersionNamesTheVariableOfACAFileItCannotRead asserts a CA that is
+// the path of a file that cannot be read is refused with the name of its
+// source and the reason the operating system gives, before any request, and the
+// path is in no part of the error.
+func TestRancherVersionNamesTheVariableOfACAFileItCannotRead(t *testing.T) {
+	t.Parallel()
+	missing := filepath.Join(t.TempDir(), "s3cretpath9")
+	_, readErr := os.ReadFile(missing)
+	pathErr, ok := errors.AsType[*fs.PathError](readErr)
+	require.True(t, ok)
+	eff := config.Effective{URL: "https://rancher.invalid", CA: missing, CASource: config.CASource{Kind: config.CASourceVariable}}
+
+	_, err := RancherVersion(t.Context(), eff)
+	require.EqualError(t, err, "RANCHER_CLI_CACERT cannot be read: "+pathErr.Err.Error())
+	assert.NotContains(t, fmt.Sprintf("%v %+v", err, err), "s3cretpath9")
 }

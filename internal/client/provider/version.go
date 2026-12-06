@@ -61,7 +61,7 @@ type ServerInfo struct {
 // construction, the CA resolution, and the malformed-body/non-200
 // classification.
 func fetchVersionResponse(ctx context.Context, eff config.Effective) (rancherVersionResponse, error) {
-	caPEM, err := config.ResolveCA(eff.CA)
+	caPEM, err := eff.ResolveCA()
 	if err != nil {
 		return rancherVersionResponse{}, err
 	}

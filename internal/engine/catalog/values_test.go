@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -159,15 +160,46 @@ func TestReadValuesRefusals(t *testing.T) {
 	}
 }
 
-// TestReadValuesUnreadableFile asserts an unreadable file is VALIDATION
-// naming the path as typed, a Windows path included, whatever the OS says.
+// TestReadValuesUnreadableFile asserts an unreadable file is VALIDATION. The
+// text names the --values argument by its position, gives the reason the
+// operating system gives and has no part of the path, a Windows path or the
+// canary included.
 func TestReadValuesUnreadableFile(t *testing.T) {
 	t.Parallel()
-	for _, p := range []string{`C:\work\v.yaml`, "missing.yaml"} {
-		_, err := ReadValues(files{}, []string{p}, false)
-		require.ErrorContains(t, err, "cannot read the --values file "+clierr.ShellQuote(p))
-		assert.Equal(t, clierr.CodeValidation, clierr.From(err).Code)
+	for _, tc := range []struct {
+		name  string
+		paths []string
+		want  string
+	}{
+		{"a Windows path", []string{`C:\work\v.yaml`}, "the 1st --values cannot be read: file does not exist"},
+		{"a missing path", []string{"missing.yaml"}, "the 1st --values cannot be read: file does not exist"},
+		{"the canary", []string{canary}, "the 1st --values cannot be read: file does not exist"},
+		{"the second of two, the first is read", []string{"v.yaml", canary}, "the 2nd --values cannot be read: file does not exist"},
+		{"the eleventh", append(slices.Repeat([]string{"v.yaml"}, 10), canary), "the 11th --values cannot be read: file does not exist"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ReadValues(files{"v.yaml": "a: 1\n"}, tc.paths, false)
+			ce := clierr.From(err)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.Equal(t, tc.want, ce.Message)
+			for _, p := range tc.paths {
+				if p != "v.yaml" {
+					assert.NotContains(t, fmt.Sprintf("%v %+v", err, err), p)
+				}
+			}
+		})
 	}
+}
+
+// TestReadValuesUnreadableStdin asserts stdin that cannot be read is named by
+// the position of its argument.
+func TestReadValuesUnreadableStdin(t *testing.T) {
+	t.Parallel()
+	_, err := ReadValues(files{"v.yaml": "a: 1\n"}, []string{"v.yaml", "-"}, false)
+	ce := clierr.From(err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "cannot read stdin for the 2nd --values", ce.Message)
 }
 
 // TestReadValuesBOMAndCRLF asserts a UTF-8 byte order mark and CRLF line

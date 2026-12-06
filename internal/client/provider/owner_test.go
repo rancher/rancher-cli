@@ -93,6 +93,7 @@ func TestOwnerAndPreflightMapARESTConfigFailureAlike(t *testing.T) {
 			ce, ok := errors.AsType[*clierr.Error](call(missing))
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
+			assert.NotContains(t, ce.Message, "absent.pem", "the AUTH text never has the path of the CA file")
 			assert.Equal(t, "rancher auth login 'prod'", clierr.ExpandRemedies(ce.Hint, ""))
 			ce, ok = errors.AsType[*clierr.Error](call(config.Effective{}))
 			require.True(t, ok)

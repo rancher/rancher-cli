@@ -13,8 +13,12 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io/fs"
 	"math/big"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -622,4 +626,23 @@ func TestKubeconfigDirectEndpointOffIsUnchanged(t *testing.T) {
 	require.Len(t, kc.Contexts, 1)
 	assert.False(t, kc.AuthInfos["prod-c-abc"].Exec.ProvideClusterInfo)
 	assertOnlyMachineNotice(t, notices.String(), dir)
+}
+
+// TestKubeconfigNamesTheVariableOfACAFileItCannotRead asserts a RANCHER_CLI_CACERT
+// that is the path of a file that cannot be read is refused with the name of
+// the variable and the reason the operating system gives, and the path is in no
+// part of the error.
+func TestKubeconfigNamesTheVariableOfACAFileItCannotRead(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "s3cretpath9")
+	_, readErr := os.ReadFile(missing)
+	pathErr, ok := errors.AsType[*fs.PathError](readErr)
+	require.True(t, ok)
+	t.Setenv("RANCHER_CLI_URL", "https://env.example.com")
+	t.Setenv("RANCHER_CLI_CACERT", missing)
+	dir := t.TempDir()
+
+	cmd := newTestCommand(dir, config.NewFileStore(dir), stubFactory{})
+	_, err := cmd.(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cluster": "c-env"}}, nil)
+	require.EqualError(t, err, "RANCHER_CLI_CACERT cannot be read: "+pathErr.Err.Error())
+	assert.NotContains(t, fmt.Sprintf("%v %+v", err, err), "s3cretpath9")
 }

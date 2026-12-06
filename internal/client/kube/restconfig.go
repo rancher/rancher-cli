@@ -84,7 +84,7 @@ func RESTConfig(eff config.Effective, cluster string) (*rest.Config, error) {
 	// resolve through config.ResolveCA rather than using it as raw CAData, or
 	// a path-valued CA (from a stored `--cacert /path/to/ca.pem` login) never
 	// gets read and every cluster command fails to parse it as PEM.
-	caPEM, err := config.ResolveCA(eff.CA)
+	caPEM, err := eff.ResolveCA()
 	if err != nil {
 		return nil, err
 	}

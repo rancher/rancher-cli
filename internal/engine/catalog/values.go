@@ -86,12 +86,15 @@ func (v Values) request() *requestValues {
 // each over the ones before: maps merge key by key, any other value
 // replaces, and null is kept as a value to send. "-" reads stdin, at most
 // once, and is refused when stdin is a terminal. Every refusal is
-// VALIDATION and names the file as typed and at most a line number: no
-// error text of the YAML decoders, which can quote the file's content.
+// VALIDATION. The refusal of a file that cannot be read names the position of
+// its argument and gives the reason the operating system gives, never the
+// path: a path that names no file may be a pasted secret. Any other refusal
+// names the file as typed and at most a line number: no error text of the YAML
+// decoders, which can quote the file's content.
 func ReadValues(src engine.FileSource, paths []string, stdinTerminal bool) (Values, error) {
 	merged := map[string]any{}
 	stdin := false
-	for _, p := range paths {
+	for i, p := range paths {
 		if p == "-" {
 			if stdin {
 				return Values{}, clierr.New(clierr.CodeValidation, "--values - is given more than once; stdin can be read once")
@@ -103,7 +106,7 @@ func ReadValues(src engine.FileSource, paths []string, stdinTerminal bool) (Valu
 		}
 		b, err := src.Read(p)
 		if err != nil {
-			return Values{}, clierr.New(clierr.CodeValidation, "cannot read the --values file "+fileName(p))
+			return Values{}, clierr.New(clierr.CodeValidation, clierr.UnreadableFileText("the "+clierr.Ordinal(i+1)+" --"+flagValues, p == "-", err))
 		}
 		m, err := decodeValuesFile(p, b)
 		if err != nil {

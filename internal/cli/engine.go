@@ -225,7 +225,7 @@ func (f *clientFactory) Root() (engine.RootClient, error) {
 			f.rootErr = err
 			return
 		}
-		caPEM, err := config.ResolveCA(eff.CA)
+		caPEM, err := eff.ResolveCA()
 		if err != nil {
 			f.rootErr = err
 			return

@@ -586,6 +586,25 @@ refused with the `auth set-server-ca` remedy; the trust prompt is offered only
 for a URL no profile has. `auth set-server-ca <name> --cacert <file>` changes
 the saved CA of every profile at that profile's server.
 
+A command of the `ordinary commands` row of the table above, or `rancher
+kubeconfig`, that cannot read its CA file names the variable or the profile
+that gave the path and the reason the operating system gives, never the path,
+which may be a pasted secret: `RANCHER_CLI_CACERT cannot be read: <reason>`, or
+`the CA of profile '<name>' cannot be read: <reason>` for the CA a profile
+saves, or `the CA of kubectl login '<name>' cannot be read: <reason>` for the
+CA a kubectl login saves. The error is `GENERIC`, and `AUTH` for `rancher auth
+status`. The other commands that read the CA write their own text and show no
+path either. `auth login`, `auth get-token` and `rancher token` print `reading
+<where>: the file does not exist` (`VALIDATION`), or `reading <where>: the file
+cannot be read` when the file exists but cannot be read, where `<where>` is
+`RANCHER_CLI_CACERT`, `--cacert` (`--cacerts` for `rancher token`) or, for the
+CA a profile or a kubectl login saves, `the CA of profile '<name>'` or `the CA
+of kubectl login '<name>'` (`auth login` writes `reading the CA saved for
+profile '<name>': <that reason>; ...`). The revoke note of
+`auth logout`, `auth delete-token` and `auth delete-profile` prints `reading
+RANCHER_CLI_CACERT: the CA file cannot be read: <reason>`, and `the CA file
+cannot be read: <reason>` for the CA a profile saves.
+
 `RANCHER_CLI_CACERT` is not applied to a command that names a server other
 than the one `RANCHER_CLI_URL` names: a variable exported with
 `RANCHER_CLI_URL` is for that server. A variable exported alone applies to
@@ -1706,6 +1725,13 @@ replace with an empty path.
 the start of stdin (Windows PowerShell 5.1 sends one before piped text, and two
 when `$OutputEncoding` is `[System.Text.Encoding]::UTF8`), and at the start of a
 file given to `--patch-file`.
+
+A manifest or a patch file that cannot be read is refused with `VALIDATION`:
+`--filename cannot be read: <reason>` for `create resource -f` (long form
+`--filename`), and `--patch-file cannot be read: <reason>` for `patch`, or
+`cannot read stdin for --filename` and `cannot read stdin for --patch-file` when
+`-` names stdin. The text never has the path, which may be a pasted secret. The
+reason is the one the operating system gives and differs by platform.
 
 An operation of a JSON Patch that does not apply to the object (no value at the
 path, a failed `test`, an index past the end of a list) is refused with
@@ -2830,9 +2856,12 @@ is `[System.Text.Encoding]::UTF8`), and so does a file given to `--values`.
 There is no flag that takes a value on the command line. The preview lists the
 path of every value from your files (`values.auth.password: <hidden>`), never
 the value, except the registry host, for a chart that declares a registry path
-(below), where it shows the value sent when it is a string. An error about a
-values file names the file and at most a line number, never text from the
-file.
+(below), where it shows the value sent when it is a string. The error
+about a values file that cannot be read names the position of its `--values`
+argument and gives the reason the operating system gives, never the path, which
+may be a pasted secret: for example `the 2nd --values cannot be read: <reason>`,
+or `cannot read stdin for the 2nd --values` for `-`. Any other error about a
+values file names the file and at most a line number, never text from the file.
 
 **Values added by the CLI.** As the Rancher UI does, `app install` adds these
 values to every chart, each unless your files set a value on that path (a value

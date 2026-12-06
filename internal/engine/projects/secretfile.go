@@ -184,7 +184,7 @@ func readRefusal(w fileWord, fromStdin bool, err error) error {
 	case errors.Is(err, engine.ErrFileTooLarge):
 		return clierr.New(clierr.CodeValidation, origin(w, fromStdin)+" is larger than 1 MiB, the size limit of a Secret")
 	}
-	return clierr.New(clierr.CodeValidation, engine.UnreadableFileText(fmt.Sprintf("--from-file argument #%d", w.position), fromStdin, err))
+	return clierr.New(clierr.CodeValidation, clierr.UnreadableFileText(fmt.Sprintf("--from-file argument #%d", w.position), fromStdin, err))
 }
 
 // byteOrderMark is the kind of byte order mark the bytes of a value start with.

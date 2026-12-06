@@ -66,9 +66,8 @@ type jsonPatchAllowance struct {
 // the hits it covers. A different number of hits, a hit with no row and a row
 // with no hit fail the test.
 var jsonPatchHitAllowlist = map[string]jsonPatchAllowance{
-	"internal/engine/resources.patchCmd.decodePatch": {1, "formats the error of reading the user's own patch file; the JSON patch library is not involved"},
-	"internal/engine/resources.patchDoc.apply":       {1, "returns the merge patch result to its caller, which passes the error to the mapper only"},
-	"internal/engine/resources.patchDoc.runOps":      {1, "returns the library result to apply and to the search for the failing operation, which pass the error to the mapper only"},
+	"internal/engine/resources.patchDoc.apply":  {1, "returns the merge patch result to its caller, which passes the error to the mapper only"},
+	"internal/engine/resources.patchDoc.runOps": {1, "returns the library result to apply and to the search for the failing operation, which pass the error to the mapper only"},
 }
 
 // importsPath reports whether f imports the package at pkgPath.
