@@ -41,7 +41,32 @@ func completeReadableClusters(ctx context.Context, conn *completion.Connection, 
 		return completion.Result{}
 	}
 	names, displayNames := completion.IDsWithDisplayNames(clusterItems(list))
-	return completion.Result{Names: names, Descriptions: displayNames}
+	return completion.Result{Names: names, Descriptions: displayNames, Spellings: clusterSpellings(list, names, displayNames)}
+}
+
+// clusterSpellings gives, for each cluster whose display name is offered as a
+// value of its own, the display name and the id as the other whole value that
+// names it. A command line that has one leaves out the other, whatever the
+// length of the description that shows the display name beside the id. A
+// display name that is also the id of a cluster is not offered as a value of
+// its own, because it names that cluster; it is not a spelling.
+func clusterSpellings(list []completion.ClusterItem, names []string, displayNames map[string]string) map[string][]string {
+	offered := map[string]bool{}
+	for _, n := range names {
+		offered[n] = true
+	}
+	ids := map[string]bool{}
+	for _, c := range list {
+		ids[c.ID] = true
+	}
+	spellings := map[string][]string{}
+	for id, display := range displayNames {
+		if display != id && offered[display] && !ids[display] {
+			spellings[id] = []string{display}
+			spellings[display] = []string{id}
+		}
+	}
+	return spellings
 }
 
 func clusterItems(list []completion.ClusterItem) []map[string]any {

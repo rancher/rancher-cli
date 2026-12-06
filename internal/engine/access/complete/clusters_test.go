@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
@@ -71,6 +72,32 @@ func TestSteveClusterSourceCompletes(t *testing.T) {
 
 	bare := completion.NewConnection(http.DefaultClient, "tok", "https://rancher.invalid", false, 1)
 	assert.Empty(t, SteveClusterSource().Complete(t.Context(), bare, completion.Request{}).Names, "no lister fails closed")
+}
+
+// TestSteveClusterSourceGivesTheOtherWholeValueOfACluster asserts that each
+// cluster whose display name is offered gives that display name, whole, as the
+// other value for its id and the id for the display name, a display name of 60
+// characters included (the description that shows it beside the id is cut at
+// 56), and that an id with no offered display name gives none.
+func TestSteveClusterSourceGivesTheOtherWholeValueOfACluster(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	long := strings.Repeat("a", 60)
+	list := []completion.ClusterItem{{ID: "c-aaa11", DisplayName: "prod"}, {ID: "local", DisplayName: "local"},
+		{ID: "c-bbb22", DisplayName: "dup"}, {ID: "c-ccc33", DisplayName: "dup"}, {ID: "c-ddd44", DisplayName: long}}
+	got := SteveClusterSource().Complete(t.Context(), listerConn(list, nil, &calls), completion.Request{Index: 0})
+	assert.Equal(t, map[string][]string{
+		"c-aaa11": {"prod"}, "prod": {"c-aaa11"},
+		"c-ddd44": {long}, long: {"c-ddd44"},
+	}, got.Spellings)
+
+	// A display name that is the id of another cluster is not offered as a value
+	// of its own and is no spelling, whatever the order of the map.
+	for range 20 {
+		list = []completion.ClusterItem{{ID: "c-aaa11", DisplayName: "c-bbb22"}, {ID: "c-bbb22", DisplayName: "bee"}}
+		got = SteveClusterSource().Complete(t.Context(), listerConn(list, nil, &calls), completion.Request{Index: 0})
+		assert.Equal(t, map[string][]string{"c-bbb22": {"bee"}, "bee": {"c-bbb22"}}, got.Spellings)
+	}
 }
 
 // TestProjectsClusterSourceAddsTheLocalRowInIDOrder asserts the command's

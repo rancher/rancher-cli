@@ -53,7 +53,9 @@ func bareDashCountMessage(count int) string {
 // hint saying where a "-" goes, with no request to the server it is
 // pointed at and no file written; and that the same line without
 // --dry-run, the "-" last, is what it was before the rule: a positional
-// argument beyond the declared ones, refused as one. The commands are
+// argument beyond the declared ones, refused as one, except on a command
+// whose last argument repeats, where it is one more value; those commands are
+// exactly the gets of rule 21 of SURFACE.md. The commands are
 // built once; each leaf runs, under a new root per run, in a subtest of
 // its own. Not parallel: it sets the process environment and the captured
 // command line.
@@ -74,10 +76,14 @@ func TestEveryLeafRefusesWordsAfterABareDash(t *testing.T) {
 	leaves, _ := commandPaths(wr.root("v-test"), nil)
 	require.Len(t, leaves, len(m.Commands), "every command in the manifest is a visible leaf")
 
+	var repeating []string
 	for _, leaf := range leaves {
 		name := strings.Join(leaf, " ")
 		c, ok := byName[name]
 		require.True(t, ok, "leaf %q is in the manifest", name)
+		if runtime.RepeatsLastArg(c.Args) {
+			repeating = append(repeating, name)
+		}
 		format := "json"
 		if !(runtime.OutputPolicy{AllowedFormats: c.OutputPolicy}).Allows("json") {
 			format = ""
@@ -103,6 +109,9 @@ func TestEveryLeafRefusesWordsAfterABareDash(t *testing.T) {
 			}
 			assert.Equal(t, want, ce.Message, label)
 			assert.Equal(t, bareDashHint, ce.Hint, label)
+			if runtime.RepeatsLastArg(c.Args) {
+				return // the "-" last is one more value of the repeating argument
+			}
 
 			stderr, code = runOnce(t, wr.root("v-test"), last)
 			label = "rancher " + strings.Join(last, " ")
@@ -114,6 +123,7 @@ func TestEveryLeafRefusesWordsAfterABareDash(t *testing.T) {
 			assert.Equal(t, "rancher "+name+" --help", ce.Hint, label)
 		})
 	}
+	assert.ElementsMatch(t, surfaceKindGets(), repeating, "the commands whose last argument repeats")
 }
 
 // TestWordsAfterABareDashAreRefused asserts the refusal of a command line
@@ -285,8 +295,8 @@ func renderedBareDashError(t *testing.T, format, stderr string) cliError {
 // manifest from stdin and keeps the --dry-run after it (one dry-run
 // request, nothing created); a "-" after "--" is an argument and the
 // words after it are kept, so the extra one is refused as an extra
-// argument; a "-" that is the last word is a positional argument, as
-// before. Not parallel: it sets the process environment and the captured
+// argument (on a command whose last argument does not repeat); a "-" that
+// is the last word is a positional argument, as before. Not parallel: it sets the process environment and the captured
 // command line.
 func TestBareDashLinesTheRuleLeavesAlone(t *testing.T) {
 	restoreRawArgv(t)
@@ -312,19 +322,19 @@ func TestBareDashLinesTheRuleLeavesAlone(t *testing.T) {
 		assert.NotContains(t, requests, "POST /k8s/clusters/local/api/v1/namespaces?fieldManager=cli.rancher.io", "%s: nothing is created", label)
 	}
 
-	argv := []string{"get", "pods", "--cluster", "c1", "-o", "json", "--", "-", "x"}
+	argv := []string{"inspect", "pods", "--cluster", "c1", "-o", "json", "--", "-", "x"}
 	stderr, code, requests := run(t, "", argv...)
 	assert.Equal(t, 2, code)
 	assert.Empty(t, requests)
 	ce := renderedError(t, "json", stderr)
-	assert.Equal(t, "get pod takes at most 1 argument ([name]); unexpected argument 'x'", ce.Message, "rancher %s", strings.Join(argv, " "))
+	assert.Equal(t, "inspect pod takes 1 argument (<name>); unexpected argument 'x'", ce.Message, "rancher %s", strings.Join(argv, " "))
 
 	argv = []string{"get", "pods", "--cluster", "c1", "-o", "json", "-"}
 	stderr, code, requests = run(t, "", argv...)
 	assert.Equal(t, 2, code)
 	assert.Empty(t, requests)
 	ce = renderedError(t, "json", stderr)
-	assert.Equal(t, "--namespace is required when you give the name of one pod", ce.Message, "rancher %s: - is the pod name", strings.Join(argv, " "))
+	assert.Equal(t, "--namespace is required when you give pod names", ce.Message, "rancher %s: - is the pod name", strings.Join(argv, " "))
 }
 
 // TestScanTailStopsAtABareDash asserts how scanTail reads a "-": a word

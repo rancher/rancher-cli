@@ -1,8 +1,8 @@
 NAME:
-   rancher get node - List nodes or show one
+   rancher get node - List nodes or show the named ones
 
 USAGE:
-   rancher get node [flags] [name]
+   rancher get node [flags] [name...]
 
 FLAGS:
    --cluster id|name                 target cluster id|name

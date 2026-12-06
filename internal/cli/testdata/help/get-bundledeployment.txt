@@ -1,8 +1,8 @@
 NAME:
-   rancher get bundledeployment - List bundledeployments or show one
+   rancher get bundledeployment - List bundledeployments or show the named ones
 
 USAGE:
-   rancher get bundledeployment [flags] [name]
+   rancher get bundledeployment [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

@@ -105,6 +105,8 @@ type CapabilityResolver interface {
 }
 
 // ArgSpec describes a positional/named argument for the schema manifest.
+// The last argument of a command may have Type "stringSlice": it then takes
+// one value per word from its place to the end of the line (RepeatsLastArg).
 type ArgSpec struct {
 	Name     string   `json:"name"`
 	Type     string   `json:"type"`

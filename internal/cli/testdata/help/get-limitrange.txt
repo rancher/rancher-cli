@@ -1,8 +1,8 @@
 NAME:
-   rancher get limitrange - List limitranges or show one
+   rancher get limitrange - List limitranges or show the named ones
 
 USAGE:
-   rancher get limitrange [flags] [name]
+   rancher get limitrange [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

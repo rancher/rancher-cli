@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -138,23 +139,26 @@ func (f getFlagInput) names() []string {
 	return append(slices.Collect(maps.Keys(f.values())), slices.Collect(maps.Keys(f.bools()))...)
 }
 
-// getCase is a row of the get table with the flags it sets.
+// getCase is a row of the get table with the names and the flags it sets.
 type getCase struct {
 	scrubRow
+	names []string
 	flags getFlagInput
 }
 
-// getRow builds the row of one get command: one object by name, or a list
-// when named is false. The routing flags are always set.
-func getRow(k kinds.Kind, variant string, named bool, flags getFlagInput) getCase {
+// scrubSecondName is the object a row of several objects types first, before
+// scrubObjectName: the order typed differs from the sorted order.
+const scrubSecondName = "obj2"
+
+// getRow builds the row of one get command: the objects names names, or a
+// list when names is empty. The routing flags are always set.
+func getRow(k kinds.Kind, variant string, names []string, flags getFlagInput) getCase {
 	flags.cluster, flags.namespace = scrubCluster, "ns1"
 	if k.ProjectBackingNamespace {
 		flags.cluster = "" // a kind whose objects live in a project's backing namespace takes --cluster only with --project
 	}
-	var args []string
-	if named {
-		args = []string{scrubObjectName}
-	}
+	args := slices.Clone(names)
+	named := len(names) > 0
 	row := scrubRow{
 		command: "get " + k.Name, variant: variant, kind: k.Key, class: classEcho,
 		formats: getOutputFormats,
@@ -168,7 +172,7 @@ func getRow(k kinds.Kind, variant string, named bool, flags getFlagInput) getCas
 			f.list = getListItems(f, &key)
 		}
 	}
-	return getCase{scrubRow: row, flags: flags}
+	return getCase{scrubRow: row, names: args, flags: flags}
 }
 
 // getRowShowingPayload marks a row as one that shows the Secret payload on
@@ -183,20 +187,33 @@ func getRowShowingPayload(c getCase) getCase {
 	return c
 }
 
+// getVariants are the variants every kind row has a get row of: one object by
+// name, a list, and two objects by name. The fake responds to every read of the
+// row's kind with the planted values: each of the two objects carries every
+// value the redaction hides.
+var getVariants = []string{"one object", "list", "several objects"}
+
 // generatedGetRows are the rows of the get commands generated from the kind
-// table: one object by name and a list, per kind, except the commands the
+// table: one row of each of getVariants per kind, except the commands the
 // table lists as unrowed.
 func generatedGetRows() []getCase {
+	names := map[string][]string{
+		"one object":      {scrubObjectName},
+		"list":            nil,
+		"several objects": {scrubSecondName, scrubObjectName},
+	}
 	var rows []getCase
 	for _, k := range kinds.All() {
 		if _, ok := getUnrowedCommands["get "+k.Name]; ok {
 			continue
 		}
-		named, list := getRow(k, "one object", true, getFlagInput{}), getRow(k, "list", false, getFlagInput{})
-		if _, ok := getShownAllowlist[k.Key]; ok {
-			named, list = getRowShowingPayload(named), getRowShowingPayload(list)
+		for _, variant := range getVariants {
+			row := getRow(k, variant, names[variant], getFlagInput{})
+			if _, ok := getShownAllowlist[k.Key]; ok {
+				row = getRowShowingPayload(row)
+			}
+			rows = append(rows, row)
 		}
-		rows = append(rows, named, list)
 	}
 	return rows
 }
@@ -211,10 +228,10 @@ func flagGetRows() []getCase {
 		if !ok {
 			panic("no kind row " + key)
 		}
-		selector := getRow(k, "selector", false, getFlagInput{selector: "app=web"})
-		wait := getRow(k, "wait", true, getFlagInput{forExpr: "condition=Ready"})
+		selector := getRow(k, "selector", nil, getFlagInput{selector: "app=web"})
+		wait := getRow(k, "wait", []string{scrubObjectName}, getFlagInput{forExpr: "condition=Ready"})
 		if k.WaitDefault != "" {
-			wait = getRow(k, "wait", true, getFlagInput{wait: true})
+			wait = getRow(k, "wait", []string{scrubObjectName}, getFlagInput{wait: true})
 		}
 		wait.setup = func(f *scrubFake, _ *plantSet) { f.decorate = withReadyCondition }
 		for _, c := range []getCase{selector, wait} {
@@ -260,9 +277,10 @@ func TestGetRowsCoverEveryGetCommand(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-// TestGetRowsRunBothVariantsOfEveryKind asserts every kind row that has a
-// get command in the table has a row for one object and one for a list.
-func TestGetRowsRunBothVariantsOfEveryKind(t *testing.T) {
+// TestGetRowsRunEveryVariantOfEveryKind asserts every kind row that has a get
+// command in the table has one row of each of getVariants: one object, a list
+// and two objects.
+func TestGetRowsRunEveryVariantOfEveryKind(t *testing.T) {
 	counts := map[string]map[string]int{}
 	for _, r := range generatedGetRows() {
 		if counts[r.command] == nil {
@@ -274,7 +292,7 @@ func TestGetRowsRunBothVariantsOfEveryKind(t *testing.T) {
 		if _, ok := getUnrowedCommands["get "+k.Name]; ok {
 			continue
 		}
-		assert.Equal(t, map[string]int{"one object": 1, "list": 1}, counts["get "+k.Name], k.Name)
+		assert.Equal(t, map[string]int{"one object": 1, "list": 1, "several objects": 1}, counts["get "+k.Name], k.Name)
 	}
 }
 
@@ -569,6 +587,7 @@ func TestGetOutputHidesWhatThePreviewHides(t *testing.T) {
 						}
 					}
 					requireSelectorReached(t, row, run)
+					requireNamedObjectsInOrder(t, row, format, run)
 				})
 			}
 		}
@@ -589,11 +608,32 @@ func requireSelectorReached(t *testing.T, row getCase, run scrubRun) {
 			own = append(own, call)
 		}
 	}
-	if row.variant == "one object" || row.flags.wait || row.flags.forExpr != "" {
+	if len(row.names) > 0 || row.flags.wait || row.flags.forExpr != "" {
 		return
 	}
 	require.NotEmpty(t, own, "%s: the command listed nothing", row.name())
 	for _, call := range own {
 		assert.Equal(t, row.flags.selector, call.selector, "%s: the selector the list received", row.name())
 	}
+}
+
+// requireNamedObjectsInOrder asserts that a json row of two or more names
+// prints a list of exactly the named objects, in the order typed.
+func requireNamedObjectsInOrder(t *testing.T, row getCase, format string, run scrubRun) {
+	t.Helper()
+	if len(row.names) < 2 || format != "json" {
+		return
+	}
+	require.Nil(t, run.ce, "%s: the get failed", row.name())
+	var env struct {
+		Kind string           `json:"kind"`
+		Data []map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(run.stdout), &env), "%s: the data is a list", row.name())
+	var got []string
+	for _, obj := range env.Data {
+		got = append(got, (&unstructured.Unstructured{Object: obj}).GetName())
+	}
+	assert.Equal(t, row.names, got, "%s: the objects in the order typed", row.name())
+	assert.True(t, strings.HasSuffix(env.Kind, "List"), "%s: the kind of a list, got %q", row.name(), env.Kind)
 }

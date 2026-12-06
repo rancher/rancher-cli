@@ -1,8 +1,8 @@
 NAME:
-   rancher get clusterrolebinding - List clusterrolebindings or show one
+   rancher get clusterrolebinding - List clusterrolebindings or show the named ones
 
 USAGE:
-   rancher get clusterrolebinding [flags] [name]
+   rancher get clusterrolebinding [flags] [name...]
 
 FLAGS:
    --cluster id|name                 target cluster id|name

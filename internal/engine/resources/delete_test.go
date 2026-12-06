@@ -571,7 +571,7 @@ func TestDeleteAndPatchRequiredClusterDescDropsTheListAdvice(t *testing.T) {
 			if flags[i].Required {
 				assert.Equal(t, "cluster `id|name` of the "+name, flags[i].Desc)
 			} else {
-				assert.Equal(t, "cluster `id|name`; required to get one "+name+" by "+by+"; leave it out to list "+kinds.Plural(name)+" in every cluster", flags[i].Desc)
+				assert.Equal(t, "cluster `id|name`; required to get "+kinds.Plural(name)+" by "+by+"; leave it out to list "+kinds.Plural(name)+" in every cluster", flags[i].Desc)
 			}
 		}
 	}

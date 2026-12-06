@@ -78,7 +78,7 @@ func TestEmitResult(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, emitResult(tt.site, tt.res))
+			assert.Equal(t, tt.want, emitResult(t.Context(), tt.site, tt.res))
 		})
 	}
 }
@@ -127,7 +127,7 @@ func TestEmitResultDescriptions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := emitResult(tt.site, tt.res)
+			got := emitResult(t.Context(), tt.site, tt.res)
 			assert.Equal(t, tt.want, got)
 			for _, line := range got {
 				assert.NotContains(t, line, "\n")

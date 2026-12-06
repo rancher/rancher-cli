@@ -1,8 +1,8 @@
 NAME:
-   rancher get cronjob - List cronjobs or show one
+   rancher get cronjob - List cronjobs or show the named ones
 
 USAGE:
-   rancher get cronjob [flags] [name]
+   rancher get cronjob [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

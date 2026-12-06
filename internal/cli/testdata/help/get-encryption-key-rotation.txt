@@ -1,11 +1,11 @@
 NAME:
-   rancher get encryption-key-rotation - List encryption-key-rotations or show one
+   rancher get encryption-key-rotation - List encryption-key-rotations or show the named ones
 
 USAGE:
-   rancher get encryption-key-rotation [flags] [name]
+   rancher get encryption-key-rotation [flags] [name...]
 
 FLAGS:
-   --cluster id|name                 cluster id|name; required to get one encryption-key-rotation by name; leave it out to list encryption-key-rotations in every cluster
+   --cluster id|name                 cluster id|name; required to get encryption-key-rotations by name; leave it out to list encryption-key-rotations in every cluster
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)
    --help, -h                        show help
    --selector selector, -l selector  filter a list by Kubernetes label selector, e.g. app=web,tier!=cache (kubectl's -l)

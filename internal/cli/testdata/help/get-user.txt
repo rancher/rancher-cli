@@ -1,8 +1,8 @@
 NAME:
-   rancher get user - List users or show one
+   rancher get user - List users or show the named ones
 
 USAGE:
-   rancher get user [flags] [id]
+   rancher get user [flags] [id...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

@@ -1,8 +1,8 @@
 NAME:
-   rancher get namespace - List namespaces or show one
+   rancher get namespace - List namespaces or show the named ones
 
 USAGE:
-   rancher get namespace [flags] [name]
+   rancher get namespace [flags] [name...]
 
 FLAGS:
    --cluster id|name                 target cluster id|name

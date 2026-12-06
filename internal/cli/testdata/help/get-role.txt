@@ -1,8 +1,8 @@
 NAME:
-   rancher get role - List roles or show one
+   rancher get role - List roles or show the named ones
 
 USAGE:
-   rancher get role [flags] [name]
+   rancher get role [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

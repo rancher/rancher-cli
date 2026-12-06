@@ -855,7 +855,7 @@ func TestAdaptEntrySetsArgsUsageFromDescriptorArgs(t *testing.T) {
 	require.NotNil(t, getGroup)
 	pod := findCommand(getGroup.Commands, "pod")
 	require.NotNil(t, pod)
-	assert.Equal(t, "[name]", pod.ArgsUsage, "get pod's name argument is optional")
+	assert.Equal(t, "[name...]", pod.ArgsUsage, "get pod takes no name, one or several")
 
 	delGroup := findCommand(root.Commands, "delete")
 	require.NotNil(t, delGroup)

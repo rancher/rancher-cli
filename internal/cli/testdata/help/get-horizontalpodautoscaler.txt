@@ -1,8 +1,8 @@
 NAME:
-   rancher get horizontalpodautoscaler - List horizontalpodautoscalers or show one
+   rancher get horizontalpodautoscaler - List horizontalpodautoscalers or show the named ones
 
 USAGE:
-   rancher get horizontalpodautoscaler [flags] [name]
+   rancher get horizontalpodautoscaler [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

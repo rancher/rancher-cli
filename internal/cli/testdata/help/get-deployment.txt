@@ -1,8 +1,8 @@
 NAME:
-   rancher get deployment - List deployments or show one
+   rancher get deployment - List deployments or show the named ones
 
 USAGE:
-   rancher get deployment [flags] [name]
+   rancher get deployment [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

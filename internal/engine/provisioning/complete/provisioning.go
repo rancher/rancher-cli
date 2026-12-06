@@ -100,7 +100,7 @@ func completeCloudCredentials(ctx context.Context, conn *completion.Connection) 
 	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
 		return completion.Result{}
 	}
-	return completion.Result{Names: cloudCredentialNames(list.Items)}
+	return cloudCredentialNames(list.Items)
 }
 
 // completeCredentialIDs lists the Secrets of cattle-global-data and gives the
@@ -163,9 +163,13 @@ func credentialIDs(items []map[string]any) completion.Result {
 // credentialConfig- marker has a driver name in front of it - and each
 // display name (the field.cattle.io/name annotation) that is on exactly
 // one credential and is not itself an id, so a value offered never
-// resolves ambiguously. List order, each value once. Only metadata and
-// data KEY names are read; a data value never reaches a candidate.
-func cloudCredentialNames(items []map[string]any) []string {
+// resolves ambiguously. List order, each value once. Each id and display name
+// offered for one credential describes the other. Spellings has, whole, the
+// other values that name the same credential: its id and its display name,
+// each with and without the cattle-global-data: prefix. A command line that
+// has one of them leaves out the others. Only metadata and data KEY names are
+// read; a data value never reaches a candidate.
+func cloudCredentialNames(items []map[string]any) completion.Result {
 	type entry struct{ id, display string }
 	var entries []entry
 	ids := map[string]bool{}
@@ -188,12 +192,21 @@ func cloudCredentialNames(items []map[string]any) []string {
 		}
 	}
 	seen := map[string]bool{}
-	var out []string
+	out := completion.Result{Spellings: map[string][]string{}}
 	for _, e := range entries {
-		out = append(out, e.id)
+		out.Names = append(out.Names, e.id)
+		prefixed := cloudCredentialNamespace + ":" + e.id
+		out.Spellings[e.id] = []string{prefixed}
+		prefixedDisplay := cloudCredentialNamespace + ":" + e.display
 		if e.display != "" && displays[e.display] == 1 && !ids[e.display] && !seen[e.display] {
 			seen[e.display] = true
-			out = append(out, e.display)
+			out.Names = append(out.Names, e.display)
+			if out.Descriptions == nil {
+				out.Descriptions = map[string]string{}
+			}
+			out.Descriptions[e.id], out.Descriptions[e.display] = e.display, e.id
+			out.Spellings[e.id] = append(out.Spellings[e.id], e.display, prefixedDisplay)
+			out.Spellings[e.display] = []string{e.id, prefixed, prefixedDisplay}
 		}
 	}
 	return out

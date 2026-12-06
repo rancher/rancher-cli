@@ -49,13 +49,17 @@ func renderCommandCard(m Manifest, c SchemaCommand) string {
 }
 
 // argSummary renders the positional args for the usage line: <name> when
-// required, [name] otherwise; an enum lists its values in place of the name.
+// required, [name] otherwise; an enum lists its values in place of the name;
+// a repeating argument is [name...] or <name...>.
 func argSummary(args []ArgSpec) string {
 	var b strings.Builder
 	for _, a := range args {
 		token := a.Name
 		if len(a.Enum) > 0 {
 			token = strings.Join(a.Enum, "|")
+		}
+		if a.Type == "stringSlice" {
+			token += "..."
 		}
 		if a.Required {
 			b.WriteString(" <" + token + ">")

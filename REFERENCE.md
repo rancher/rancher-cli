@@ -1201,6 +1201,23 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
   selector itself to the list it gets back, as do `get` of clusters, projects,
   provisioning clusters, etcd snapshots, management nodes and namespaces when
   they read through the Steve API.
+- `get` takes one or more names of the kind (`get <kind> [name...]`), and so
+  does `get cloud-credential`. With two or more names it reads each name once,
+  in the order typed, and returns a list of the objects in that order (the
+  kind `<Kind>List`; with `-o json` the data is an array). A name given twice
+  and an empty name are refused with `VALIDATION`, and so are `--wait`,
+  `--for`, `--timeout`, `--selector`, `--include-system` and `--user` with two
+  or more names. Two names of one object (a project as
+  `<cluster id>:<project id>` and as the project id, a cluster by its display
+  name and by its id) are refused the same way, after the first of them is
+  read. When a name is not found, the command prints no object and fails with
+  `NOT_FOUND` (exit 4): for one missing name, with the error a `get` of that
+  name alone gives; for two or more, with one error that names them in the
+  order typed (the first five, then a count). Any other failure, such as a
+  refused read (`RBAC`, exit 6), stops the command, and its error is the only
+  one shown; the names after it are not read. Under `--project`, each name
+  given to `get namespaces` must be one of the project's namespaces. `patch`
+  and `delete` take one name.
 - The catalog kinds `clusterrepo`, `app` and `operation` (catalog.cattle.io)
   are read with `get`; a chart is installed, upgraded and uninstalled with
   `app install`, `app upgrade` and `app uninstall` (see "Installing, upgrading

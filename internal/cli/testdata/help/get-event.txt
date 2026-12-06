@@ -1,8 +1,8 @@
 NAME:
-   rancher get event - List events or show one
+   rancher get event - List events or show the named ones
 
 USAGE:
-   rancher get event [flags] [name]
+   rancher get event [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

@@ -1,8 +1,8 @@
 NAME:
-   rancher get token - List tokens or show one
+   rancher get token - List tokens or show the named ones
 
 USAGE:
-   rancher get token [flags] [name]
+   rancher get token [flags] [name...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

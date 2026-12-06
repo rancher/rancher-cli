@@ -1,8 +1,8 @@
 NAME:
-   rancher get management-token - List management-tokens or show one
+   rancher get management-token - List management-tokens or show the named ones
 
 USAGE:
-   rancher get management-token [flags] [name]
+   rancher get management-token [flags] [name...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

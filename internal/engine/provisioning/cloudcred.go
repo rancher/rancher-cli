@@ -11,6 +11,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -388,8 +389,9 @@ type getCloudCredCmd struct {
 	clients engine.ClusterClientFactory
 }
 
-// NewGetCloudCredential builds `get cloud-credential` (read-only listing:
-// SecretName, DisplayName, Driver, Age - secret material NEVER shown).
+// NewGetCloudCredential builds `get cloud-credential [name...]` (read-only
+// listing: SecretName, DisplayName, Driver, Age - secret material NEVER
+// shown); with names, the named credentials in the order typed.
 func NewGetCloudCredential(clients engine.ClusterClientFactory) runtime.Command {
 	return &getCloudCredCmd{clients: clients}
 }
@@ -397,25 +399,46 @@ func NewGetCloudCredential(clients engine.ClusterClientFactory) runtime.Command 
 func (c *getCloudCredCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:        "get cloud-credential",
-		Usage:       "List cloud credentials or show one (secret values never shown)",
+		Usage:       "List cloud credentials or show the named ones (secret values never shown)",
 		CommandType: runtime.ReadOnly,
-		Args:        []runtime.ArgSpec{{Name: "name", Type: "string"}},
+		Args:        []runtime.ArgSpec{{Name: "name", Type: "stringSlice"}},
 		Auth:        true,
 		Shape:       runtime.ShapeTabular,
 	}
 }
 
 func (c *getCloudCredCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
-	if len(in.Args()) > 0 && in.Args()[0] != "" {
-		obj, warning, err := resolveCredentialObj(ctx, c.clients, in.Args()[0], "", lookupForRead)
-		if err != nil {
+	names := resources.TypedNames(in)
+	if len(names) > 0 {
+		var warnings []string
+		reads := resources.NewNameReads("cloud credentials", func() clierr.Command { return clierr.NewCommand("get cloud-credential") })
+		rows := make(cloudCredRows, 0, len(names))
+		read := map[string]string{}
+		for _, name := range names {
+			obj, warning, err := resolveCredentialObj(ctx, c.clients, name, "", lookupForRead)
+			if stop := reads.Add(name, err); stop != nil {
+				return runtime.Result{}, stop
+			}
+			if err != nil {
+				continue
+			}
+			if first, ok := read[obj.GetName()]; ok {
+				return runtime.Result{}, resources.SameObjectError("cloud-credential", first, name)
+			}
+			read[obj.GetName()] = name
+			if warning != "" {
+				warnings = append(warnings, warning)
+			}
+			rows = append(rows, rowFrom(obj))
+		}
+		if err := reads.Err(); err != nil {
 			return runtime.Result{}, err
 		}
-		res := runtime.Result{Kind: "CloudCredential", Data: cloudCredRows{rowFrom(obj)}}
-		if warning != "" {
-			res.Warnings = []string{warning}
+		kind := "CloudCredential"
+		if len(names) > 1 {
+			kind += "List"
 		}
-		return res, nil
+		return runtime.Result{Kind: kind, Data: rows, Warnings: warnings}, nil
 	}
 
 	client, err := c.clients.Cluster(ctx, engine.LocalCluster)

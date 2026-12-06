@@ -1,8 +1,8 @@
 NAME:
-   rancher get k3k-cluster - List k3k-clusters or show one
+   rancher get k3k-cluster - List k3k-clusters or show the named ones
 
 USAGE:
-   rancher get k3k-cluster [flags] [name]
+   rancher get k3k-cluster [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

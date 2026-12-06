@@ -1,11 +1,11 @@
 NAME:
-   rancher get etcd-snapshot-save - List etcd-snapshot-saves or show one
+   rancher get etcd-snapshot-save - List etcd-snapshot-saves or show the named ones
 
 USAGE:
-   rancher get etcd-snapshot-save [flags] [name]
+   rancher get etcd-snapshot-save [flags] [name...]
 
 FLAGS:
-   --cluster id|name                 cluster id|name; required to get one etcd-snapshot-save by name; leave it out to list etcd-snapshot-saves in every cluster
+   --cluster id|name                 cluster id|name; required to get etcd-snapshot-saves by name; leave it out to list etcd-snapshot-saves in every cluster
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)
    --help, -h                        show help
    --selector selector, -l selector  filter a list by Kubernetes label selector, e.g. app=web,tier!=cache (kubectl's -l)

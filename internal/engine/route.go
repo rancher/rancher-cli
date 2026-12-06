@@ -50,10 +50,11 @@ func DownstreamClusterRequiredMessage(target string) string {
 	return "--cluster is required; " + target + " runs only on a downstream cluster, pass a downstream cluster id or name"
 }
 
-// NamedClusterRequiredMessage is the refusal for the read of one object of a
-// cluster-scoped kind by its argName (id or name), given no --cluster.
+// NamedClusterRequiredMessage is the refusal for the read of objects of a
+// cluster-scoped kind by their argName (id or name), given no --cluster. It
+// holds for one name and for several.
 func NamedClusterRequiredMessage(argName, kind string) string {
-	return "--cluster is required when you give the " + argName + " of one " + kind
+	return "--cluster is required when you give " + kind + " " + argName + "s"
 }
 
 // ClusterRequiredError is the refusal of an absent --cluster: VALIDATION with

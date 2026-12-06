@@ -47,6 +47,7 @@ var colonUseAllowlist = map[string]string{
 	"internal/engine/provisioning/cloudcredwrite.go#namesCredential":              "splits or joins <namespace>:<name>, the name of a cloud credential with its namespace",
 	"internal/engine/provisioning/cloudcredwrite.go#usesCredential":               "splits or joins <namespace>:<name>, the name of a cloud credential with its namespace",
 	"internal/engine/provisioning/complete/cloudcredential.go#storedDriverPrefix": "splits or joins <namespace>:<name>, the name of a cloud credential with its namespace",
+	"internal/engine/provisioning/complete/provisioning.go#cloudCredentialNames":  "splits or joins <namespace>:<name>, the name of a cloud credential with its namespace",
 	"internal/cli/dispatch.go#candidateToken":                                     "splits a completion candidate from its description",
 	"internal/cli/dispatch.go#formatCandidate":                                    "joins a completion candidate and its description",
 	"internal/cli/engine.go#jwtTokenID":                                           "splits a token into its name and secret",

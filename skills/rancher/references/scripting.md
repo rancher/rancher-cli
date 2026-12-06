@@ -13,6 +13,9 @@ output across all formats. To narrow a list by label, use `--selector`
 server filters, except that the CLI applies the selector itself when `get` of clusters, projects, provisioning clusters, etcd snapshots, management nodes or namespaces reads through the Steve API (`/v1`, the API the Rancher UI uses) after the Kubernetes API refuses it with 403. Reach for it before `-o template`. It does
 not combine with a name. `get namespaces` of a project owner or member is read this way too; without `--project`, a warning says
 so and names `rancher access projects --cluster <c>`, which lists the projects you can see.
+`rancher get <kind> a b` reads several objects of one kind and returns a list
+in the order typed; a missing name fails the command with `NOT_FOUND` and
+prints no object.
 
 A list's `data` is a bare array - never `.items` - regardless of kind. Real
 `get clusters -o json` output, trimmed to one cluster and the fields that

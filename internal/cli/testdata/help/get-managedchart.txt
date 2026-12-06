@@ -1,8 +1,8 @@
 NAME:
-   rancher get managedchart - List managedcharts or show one
+   rancher get managedchart - List managedcharts or show the named ones
 
 USAGE:
-   rancher get managedchart [flags] [name]
+   rancher get managedchart [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

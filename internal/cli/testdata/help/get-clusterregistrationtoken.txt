@@ -1,8 +1,8 @@
 NAME:
-   rancher get clusterregistrationtoken - List clusterregistrationtokens or show one
+   rancher get clusterregistrationtoken - List clusterregistrationtokens or show the named ones
 
 USAGE:
-   rancher get clusterregistrationtoken [flags] [name]
+   rancher get clusterregistrationtoken [flags] [name...]
 
 FLAGS:
    --help, -h                        show help

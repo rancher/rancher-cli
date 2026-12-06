@@ -45,7 +45,7 @@ type costRow struct {
 var costRows = []costRow{
 	{"a read that reads the credential", []string{"get", "cluster", "-o", "json"}},
 	{"a preview", []string{"create", "namespace", "ns1", "--cluster", "local", "--dry-run", "-o", "json"}},
-	{"an error before any credential read", []string{"get", "pod", "a", "b", "c", "-o", "json"}},
+	{"an error before any credential read", []string{"inspect", "pod", "a", "b", "c", "-o", "json"}},
 	{"auth status", []string{"auth", "status", "-o", "json"}},
 	{"kubeconfig", []string{"kubeconfig", "--cluster", "local"}},
 	{"a local command that reads no credential", []string{"config", "status", "-o", "json"}},

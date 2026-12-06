@@ -131,6 +131,8 @@ func TestKindSitesFullCallback(t *testing.T) {
 		{name: "delete projectroletemplatebinding -n= with a cluster id", words: []string{"delete", "projectroletemplatebinding", "--cluster", "c-aaa11"}, cur: "-n=", hits: map[string]int{}},
 		// management kinds on the generated verbs
 		{name: "get cluster", words: []string{"get", "cluster"}, want: clusters, hits: map[string]int{steveClustersPath: 2}},
+		{name: "get cluster <cluster> after the display name of a cluster", words: []string{"get", "cluster", "prod"}, want: []string{"c-bbb22:dup", "c-ccc33:dup", "c-ddd44:prod cluster", "local"}, hits: map[string]int{steveClustersPath: 2}},
+		{name: "get cluster <cluster> after the id of a cluster", words: []string{"get", "cluster", "c-aaa11"}, want: []string{"c-bbb22:dup", "c-ccc33:dup", "c-ddd44:prod cluster", "local"}, hits: map[string]int{steveClustersPath: 2}},
 		{name: "patch cluster", words: []string{"patch", "cluster"}, want: clusters, hits: map[string]int{steveClustersPath: 2}},
 		// The generated project verbs address a project by id only.
 		{name: "get project with a cluster id", words: []string{"get", "project", "--cluster", "c-aaa11"}, want: projectIDs, hits: map[string]int{steveProjectsPath: 1}},
@@ -159,7 +161,9 @@ func TestKindSitesFullCallback(t *testing.T) {
 		{name: "get pod with an unusable namespace", words: []string{"get", "pod", "--cluster", "c-aaa11", "--namespace", "a/b"}, hits: map[string]int{}},
 		{name: "get deployment in a namespace", words: []string{"get", "deployment", "--cluster", "c-aaa11", "--namespace", "default"}, want: []string{"web"}, hits: map[string]int{downDeploysPath: 1}},
 		{name: "get secret does not complete", words: []string{"get", "secret", "--cluster", "c-aaa11", "--namespace", "default"}, hits: map[string]int{}},
-		{name: "a second positional completes nothing", words: []string{"get", "pod", "--cluster", "c-aaa11", "--namespace", "default", "web-1"}, hits: map[string]int{}},
+		{name: "a second name completes without the name typed", words: []string{"get", "pod", "--cluster", "c-aaa11", "--namespace", "default", "web-1"}, want: []string{"web-2"}, hits: map[string]int{downPodsPath: 1}},
+		{name: "a name typed twice completes nothing", words: []string{"get", "pod", "--cluster", "c-aaa11", "--namespace", "default", "web-1", "web-1"}, hits: map[string]int{}},
+		{name: "a second positional of a command with one argument completes nothing", words: []string{"app", "uninstall", "--cluster", "c-aaa11", "--namespace", "default", "my-app"}, hits: map[string]int{}},
 		// bespoke first positionals
 		{name: "inspect cluster", words: []string{"inspect", "cluster"}, want: clusters, hits: map[string]int{steveClustersPath: 2}},
 		{name: "inspect project with a cluster id", words: []string{"inspect", "project", "--cluster", "c-aaa11"}, want: projects, hits: map[string]int{steveProjectsPath: 1}},

@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // surfaceConcept is one row of the flag name table: a flag name and the one
@@ -533,6 +535,79 @@ var surfaceVerbAllowlist = surfaceAllowlist{name: "surfaceVerbAllowlist", count:
 	{"extension list", "lists the extensions the ClusterRepos offer and the installed ones, which no single kind has"},
 	{"token", "the older exec plugin name"},
 }}
+
+var surfaceSeveralNamesAllowlist = surfaceAllowlist{name: "surfaceSeveralNamesAllowlist", count: 0}
+
+var surfaceOneNameAllowlist = surfaceAllowlist{name: "surfaceOneNameAllowlist", count: 0}
+
+// surfaceKindGets are the names of the commands that get objects of one
+// kind by name: the get of every kind row, and get cloud-credential.
+func surfaceKindGets() []string {
+	names := []string{"get cloud-credential"}
+	for _, k := range kinds.All() {
+		names = append(names, "get "+k.Name)
+	}
+	return names
+}
+
+// surfaceSeveralNamesHits returns the commands of names that are not in m or
+// do not take exactly one argument of type stringSlice.
+func surfaceSeveralNamesHits(m runtime.Manifest, names []string) []surfaceHit {
+	var hits []surfaceHit
+	for _, name := range names {
+		i := slices.IndexFunc(m.Commands, func(c runtime.SchemaCommand) bool { return c.Name == name })
+		switch {
+		case i < 0:
+			hits = append(hits, surfaceHit{name, "the manifest has no such command; a kind row or get cloud-credential was renamed or removed"})
+		case len(m.Commands[i].Args) != 1 || m.Commands[i].Args[0].Type != "stringSlice":
+			hits = append(hits, surfaceHit{name, "a get of a kind takes one or more names: one argument of type stringSlice"})
+		}
+	}
+	return hits
+}
+
+// surfaceOneNameHits returns the delete and patch commands of a kind row, and
+// of cloud-credential, that are not in m or do not take exactly one argument
+// of type string.
+func surfaceOneNameHits(m runtime.Manifest) []surfaceHit {
+	names := []string{"delete cloud-credential", "patch cloud-credential"}
+	for _, k := range kinds.All() {
+		names = append(names, "delete "+k.Name, "patch "+k.Name)
+	}
+	var hits []surfaceHit
+	for _, name := range names {
+		i := slices.IndexFunc(m.Commands, func(c runtime.SchemaCommand) bool { return c.Name == name })
+		switch {
+		case i < 0 && strings.HasSuffix(name, " cloud-credential"):
+			hits = append(hits, surfaceHit{name, "the manifest has no such command; it was renamed or removed"})
+		case i < 0:
+			// A kind row without this verb.
+		case len(m.Commands[i].Args) != 1 || m.Commands[i].Args[0].Type != "string":
+			hits = append(hits, surfaceHit{name, "delete and patch act on one object: one argument of type string"})
+		}
+	}
+	return hits
+}
+
+// TestEveryKindGetTakesSeveralNames asserts rule 21: the get of every kind row
+// and get cloud-credential take one or more names, as one argument of type
+// stringSlice, except the commands on the allowlist.
+func TestEveryKindGetTakesSeveralNames(t *testing.T) {
+	t.Parallel()
+	rule := surfaceRuleLabel(t, surfaceDocText(t))
+	surfaceReport(t, surfaceCheck(rule, surfaceSeveralNamesHits(surfaceManifest(t), surfaceKindGets()), surfaceSeveralNamesAllowlist))
+}
+
+// TestDeleteAndPatchTakeOneName asserts rule 21: the delete and the patch of
+// every kind row, and of cloud-credential, take one name, as one argument of
+// type string, except the commands on the allowlist.
+func TestDeleteAndPatchTakeOneName(t *testing.T) {
+	t.Parallel()
+	rule := surfaceRuleLabel(t, surfaceDocText(t))
+	m := surfaceManifest(t)
+	require.True(t, slices.ContainsFunc(m.Commands, func(c runtime.SchemaCommand) bool { return c.Name == "delete pod" }), "the walk sees the delete of a kind")
+	surfaceReport(t, surfaceCheck(rule, surfaceOneNameHits(m), surfaceOneNameAllowlist))
+}
 
 // TestEveryFlagNameIsInTheConceptTable asserts rule 1: every flag name of the
 // schema manifest has a row in the concept table, every row has a flag, and

@@ -1,8 +1,8 @@
 NAME:
-   rancher get authconfig - List authconfigs or show one
+   rancher get authconfig - List authconfigs or show the named ones
 
 USAGE:
-   rancher get authconfig [flags] [id]
+   rancher get authconfig [flags] [id...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

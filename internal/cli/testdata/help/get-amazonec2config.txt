@@ -1,8 +1,8 @@
 NAME:
-   rancher get amazonec2config - List amazonec2configs or show one
+   rancher get amazonec2config - List amazonec2configs or show the named ones
 
 USAGE:
-   rancher get amazonec2config [flags] [name]
+   rancher get amazonec2config [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

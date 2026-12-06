@@ -33,8 +33,9 @@ func universalShellCompleteFunc(d runtime.Descriptor, sc runtime.ShellCompleter,
 		// invocations (inspect po → depth 2) correctly.
 		tail := stripRoutingPrefixByCmd(rawArgv, c)
 		// A flag the command does not accept, or more positional arguments
-		// than it declares, makes the line one it rejects: offer nothing,
-		// and make no request for it. A current word holding a flag that may
+		// than it declares (with no limit past a repeating last argument),
+		// makes the line one it rejects: offer nothing, and make no request
+		// for it. A current word holding a flag that may
 		// be given once with "=" is one more instance of that flag, so the
 		// check reads it with the words before it.
 		var site CompletionSite
@@ -51,7 +52,7 @@ func universalShellCompleteFunc(d runtime.Descriptor, sc runtime.ShellCompleter,
 		if _, once := onceFlagNames(c)[site.FlagName]; once && site.Kind == SiteFlagValue && site.EqualsForm {
 			checked = append(slices.Clone(rawArgv), rawCurrentWord)
 		}
-		if lineRejected(c, checked, len(d.Args)) {
+		if lineRejected(c, checked, runtime.MaxArgs(d.Args)) {
 			return
 		}
 
@@ -78,12 +79,102 @@ func universalShellCompleteFunc(d runtime.Descriptor, sc runtime.ShellCompleter,
 		// alias and single-dash form the command defines is spelled long
 		// before they see the words.
 		tail = longFlagSpellings(tail, slices.Concat(d.Flags, globalArgSpecs))
-		candidates := dispatchSite(ctx, site, d, sc, lc, tail)
+		candidates := completeSite(ctx, site, d, sc, lc, tail)
 		w := c.Root().Writer
 		for _, cand := range candidates {
 			_, _ = fmt.Fprintln(w, cand)
 		}
 	}
+}
+
+// completeSite returns the candidates for one completion site of d. Every
+// position of a repeating last argument completes as that argument: the layers
+// and the sources see the argument's declared index. A line that already has
+// an empty value for the argument gets nothing (the command refuses an empty
+// value among several), and a candidate that a value already on the line gives
+// is not offered again, because the command refuses one object given twice
+// (lineRejected refuses a line with the same value twice).
+func completeSite(ctx context.Context, site CompletionSite, d runtime.Descriptor, sc runtime.ShellCompleter, lc completion.Completer, tail []string) []string {
+	last := len(d.Args) - 1
+	if site.Kind != SitePositional || !runtime.RepeatsLastArg(d.Args) || site.Index < last {
+		return dispatchSite(ctx, site, d, sc, lc, tail)
+	}
+	given := runtime.RepeatedArgValues(d.Args, typedPositionals(site, tail, d.Flags))
+	if slices.Contains(given, "") {
+		return nil
+	}
+	site.Index = last
+	ctx, spellings := withSpellingLog(ctx)
+	return withoutTypedNames(dispatchSite(ctx, site, d, sc, lc, tail), given, nameFormsOf(d.Name), spellings)
+}
+
+// spellingLogKey is the context key of the spellingLog of one completion.
+type spellingLogKey struct{}
+
+// spellingLog has, for the completion lines of one site, the other whole
+// values that give the same object, which a source returns beside its names
+// and the shell never sees.
+type spellingLog struct{ byToken map[string][]string }
+
+// withSpellingLog returns ctx with an empty spellingLog that emitResult fills.
+func withSpellingLog(ctx context.Context) (context.Context, *spellingLog) {
+	log := &spellingLog{byToken: map[string][]string{}}
+	return context.WithValue(ctx, spellingLogKey{}, log), log
+}
+
+// recordSpellings notes the other values that give the object of the line
+// whose token is token, when ctx has a spellingLog.
+func recordSpellings(ctx context.Context, token string, spellings []string) {
+	if log, ok := ctx.Value(spellingLogKey{}).(*spellingLog); ok && len(spellings) > 0 {
+		log.byToken[token] = spellings
+	}
+}
+
+// nameForms are the spellings, besides its id, by which a get takes one
+// object of a kind and that follow a rule instead of a list: a project as
+// <cluster id>:<project id>. The other spellings (a cluster's display name, a
+// cloud credential's) come from the source, as spellings.
+type nameForms struct {
+	qualifiedID bool
+}
+
+// nameFormsOf is the nameForms of the get command called command; a kind
+// that takes no other spelling by rule has none.
+func nameFormsOf(command string) nameForms {
+	name, _ := strings.CutPrefix(command, "get ")
+	k, ok := kinds.Lookup(name)
+	if !ok {
+		return nameForms{}
+	}
+	return nameForms{qualifiedID: k.Key == "project"}
+}
+
+// withoutTypedNames drops the completion lines in cands whose object a value
+// in given already names. spellings has the other whole values the source gave
+// for each line.
+func withoutTypedNames(cands, given []string, forms nameForms, spellings *spellingLog) []string {
+	return slices.DeleteFunc(cands, func(cand string) bool {
+		others := spellings.byToken[candidateToken(cand)]
+		return slices.ContainsFunc(given, func(typed string) bool { return candidateAlreadyTyped(typed, cand, forms, others) })
+	})
+}
+
+// candidateAlreadyTyped reports whether the typed value is an id or another
+// spelling of the object of the completion line cand ("id" or
+// "id:description"). The other spellings are the whole values in others, which
+// the source gave for the line, and the form forms says the get takes by rule:
+// <cluster id>:<project id>. The description the line shows is never compared:
+// it can be cut.
+func candidateAlreadyTyped(typed, cand string, forms nameForms, others []string) bool {
+	token := candidateToken(cand)
+	if typed == token || slices.Contains(others, typed) {
+		return true
+	}
+	if forms.qualifiedID {
+		_, project, ok := projects.ParseQualifiedID(typed)
+		return ok && project == token
+	}
+	return false
 }
 
 // nameLikeCandidates returns completion candidates for SiteNameLike sites,

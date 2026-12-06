@@ -451,6 +451,9 @@ func (reg *Registry) Validate() error {
 		if err := validateFlagNames(d); err != nil {
 			return err
 		}
+		if err := validateArgs(d); err != nil {
+			return err
+		}
 		if codes := d.SuccessExitCodes; len(codes) > 0 {
 			errExits := map[int]bool{}
 			for _, e := range clierr.CodeExits() {
@@ -532,6 +535,18 @@ func validateFlagNames(d Descriptor) error {
 				return fmt.Errorf("command %q: the flag name or alias %q is declared twice", d.Name, n)
 			}
 			seen[n] = true
+		}
+	}
+	return nil
+}
+
+// validateArgs checks that only the last argument of d repeats: an
+// argument of type stringSlice takes every word from its place to the end
+// of the line, and no argument can follow it.
+func validateArgs(d Descriptor) error {
+	for i, a := range d.Args {
+		if a.Type == "stringSlice" && i != len(d.Args)-1 {
+			return fmt.Errorf("command %q: the argument %q takes several values, but it is not the last argument", d.Name, a.Name)
 		}
 	}
 	return nil

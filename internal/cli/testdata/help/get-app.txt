@@ -1,8 +1,8 @@
 NAME:
-   rancher get app - List apps or show one
+   rancher get app - List apps or show the named ones
 
 USAGE:
-   rancher get app [flags] [name]
+   rancher get app [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

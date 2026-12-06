@@ -60,7 +60,7 @@ func noCredentialCandidates(ctx context.Context, site CompletionSite, lc complet
 		return nil
 	}
 	completionDebugf("source: %d requests, %d names, %d descriptions", conn.Used(), len(res.Names), len(res.Descriptions))
-	return emitResult(site, res)
+	return emitResult(ctx, site, res)
 }
 
 // validateCompletionTargets rejects a command whose source needs no

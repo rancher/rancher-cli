@@ -92,7 +92,9 @@ func TestCommandSitesFullCallback(t *testing.T) {
 	globalRoles := []string{"admin:Administrator", "user-base:User-Base"}
 	users := []string{"alice", "bob", "sameid:sameid (Same Id)", "u-alice:alice (Alice Smith)", "u-badname:bad name!", "u-bob:bob"}
 	userIDs := []string{"sameid:sameid (Same Id)", "u-alice:alice (Alice Smith)", "u-badname:bad name!", "u-bob:bob", "u-nopids:nopids"}
-	credentials := []string{"aws-prod", "cc-abc12", "cc-collide", "cc-dup1", "cc-dup2", "cc-hostile", "cc-noannotation", "marker-only"}
+	// The values get cloud-credential accepts: each id and display name of one
+	// credential describes the other.
+	credentials := []string{"aws-prod:cc-abc12", "cc-abc12:aws-prod", "cc-collide", "cc-dup1", "cc-dup2", "cc-hostile:bad name!", "cc-noannotation", "marker-only"}
 	// The ids a mutation that takes a cloud credential accepts, with the
 	// display name as the description: cc-abc12 is left out, because it is
 	// also the display name of cc-collide.
@@ -146,6 +148,10 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "create cloud-credential --set with the network off", words: []string{"create", "cloud-credential", "amazonec2", "--set"}, noNet: true, hits: map[string]int{}},
 		{name: "create cloud-credential offers nothing for the display name", words: []string{"create", "cloud-credential", "amazonec2"}, hits: map[string]int{}},
 		{name: "get cloud-credential <credential>", words: []string{"get", "cloud-credential"}, want: credentials, hits: map[string]int{cloudCredsPath: 1}},
+		{name: "get cloud-credential <credential> after the id of a credential", words: []string{"get", "cloud-credential", "cc-abc12"}, want: []string{"cc-collide", "cc-dup1", "cc-dup2", "cc-hostile:bad name!", "cc-noannotation", "marker-only"}, hits: map[string]int{cloudCredsPath: 1}},
+		{name: "get cloud-credential <credential> after the display name of a credential", words: []string{"get", "cloud-credential", "aws-prod"}, want: []string{"cc-collide", "cc-dup1", "cc-dup2", "cc-hostile:bad name!", "cc-noannotation", "marker-only"}, hits: map[string]int{cloudCredsPath: 1}},
+		{name: "get cloud-credential <credential> after the display name with its prefix", words: []string{"get", "cloud-credential", "cattle-global-data:aws-prod"}, want: []string{"cc-collide", "cc-dup1", "cc-dup2", "cc-hostile:bad name!", "cc-noannotation", "marker-only"}, hits: map[string]int{cloudCredsPath: 1}},
+		{name: "get cloud-credential <credential> after the id with its prefix", words: []string{"get", "cloud-credential", "cattle-global-data:cc-abc12"}, want: []string{"cc-collide", "cc-dup1", "cc-dup2", "cc-hostile:bad name!", "cc-noannotation", "marker-only"}, hits: map[string]int{cloudCredsPath: 1}},
 		{name: "get cloud-credential <credential> with the network off", words: []string{"get", "cloud-credential"}, noNet: true, hits: map[string]int{}},
 		// patch cloud-credential and delete cloud-credential
 		{name: "patch cloud-credential <credential>", words: []string{"patch", "cloud-credential"}, want: credentialIDs, hits: map[string]int{cloudCredsPath: 1}},

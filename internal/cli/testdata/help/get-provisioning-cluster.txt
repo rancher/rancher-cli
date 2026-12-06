@@ -1,8 +1,8 @@
 NAME:
-   rancher get provisioning-cluster - List provisioning-clusters or show one
+   rancher get provisioning-cluster - List provisioning-clusters or show the named ones
 
 USAGE:
-   rancher get provisioning-cluster [flags] [name]
+   rancher get provisioning-cluster [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

@@ -467,6 +467,24 @@ func TestGetCloudCredentialByNameResolvesOne(t *testing.T) {
 	assert.Equal(t, "cc-abc12", rows[0].SecretName)
 }
 
+// TestGetCloudCredentialRefusesTwoNamesOfOneCredential asserts that a
+// credential given by its id and by its display name is refused as one name
+// given twice, naming both as typed.
+func TestGetCloudCredentialRefusesTwoNamesOfOneCredential(t *testing.T) {
+	t.Parallel()
+	obj := secretObj("cc-abc12", map[string]string{displayNameAnnotation: "AWS Prod"}, nil)
+	client := &fakeClient{list: listOf(obj)}
+	cmd, ok := NewGetCloudCredential(fakeFactory{c: client}).(runtime.ReadCommand)
+	require.True(t, ok)
+
+	_, err := cmd.Execute(t.Context(), in{args: []string{"cc-abc12", "AWS Prod"}}, nil)
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "get cloud-credential: 'cc-abc12' and 'AWS Prod' name the same cloud-credential; give each cloud-credential once", ce.Message)
+	assert.Equal(t, "rancher get cloud-credential --help", ce.Hint)
+}
+
 // TestCloudCredentialTableColumns asserts the table header: the column that
 // shows a display name is DISPLAY NAME.
 func TestCloudCredentialTableColumns(t *testing.T) {

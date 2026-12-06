@@ -111,6 +111,13 @@ func candidateFiles(t *testing.T) (files []goldenFile, dropped int) {
 		{getPod, candidatesValue, []string{"get", "pod", "--", "x"}, ""},
 		{getPod, candidatesValue, []string{"get", "pod", "--yes="}, ""},
 		{getPod, candidatesValue, []string{"get", "pod", "--wait"}, ""},
+		{getPod, candidatesEarlierWords, []string{"get", "pod", "a", "b"}, ""},
+		{getPod, candidatesEarlierWords, []string{"get", "pod", "a", "b", "c"}, ""},
+		{getPod, candidatesEarlierWords, []string{"get", "pod", "a", "b"}, "--"},
+		{getPod, candidatesEarlierWords, []string{"get", "pod", "a", "a"}, "--"},
+		{getPod, candidatesEarlierWords, []string{"get", "pod", "a", ""}, "--"},
+		{getPod, candidatesEarlierWords, []string{"get", "pod", ""}, "--"},
+		{getPod, candidatesEarlierWords, []string{"get", "pod", "", "a"}, "--"},
 
 		{nil, candidatesHelpBeforeCommand, []string{"--help", "get"}, ""},
 		{nil, candidatesHelpBeforeCommand, []string{"--version", "get"}, ""},

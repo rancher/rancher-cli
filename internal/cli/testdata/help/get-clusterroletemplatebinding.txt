@@ -1,11 +1,11 @@
 NAME:
-   rancher get clusterroletemplatebinding - List clusterroletemplatebindings or show one
+   rancher get clusterroletemplatebinding - List clusterroletemplatebindings or show the named ones
 
 USAGE:
-   rancher get clusterroletemplatebinding [flags] [name]
+   rancher get clusterroletemplatebinding [flags] [name...]
 
 FLAGS:
-   --cluster id|name                 cluster id|name; required to get one clusterroletemplatebinding by name; leave it out to list clusterroletemplatebindings in every cluster
+   --cluster id|name                 cluster id|name; required to get clusterroletemplatebindings by name; leave it out to list clusterroletemplatebindings in every cluster
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)
    --help, -h                        show help
    --selector selector, -l selector  filter a list by Kubernetes label selector, e.g. app=web,tier!=cache (kubectl's -l)

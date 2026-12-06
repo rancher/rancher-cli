@@ -494,6 +494,35 @@ func TestValidateProjectFlagRules(t *testing.T) {
 	}
 }
 
+// TestValidateRejectsARepeatedArgumentBeforeTheLast asserts that only the
+// last argument of a command may repeat: a repeating argument before another
+// one is refused with the command and the argument in the message.
+func TestValidateRejectsARepeatedArgumentBeforeTheLast(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		args []ArgSpec
+		want string // "" = valid
+	}{
+		{"the last argument repeats", []ArgSpec{{Name: "client", Type: "string"}, {Name: "name", Type: "stringSlice"}}, ""},
+		{"no argument repeats", []ArgSpec{{Name: "client", Type: "string"}, {Name: "name", Type: "string"}}, ""},
+		{"an argument before the last repeats", []ArgSpec{{Name: "name", Type: "stringSlice"}, {Name: "client", Type: "string"}},
+			`command "get widget": the argument "name" takes several values, but it is not the last argument`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reg := NewRegistry(stubResolver{})
+			reg.Register(fakeRead{d: Descriptor{Name: "get widget", CommandType: ReadOnly, Shape: ShapeText, Args: tc.args}})
+			err := reg.Validate()
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
 // TestValidateFlagNamesAreDeclaredOnce asserts that a command's flag names
 // and aliases are each declared once: two flags with one name, a flag whose
 // alias is another flag's alias or name, and a flag whose alias is its own

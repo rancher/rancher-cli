@@ -124,7 +124,7 @@ Read nodes with `get node --cluster <cluster>` and the drain state with
 
 | Command | Purpose |
 |---|---|
-| `get cloud-credential [name]` | List cloud credentials or show one - secret values never shown |
+| `get cloud-credential [name...]` | List cloud credentials or show the named ones - secret values never shown |
 | `get kubernetes-versions` | List available Kubernetes versions (rke2/k3s), merged with the server's default and supported-range settings |
 | `inspect cluster <name-or-id>` | Composite cluster read: identity, connectivity, provisioning, machine pools, members, machines, registration commands (node command and import command; gated behind `--registration`) |
 | `inspect pod <name>` | Composite pod read: describe + recent logs |
@@ -206,6 +206,12 @@ Nouns accept singular, plural, and short aliases (`get pod` = `get pods` =
 Every generated `get <kind>` list takes `--selector` (`-l`), a Kubernetes
 label selector applied by the server (`get pods --selector app=web,tier!=cache`);
 it cannot be combined with a name.
+
+Every `get <kind>`, and `get cloud-credential`, takes one or more names of
+that kind: `get namespace team-a ci --cluster <cluster>` returns a list of
+the two namespaces, in the order typed. When a name is not found, the command
+fails with `NOT_FOUND` and prints no object. `patch` and `delete` take one
+name.
 
 `get`, `patch` and `delete` of a `user`, `project`, `roletemplate`,
 `globalrole` or `nodedriver` take the object's id, not its username or

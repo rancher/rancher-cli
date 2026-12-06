@@ -31,6 +31,12 @@ jsonquery stdout data.metadata.name u-hsu-sys
 jsonquery stderr data.error.code VALIDATION
 jsonquery stderr data.error.message '--include-system does not apply to a get of one user; it always returns the object'
 
+# With two names the message says so.
+! exec rancher get user u-hsu-sys u-hsu-real --include-system -o json
+jsonquery stderr data.error.code VALIDATION
+jsonquery stderr data.error.message 'get user: --include-system does not apply to a get of named users; it always returns those objects'
+jsonquery stderr data.error.hint 'rancher get user --help'
+
 # Cleanup: leave no fixtures behind for scripts sharing this envtest server.
 exec rancher delete user u-hsu-real --apply --yes
 exec rancher delete user u-hsu-sys --apply --yes

@@ -131,6 +131,9 @@ in its `access-key:secret-key` form.
     # Read clusters (shows the cluster id for the next step)
     rancher get clusters
 
+    # Read two namespaces of that cluster by name: a list, in the order typed
+    rancher get namespaces team-a ci --cluster c-m-abc123
+
     # Create a project: preview the change, then apply
     rancher create project web --cluster c-m-abc123 --dry-run
     rancher create project web --cluster c-m-abc123 --apply

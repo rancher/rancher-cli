@@ -668,7 +668,7 @@ func TestRouteCreateProjectRoleTemplateBindingRequiresANamespace(t *testing.T) {
 	_, _, _, _, err = Route(t.Context(), fac, k,
 		input{s: map[string]string{"cluster": "prod"}}, OpCreate, "b1")
 	requireValidation(t, err)
-	require.ErrorContains(t, err, "--namespace is required when you give the name of one projectroletemplatebinding")
+	require.ErrorContains(t, err, "--namespace is required when you give projectroletemplatebinding names")
 }
 
 func (*createClient) PostReview(context.Context, engine.ReviewRequest) (engine.ReviewResponse, error) {

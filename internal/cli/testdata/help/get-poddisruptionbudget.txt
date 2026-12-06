@@ -1,8 +1,8 @@
 NAME:
-   rancher get poddisruptionbudget - List poddisruptionbudgets or show one
+   rancher get poddisruptionbudget - List poddisruptionbudgets or show the named ones
 
 USAGE:
-   rancher get poddisruptionbudget [flags] [name]
+   rancher get poddisruptionbudget [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

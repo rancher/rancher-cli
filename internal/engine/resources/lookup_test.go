@@ -539,8 +539,9 @@ func TestLookupProjectDegrades(t *testing.T) {
 }
 
 // TestHandleRowsDeclareTheIDArgument asserts every row with a handle names its
-// positional id on get, patch and delete, with the row's description, and
-// that the cluster keeps its name with only a description.
+// positional id on get, patch and delete, with the row's description, that get
+// takes one or more ids and patch and delete one, and that the cluster keeps
+// its name with only a description.
 func TestHandleRowsDeclareTheIDArgument(t *testing.T) {
 	t.Parallel()
 	count := 0
@@ -558,7 +559,11 @@ func TestHandleRowsDeclareTheIDArgument(t *testing.T) {
 		}
 		for verb, d := range descs {
 			require.Len(t, d.Args, 1, k.Name+" "+verb)
-			assert.Equal(t, runtime.ArgSpec{Name: "id", Type: "string", Required: verb != "get", Desc: k.ArgDesc}, d.Args[0], k.Name+" "+verb)
+			typ := "string"
+			if verb == "get" {
+				typ = "stringSlice"
+			}
+			assert.Equal(t, runtime.ArgSpec{Name: "id", Type: typ, Required: verb != "get", Desc: k.ArgDesc}, d.Args[0], k.Name+" "+verb)
 		}
 	}
 	assert.Equal(t, 7, count)
@@ -569,7 +574,8 @@ func TestHandleRowsDeclareTheIDArgument(t *testing.T) {
 		assert.Equal(t, "cluster id or display name", d.Args[0].Desc, d.Name)
 	}
 	pod := mustKind(t, "pod")
-	assert.Equal(t, runtime.ArgSpec{Name: "name", Type: "string"}, NewGet(pod, nil).Describe().Args[0])
+	assert.Equal(t, runtime.ArgSpec{Name: "name", Type: "stringSlice"}, NewGet(pod, nil).Describe().Args[0])
+	assert.Equal(t, runtime.ArgSpec{Name: "name", Type: "string", Required: true}, NewPatch(pod, nil, nil).Describe().Args[0])
 }
 
 // TestHandleRowRefusalsNameTheID asserts the refusals that name the positional
@@ -597,10 +603,10 @@ func TestHandleRowRefusalsNameTheID(t *testing.T) {
 
 	project := mustKind(t, "project")
 	_, err = NewGet(project, &recFactory{client: &memClient{}}).(runtime.ReadCommand).Execute(t.Context(), input{args: []string{"x"}}, nil)
-	require.ErrorContains(t, err, "--cluster is required when you give the id of one project")
+	require.ErrorContains(t, err, "--cluster is required when you give project ids")
 	assertClusterListingHint(t, err)
 	_, err = NewGet(crtb, &recFactory{client: &memClient{}}).(runtime.ReadCommand).Execute(t.Context(), input{args: []string{"x"}}, nil)
-	require.ErrorContains(t, err, "--cluster is required when you give the name of one clusterroletemplatebinding")
+	require.ErrorContains(t, err, "--cluster is required when you give clusterroletemplatebinding names")
 	assertClusterListingHint(t, err)
 }
 

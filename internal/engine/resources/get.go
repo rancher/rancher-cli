@@ -64,7 +64,7 @@ type getCmd struct {
 // once per item for a list.
 type GetEnricher func(ctx context.Context, obj *unstructured.Unstructured) (string, bool)
 
-// NewGet builds `get <kind> [name]` (readOnly) from a Kind: the Descriptor,
+// NewGet builds `get <kind> [name...]` (readOnly) from a Kind: the Descriptor,
 // scope-based flags, and cluster/namespace routing all derive from the table
 // row. enrich runs against every rendered object, named or listed.
 //
@@ -125,10 +125,10 @@ func (c getCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:        "get " + c.k.Name,
 		Aliases:     c.k.Aliases,
-		Usage:       "List " + kinds.Plural(c.k.Name) + " or show one",
+		Usage:       "List " + kinds.Plural(c.k.Name) + " or show the named ones",
 		Desc:        desc,
 		CommandType: runtime.ReadOnly,
-		Args:        []runtime.ArgSpec{argSpec(c.k, false)},
+		Args:        []runtime.ArgSpec{getArgSpec(c.k)},
 		Flags:       flags,
 		Auth:        true,
 		Capability:  c.k.Capability,
@@ -160,7 +160,7 @@ func getFlags(k kinds.Kind) []runtime.ArgSpec {
 	switch k.Policy {
 	case kinds.NSCluster:
 		f := engine.ClusterFlag(false, false)
-		f.Desc = "cluster `id|name`; required to get one " + k.Name + " by " + argName(k) + "; leave it out to list " + kinds.Plural(k.Name) + " in every cluster"
+		f.Desc = "cluster `id|name`; required to get " + kinds.Plural(k.Name) + " by " + argName(k) + "; leave it out to list " + kinds.Plural(k.Name) + " in every cluster"
 		flags = []runtime.ArgSpec{f}
 	case kinds.NSWorkspace:
 		namespace := engine.NamespaceFlag(false)
@@ -232,24 +232,29 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	wait := in.Bool(flagWait)
 	forExpr := in.String(flagFor)
 	timeoutStr := in.String(flagTimeout)
-	named := hasName(in)
+	names := TypedNames(in)
+	named := len(names) > 0
 
 	if named && c.k.SystemFilter != nil && in.IsSet(flagIncludeSystem) {
+		subject, those := describeGetOfNames(c.k.Name, len(names))
+		if len(names) > 1 {
+			return runtime.Result{}, getUsageError(c.Describe().Name, "--include-system does not apply to "+subject+"; it always returns "+those)
+		}
 		return runtime.Result{}, clierr.New(clierr.CodeValidation,
-			"--include-system does not apply to a get of one "+c.k.Name+"; it always returns the object")
+			"--include-system does not apply to "+subject+"; it always returns the object")
 	}
 	labelSelector := in.String(FlagSelector)
-	listSelector, err := ParseListSelector(c.k.Name, named, labelSelector)
+	listSelector, err := ParseListSelector(c.Describe().Name, c.k.Name, len(names), labelSelector)
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	userID, userNotID, err := c.userFilter(in, named)
+	userID, userNotID, err := c.userFilter(in, len(names))
 	if err != nil {
 		return runtime.Result{}, err
 	}
 	if userID != "" && !userNotID {
 		labelSelector = joinSelectors(c.k.UserLabel+"="+userID, labelSelector)
-		if listSelector, err = ParseListSelector(c.k.Name, false, labelSelector); err != nil {
+		if listSelector, err = ParseListSelector(c.Describe().Name, c.k.Name, 0, labelSelector); err != nil {
 			return runtime.Result{}, err
 		}
 	}
@@ -261,23 +266,33 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	if forExpr != "" || timeoutStr != "" {
 		wait = true
 	}
+	first := "--wait"
+	if !in.Bool(flagWait) {
+		first = givenWaitFlag(forExpr)
+	}
 	if wait && !named {
-		first := "--wait"
-		if !in.Bool(flagWait) {
-			first = givenWaitFlag(forExpr)
-		}
 		return runtime.Result{}, clierr.New(clierr.CodeValidation, first+" requires the "+argName(c.k)+" argument")
+	}
+	if wait && len(names) > 1 {
+		verb := "waits for"
+		if first != "--wait" {
+			verb = "starts a wait for"
+		}
+		return runtime.Result{}, getUsageError(c.Describe().Name,
+			fmt.Sprintf("%s %s one %s; give one %s, or run the command once for each %s", first, verb, c.k.Name, argName(c.k), argName(c.k)))
 	}
 	if wait && c.k.WaitDefault == "" && forExpr == "" {
 		return runtime.Result{}, clierr.New(clierr.CodeValidation,
 			fmt.Sprintf("%s has no default wait condition; pass --for state=<value> or --for condition=<Type>[=<Status>]", c.k.Name))
 	}
-
-	op, name := OpList, ""
-	if named {
-		op, name = OpNamed, in.Args()[0]
+	if len(names) > 1 {
+		return c.getSeveral(ctx, in, names)
 	}
-	clusterID, ns, _, scope, err := Route(ctx, c.clients, c.k, in, op, name)
+	if named {
+		return c.getOne(ctx, in, names[0], wait, forExpr)
+	}
+
+	clusterID, ns, _, scope, err := Route(ctx, c.clients, c.k, in, OpList, "")
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -288,100 +303,11 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	if userNotID {
 		return runtime.Result{}, c.userNotFound(ctx, client, userID)
 	}
-	var tables engine.TableReader
-	if tt, ok := in.(runtime.TextTableInput); ok && c.k.ServerTable && tt.TextTable() {
-		if tables, ok = client.(engine.TableReader); !ok {
-			return runtime.Result{}, clierr.New(clierr.CodeGeneric,
-				"internal error: the client for this cluster cannot read tables, which "+c.k.Name+" needs for a text table")
-		}
+	tables, err := c.tableReader(in, client)
+	if err != nil {
+		return runtime.Result{}, err
 	}
 	title := resultKind(c.k)
-	if named {
-		name := in.Args()[0]
-		if c.k.Key == "managementcluster" {
-			resolved, rerr := engine.ResolveClusterArgument(ctx, c.clients, name)
-			if rerr != nil {
-				return runtime.Result{}, rerr
-			}
-			name = resolved
-		}
-		name = handleName(ctx, c.clients, c.k, ns, name)
-		var one *unstructured.Unstructured
-		var ans engine.TableAnswer
-		var waitSummary string
-		var waitWarnings []string
-		// viaSteve is true when the object was read through the Steve API
-		// after the Kubernetes API refused the read.
-		var viaSteve bool
-		if wait {
-			expr := forExpr
-			if expr == "" {
-				expr = c.k.WaitDefault
-			}
-			cond, cerr := parseWaitCondition(expr)
-			if cerr != nil {
-				return runtime.Result{}, cerr
-			}
-			timeout, terr := parseWaitTimeout(in)
-			if terr != nil {
-				return runtime.Result{}, terr
-			}
-			start := time.Now()
-			waited := wrapSteveWait(c, client, clusterID, ns)
-			one, err = waitFor(ctx, waited, c.k.GVR, ns, name, cond, timeout, stalledRule{fail: c.k.WaitFailsOnStalled, remedy: c.k.StalledRemedy, cluster: in.String(FlagCluster), failsOn: c.k.WaitFailsOn})
-			if err == nil {
-				viaSteve = readThroughSteve(waited)
-				waitSummary = fmt.Sprintf("wait: %s satisfied after %s", expr, waitElapsed(time.Since(start)))
-				if c.k.WaitFailsOnStalled && !cond.isStalledTarget() {
-					if w := freshSuccessWarning(one, c.k.Word(), name, ns); w != "" {
-						waitWarnings = append(waitWarnings, w)
-					}
-				}
-			}
-		} else if tables != nil {
-			ans, err = tables.GetTable(ctx, c.k.GVR, ns, name)
-			if err != nil {
-				if one, err = c.steveGet(ctx, clusterID, ns, name, false, err); err == nil {
-					ans, viaSteve = c.steveTableAnswer([]unstructured.Unstructured{*one}), true
-				}
-			}
-		} else {
-			one, err = client.Get(ctx, c.k.GVR, ns, name)
-			if err != nil {
-				if one, err = c.steveGet(ctx, clusterID, ns, name, false, err); err == nil {
-					viaSteve = true
-				}
-			}
-		}
-		if err != nil {
-			// A wait polls through a refusal as transient; only a miss
-			// looks the typed text up there.
-			if !wait || clierr.IsNotFound(err) {
-				err = lookupHandle(ctx, c.clients, client, c.k, ns, in.Args()[0], err)
-			}
-			return runtime.Result{}, err
-		}
-		if tables != nil {
-			if wait && viaSteve {
-				ans = c.steveTableAnswer([]unstructured.Unstructured{*one})
-			} else if wait {
-				var terr error
-				if ans, terr = tables.GetTable(ctx, c.k.GVR, ns, name); terr != nil {
-					return runtime.Result{Kind: title, Data: newTable(c.k, []unstructured.Unstructured{*one}, true),
-						Summary: waitSummary, Warnings: append(waitWarnings, waitTableWarning(terr))}, nil
-				}
-			}
-			data, tableWarnings, derr := tableData(c.k, ans, true, nil, false)
-			if derr != nil {
-				return runtime.Result{}, derr
-			}
-			return runtime.Result{Kind: title, Data: data, Summary: waitSummary,
-				Warnings: append(waitWarnings, tableWarnings...)}, nil
-		}
-		warnings := append(waitWarnings, c.enrichWarnings(ctx, one)...)
-		return runtime.Result{Kind: title, Data: newTable(c.k, []unstructured.Unstructured{*one}, true),
-			Summary: waitSummary, Warnings: warnings}, nil
-	}
 	selector := labelSelector
 	if scope != nil {
 		selector = joinSelectors(scope.Selector, labelSelector)
@@ -436,22 +362,285 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	return runtime.Result{Kind: title + "List", Data: newTable(c.k, items, false), Warnings: warnings}, nil
 }
 
+// tableReader returns the client's table reader when the command prints the
+// cluster's own table: a ServerTable kind in a text table. It is nil
+// otherwise.
+func (c getCmd) tableReader(in runtime.Input, client engine.ClusterClient) (engine.TableReader, error) {
+	tt, ok := in.(runtime.TextTableInput)
+	if !ok || !c.k.ServerTable || !tt.TextTable() {
+		return nil, nil
+	}
+	tables, ok := client.(engine.TableReader)
+	if !ok {
+		return nil, clierr.New(clierr.CodeGeneric,
+			"internal error: the client for this cluster cannot read tables, which "+c.k.Name+" needs for a text table")
+	}
+	return tables, nil
+}
+
+// namedTarget is where the get of one typed name reads: the cluster and
+// namespace Route chose for that name, the cluster's client, and the table
+// reader when the command prints the cluster's own table.
+type namedTarget struct {
+	clusterID, ns string
+	client        engine.ClusterClient
+	tables        engine.TableReader
+}
+
+// route routes the get of the typed name: Route for that name (a namespace
+// under --project must be one of the project's), the client and the table
+// reader. Its failures are about the flags, not the name.
+func (c getCmd) route(ctx context.Context, in runtime.Input, typed string) (namedTarget, error) {
+	clusterID, ns, _, _, err := Route(ctx, c.clients, c.k, in, OpNamed, typed)
+	if err != nil {
+		return namedTarget{}, err
+	}
+	client, err := c.clients.Cluster(ctx, clusterID)
+	if err != nil {
+		return namedTarget{}, err
+	}
+	tables, err := c.tableReader(in, client)
+	if err != nil {
+		return namedTarget{}, err
+	}
+	return namedTarget{clusterID: clusterID, ns: ns, client: client, tables: tables}, nil
+}
+
+// sentName is the name a read in the namespace ns sends for the typed name:
+// for a management cluster the id its typed id or display name resolves to,
+// for a project possibly the id after the colon (handleName), else the name
+// as typed.
+func (c getCmd) sentName(ctx context.Context, ns, typed string) (string, error) {
+	name := typed
+	if c.k.Key == "managementcluster" {
+		resolved, err := engine.ResolveClusterArgument(ctx, c.clients, name)
+		if err != nil {
+			return "", err
+		}
+		name = resolved
+	}
+	return handleName(ctx, c.clients, c.k, ns, name), nil
+}
+
+// read reads the object called name where t points, without a wait: the
+// cluster's table of it when t has a table reader, else the object, each
+// through the Steve API when the Kubernetes API refuses the read. viaSteve
+// reports that it did.
+func (c getCmd) read(ctx context.Context, t namedTarget, name string) (one *unstructured.Unstructured, ans engine.TableAnswer, viaSteve bool, err error) {
+	if t.tables != nil {
+		ans, err = t.tables.GetTable(ctx, c.k.GVR, t.ns, name)
+		if err != nil {
+			if one, err = c.steveGet(ctx, t.clusterID, t.ns, name, false, err); err == nil {
+				ans, viaSteve = c.steveTableAnswer([]unstructured.Unstructured{*one}), true
+			}
+		}
+		return one, ans, viaSteve, err
+	}
+	one, err = t.client.Get(ctx, c.k.GVR, t.ns, name)
+	if err != nil {
+		if one, err = c.steveGet(ctx, t.clusterID, t.ns, name, false, err); err == nil {
+			viaSteve = true
+		}
+	}
+	return one, ans, viaSteve, err
+}
+
+// getOne is the get of one typed name: the object, or with wait the object
+// once it meets the wait condition.
+func (c getCmd) getOne(ctx context.Context, in runtime.Input, typed string, wait bool, forExpr string) (runtime.Result, error) {
+	t, err := c.route(ctx, in, typed)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	name, err := c.sentName(ctx, t.ns, typed)
+	if err != nil {
+		return runtime.Result{}, err
+	}
+	title := resultKind(c.k)
+	var one *unstructured.Unstructured
+	var ans engine.TableAnswer
+	var waitSummary string
+	var waitWarnings []string
+	// viaSteve is true when the object was read through the Steve API
+	// after the Kubernetes API refused the read.
+	var viaSteve bool
+	if wait {
+		expr := forExpr
+		if expr == "" {
+			expr = c.k.WaitDefault
+		}
+		cond, cerr := parseWaitCondition(expr)
+		if cerr != nil {
+			return runtime.Result{}, cerr
+		}
+		timeout, terr := parseWaitTimeout(in)
+		if terr != nil {
+			return runtime.Result{}, terr
+		}
+		start := time.Now()
+		waited := wrapSteveWait(c, t.client, t.clusterID, t.ns)
+		one, err = waitFor(ctx, waited, c.k.GVR, t.ns, name, cond, timeout, stalledRule{fail: c.k.WaitFailsOnStalled, remedy: c.k.StalledRemedy, cluster: in.String(FlagCluster), failsOn: c.k.WaitFailsOn})
+		if err == nil {
+			viaSteve = readThroughSteve(waited)
+			waitSummary = fmt.Sprintf("wait: %s satisfied after %s", expr, waitElapsed(time.Since(start)))
+			if c.k.WaitFailsOnStalled && !cond.isStalledTarget() {
+				if w := freshSuccessWarning(one, c.k.Word(), name, t.ns); w != "" {
+					waitWarnings = append(waitWarnings, w)
+				}
+			}
+		}
+	} else {
+		one, ans, viaSteve, err = c.read(ctx, t, name)
+	}
+	if err != nil {
+		// A wait polls through a refusal as transient; only a miss
+		// looks the typed text up there.
+		if !wait || clierr.IsNotFound(err) {
+			err = lookupHandle(ctx, c.clients, t.client, c.k, t.ns, typed, err)
+		}
+		return runtime.Result{}, err
+	}
+	if t.tables != nil {
+		if wait && viaSteve {
+			ans = c.steveTableAnswer([]unstructured.Unstructured{*one})
+		} else if wait {
+			var terr error
+			if ans, terr = t.tables.GetTable(ctx, c.k.GVR, t.ns, name); terr != nil {
+				return runtime.Result{Kind: title, Data: newTable(c.k, []unstructured.Unstructured{*one}, true),
+					Summary: waitSummary, Warnings: append(waitWarnings, waitTableWarning(terr))}, nil
+			}
+		}
+		data, tableWarnings, derr := tableData(c.k, ans, true, nil, false)
+		if derr != nil {
+			return runtime.Result{}, derr
+		}
+		return runtime.Result{Kind: title, Data: data, Summary: waitSummary,
+			Warnings: append(waitWarnings, tableWarnings...)}, nil
+	}
+	warnings := append(waitWarnings, c.enrichWarnings(ctx, one)...)
+	return runtime.Result{Kind: title, Data: newTable(c.k, []unstructured.Unstructured{*one}, true),
+		Summary: waitSummary, Warnings: warnings}, nil
+}
+
+// getSeveral is the get of two or more typed names: one read per name, in
+// the order typed, and a list of the objects in that order (NameReads says
+// which failure the command returns). Two names that resolve to one object
+// are refused as one name given twice. When exactly one name is missing, the
+// lookup by another field (lookupHandle) runs once for it; with more missing
+// names it does not run, because the one NOT_FOUND error for them would not
+// show its result.
+func (c getCmd) getSeveral(ctx context.Context, in runtime.Input, names []string) (runtime.Result, error) {
+	var last, firstMiss namedTarget
+	missFromRead := false
+	reads := NewNameReads(kinds.Plural(c.k.Name), func() clierr.Command { return kinds.ListCommand(c.k, last.clusterID) })
+	var items []unstructured.Unstructured
+	var answers []engine.TableAnswer
+	sent := map[string]string{}
+	for _, typed := range names {
+		r := c.readNamed(ctx, in, typed, sent)
+		if r.target.client != nil {
+			last = r.target
+		}
+		if r.sameAs != "" {
+			return runtime.Result{}, SameObjectError(c.k.Name, r.sameAs, typed)
+		}
+		if failure := reads.Add(typed, r.err); failure != nil {
+			if r.readFailed {
+				failure = lookupHandle(ctx, c.clients, r.target.client, c.k, r.target.ns, typed, failure)
+			}
+			return runtime.Result{}, failure
+		}
+		if r.err != nil {
+			if len(reads.missing) == 1 {
+				firstMiss, missFromRead = r.target, r.readFailed
+			}
+			continue
+		}
+		answers = append(answers, r.ans)
+		if r.one != nil {
+			items = append(items, *r.one)
+		}
+	}
+	if err := reads.Err(); err != nil {
+		if len(reads.missing) == 1 && missFromRead {
+			err = lookupHandle(ctx, c.clients, firstMiss.client, c.k, firstMiss.ns, reads.missing[0], err)
+		}
+		return runtime.Result{}, err
+	}
+	title := resultKind(c.k) + "List"
+	if last.tables != nil {
+		data, warnings, derr := tableData(c.k, mergeTableAnswers(answers), false, nil, false)
+		if derr != nil {
+			return runtime.Result{}, derr
+		}
+		return runtime.Result{Kind: title, Data: data, Warnings: warnings}, nil
+	}
+	var warnings []string
+	for i := range items {
+		warnings = append(warnings, c.enrichWarnings(ctx, &items[i])...)
+	}
+	return runtime.Result{Kind: title, Data: newTable(c.k, items, false), Warnings: warnings}, nil
+}
+
+// namedRead is the outcome of reading one typed name for getSeveral: the
+// object or the TableAnswer, where it was read, and the failure. readFailed is
+// true when the failure came from the read itself, the kind a lookup by
+// another field can explain. sameAs is the earlier typed name that resolved to
+// the same object as this one, "" when none did; nothing was read then.
+type namedRead struct {
+	one        *unstructured.Unstructured
+	ans        engine.TableAnswer
+	target     namedTarget
+	err        error
+	readFailed bool
+	sameAs     string
+}
+
+// readNamed reads the object that the typed name names, without a wait, for
+// getSeveral. A failure of routing is marked with stop. sent maps each object
+// already read (its cluster, namespace and the name sent) to the name typed
+// for it.
+func (c getCmd) readNamed(ctx context.Context, in runtime.Input, typed string, sent map[string]string) namedRead {
+	t, err := c.route(ctx, in, typed)
+	if err != nil {
+		return namedRead{err: stop(err)}
+	}
+	name, err := c.sentName(ctx, t.ns, typed)
+	if err != nil {
+		return namedRead{target: t, err: err}
+	}
+	where := t.clusterID + "/" + t.ns + "/" + name
+	if first, ok := sent[where]; ok {
+		return namedRead{target: t, sameAs: first}
+	}
+	sent[where] = typed
+	one, ans, _, err := c.read(ctx, t, name)
+	if err != nil {
+		return namedRead{target: t, err: err, readFailed: true}
+	}
+	return namedRead{one: one, ans: ans, target: t}
+}
+
 // userFilter reads --user of a kind with a UserLabel and returns the user
 // id to list by, or "" when the flag is not typed. It refuses the flag on a get
-// of one object. It also refuses a value with a comma, an equals sign or an
+// of one or more named objects. It also refuses a value with a comma, an equals sign or an
 // exclamation mark, which would add requirements of its own to the selector.
 // A value that is not a label value for any other reason (a username with an
 // at sign or a space) can never be a user id. For it the second result is true,
 // the command sends no list, and Execute returns NOT_FOUND, and names the user
 // when one has that username. An empty value never gets here: the pipeline
 // refuses it first.
-func (c getCmd) userFilter(in runtime.Input, named bool) (string, bool, error) {
+func (c getCmd) userFilter(in runtime.Input, names int) (string, bool, error) {
 	if c.k.UserLabel == "" || !in.IsSet(FlagUser) {
 		return "", false, nil
 	}
-	if named {
-		return "", false, clierr.New(clierr.CodeValidation,
-			"--"+FlagUser+" does not apply to a get of one "+c.k.Name+"; it returns that object, and the flag filters a list")
+	if names > 0 {
+		subject, those := describeGetOfNames(c.k.Name, names)
+		what := "--" + FlagUser + " does not apply to " + subject + "; it returns " + those + ", and the flag filters a list"
+		if names > 1 {
+			return "", false, getUsageError(c.Describe().Name, what)
+		}
+		return "", false, clierr.New(clierr.CodeValidation, what)
 	}
 	id := in.String(FlagUser)
 	if strings.ContainsAny(id, ",=!") {
@@ -568,9 +757,15 @@ func parseWaitTimeout(in runtime.Input) (time.Duration, error) {
 	return runtime.DurationFlag(in, flagTimeout, defaultWaitTimeout, "5m")
 }
 
-func hasName(in runtime.Input) bool {
+// TypedNames returns the names typed for a get, nil when the command lists:
+// no argument, or one empty argument. The pipeline refuses an empty name
+// among several, and a name given twice.
+func TypedNames(in runtime.Input) []string {
 	args := in.Args()
-	return len(args) > 0 && args[0] != ""
+	if len(args) == 0 || (len(args) == 1 && args[0] == "") {
+		return nil
+	}
+	return args
 }
 
 // ProjectScope carries the effective --project scope a routing decision
@@ -693,7 +888,7 @@ func Route(ctx context.Context, clients engine.ClusterClientFactory, k kinds.Kin
 		nspace := in.String(FlagNamespace)
 		if named && nspace == "" {
 			return "", "", "", nil, clierr.New(clierr.CodeValidation,
-				"--namespace is required when you give the name of one "+k.Name)
+				"--namespace is required when you give "+k.Name+" names")
 		}
 		clientCluster, ns, effectCluster, err = routeCluster(ctx, clients, k, in, nspace)
 		if err != nil {
@@ -740,7 +935,7 @@ func routeProjectBackingNamespace(ctx context.Context, clients engine.ClusterCli
 		}
 		if op == OpNamed && typedNamespace == "" {
 			return "", "", "", nil, clierr.New(clierr.CodeValidation,
-				"--namespace, or --project with --cluster, is required when you give the name of one "+k.Name).
+				"--namespace, or --project with --cluster, is required when you give "+k.Name+" names").
 				WithHintCommand(clierr.NewCommand("access projects"))
 		}
 		return engine.LocalCluster, typedNamespace, engine.LocalCluster, nil, nil
@@ -819,19 +1014,42 @@ func resultKind(k kinds.Kind) string {
 	return k.K8sKind
 }
 
+// getUsageError is a usage error of the get command called command, in the
+// form SURFACE.md rule 20 states: the command, then what is wrong, and the
+// hint that shows the command's help.
+func getUsageError(command, what string) *clierr.Error {
+	return clierr.New(clierr.CodeValidation, command+": "+what).WithHint(clierr.DirectoryFree(command + " --help"))
+}
+
+// describeGetOfNames describes a get of the typed names for the refusal of a
+// flag that only a list takes: the subject is "a get of one pod", or "a get
+// of named pods" for two or more names, and the objects are what that get
+// returns.
+func describeGetOfNames(kindName string, names int) (subject, objects string) {
+	if names > 1 {
+		return "a get of named " + kinds.Plural(kindName), "those objects"
+	}
+	return "a get of one " + kindName, "that object"
+}
+
 // ParseListSelector validates a --selector value for a get: it does not
-// apply to a get of one object (it returns that object, a selector filters
-// a list), and a malformed value is a VALIDATION error with the parser's
-// reason before any request, not a generic 400 from the server. An empty
-// value returns a nil selector. Shared by the generic get and the bespoke
-// get overrides that inherit its descriptor.
-func ParseListSelector(kindName string, named bool, raw string) (labels.Selector, error) {
+// apply to a get of named objects (it returns those objects, a selector
+// filters a list), and a malformed value is a VALIDATION error with the
+// parser's reason before any request, not a generic 400 from the server. An
+// empty value returns a nil selector. Shared by the generic get and the
+// dedicated get commands that inherit its descriptor. command is the name of
+// the get, which a refusal for several names starts with.
+func ParseListSelector(command, kindName string, names int, raw string) (labels.Selector, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	if named {
-		return nil, clierr.New(clierr.CodeValidation,
-			"--selector does not apply to a get of one "+kindName+"; it returns that object, and a selector filters a list")
+	if names > 0 {
+		subject, those := describeGetOfNames(kindName, names)
+		what := "--selector does not apply to " + subject + "; it returns " + those + ", and a selector filters a list"
+		if names > 1 {
+			return nil, getUsageError(command, what)
+		}
+		return nil, clierr.New(clierr.CodeValidation, what)
 	}
 	sel, err := labels.Parse(raw)
 	if err != nil {

@@ -157,10 +157,15 @@ func ClusterThreeReads() Requirements {
 // surface sanitizes every text and looks it up by the bare name, before
 // any prefix. Prefix, when set, is a compiled-in literal the source chose
 // ("<kind>/" for a composite value) that the surface validates and puts in
-// front of every sanitized name.
+// front of every sanitized name. Spellings maps a bare name to the other
+// full values that give the same object (a cluster's display name, a cloud
+// credential's id with its cattle-global-data: prefix); the surface uses them
+// to leave out a candidate whose object the line already names, compares them
+// whole, and never prints them.
 type Result struct {
 	Names        []string
 	Descriptions map[string]string
+	Spellings    map[string][]string
 	Prefix       string
 }
 

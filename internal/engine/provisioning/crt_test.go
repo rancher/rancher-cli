@@ -536,5 +536,12 @@ func TestNewGetCRTSelectorValidation(t *testing.T) {
 	ce, ok = errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	require.ErrorContains(t, err, "--selector does not apply to a get of one clusterregistrationtoken")
+	require.ErrorContains(t, err, "--selector does not apply to a get of one clusterregistrationtoken; it returns that object, and a selector filters a list")
+
+	_, err = rc.Execute(t.Context(), crtInput{args: []string{"default-token", "other-token"}, ns: "c-aaa", selector: "env=prod"}, nil)
+	ce, ok = errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "get clusterregistrationtoken: --selector does not apply to a get of named clusterregistrationtokens; it returns those objects, and a selector filters a list", ce.Message)
+	assert.Equal(t, "rancher get clusterregistrationtoken --help", ce.Hint)
 }

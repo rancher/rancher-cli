@@ -30,9 +30,18 @@ func argName(k kinds.Kind) string {
 	return "name"
 }
 
-// argSpec declares a generated verb's positional argument.
+// argSpec declares a generated verb's positional argument: one name, for
+// delete and patch, which act on one object.
 func argSpec(k kinds.Kind, required bool) runtime.ArgSpec {
 	return runtime.ArgSpec{Name: argName(k), Type: "string", Required: required, Desc: k.ArgDesc}
+}
+
+// getArgSpec declares the positional argument of a generated get: argSpec's,
+// taking one or more names (runtime.RepeatsLastArg).
+func getArgSpec(k kinds.Kind) runtime.ArgSpec {
+	a := argSpec(k, false)
+	a.Type = "stringSlice"
+	return a
 }
 
 // handleMatch is one object whose looked-up field equals the typed text:

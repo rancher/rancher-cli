@@ -1,8 +1,8 @@
 NAME:
-   rancher get ingress - List ingresses or show one
+   rancher get ingress - List ingresses or show the named ones
 
 USAGE:
-   rancher get ingress [flags] [name]
+   rancher get ingress [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

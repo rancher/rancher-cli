@@ -1,11 +1,11 @@
 NAME:
-   rancher get oidcclient - List oidcclients or show one
+   rancher get oidcclient - List oidcclients or show the named ones
 
 DESCRIPTION:
    A Rancher Prime feature; the connected server decides whether it is available.
 
 USAGE:
-   rancher get oidcclient [flags] [name]
+   rancher get oidcclient [flags] [name...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

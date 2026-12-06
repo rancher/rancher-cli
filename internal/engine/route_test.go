@@ -105,5 +105,5 @@ func TestClusterRequiredErrorIsValidationWithTheClusterListingHint(t *testing.T)
 
 	assert.Equal(t, "--cluster or --all-clusters is required; pass --cluster <id|name> for one cluster, or --all-clusters for every cluster you can list", ClusterOrAllClustersRequiredMessage)
 	assert.Equal(t, "--cluster is required; agent runs only on a downstream cluster, pass a downstream cluster id or name", DownstreamClusterRequiredMessage("agent"))
-	assert.Equal(t, "--cluster is required when you give the id of one project", NamedClusterRequiredMessage("id", "project"))
+	assert.Equal(t, "--cluster is required when you give project ids", NamedClusterRequiredMessage("id", "project"))
 }

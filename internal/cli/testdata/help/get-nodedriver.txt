@@ -1,8 +1,8 @@
 NAME:
-   rancher get nodedriver - List nodedrivers or show one
+   rancher get nodedriver - List nodedrivers or show the named ones
 
 USAGE:
-   rancher get nodedriver [flags] [id]
+   rancher get nodedriver [flags] [id...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

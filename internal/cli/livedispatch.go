@@ -104,7 +104,7 @@ func liveSourceCandidates(ctx context.Context, site CompletionSite, d runtime.De
 	if fieldKeySite(d.Name, site) {
 		return emitFieldKeys(site, res), true
 	}
-	return emitResult(site, res), true
+	return emitResult(ctx, site, res), true
 }
 
 // fieldKeyFlags lists, per command, the flags whose value is a <field>=<value>
@@ -302,7 +302,7 @@ func credentialNeedMet(reqs completion.Requirements, cap TokenCapability) bool {
 // up by its bare name, sanitized, and written after the token as
 // "token:description" (see formatCandidate); a name with no description
 // left, or whose description is the name itself, is the bare token.
-func emitResult(site CompletionSite, res completion.Result) []string {
+func emitResult(ctx context.Context, site CompletionSite, res completion.Result) []string {
 	if res.Prefix != "" && !validCompositePrefix(res.Prefix) {
 		completionDebugf("stop: source prefix %q is not a composite prefix; result dropped", res.Prefix)
 		return nil
@@ -321,6 +321,7 @@ func emitResult(site CompletionSite, res completion.Result) []string {
 		if desc == n {
 			desc = ""
 		}
+		recordSpellings(ctx, tok, res.Spellings[n])
 		out = append(out, formatCandidate(tok, desc))
 	}
 	return out

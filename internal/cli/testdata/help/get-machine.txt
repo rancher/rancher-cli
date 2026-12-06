@@ -1,8 +1,8 @@
 NAME:
-   rancher get machine - List machines or show one
+   rancher get machine - List machines or show the named ones
 
 USAGE:
-   rancher get machine [flags] [name]
+   rancher get machine [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

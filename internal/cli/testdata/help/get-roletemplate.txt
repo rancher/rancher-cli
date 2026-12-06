@@ -1,8 +1,8 @@
 NAME:
-   rancher get roletemplate - List roletemplates or show one
+   rancher get roletemplate - List roletemplates or show the named ones
 
 USAGE:
-   rancher get roletemplate [flags] [id]
+   rancher get roletemplate [flags] [id...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

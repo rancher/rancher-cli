@@ -218,13 +218,13 @@ stderr:
 > error (VALIDATION): flag needs an argument: --config; pass --help for usage
 >   hint: rancher schema
 
-$ rancher get pod a b c
+$ rancher inspect pod a b c
 exit: 2
 stderr:
-> error (VALIDATION): get pod takes at most 1 argument ([name]); unexpected arguments 'b' 'c'
->   hint: rancher get pod --help
+> error (VALIDATION): inspect pod takes 1 argument (<name>); unexpected arguments 'b' 'c'
+>   hint: rancher inspect pod --help
 
-$ rancher get pod a b c -o json
+$ rancher inspect pod a b c -o json
 exit: 2
 stderr:
 > {
@@ -233,12 +233,18 @@ stderr:
 >   "data": {
 >     "error": {
 >       "code": "VALIDATION",
->       "message": "get pod takes at most 1 argument ([name]); unexpected arguments 'b' 'c'",
->       "hint": "rancher get pod --help",
+>       "message": "inspect pod takes 1 argument (<name>); unexpected arguments 'b' 'c'",
+>       "hint": "rancher inspect pod --help",
 >       "retryable": false
 >     }
 >   }
 > }
+
+$ rancher get pod a a
+exit: 2
+stderr:
+> error (VALIDATION): get pod: <name> 'a' is given more than once; give each name once
+>   hint: rancher get pod --help
 
 $ rancher delete pod
 exit: 2

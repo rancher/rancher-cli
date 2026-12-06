@@ -1,8 +1,8 @@
 NAME:
-   rancher get pod - List pods or show one
+   rancher get pod - List pods or show the named ones
 
 USAGE:
-   rancher get pod [flags] [name]
+   rancher get pod [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

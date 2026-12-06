@@ -1,8 +1,8 @@
 NAME:
-   rancher get harvesterconfig - List harvesterconfigs or show one
+   rancher get harvesterconfig - List harvesterconfigs or show the named ones
 
 USAGE:
-   rancher get harvesterconfig [flags] [name]
+   rancher get harvesterconfig [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

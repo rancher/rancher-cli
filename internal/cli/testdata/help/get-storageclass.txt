@@ -1,8 +1,8 @@
 NAME:
-   rancher get storageclass - List storageclasses or show one
+   rancher get storageclass - List storageclasses or show the named ones
 
 USAGE:
-   rancher get storageclass [flags] [name]
+   rancher get storageclass [flags] [name...]
 
 FLAGS:
    --cluster id|name                 target cluster id|name

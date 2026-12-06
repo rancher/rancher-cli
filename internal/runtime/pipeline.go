@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -421,15 +422,17 @@ func validateOutputPolicy(d Descriptor, format string) *clierr.Error {
 }
 
 // validateInput checks the Descriptor's Args and Flags against the parsed
-// Input: no more positional args than the Descriptor declares; required
-// positional args must be present and non-empty; enum args/flags must hold
-// a listed value; required flags must be non-empty.
+// Input: no more positional args than the Descriptor declares, unless its
+// last argument repeats; required positional args must be present and
+// non-empty; several values of a repeating argument must each be non-empty
+// and given once; enum args/flags must hold a listed value; required flags
+// must be non-empty.
 // Returns a structured VALIDATION error (nil if valid). Commands wanting
 // custom missing-input UX (e.g. a candidate list) mark the field
 // Required:false and validate it themselves in Execute.
 func validateInput(d Descriptor, in Input, deferCluster bool) *clierr.Error {
 	args := in.Args()
-	if len(args) > len(d.Args) {
+	if len(args) > MaxArgs(d.Args) {
 		positions := make([]int, len(args)-len(d.Args))
 		for i := range positions {
 			positions[i] = len(d.Args) + i + 1
@@ -446,6 +449,9 @@ func validateInput(d Descriptor, in Input, deferCluster bool) *clierr.Error {
 				return enumRefusal(d, "argument <"+a.Name+">", args[i], a.Enum)
 			}
 		}
+	}
+	if ce := RepeatedArgError(d, args); ce != nil {
+		return ce
 	}
 	for _, f := range d.Flags {
 		if ce := emptyValueError(f, in); ce != nil {
@@ -548,7 +554,7 @@ func BoolValueError(d Descriptor, args []string, vals []BoolValue, line string) 
 			positions = append(positions, i+1)
 		}
 	}
-	if len(rest) > len(d.Args) {
+	if len(rest) > MaxArgs(d.Args) {
 		return clierr.New(clierr.CodeValidation, msg+". "+extraArgsMessage(d, rest[len(d.Args):], positions[len(d.Args):])).WithHint(helpHint(d))
 	}
 	if len(rest) < len(d.Args) || slices.Contains(rest, "") || d.SecretInput {
@@ -590,6 +596,13 @@ func extraArgsMessage(d Descriptor, extra []string, positions []int) string {
 // rest, so a glob that expands to thousands of words stays one line.
 const maxNamedWords = 5
 
+// FirstWords joins the first five of words with sep and counts the rest:
+// "'a' 'b' 'c' 'd' 'e' and 2 more". A refusal that lists typed words
+// lists them this way.
+func FirstWords(words []string, sep string) string {
+	return firstWords(words, sep)
+}
+
 // firstWords joins the first maxNamedWords of words with sep and counts
 // the rest: "'a' 'b' 'c' 'd' 'e' and 2 more".
 func firstWords(words []string, sep string) string {
@@ -604,9 +617,67 @@ func helpHint(d Descriptor) string {
 	return clierr.DirectoryFree(d.Name + " --help")
 }
 
+// RepeatsLastArg reports whether the last of args takes one value per word
+// to the end of the line (an argument of type stringSlice).
+func RepeatsLastArg(args []ArgSpec) bool {
+	return len(args) > 0 && args[len(args)-1].Type == "stringSlice"
+}
+
+// MaxArgs is the most positional words a command with args accepts: one
+// per argument, with no limit when the last argument repeats.
+func MaxArgs(args []ArgSpec) int {
+	if RepeatsLastArg(args) {
+		return math.MaxInt
+	}
+	return len(args)
+}
+
+// RepeatedArgValues returns the values typed for the repeating last argument
+// of args: every word from its place on, nil when args does not end with a
+// repeating argument or no word reaches it.
+func RepeatedArgValues(args []ArgSpec, typed []string) []string {
+	if !RepeatsLastArg(args) || len(typed) < len(args) {
+		return nil
+	}
+	return typed[len(args)-1:]
+}
+
+// RepeatedArgError refuses several values of the repeating last argument of
+// d when one is empty or one is given more than once: each value names one
+// object, and a second read of one object adds nothing. One value is checked
+// as any argument is. args are the positional arguments typed. Completion
+// offers nothing on a line it refuses.
+func RepeatedArgError(d Descriptor, args []string) *clierr.Error {
+	values := RepeatedArgValues(d.Args, args)
+	if len(values) < 2 {
+		return nil
+	}
+	a := d.Args[len(d.Args)-1]
+	first := len(d.Args)
+	seen := map[string]bool{}
+	for i, v := range values {
+		position := first + i
+		if v == "" {
+			return clierr.New(clierr.CodeValidation,
+				fmt.Sprintf("%s: argument <%s> at position %d is empty", d.Name, a.Name, position)).WithHint(helpHint(d))
+		}
+		if seen[v] {
+			word := clierr.ShellQuote(v)
+			if d.SecretInput {
+				word = fmt.Sprintf("at position %d", position)
+			}
+			return clierr.New(clierr.CodeValidation,
+				fmt.Sprintf("%s: <%s> %s is given more than once; give each %s once", d.Name, a.Name, word, a.Name)).WithHint(helpHint(d))
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
 // declaredArgs states how many positional arguments args allows, with
 // their names as help shows them: "takes no arguments", "takes 1 argument
-// (<name>)", "takes at most 2 arguments (<verb> [resource])".
+// (<name>)", "takes at most 2 arguments (<verb> [resource])". A repeating
+// last argument shows as "[name...]".
 func declaredArgs(args []ArgSpec) string {
 	if len(args) == 0 {
 		return "takes no arguments"
@@ -614,10 +685,14 @@ func declaredArgs(args []ArgSpec) string {
 	names := make([]string, len(args))
 	optional := false
 	for i, a := range args {
+		label := a.Name
+		if a.Type == "stringSlice" {
+			label += "..."
+		}
 		if a.Required {
-			names[i] = "<" + a.Name + ">"
+			names[i] = "<" + label + ">"
 		} else {
-			names[i] = "[" + a.Name + "]"
+			names[i] = "[" + label + "]"
 			optional = true
 		}
 	}

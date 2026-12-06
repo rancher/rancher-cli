@@ -499,12 +499,19 @@ func (k Kind) AliasWord() clierr.CommandWord { return clierr.CommandWord(hintTok
 // through untouched. Only hint-less NOT_FOUNDs (the raw apiserver passthrough)
 // get the "<kind> not found: <name>" treatment.
 func NotFoundCurated(k Kind, name, clusterID string) error {
-	hint := clierr.NewCommand("get").Word(k.AliasWord())
-	if k.Scope == Downstream {
-		hint = hint.FlagValue("--cluster", clusterID)
-	}
 	return clierr.New(clierr.CodeNotFound, k.Name+" not found: "+name).
-		WithHintCommand(hint)
+		WithHintCommand(ListCommand(k, clusterID))
+}
+
+// ListCommand is the command that lists the objects of k: get with the
+// kind's hint word, and --cluster clusterID for a Downstream kind, whose
+// list command is never valid without it.
+func ListCommand(k Kind, clusterID string) clierr.Command {
+	cmd := clierr.NewCommand("get").Word(k.AliasWord())
+	if k.Scope == Downstream {
+		cmd = cmd.FlagValue("--cluster", clusterID)
+	}
+	return cmd
 }
 
 // ReadCommand is the get command that reads the object called name of kind

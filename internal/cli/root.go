@@ -668,8 +668,11 @@ func completeCurrentWord(ctx context.Context, cmd *Command, bareWord func(w io.W
 // a command line with an argument after it is refused before the command runs,
 // and the argument being completed would be that argument. maxWords is 0 at the
 // root or a group, where an argument either names a subcommand and enters it or
-// is refused, and the number of positional arguments a leaf declares. A rejected
-// command line gets no candidates, and no request is made for it.
+// is refused, and the number of positional arguments a leaf declares (no limit
+// past a repeating last argument). Two values of a repeating last argument that
+// are the same, or an empty one among several, make the line one the command
+// refuses too (runtime.RepeatedArgError). A rejected command line gets no
+// candidates, and no request is made for it.
 func lineRejected(cmd *Command, argv []string, maxWords int) bool {
 	words, _, undefined := tailWords(stripRoutingPrefixByCmd(argv, cmd), levelFlags(cmd))
 	if undefined || len(words) > maxWords {
@@ -686,6 +689,9 @@ func lineRejected(cmd *Command, argv []string, maxWords int) bool {
 	d, described := commandDescriptor(cmd)
 	if described {
 		flags = d.Flags
+		if runtime.RepeatedArgError(d, words) != nil {
+			return true
+		}
 	}
 	if checkFlagValues(flags, argv, false, described && d.SecretInput) != nil {
 		return true

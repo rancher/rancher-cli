@@ -1,8 +1,8 @@
 NAME:
-   rancher get clustergroup - List clustergroups or show one
+   rancher get clustergroup - List clustergroups or show the named ones
 
 USAGE:
-   rancher get clustergroup [flags] [name]
+   rancher get clustergroup [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

@@ -1189,6 +1189,23 @@ func TestGetUserNamedIncludeSystemRejected(t *testing.T) {
 	assert.Empty(t, ce.Hint)
 }
 
+// TestGetUserSeveralNamesIncludeSystemRejected asserts that --include-system
+// with two names is refused with a message that is true for several names.
+func TestGetUserSeveralNamesIncludeSystemRejected(t *testing.T) {
+	t.Parallel()
+	cmd, ok := NewGet(mustKind(t, "user"), &recFactory{client: &memClient{}}).(runtime.ReadCommand)
+	require.True(t, ok)
+	_, err := cmd.Execute(t.Context(), input{
+		args:  []string{"u-alice", "u-bob"},
+		b:     map[string]bool{flagIncludeSystem: true},
+		isSet: map[string]bool{flagIncludeSystem: true},
+	}, nil)
+	ce := asClierr(t, err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "get user: --include-system does not apply to a get of named users; it always returns those objects", ce.Message)
+	assert.Equal(t, "rancher get user --help", ce.Hint)
+}
+
 // TestGetUserNamedIncludeSystemFalseRejected asserts the IsSet seam: an
 // explicit --include-system=false on a named get is still a typed no-op and
 // must be rejected the same as --include-system=true (tri-state).
@@ -1295,7 +1312,22 @@ func TestGetSelectorWithNameIsValidation(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	require.ErrorContains(t, err, "--selector does not apply to a get of one cluster")
+	require.ErrorContains(t, err, "--selector does not apply to a get of one cluster; it returns that object, and a selector filters a list")
+	assert.Empty(t, client.getName, "no request is made")
+}
+
+// TestGetSelectorWithSeveralNamesIsValidation asserts that a selector with two
+// names is refused with a message that is true for several names.
+func TestGetSelectorWithSeveralNamesIsValidation(t *testing.T) {
+	t.Parallel()
+	client := &memClient{items: []unstructured.Unstructured{clusterObj("local", "local", "active")}}
+	cmd := NewGet(mustKind(t, "cluster"), &recFactory{client: client})
+	_, err := cmd.(runtime.ReadCommand).Execute(t.Context(),
+		input{args: []string{"local", "c-m-1"}, s: map[string]string{"cluster": "local", "selector": "app=web"}}, nil)
+	ce := asClierr(t, err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "get cluster: --selector does not apply to a get of named clusters; it returns those objects, and a selector filters a list", ce.Message)
+	assert.Equal(t, "rancher get cluster --help", ce.Hint)
 	assert.Empty(t, client.getName, "no request is made")
 }
 

@@ -1,11 +1,11 @@
 NAME:
-   rancher get management-node - List management-nodes or show one
+   rancher get management-node - List management-nodes or show the named ones
 
 USAGE:
-   rancher get management-node [flags] [id]
+   rancher get management-node [flags] [id...]
 
 FLAGS:
-   --cluster id|name                 cluster id|name; required to get one management-node by id; leave it out to list management-nodes in every cluster
+   --cluster id|name                 cluster id|name; required to get management-nodes by id; leave it out to list management-nodes in every cluster
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)
    --help, -h                        show help
    --selector selector, -l selector  filter a list by Kubernetes label selector, e.g. app=web,tier!=cache (kubectl's -l)

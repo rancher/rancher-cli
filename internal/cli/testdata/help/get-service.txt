@@ -1,8 +1,8 @@
 NAME:
-   rancher get service - List services or show one
+   rancher get service - List services or show the named ones
 
 USAGE:
-   rancher get service [flags] [name]
+   rancher get service [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

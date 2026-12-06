@@ -86,15 +86,19 @@ func flagsFor(d runtime.Descriptor) []*Flag {
 // argsUsage renders a Descriptor's positional Args as the ArgsUsage help
 // string: "<name>" for a Required arg, "[name]" otherwise, space-joined
 // in declared order. When an arg carries a non-empty Enum the name is replaced
-// by the pipe-joined allowed values (e.g. "<bash|zsh|fish|pwsh>"). This is the
-// SAME Args (incl. Required and Enum) the schema manifest publishes, so help
-// text cannot drift from the manifest.
+// by the pipe-joined allowed values (e.g. "<bash|zsh|fish|pwsh>"). A repeating
+// argument ends its label with "..." ("[name...]"). This is the SAME Args
+// (incl. Required, Enum and Type) the schema manifest publishes; help text
+// cannot drift from the manifest.
 func argsUsage(args []runtime.ArgSpec) string {
 	parts := make([]string, len(args))
 	for i, a := range args {
 		label := a.Name
 		if len(a.Enum) > 0 {
 			label = strings.Join(a.Enum, "|")
+		}
+		if a.Type == "stringSlice" {
+			label += "..."
 		}
 		if a.Required {
 			parts[i] = "<" + label + ">"

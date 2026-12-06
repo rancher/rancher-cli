@@ -1,8 +1,8 @@
 NAME:
-   rancher get globalrolebinding - List globalrolebindings or show one
+   rancher get globalrolebinding - List globalrolebindings or show the named ones
 
 USAGE:
-   rancher get globalrolebinding [flags] [name]
+   rancher get globalrolebinding [flags] [name...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

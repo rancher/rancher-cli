@@ -1,8 +1,8 @@
 NAME:
-   rancher get projectroletemplatebinding - List projectroletemplatebindings or show one
+   rancher get projectroletemplatebinding - List projectroletemplatebindings or show the named ones
 
 USAGE:
-   rancher get projectroletemplatebinding [flags] [name]
+   rancher get projectroletemplatebinding [flags] [name...]
 
 FLAGS:
    --cluster id|name                    cluster id|name of the project (only with --project)

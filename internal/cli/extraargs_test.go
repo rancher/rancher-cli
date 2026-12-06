@@ -138,7 +138,9 @@ func argValues(args []runtime.ArgSpec) []string {
 // refused with VALIDATION at exit 2, a message naming the extra word (its
 // position for a command that takes a secret input), the
 // command's own --help as the hint, and no request to the server it is
-// pointed at. The commands are built once; each leaf runs once, under a new
+// pointed at. A command whose last argument repeats takes the extra word as
+// one more value; those commands are exactly the gets of rule 21 of
+// SURFACE.md. The commands are built once; each leaf runs once, under a new
 // root, in a subtest of its own, so one failing leaf does not hide another.
 // Not parallel: it sets the process environment and the captured command
 // line.
@@ -159,10 +161,15 @@ func TestEveryLeafRefusesAnExtraPositionalArgument(t *testing.T) {
 	require.Len(t, leaves, len(m.Commands), "every command in the manifest is a visible leaf")
 
 	const extra = "zz extra"
+	var repeating []string
 	for _, leaf := range leaves {
 		name := strings.Join(leaf, " ")
 		c, ok := byName[name]
 		require.True(t, ok, "leaf %q is in the manifest", name)
+		if runtime.RepeatsLastArg(c.Args) {
+			repeating = append(repeating, name)
+			continue
+		}
 		format := "json"
 		if !(runtime.OutputPolicy{AllowedFormats: c.OutputPolicy}).Allows("json") {
 			format = ""
@@ -184,6 +191,7 @@ func TestEveryLeafRefusesAnExtraPositionalArgument(t *testing.T) {
 			assert.Equal(t, "rancher "+name+" --help", ce.Hint, label)
 		})
 	}
+	assert.ElementsMatch(t, surfaceKindGets(), repeating, "the commands whose last argument repeats")
 }
 
 // secretInputCommands returns, by command name, whether the command sets
@@ -488,7 +496,9 @@ func TestJoinedFormHintRunsVerbatim(t *testing.T) {
 // TestEveryLeafCompletesNothingPastItsArguments asserts that for every leaf
 // of the built tree, once the line holds every positional argument the leaf
 // declares, completing a further word offers no candidate and makes no
-// request, and that a line holding a bool value typed after its flag
+// request (a leaf whose last argument repeats completes the next value, which
+// TestEveryNamePositionOfAGetCompletes covers), and that a line holding a bool
+// value typed after its flag
 // (`--dry-run true`) offers no flag either, with network completion on.
 // Two sets of commands are built, one per line, and each leaf runs once
 // per set, under a new root, in a subtest of its own. Not parallel: it
@@ -535,7 +545,9 @@ func TestEveryLeafCompletesNothingPastItsArguments(t *testing.T) {
 		c := byName[name]
 		t.Run(name, func(t *testing.T) {
 			defer rec.take()
-			complete(t, wr.root("v-test"), append(slices.Clone(leaf), argValues(c.Args)...), "")
+			if !runtime.RepeatsLastArg(c.Args) {
+				complete(t, wr.root("v-test"), append(slices.Clone(leaf), argValues(c.Args)...), "")
+			}
 			complete(t, wrBool.root("v-test"), append(slices.Clone(leaf), "--dry-run", "true"), "--")
 		})
 	}

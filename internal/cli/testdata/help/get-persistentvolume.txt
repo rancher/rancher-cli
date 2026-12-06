@@ -1,8 +1,8 @@
 NAME:
-   rancher get persistentvolume - List persistentvolumes or show one
+   rancher get persistentvolume - List persistentvolumes or show the named ones
 
 USAGE:
-   rancher get persistentvolume [flags] [name]
+   rancher get persistentvolume [flags] [name...]
 
 FLAGS:
    --cluster id|name                 target cluster id|name

@@ -299,7 +299,7 @@ func TestProjectBackingNamespaceRowRoute(t *testing.T) {
 			client, fac := localFixture(k, "c-x-p-x")
 			_, _, _, _, err := Route(t.Context(), fac, k, input{}, OpNamed, "b1")
 			requireValidation(t, err)
-			require.ErrorContains(t, err, "--namespace, or --project with --cluster, is required when you give the name of one "+k.Name)
+			require.ErrorContains(t, err, "--namespace, or --project with --cluster, is required when you give "+k.Name+" names")
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, clierr.Rancher+" access projects", ce.Hint)

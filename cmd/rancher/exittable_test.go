@@ -98,8 +98,9 @@ func exitTableRows() []exitRow {
 		line("get", "pod", "--output"),
 		line("get", "pod", "--cluster", "local", "--config"),
 
-		line("get", "pod", "a", "b", "c"),
-		line("get", "pod", "a", "b", "c", "-o", "json"),
+		line("inspect", "pod", "a", "b", "c"),
+		line("inspect", "pod", "a", "b", "c", "-o", "json"),
+		line("get", "pod", "a", "a"),
 		line("delete", "pod"),
 		line("get", "pod"),
 

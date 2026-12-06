@@ -2,6 +2,7 @@ package complete
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
@@ -161,7 +162,31 @@ func TestGetCloudCredentialSource(t *testing.T) {
 		{"metadata":{"name":"unrelated"}}]}`})
 	got := src.Complete(t.Context(), s.Conn(1), completion.Request{Index: 0})
 	assert.Equal(t, []string{"cc-abc12", "aws-prod"}, got.Names)
+	assert.Equal(t, map[string]string{"cc-abc12": "aws-prod", "aws-prod": "cc-abc12"}, got.Descriptions,
+		"the id and the display name of one credential describe each other")
+	assert.Equal(t, map[string][]string{
+		"cc-abc12": {"cattle-global-data:cc-abc12", "aws-prod", "cattle-global-data:aws-prod"},
+		"aws-prod": {"cc-abc12", "cattle-global-data:cc-abc12", "cattle-global-data:aws-prod"},
+	}, got.Spellings, "each name gives the other values that name the credential, whole")
 	assert.Equal(t, []string{cloudCredsPath}, s.Requested())
+}
+
+// TestGetCloudCredentialSourceGivesALongDisplayNameWhole asserts that the
+// spellings of a credential whose display name is 60 characters have that name
+// whole, where the description of its id is cut, and that a credential whose
+// display name is not offered still gives the id with its prefix.
+func TestGetCloudCredentialSourceGivesALongDisplayNameWhole(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 60)
+	s := completiontest.New(t, map[string]string{cloudCredsPath: `{"items":[
+		{"metadata":{"name":"cc-1","annotations":{"field.cattle.io/name":"` + long + `"}}},
+		{"metadata":{"name":"cc-2","annotations":{"field.cattle.io/name":"twin"}}},
+		{"metadata":{"name":"cc-3","annotations":{"field.cattle.io/name":"twin"}}}]}`})
+	got := GetCloudCredentialSource().Complete(t.Context(), s.Conn(1), completion.Request{Index: 0})
+	assert.Equal(t, []string{"cc-1", long, "cc-2", "cc-3"}, got.Names)
+	assert.Equal(t, []string{"cattle-global-data:cc-1", long, "cattle-global-data:" + long}, got.Spellings["cc-1"])
+	assert.Equal(t, []string{"cc-1", "cattle-global-data:cc-1", "cattle-global-data:" + long}, got.Spellings[long])
+	assert.Equal(t, []string{"cattle-global-data:cc-2"}, got.Spellings["cc-2"])
 }
 
 // storedCredentialsBody lists the Secrets of cattle-global-data the patch source

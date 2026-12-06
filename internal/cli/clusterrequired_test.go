@@ -64,31 +64,31 @@ var clusterOptionalRows = map[string]clusterOptionalRow{
 	},
 	"get clusterroletemplatebinding": {
 		args:    []string{"get", "clusterroletemplatebinding", "x"},
-		message: "--cluster is required when you give the name of one clusterroletemplatebinding",
+		message: "--cluster is required when you give clusterroletemplatebinding names",
 	},
 	"get encryption-key-rotation": {
 		args:    []string{"get", "encryption-key-rotation", "x"},
-		message: "--cluster is required when you give the name of one encryption-key-rotation",
+		message: "--cluster is required when you give encryption-key-rotation names",
 	},
 	"get etcd-snapshot-restore": {
 		args:    []string{"get", "etcd-snapshot-restore", "x"},
-		message: "--cluster is required when you give the name of one etcd-snapshot-restore",
+		message: "--cluster is required when you give etcd-snapshot-restore names",
 	},
 	"get etcd-snapshot-save": {
 		args:    []string{"get", "etcd-snapshot-save", "x"},
-		message: "--cluster is required when you give the name of one etcd-snapshot-save",
+		message: "--cluster is required when you give etcd-snapshot-save names",
 	},
 	"get certificate-rotation": {
 		args:    []string{"get", "certificate-rotation", "x"},
-		message: "--cluster is required when you give the name of one certificate-rotation",
+		message: "--cluster is required when you give certificate-rotation names",
 	},
 	"get project": {
 		args:    []string{"get", "project", "x"},
-		message: "--cluster is required when you give the id of one project",
+		message: "--cluster is required when you give project ids",
 	},
 	"get management-node": {
 		args:    []string{"get", "management-node", "x"},
-		message: "--cluster is required when you give the id of one management-node",
+		message: "--cluster is required when you give management-node ids",
 	},
 	"auth get-token": {
 		args:    []string{"auth", "get-token"},

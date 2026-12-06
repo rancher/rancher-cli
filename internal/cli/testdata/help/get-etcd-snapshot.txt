@@ -1,8 +1,8 @@
 NAME:
-   rancher get etcd-snapshot - List etcd-snapshots or show one
+   rancher get etcd-snapshot - List etcd-snapshots or show the named ones
 
 USAGE:
-   rancher get etcd-snapshot [flags] [name]
+   rancher get etcd-snapshot [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

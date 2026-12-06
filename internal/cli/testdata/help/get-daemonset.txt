@@ -1,8 +1,8 @@
 NAME:
-   rancher get daemonset - List daemonsets or show one
+   rancher get daemonset - List daemonsets or show the named ones
 
 USAGE:
-   rancher get daemonset [flags] [name]
+   rancher get daemonset [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

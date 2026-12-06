@@ -1,8 +1,8 @@
 NAME:
-   rancher get networkpolicy - List networkpolicies or show one
+   rancher get networkpolicy - List networkpolicies or show the named ones
 
 USAGE:
-   rancher get networkpolicy [flags] [name]
+   rancher get networkpolicy [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

@@ -377,6 +377,15 @@ type scrubFake struct {
 	// writes are the creates, updates and deletes received, dry runs
 	// included, in order.
 	writes []scrubRequest
+	// gets are the Gets received, in order.
+	gets []scrubRequest
+	// missingNames and refusedNames make a Get of the row's kind by one of
+	// their names return the NOT_FOUND error that kinds.NotFoundCurated
+	// builds, or the refusal the Kubernetes authorizer writes.
+	missingNames, refusedNames map[string]bool
+	// noClusters makes resolving a cluster typed as one of its names return
+	// NOT_FOUND.
+	noClusters map[string]bool
 }
 
 // scrubRequest is one request the fake received: the verb, the resource,
@@ -485,6 +494,13 @@ func walkStrings(v any, visit func(string)) {
 }
 
 func (f *scrubFake) Get(_ context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+	f.record(&f.gets, "get", gvr, ns, name)
+	switch {
+	case f.isKind(gvr) && f.missingNames[name]:
+		return nil, kinds.NotFoundCurated(*f.kind, name, scrubCluster)
+	case f.isKind(gvr) && f.refusedNames[name]:
+		return nil, scrubRefusal(gvr, ns, name)
+	}
 	if f.refuseGets {
 		f.record(&f.refused, "get", gvr, ns, name)
 		return nil, scrubRefusal(gvr, ns, name)
@@ -664,7 +680,12 @@ func (f *scrubFake) ImpersonatedCluster(context.Context, string, engine.Imperson
 	return f, nil
 }
 
-func (f *scrubFake) ResolveCluster(_ context.Context, s string) (string, error) { return s, nil }
+func (f *scrubFake) ResolveCluster(_ context.Context, s string) (string, error) {
+	if f.noClusters[s] {
+		return "", clierr.New(clierr.CodeNotFound, fmt.Sprintf("no cluster has the id or name %q", s))
+	}
+	return s, nil
+}
 
 // scrubBase serves the server base URL of create oidc-client; the discovery
 // document is never reachable, so the command degrades to the static issuer.

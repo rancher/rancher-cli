@@ -1,8 +1,8 @@
 NAME:
-   rancher get vmwarevsphereconfig - List vmwarevsphereconfigs or show one
+   rancher get vmwarevsphereconfig - List vmwarevsphereconfigs or show the named ones
 
 USAGE:
-   rancher get vmwarevsphereconfig [flags] [name]
+   rancher get vmwarevsphereconfig [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)

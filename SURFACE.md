@@ -4,9 +4,9 @@ The conventions every command, flag and argument of `rancher` follows. A new or 
 follows these rules; if it cannot, the same commit changes the rule, its test and every command the rule covers.
 
 A rule with a test names it on a `Checked by:` line. A rule with no test yet says so on a `Not checked yet:` line,
-with the change that adds the test. Seven of the tests are in `internal/cli/surfaceconventions_test.go`: they read the
+with the change that adds the test. Nine of the tests are in `internal/cli/surfaceconventions_test.go`: they read the
 schema manifest (see Terms) and fail `make validate` on a flag, argument or command that does not follow its rule and
-has no allowlist row. Each of the seven has an allowlist in that file: one row, with its reason, for each flag,
+has no allowlist row. Each of the nine has an allowlist in that file: one row, with its reason, for each flag,
 argument or command that does not follow the rule today.
 
 A rule's `Kept on purpose:` line names flags, arguments and commands that do not follow the rule and stay that way,
@@ -89,7 +89,8 @@ Not checked yet: a test is added with the `placeholder` field in the schema mani
 A list of identifiers or of `key=value` pairs is a repeatable flag, one value per occurrence, never split on commas. A
 comma list is allowed only for a grammar Kubernetes defines (the label selector of `--selector` and `-l`). A repeatable
 flag has a singular name; Helm's `--values` keeps its name. The test fails on a string flag whose description contains
-`key=value`, "comma-separated" or "separated by".
+`key=value`, "comma-separated" or "separated by". Several names given to `get <kind>` (rule 21) are arguments, not a
+repeatable flag: rule 11 makes the object an argument and refuses `--name`.
 
 Kept on purpose: `--from-file` on `create secret`, `create cloud-credential` and `patch cloud-credential` is repeatable and keeps the
 name of the flag of `kubectl create secret generic`; a comma in its value is part of a path, where kubectl splits
@@ -303,3 +304,17 @@ is for usage errors, gate refusals (`CONFIRMATION_REQUIRED`, `DRY_RUN_NOT_APPLIC
 `NOT_LOGGED_IN` exits 3, like the other login errors; it exits 2 today, and a later change makes it 3.
 
 Not checked yet: a test is added with the change that gives every usage error this form.
+
+## 21. A get names one or more objects
+
+Every `get <kind>`, and `get cloud-credential`, takes one or more names of objects of that kind:
+`get <kind> [name...]`. One name returns that object; two or more return a list of the objects, in the order typed,
+one read per name. With two or more names, a name given twice and an empty name are refused with a usage error (rule
+20), and so are `--wait`, `--for`, `--timeout`, `--selector`, `--include-system` and `--user`. Two names of one object
+(a project as `<cluster id>:<project id>` and as the project id, a cluster by its display name and by its id) are
+refused the same way, after the first of them is read. When a name is not found, the command prints no object. One
+missing name gives the error a get of that name alone gives; two or more missing names give one `NOT_FOUND` error that
+names them. A failure other than `NOT_FOUND` stops the command, and its error is the only one shown. `delete <kind>`
+and `patch <kind>` take one name: each previews and changes one object.
+
+Checked by: `TestEveryKindGetTakesSeveralNames` and `TestDeleteAndPatchTakeOneName` (internal/cli/surfaceconventions_test.go)

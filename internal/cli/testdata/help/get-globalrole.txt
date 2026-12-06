@@ -1,8 +1,8 @@
 NAME:
-   rancher get globalrole - List globalroles or show one
+   rancher get globalrole - List globalroles or show the named ones
 
 USAGE:
-   rancher get globalrole [flags] [id]
+   rancher get globalrole [flags] [id...]
 
 FLAGS:
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)

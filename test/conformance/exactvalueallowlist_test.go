@@ -118,7 +118,7 @@ var evOriginSites = map[evOriginSite]string{
 	{"internal/engine/provisioning.createCloudCredentialCmd.execute", "strings.TrimPrefix"}:                    "the namespaced id Rancher responds with names the Secret; the command reads and names the Secret by the name without the namespace",
 	{"internal/engine/kubeconfig.kubeconfigCmd.Execute", "canonicalDir"}:                                       "config.CanonicalDir held in a variable: the absolute config directory the exec entry names, so kubectl's working directory never chooses another one",
 	{"internal/engine/provisioning.createMachineConfigCmd.build", "strings.Cut"}:                               "the --set key as the parser splits key=value; the refusal names that key",
-	{"internal/engine/resources.getCmd.Execute", "internal/engine/resources.handleName"}:                       "a project typed as <cluster id>:<project id>, with the id of the cluster the command acts on, is sent as the id after the colon; the command reads the project by that id",
+	{"internal/engine/resources.getCmd.getOne", "internal/engine/resources.getCmd.sentName"}:                   "a project typed as <cluster id>:<project id>, with the id of the cluster the command acts on, is sent as the id after the colon; the command reads the project by that id",
 }
 
 // Keys of the whole-text filters, for the rows below.

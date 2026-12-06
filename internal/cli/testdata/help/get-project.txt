@@ -1,11 +1,11 @@
 NAME:
-   rancher get project - List projects or show one
+   rancher get project - List projects or show the named ones
 
 USAGE:
-   rancher get project [flags] [id]
+   rancher get project [flags] [id...]
 
 FLAGS:
-   --cluster id|name                 cluster id|name; required to get one project by id; leave it out to list projects in every cluster
+   --cluster id|name                 cluster id|name; required to get projects by id; leave it out to list projects in every cluster
    --for condition                   wait for condition, e.g. state=active or condition=Ready (starts the wait)
    --help, -h                        show help
    --selector selector, -l selector  filter a list by Kubernetes label selector, e.g. app=web,tier!=cache (kubectl's -l)

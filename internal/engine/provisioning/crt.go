@@ -112,10 +112,11 @@ func (c *getCRTCmd) Describe() runtime.Descriptor {
 
 func (c *getCRTCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompter) (runtime.Result, error) {
 	ns := in.String(resources.FlagNamespace)
-	named := len(in.Args()) > 0 && in.Args()[0] != ""
+	names := resources.TypedNames(in)
+	named := len(names) > 0
 	// The descriptor is the generic get's, so --selector arrives here too;
 	// it is applied to the decoded list below, never as a Steve query.
-	selector, err := resources.ParseListSelector(c.k.Name, named, in.String(resources.FlagSelector))
+	selector, err := resources.ParseListSelector(c.Describe().Name, c.k.Name, len(names), in.String(resources.FlagSelector))
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -127,22 +128,27 @@ func (c *getCRTCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	if named {
 		if ns == "" {
 			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				"--namespace is required when you give the name of one "+c.k.Name)
+				"--namespace is required when you give "+c.k.Name+" names")
 		}
-		name := in.Args()[0]
-		path := crtCollectionPath + "/" + ns + "/" + name
-		body, err := root.GetJSON(ctx, path)
-		if err != nil {
+		reads := resources.NewNameReads(kinds.Plural(c.k.Name), func() clierr.Command { return kinds.ListCommand(c.k, "") })
+		rows := make(crtRows, 0, len(names))
+		for _, name := range names {
+			row, err := c.readOne(ctx, root, ns, name)
+			if stop := reads.Add(name, err); stop != nil {
+				return runtime.Result{}, stop
+			}
+			if err == nil {
+				rows = append(rows, row)
+			}
+		}
+		if err := reads.Err(); err != nil {
 			return runtime.Result{}, err
 		}
-		obj, err := DecodeCRTObject(path, body)
-		if err != nil {
-			return runtime.Result{}, err
+		kind := "ClusterRegistrationToken"
+		if len(names) > 1 {
+			kind += "List"
 		}
-		if fields := PlaceholderFields(obj); len(fields) > 0 {
-			return runtime.Result{}, placeholderError(path, fields[0])
-		}
-		return runtime.Result{Kind: "ClusterRegistrationToken", Data: crtRows{crtRowFrom(obj)}}, nil
+		return runtime.Result{Kind: kind, Data: rows}, nil
 	}
 
 	// NAMESPACE SEMANTICS: always GET the root collection and
@@ -179,6 +185,23 @@ func (c *getCRTCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		rows = append(rows, crtRowFrom(*v))
 	}
 	return runtime.Result{Kind: "ClusterRegistrationTokenList", Data: rows, Warnings: warnings}, nil
+}
+
+// readOne reads the token called name in the namespace ns through Steve.
+func (c *getCRTCmd) readOne(ctx context.Context, root engine.RootClient, ns, name string) (crtRow, error) {
+	path := crtCollectionPath + "/" + ns + "/" + name
+	body, err := root.GetJSON(ctx, path)
+	if err != nil {
+		return crtRow{}, err
+	}
+	obj, err := DecodeCRTObject(path, body)
+	if err != nil {
+		return crtRow{}, err
+	}
+	if fields := PlaceholderFields(obj); len(fields) > 0 {
+		return crtRow{}, placeholderError(path, fields[0])
+	}
+	return crtRowFrom(obj), nil
 }
 
 var _ runtime.ReadCommand = (*getCRTCmd)(nil)

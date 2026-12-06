@@ -124,7 +124,7 @@ func TestProjectRoleTemplateBindingVerbsRefuseBadClusterProjectAndNamespace(t *t
 		{
 			name:    "no --namespace and no --project",
 			code:    clierr.CodeValidation,
-			message: "--namespace, or --project with --cluster, is required when you give the name of one projectroletemplatebinding",
+			message: "--namespace, or --project with --cluster, is required when you give projectroletemplatebinding names",
 			hint:    "rancher access projects",
 		},
 		{

@@ -150,7 +150,8 @@ func TestGetUserFlagRefusals(t *testing.T) {
 		want string
 		then string
 	}{
-		"named get":       {userFlagInput([]string{"token-a"}, "u-abc", ""), "does not apply to a get of one", ""},
+		"named get":       {userFlagInput([]string{"token-a"}, "u-abc", ""), "--user does not apply to a get of one token; it returns that object, and the flag filters a list", ""},
+		"several names":   {userFlagInput([]string{"token-a", "token-b"}, "u-abc", ""), "get token: --user does not apply to a get of named tokens; it returns those objects, and the flag filters a list", ""},
 		"empty":           {userFlagInput(nil, "", ""), "--user is empty; pass a value or omit --user", ""},
 		"second selector": {userFlagInput(nil, "u-abc,app=web", ""), "is not a user id", whereTheIDIs},
 		"operator":        {userFlagInput(nil, "u-abc!=x", ""), "is not a user id", whereTheIDIs},
@@ -326,7 +327,7 @@ func TestGetUserFlagAcceptsEveryIDItsCompletionOffers(t *testing.T) {
 	assert.Less(t, len(offered), len(names), "a name the flag refuses is not offered")
 	cmd := getCmd{k: mustKind(t, "token")}
 	for _, id := range offered {
-		got, notID, err := cmd.userFilter(userFlagInput(nil, id, ""), false)
+		got, notID, err := cmd.userFilter(userFlagInput(nil, id, ""), 0)
 		require.NoError(t, err, id)
 		assert.False(t, notID, "%q is offered and refused", id)
 		assert.Equal(t, id, got)

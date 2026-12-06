@@ -115,11 +115,12 @@ func TestCommandLineRowsGiveTheirResult(t *testing.T) {
 
 	const (
 		dashHint = bareDashHint
-		getPod   = "rancher get pod [flags] [name]"
+		getPod   = "rancher get pod [flags] [name...]"
 		root     = "rancher [global flags] [command] [flags]"
 	)
 	local := []string{"--cluster", "local"}
 	get := append([]string{"get", "pods"}, local...)
+	inspect := append([]string{"inspect", "pods"}, local...)
 	line := func(words ...string) []string { return words }
 	with := func(prefix []string, words ...string) []string {
 		return append(append([]string{}, prefix...), words...)
@@ -189,8 +190,8 @@ func TestCommandLineRowsGiveTheirResult(t *testing.T) {
 		{"a padded extra word, a command with no secret input, is named as typed", line("create", "namespace", "ns1", " extra", "--cluster", "c-x", "-o", "json"),
 			refused("create namespace takes 1 argument (<name>); unexpected argument ' extra'", "rancher create namespace --help")},
 		{"a padded command name", line(" get", "pods"), unknownCommand(" get")},
-		{"a dash and a symbol is an argument", with(get, "-€"), refused("--namespace is required when you give the name of one pod", "")},
-		{"a dash and a symbol, a dash and a word", with(get, "-€", "-", "x"), refused("get pod takes at most 1 argument ([name]); unexpected arguments '-' 'x'", "rancher get pod --help")},
+		{"a dash and a symbol is an argument", with(get, "-€"), refused("--namespace is required when you give pod names", "")},
+		{"a dash and a symbol, a dash and a word", with(inspect, "-€", "-", "x"), refused("inspect pod takes 1 argument (<name>); unexpected arguments '-' 'x'", "rancher inspect pod --help")},
 		{"an undefined flag after a bool value as its own word", with(get, "--dry-run", "false", "--bogus"), undefinedFlagError("flag provided but not defined: --bogus")},
 		{"an undefined flag then help after a bool value", with(get, "--dry-run", "false", "--bogus", "--help"), undefinedFlagError("flag provided but not defined: --bogus")},
 		{"help then an undefined flag", with(get, "--help", "--dry-run", "false", "--bogus"), helpCard(getPod)},

@@ -1,8 +1,8 @@
 NAME:
-   rancher get statefulset - List statefulsets or show one
+   rancher get statefulset - List statefulsets or show the named ones
 
 USAGE:
-   rancher get statefulset [flags] [name]
+   rancher get statefulset [flags] [name...]
 
 FLAGS:
    --cluster id|name                    target cluster id|name

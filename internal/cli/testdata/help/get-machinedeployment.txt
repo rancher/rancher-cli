@@ -1,8 +1,8 @@
 NAME:
-   rancher get machinedeployment - List machinedeployments or show one
+   rancher get machinedeployment - List machinedeployments or show the named ones
 
 USAGE:
-   rancher get machinedeployment [flags] [name]
+   rancher get machinedeployment [flags] [name...]
 
 FLAGS:
    --for condition                      wait for condition, e.g. state=active or condition=Ready (starts the wait)
