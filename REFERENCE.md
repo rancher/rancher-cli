@@ -3819,6 +3819,17 @@ or a value that looks like `u-lpnxw`:
 Rancher's proxy takes the impersonated user as a user id, and the
 cluster's bindings name users by id.
 
+The first line of `access can`, `explain`, `list`, `clusters` and `projects`
+names a user other than you as the user picker of the Rancher UI does:
+`<display name> (<id>)`, or `<username> (<id>)` for a user with no display
+name. It is the id alone when Rancher has neither, or when the display name
+(else the username) equals the id. A question about yourself says `you`. `--as`
+takes the user id or the username, never the display name. In the JSON,
+`data.subject` has `username` beside `displayName` when the CLI read the user
+and the user has a username; `name` and `id` stay the user id. A user the CLI
+could not read, because Rancher refused the read (above), has neither field,
+and the first line shows the id alone.
+
 Every `access` command runs under one time limit for the whole command:
 discovery, identity reads and every review share it, at most five
 reviews in flight at once. The default is 60 s; `--timeout <duration>`
@@ -3857,16 +3868,19 @@ them only with `--show-denied`, `data.groupsUnknown` names each such subject
 once with or without the flag, and the text always folds them into one line
 that names each such subject. Every key of a row is always there, and so is
 `data.note`:
-`id`, `displayName`, `namespace` (`""` without `--project` or `--all-namespaces`),
-`groupsFrom` (`""` for a row whose identity was not read), `note` and
-`evaluationError` are `""` when they do not apply, `via` and `knownMembers`
+`id`, `displayName`, `username`, `namespace` (`""` without `--project` or
+`--all-namespaces`), `groupsFrom` (`""` for a row whose identity was not read),
+`note` and `evaluationError` are `""` when they do not apply, `via` and `knownMembers`
 are `[]`, `issue` is `null` without one, and `data.note` is `""`; test a
 value, never whether a key is there. `data.scope` has `cluster` and the
 selector given: `namespace`; `project`, with `namespaces` when the project has
 any; or `allNamespaces`, as in every access command. `-o template` prints an empty
 value for a key of a row that does not apply, never `<no value>`, except
 `issue`, which is `null` without one and prints `<no value>`: test it with
-`{{if .issue}}`. A binding user that is a Rancher user is asked with the group
+`{{if .issue}}`. The text table has the columns KIND, NAME (the name the
+binding gives), DISPLAY NAME and USERNAME (the display name and the username of
+a Rancher user), NAMESPACE (with `--project` or `--all-namespaces`), DECISION
+and VIA. A binding user that is a Rancher user is asked with the group
 principals Rancher has cached for it, read through Rancher's `/v1` API (when
 Rancher refuses the read, the user is asked with `system:authenticated` and
 `system:cattle:authenticated` only: an allowed answer stands, a denied one is
@@ -3881,11 +3895,13 @@ user the CLI cannot look up because Rancher refuses the read (`get` on
 `users.management.cattle.io`, which Rancher's cluster-owner role does not
 grant), are asked by their binding name with `system:authenticated` only: an
 allowed answer is definite and a denied one is reported as `unknown` ("groups
-unknown"), folded into one text line and counted in `rollup.groupsUnknown`.
-Every Kubernetes cluster binds users with no Rancher User
-(`system:kube-scheduler`, ...), which is why they never affect the exit code;
-a refused read of users or of their cached groups gives one warning for the
-run instead. Exit 0 therefore does not mean every row was answered: rows
+unknown"), folded into one text line and counted in `rollup.groupsUnknown`. The
+row of a user the CLI cannot look up, or of a username with no Rancher User,
+has an empty `id`, `displayName` and `username`. Every Kubernetes cluster binds
+users with no Rancher User (`system:kube-scheduler`, ...), which is why they
+never affect the exit code; a refused read of users or of their cached groups
+gives one warning for the run instead. Exit 0 therefore does not mean every
+row was answered: rows
 reported `unknown` with the note "groups unknown" are counted in
 `rollup.groupsUnknown`. With several namespaces there is one row per subject
 per namespace. A subject allowed in every one of them, with no evaluation

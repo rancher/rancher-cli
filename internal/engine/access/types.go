@@ -68,15 +68,18 @@ const (
 	KindServiceAccount SubjectKind = "serviceaccount"
 )
 
-// AccessSubject is the subject as Kubernetes sees it. Name is the Rancher
-// user id for a Rancher user, the group name, the service-account name,
-// or an arbitrary username; ID is set only for Rancher users (equal to
-// Name); DisplayName is the Rancher User's display name when resolved.
+// AccessSubject is the subject as Kubernetes sees it. Name is how Kubernetes
+// names the subject: the Rancher user id for a Rancher user, the group name,
+// the service-account name, or the name of a user Rancher does not have. ID is
+// set only for Rancher users (equal to Name). DisplayName and Username are the
+// displayName and username fields of the Rancher User, set when the CLI read
+// the User; Username is never sent to a server as a user.
 type AccessSubject struct {
 	Kind        SubjectKind `json:"kind"`
 	Name        string      `json:"name"`
 	ID          string      `json:"id,omitempty"`
 	DisplayName string      `json:"displayName,omitempty"`
+	Username    string      `json:"username,omitempty"`
 }
 
 // Question is one authorization question in the server's own terms.

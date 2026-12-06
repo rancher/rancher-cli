@@ -146,12 +146,12 @@ type probeOutcome struct {
 func classifyProbe(clusterID string, subjectUsername string, who callerIdentity, r reviewResult, evaluated, total int) probeOutcome {
 	switch r.kind {
 	case outcomeAnswer:
-		if who.Username != subjectUsername {
+		if who.KubernetesUsername != subjectUsername {
 			return probeOutcome{terminal: clierr.New(clierr.CodeRBAC, fmt.Sprintf(
 				"the proxy for cluster %s answered as %s, not %s; impersonation was not applied (evaluated %d of %d clusters)",
-				clusterID, clierr.IDText(who.Username), clierr.IDText(subjectUsername), evaluated, total))}
+				clusterID, clierr.IDText(who.KubernetesUsername), clierr.IDText(subjectUsername), evaluated, total))}
 		}
-		name := who.Username
+		name := who.KubernetesUsername
 		return probeOutcome{access: reachable, source: RowRancherProxy, identity: &name}
 	case outcomeNoClusterAccess:
 		return probeOutcome{access: refused, source: RowRancherProxy,
@@ -214,7 +214,7 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 
 	// Identity: the caller, or a named user resolved once (identity only;
 	// group aliases are a GRANTED BY input).
-	subject := AccessSubject{Kind: KindUser, Name: caller.Username}
+	subject := AccessSubject{Kind: KindUser, Name: caller.KubernetesUsername}
 	identity := IdentityCaller
 	pin := provenanceInput{Subject: subject}
 	var warnings []string
@@ -226,7 +226,7 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		resolved := u.subject()
 		pin = provenanceInput{Subject: resolved, PrincipalIDs: u.PrincipalIDs, Resolved: true}
 		subject = resolved
-		if resolved.Name != caller.Username {
+		if resolved.Name != caller.KubernetesUsername {
 			identity = IdentityImpersonated
 			if u.Unread {
 				// The caller's own answer needs no warning: the identity
@@ -307,7 +307,7 @@ func (c *clustersCmd) probe(parent context.Context, clusters []discoveredCluster
 		rows[i] = clusterRow{Cluster: cl.ID, DisplayName: cl.DisplayName, Returned: cl.Returned, Bindings: []bindingRecord{}}
 		if cl.ID == engine.LocalCluster {
 			if identity == IdentityCaller {
-				name := caller.Username
+				name := caller.KubernetesUsername
 				rows[i].Access, rows[i].Source, rows[i].Identity = reachable, RowRancherProxy, &name
 				evaluated++
 			} else {
@@ -434,12 +434,7 @@ func grantedByCell(records []bindingRecord, discovery bindingsDiscovery) string 
 
 // clustersText renders the default and the wide view.
 func clustersText(out clustersResult, wide bool) clierr.Filtered {
-	who := output.FilterValue(out.Subject.Name)
-	if out.Identity == IdentityCaller {
-		who = clierr.Plain("you")
-	} else if out.Subject.DisplayName != "" {
-		who = clierr.Sprintf("%s (%s)", output.FilterValue(out.Subject.DisplayName), who)
-	}
+	who := subjectLine(out.Subject, out.Identity)
 	var b clierr.Builder
 	b.Printf("clusters you can list, reachability for %s\n\n", who)
 	header := []string{"CLUSTER", "NAME", "REACHABILITY", "GRANTED BY", "NOTE"}

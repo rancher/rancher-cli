@@ -234,10 +234,7 @@ func groupsUnavailableChainIssue(plan identityPlan) *chainIssue {
 // Authored text is plain ASCII; server text passes the terminal-safety
 // boundary at insertion.
 func explainText(out explainResult, clusterWide bool) clierr.Filtered {
-	who := out.Subject.Name
-	if out.Identity == IdentityCaller {
-		who = "you"
-	}
+	who := subjectLine(out.Subject, out.Identity)
 	target := out.Question.Resource
 	if out.Question.Name != "" {
 		target += "/" + out.Question.Name
@@ -251,7 +248,7 @@ func explainText(out explainResult, clusterWide bool) clierr.Filtered {
 	where := scopeClause(out.Scope, clusterWide)
 	var b clierr.Builder
 	before, verbPhrase := decisionWords(out.Decision, out.ResultSource, out.Note)
-	b.Printf("%s  %s%s %s %s %s%s\n", out.Decision, before, output.FilterValue(who), verbPhrase, out.Question.Verb, output.FilterValue(target), output.FilterValue(where))
+	b.Printf("%s  %s%s %s %s %s%s\n", out.Decision, before, who, verbPhrase, out.Question.Verb, output.FilterValue(target), output.FilterValue(where))
 	if out.Reason != "" {
 		b.Printf("  reason: %s\n", output.FilterValue(out.Reason))
 	}

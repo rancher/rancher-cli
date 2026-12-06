@@ -60,7 +60,7 @@ func TestResolveCandidateRancherUserByExactGetOnly(t *testing.T) {
 	got, err := resolveCandidate(t.Context(), local, attrsFor(local), candidate{Kind: KindUser, Name: "u-abc12"})
 	require.NoError(t, err)
 	assert.Equal(t, candidateIdentity{
-		Subject:    AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice"},
+		Subject:    AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice", Username: "alice"},
 		GroupsFrom: GroupsRancherUserAttribute,
 		Groups:     []string{"github_org://eng", "system:authenticated", "system:cattle:authenticated"},
 	}, got)

@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
@@ -78,9 +76,10 @@ func resolveCandidate(ctx context.Context, local engine.ClusterClient, attrs *st
 	if err != nil {
 		return candidateIdentity{}, err
 	}
-	display, _, _ := unstructured.NestedString(u.Object, "displayName")
+	subject := userSubject(u)
+	subject.Name = c.Name
 	return candidateIdentity{
-		Subject:           AccessSubject{Kind: KindUser, Name: c.Name, ID: u.GetName(), DisplayName: display},
+		Subject:           subject,
 		GroupsFrom:        GroupsRancherUserAttribute,
 		Groups:            cached.Groups,
 		GroupsUnavailable: cached.Unavailable,
@@ -97,7 +96,7 @@ func (c candidateIdentity) groupsUnknown() bool {
 // the read of n binding users.
 func unreadUsersWarning(n int) string {
 	return fmt.Sprintf("cannot read Rancher users (Rancher refused the read of %d binding user(s)); each is asked about by the name its binding gives, with %s only: "+
-		"an allowed answer stands, a denied one is reported unknown (%s), and no display name is shown", n, authenticatedGroup, groupsUnknownNote)
+		"an allowed answer stands, a denied one is reported unknown (%s), and no display name or username is shown", n, authenticatedGroup, groupsUnknownNote)
 }
 
 // unreadGroupsWarning is the one warning of a run in which Rancher refused

@@ -175,6 +175,26 @@ type unreadOptions struct {
 	listUnavailable bool
 	// cachedGroup is a group Rancher has cached for the --as user id.
 	cachedGroup string
+	// user is a Rancher user the management cluster serves, by id and in the
+	// list of users, instead of refusing the read of users.
+	user *unstructured.Unstructured
+}
+
+// managementClient is the management cluster client of a run: the fake with
+// every read of users refused, or, when o has a user, the fake serving it.
+func (o unreadOptions) managementClient(t *testing.T, fake *fakeClient, srv *usersRefusedServer) (engine.ClusterClient, *usersRefusedServer) {
+	t.Helper()
+	if o.user == nil {
+		return serveUsers(t, fake, srv)
+	}
+	fake.Objects[o.user.GetName()] = o.user
+	users := fake.Lists["users||"]
+	if users == nil {
+		users = &unstructured.UnstructuredList{}
+		fake.Lists["users||"] = users
+	}
+	users.Items = append(users.Items, *o.user)
+	return fake, nil
 }
 
 // unreadRun is one run of an access command over a caller who may not read
@@ -281,8 +301,8 @@ func runUnreadWith(t *testing.T, name string, path unreadPath, as, id string, o 
 		if o.cachedGroup != "" {
 			f.caller.Objects[id+"-attr"] = userAttrObj(id, o.cachedGroup)
 		}
-		var local usersRefusedLocal
-		local, srv = serveUsers(t, f.caller, users)
+		var local engine.ClusterClient
+		local, srv = o.managementClient(t, f.caller, users)
 		strs := map[string]string{"namespace": "team-a", "as": as}
 		switch name {
 		case "access can":
@@ -299,8 +319,8 @@ func runUnreadWith(t *testing.T, name string, path unreadPath, as, id string, o 
 		fake := provenanceFixture()
 		fake.script = []scripted{{resp: whoamiResp(unreadCallerID, "system:authenticated")}}
 		f = &fakeFactory{caller: fake, impersonated: impersonated()}
-		var local usersRefusedLocal
-		local, srv = serveUsers(t, fake, users)
+		var local engine.ClusterClient
+		local, srv = o.managementClient(t, fake, users)
 		steveSrv := clustersServer(t, steveItem("c-prod", "prod"))
 		cmd, in = &clustersCmd{clients: f, roots: rootsOver(fakeRootClient{steveSrv}, fake), local: local}, clustersInput(as, "")
 	case "access projects":
@@ -308,8 +328,8 @@ func runUnreadWith(t *testing.T, name string, path unreadPath, as, id string, o 
 		fake.script = []scripted{{resp: whoamiResp(unreadCallerID, "system:authenticated")}}
 		f = &fakeFactory{caller: fake, impersonated: impersonated(scripted{resp: sar(true, "")}),
 			clusters: map[string]*fakeClient{"c-1": {script: []scripted{{resp: whoamiResp(unreadCallerID)}, {resp: sar(true, "")}}}}}
-		var local usersRefusedLocal
-		local, srv = serveUsers(t, fake, users)
+		var local engine.ClusterClient
+		local, srv = o.managementClient(t, fake, users)
 		steveSrv := steveServer(t, map[string]*stevePage{
 			steveClustersPath:          page(steveItem("c-1", "prod")),
 			steveProjectsPath:          page(steveProject("c-1", "p-a", "Payments")),

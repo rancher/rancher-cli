@@ -91,6 +91,13 @@ Reading `access can` and `access who-can` answers:
   answer, says what was counted in `data.note`: relay that note with the answer.
   For "who can do this anywhere in the cluster", ask `who-can` with `-A` and read
   `data.subjects[].namespace`; the text says `in all namespaces`.
+- Name a user as the answer does: `data.subject.displayName` (else
+  `data.subject.username`) with `data.subject.id`; a `who-can` row has `id`,
+  `displayName` and `username` too. Pass `--as` the id or the username, never
+  the display name; a username needs permission to list users. When Rancher
+  refuses the read of users, a bare id is used only when it looks like
+  `u-lpnxw`; write any other id as `local://<id>`. A user the CLI could not
+  read for that reason has no display name and no username: name it by its id.
 - A `who-can` row is the cluster's own RBAC answer, apart from the fixed
   `system:masters` row. To reach the cluster through
   Rancher a user also needs a Rancher binding that lets the user in, such as a

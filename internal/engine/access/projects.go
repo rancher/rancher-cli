@@ -266,7 +266,7 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		clusterArg = chosen.ID
 	}
 
-	subject := AccessSubject{Kind: KindUser, Name: caller.Username}
+	subject := AccessSubject{Kind: KindUser, Name: caller.KubernetesUsername}
 	identity := IdentityCaller
 	pin := provenanceInput{Subject: subject}
 	var warnings []string
@@ -280,7 +280,7 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		pin = provenanceInput{Subject: resolved, PrincipalIDs: u.PrincipalIDs, Resolved: true}
 		unread = u.Unread
 		subject = resolved
-		if resolved.Name != caller.Username {
+		if resolved.Name != caller.KubernetesUsername {
 			identity = IdentityImpersonated
 			if u.Unread {
 				// The caller's own answer needs no warning: the identity
@@ -588,12 +588,7 @@ func (out *projectsResult) assemble(prov provenance, resolved, unread bool) {
 
 // projectsText renders the default and the wide view.
 func projectsText(out projectsResult, wide bool) clierr.Filtered {
-	who := output.FilterValue(out.Subject.Name)
-	if out.Identity == IdentityCaller {
-		who = clierr.Plain("you")
-	} else if out.Subject.DisplayName != "" {
-		who = clierr.Sprintf("%s (%s)", output.FilterValue(out.Subject.DisplayName), who)
-	}
+	who := subjectLine(out.Subject, out.Identity)
 	var b clierr.Builder
 	scope := clierr.Plain("projects you can list")
 	if out.Cluster != "" {

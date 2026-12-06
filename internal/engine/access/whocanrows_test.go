@@ -75,7 +75,7 @@ func TestWhoCanResultWritesEveryField(t *testing.T) {
 
 // whoCanJSONKeys are the keys of every row of the who-can JSON, written out.
 var whoCanJSONKeys = []string{"decision", "displayName", "evaluationError", "groupsFrom", "id", "issue", "kind", "knownMembers",
-	"name", "namespace", "note", "reason", "source", "via"}
+	"name", "namespace", "note", "reason", "source", "username", "via"}
 
 // TestWhoCanTemplateReadsEveryRowField asserts every row of a who-can answer
 // has every key, whatever its kind (group, the fixed system:masters row,

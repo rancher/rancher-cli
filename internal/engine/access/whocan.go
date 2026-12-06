@@ -93,19 +93,20 @@ func (c *whoCanCmd) Describe() runtime.Descriptor {
 }
 
 // subjectRow is one candidate's decision, in one namespace when the scope
-// has several. Name is the binding's subject name byte for byte; ID and
-// DisplayName are set for a Rancher user. Via marks how a binding-derived
-// subject is reachable ("direct", "group <g>" for a cached member of a
-// bound group); KnownMembers lists the users Rancher has cached in a group.
-// Every field is written on every row, empty when it does not apply: a
-// template that reads a field prints an empty value, not "<no value>". Issue
-// is the exception: it is null without one, and a template prints
-// "<no value>" for it.
+// has several. Name is the binding's subject name byte for byte; ID,
+// DisplayName and Username are set for a Rancher user the CLI read. Via
+// marks how a binding-derived subject is reachable ("direct", "group <g>"
+// for a cached member of a bound group); KnownMembers lists the users
+// Rancher has cached in a group. Every field is written on every row, empty
+// when it does not apply: a template that reads a field prints an empty
+// value, not "<no value>". Issue is the exception: it is null without one,
+// and a template prints "<no value>" for it.
 type subjectRow struct {
 	Kind            SubjectKind  `json:"kind"`
 	Name            string       `json:"name"`
 	ID              string       `json:"id"`
 	DisplayName     string       `json:"displayName"`
+	Username        string       `json:"username"`
 	Namespace       string       `json:"namespace"`
 	Source          MemberSource `json:"source"`
 	Decision        Decision     `json:"decision"`
@@ -346,8 +347,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		spec := specs[i]
 		cand := cands[spec.cand]
 		id := identities[spec.cand].Value
-		row := subjectRow{Kind: cand.Kind, Name: cand.Name, ID: id.Subject.ID, DisplayName: id.Subject.DisplayName,
-			Source: m.Source, Issue: m.Issue, GroupsFrom: id.GroupsFrom, Via: []string{}, KnownMembers: []string{}}
+		row := newSubjectRow(cand, id, m)
 		if multi {
 			row.Namespace = spec.namespace
 		}
@@ -423,6 +423,14 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		out.Note = withClusterWideNote(out.Note, whoCanSelectors)
 	}
 	return runtime.Result{Kind: "AccessSubjects", Data: out, ExitStatus: exit, Warnings: warnings, Text: text.Marked()}, nil
+}
+
+// newSubjectRow is the row of one candidate before its decision: the subject
+// as the binding names it, with the id, display name and username of the
+// Rancher user the CLI read, empty for any other subject.
+func newSubjectRow(cand candidate, id candidateIdentity, m member[Outcome]) subjectRow {
+	return subjectRow{Kind: cand.Kind, Name: cand.Name, ID: id.Subject.ID, DisplayName: id.Subject.DisplayName, Username: id.Subject.Username,
+		Source: m.Source, Issue: m.Issue, GroupsFrom: id.GroupsFrom, Via: []string{}, KnownMembers: []string{}}
 }
 
 // groupsUnknownOnly reports whether a row is unknown for the one reason
@@ -614,9 +622,9 @@ func whoCanText(out subjectsResult, showDenied, clusterWide bool) clierr.Filtere
 		}
 	}
 	slices.SortStableFunc(shown, func(x, y subjectRow) int { return decisionRank(x.Decision) - decisionRank(y.Decision) })
-	header := []string{"KIND", "NAME", "DISPLAY NAME", "DECISION", "VIA"}
+	header := []string{"KIND", "NAME", "DISPLAY NAME", "USERNAME", "DECISION", "VIA"}
 	if multi {
-		header = []string{"KIND", "NAME", "DISPLAY NAME", "NAMESPACE", "DECISION", "VIA"}
+		header = []string{"KIND", "NAME", "DISPLAY NAME", "USERNAME", "NAMESPACE", "DECISION", "VIA"}
 	}
 	fixedShown := false
 	cells := make([][]string, 0, len(shown))
@@ -639,9 +647,9 @@ func whoCanText(out subjectsResult, showDenied, clusterWide bool) clierr.Filtere
 		if r.Issue != nil {
 			via = strings.TrimSpace(via + fmt.Sprintf(" (%s: %s)", r.Issue.Code, r.Issue.Message))
 		}
-		row := []string{string(r.Kind), r.Name, r.DisplayName, string(r.Decision), via}
+		row := []string{string(r.Kind), r.Name, r.DisplayName, r.Username, string(r.Decision), via}
 		if multi {
-			row = []string{string(r.Kind), r.Name, r.DisplayName, r.Namespace, string(r.Decision), via}
+			row = []string{string(r.Kind), r.Name, r.DisplayName, r.Username, r.Namespace, string(r.Decision), via}
 		}
 		cells = append(cells, row)
 	}

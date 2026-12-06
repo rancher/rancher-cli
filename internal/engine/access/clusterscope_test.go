@@ -252,7 +252,7 @@ func TestUnknownAnswerFirstLineSaysNotDecided(t *testing.T) {
 // answer of a user whose cached groups were not read is unknown, and the
 // first line says the server said no without them.
 func TestClusterWideAsksAboutAnotherSubject(t *testing.T) {
-	const wantLine = "unknown  denied without the user's groups (not final): whether u-abc12 can list pods cluster-wide on c-phmj7"
+	const wantLine = "unknown  denied without the user's groups (not final): whether u-abc12 display (u-abc12) can list pods cluster-wide on c-phmj7"
 	for _, name := range []string{"access can", "access explain"} {
 		t.Run(name, func(t *testing.T) {
 			f := canFactory("user-vwq4j", sarSubject(false))
@@ -286,7 +286,7 @@ func TestRefusedUserIsNotAskedClusterWide(t *testing.T) {
 			res, err := cmd.(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"as": "u-abc12"}, "list", "pods"), nil)
 			require.NoError(t, err)
 			assert.Equal(t, 12, res.ExitStatus)
-			assert.Equal(t, "denied  u-abc12 cannot list pods on c-phmj7", firstLine(res.Text))
+			assert.Equal(t, "denied  u-abc12 display (u-abc12) cannot list pods on c-phmj7", firstLine(res.Text))
 			assert.NotContains(t, res.Text, "cluster-wide")
 			assert.Contains(t, res.Text, wantProxyRefusal)
 		})
@@ -470,7 +470,7 @@ func TestProjectRowsNameTheirCause(t *testing.T) {
 		local := subjectLocal(groupsRefused)
 		res, err := newCanOver(f, local).(runtime.ReadCommand).Execute(projectContext(t, f.caller, "p-cvrp4", "Team"), canInput(map[string]string{"project": "p-cvrp4", "as": "u-abc12"}, "get", "pods"), nil)
 		require.NoError(t, err)
-		assert.Equal(t, "unknown  not decided: whether u-abc12 can get pods in project p-cvrp4 on c-phmj7", firstLine(res.Text))
+		assert.Equal(t, "unknown  not decided: whether u-abc12 display (u-abc12) can get pods in project p-cvrp4 on c-phmj7", firstLine(res.Text))
 		assert.Contains(t, res.Text, "team-a                   unknown  (groups unknown)\n")
 		assert.Contains(t, res.Text, "team-b                   unknown  (groups unknown)\n")
 	})

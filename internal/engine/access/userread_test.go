@@ -118,7 +118,7 @@ func TestResolveCandidateRefusedReadsKeepTheBindingName(t *testing.T) {
 	read := &fakeClient{Objects: map[string]*unstructured.Unstructured{"u-abc12": userObj("u-abc12", "alice", "Alice", "local://u-abc12")}, AttrRefusal: attrNoRight}
 	got, err = resolveCandidate(t.Context(), read, attrsFor(read), candidate{Kind: KindUser, Name: "u-abc12"})
 	require.NoError(t, err)
-	assert.Equal(t, AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice"}, got.Subject)
+	assert.Equal(t, AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice", Username: "alice"}, got.Subject)
 	assert.Equal(t, GroupsRancherUserAttribute, got.GroupsFrom)
 	assert.Equal(t, []string{authenticatedGroup, cattleAuthenticated}, got.Groups)
 	require.NotNil(t, got.GroupsUnavailable)

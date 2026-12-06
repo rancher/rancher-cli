@@ -27,7 +27,7 @@ jsonquery classic.json 'data.tree.children.1.children.0.kind' RoleTemplate
 jsonquery classic.json 'data.tree.children.1.children.0.name' project-member
 
 exec rancher access explain delete pods --cluster testcluster -n team-c --as e2e-std
-stdout 'allowed  e2e-std can delete pods in team-c on c-test'
+stdout 'allowed  Std User \(e2e-std\) can delete pods in team-c on c-test'
 stdout '\[allowed\] RoleBinding team-c/e2e-explain-rb - one binding the server accepted'
 stdout '\+-- ProjectRoleTemplateBinding c-test-p-explain/e2e-explain-prtb - project c-test:p-explain, user e2e-std, RoleTemplate project-member'
 stdout '    \+-- RoleTemplate project-member'

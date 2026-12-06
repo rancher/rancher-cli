@@ -2220,3 +2220,22 @@ place of `profile`. The CLI layer builds the object from the config.yaml the
 run loaded, and the pipeline sets it on the envelope; no command sets it,
 and a source scan keeps it that way. The URL has the scheme and host only,
 and the envelope never has the login name.
+
+**The access commands name a Rancher user as the user picker of the Rancher UI does,
+and send only the user id.** The first line of `access can`, `explain`, `list`,
+`clusters` and `projects` reads `<display name, else username> (<id>)`, the id
+alone when the display name (else the username) is empty or equals the id, and
+`you` for the caller. `data.subject` has `username` when the CLI read the user and
+the user has one; every `who-can` row writes it, empty when the user was not read.
+The username is output only: the impersonated user, the user of every
+SubjectAccessReview and every binding match use the user id. When Rancher refuses
+the read of users, `--as` takes only an id of the shape Rancher generates (such as
+`u-xxxxx`), or any id written `local://<id>`; a username fails. One function, `userSubject`, reads the display
+name and the username of a User; `findRancherUser` also reads the username to match
+`--as`. Two conformance scans guard this: one refuses any other direct read of the
+`displayName` or `username` field of a User in the Go files of
+`internal/engine/access`, and one lists by function (with the receiver type for a
+method) every read or write of a `Username` field in `internal/engine/access`: a
+site that impersonates a user or builds a SubjectAccessReview cannot take one. The
+caller's Kubernetes username is `callerIdentity.KubernetesUsername`, which neither
+scan matches.

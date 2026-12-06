@@ -41,7 +41,7 @@ func TestPlanIdentityCallerPaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, IdentityCaller, plan.Identity)
 		assert.True(t, plan.AsCaller)
-		assert.Equal(t, AccessSubject{Kind: KindUser, Name: "user-vwq4j", ID: "user-vwq4j", DisplayName: "user-vwq4j display"}, plan.Subject, "caller enriched best-effort from its User object")
+		assert.Equal(t, AccessSubject{Kind: KindUser, Name: "user-vwq4j", ID: "user-vwq4j", DisplayName: "user-vwq4j display", Username: "user-vwq4j-name"}, plan.Subject, "caller enriched best-effort from its User object")
 		assert.Empty(t, f.Impersonated)
 	}
 }
@@ -53,7 +53,7 @@ func TestPlanIdentityCallerPaths(t *testing.T) {
 func TestPlanIdentityGroupNamedLikeCallerUsesSAR(t *testing.T) {
 	t.Parallel()
 	f := callerFactory("user-vwq4j", nil)
-	admin := callerIdentity{Username: "user-vwq4j", Groups: []string{"system:authenticated"}}
+	admin := callerIdentity{KubernetesUsername: "user-vwq4j", Groups: []string{"system:authenticated"}}
 	g, _ := ParseSubject("user-vwq4j", "group")
 	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith(), "c-phmj7", admin, g, false)
 	require.NoError(t, err)
@@ -63,7 +63,7 @@ func TestPlanIdentityGroupNamedLikeCallerUsesSAR(t *testing.T) {
 	assert.False(t, plan.AsCaller)
 	assert.Empty(t, f.Impersonated)
 
-	sa := callerIdentity{Username: "system:serviceaccount:ci:runner", Groups: []string{"system:serviceaccounts"}}
+	sa := callerIdentity{KubernetesUsername: "system:serviceaccount:ci:runner", Groups: []string{"system:serviceaccounts"}}
 	p, _ := ParseSubject("system:serviceaccount:ci:runner", "")
 	plan, err = planIdentityOver(t.Context(), f, f.caller, localWith(), "c-phmj7", sa, p, false)
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func TestPlanIdentityNonexistentServiceAccountIsNotFound(t *testing.T) {
 	ghost := &fakeClient{script: []scripted{{resp: saNotFound500("serviceaccounts \"ghost\" not found")}}}
 	f := callerFactory("user-vwq4j", map[string]*fakeClient{"system:serviceaccount:team-a:ghost": ghost})
 	p, _ := ParseSubject("system:serviceaccount:team-a:ghost", "")
-	_, err := planIdentityOver(t.Context(), f, f.caller, localWith(), "c-phmj7", callerIdentity{Username: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
+	_, err := planIdentityOver(t.Context(), f, f.caller, localWith(), "c-phmj7", callerIdentity{KubernetesUsername: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -108,7 +108,7 @@ func TestPlanIdentityImpersonationSucceeds(t *testing.T) {
 	alice := &fakeClient{script: []scripted{{resp: whoamiResp("u-abc12", "system:authenticated")}}}
 	f := callerFactory("user-vwq4j", map[string]*fakeClient{"u-abc12": alice})
 	p, _ := ParseSubject("u-abc12", "")
-	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{Username: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
+	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{KubernetesUsername: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
 	require.NoError(t, err)
 	assert.Equal(t, IdentityImpersonated, plan.Identity)
 	assert.Equal(t, []string{"u-abc12"}, f.Impersonated)
@@ -123,7 +123,7 @@ func TestPlanIdentityHeaderDropFallsBackToSAR(t *testing.T) {
 	dropped := &fakeClient{script: []scripted{{resp: whoamiResp("user-vwq4j")}}}
 	f := callerFactory("user-vwq4j", map[string]*fakeClient{"u-abc12": dropped})
 	p, _ := ParseSubject("u-abc12", "")
-	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{Username: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
+	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{KubernetesUsername: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
 	require.NoError(t, err)
 	assert.Equal(t, IdentitySAR, plan.Identity)
 	assert.Equal(t, GroupsRancherUserAttribute, plan.GroupsFrom)
@@ -138,7 +138,7 @@ func TestPlanIdentityImpersonationRefusedFallsBackToSAR(t *testing.T) {
 	refused := &fakeClient{script: []scripted{{resp: http403(`{"message":"not allowed to impersonate user"}`)}}}
 	f := callerFactory("m-54pdw", map[string]*fakeClient{"u-abc12": refused})
 	p, _ := ParseSubject("u-abc12", "")
-	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{Username: "m-54pdw"}, p, false)
+	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{KubernetesUsername: "m-54pdw"}, p, false)
 	require.NoError(t, err)
 	assert.Equal(t, IdentitySAR, plan.Identity)
 }
@@ -202,7 +202,7 @@ func TestPlanIdentitySubjectWithoutClusterAccess(t *testing.T) {
 			f := callerFactory("user-vwq4j", map[string]*fakeClient{"u-abc12": noAccess})
 			p, _ := ParseSubject("u-abc12", "")
 			plan, err := planIdentityOver(t.Context(), f, f.caller, tc.local(), "c-phmj7",
-				callerIdentity{Username: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
+				callerIdentity{KubernetesUsername: "user-vwq4j", Groups: []string{"system:authenticated"}}, p, false)
 			require.NoError(t, err)
 			require.NotNil(t, plan.Denied)
 			assert.Equal(t, IdentityImpersonated, plan.Identity)
@@ -220,7 +220,7 @@ func TestPlanIdentityImpersonationRefusedRefusesList(t *testing.T) {
 	refused := &fakeClient{script: []scripted{{resp: http403(`{"message":"not allowed to impersonate user"}`)}}}
 	f := callerFactory("m-54pdw", map[string]*fakeClient{"u-abc12": refused})
 	p, _ := ParseSubject("u-abc12", "")
-	_, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{Username: "m-54pdw"}, p, true)
+	_, err := planIdentityOver(t.Context(), f, f.caller, localWith("u-abc12"), "c-phmj7", callerIdentity{KubernetesUsername: "m-54pdw"}, p, true)
 	require.ErrorContains(t, err, "cannot act as u-abc12 on cluster c-phmj7: your GlobalRoles lack impersonate on users on the management cluster")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
@@ -267,7 +267,7 @@ func TestRefusalMessagesNameTheMissingRight(t *testing.T) {
 func TestPlanIdentityLocalAndGroupSkipImpersonation(t *testing.T) {
 	t.Parallel()
 	f := callerFactory("user-vwq4j", nil)
-	admin := callerIdentity{Username: "user-vwq4j", Groups: []string{"system:authenticated"}}
+	admin := callerIdentity{KubernetesUsername: "user-vwq4j", Groups: []string{"system:authenticated"}}
 	g, _ := ParseSubject("github_org://eng", "")
 	plan, err := planIdentityOver(t.Context(), f, f.caller, localWith(), "c-phmj7", admin, g, false)
 	require.NoError(t, err)

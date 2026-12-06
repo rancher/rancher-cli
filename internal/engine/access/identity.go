@@ -15,9 +15,11 @@ import (
 )
 
 // callerIdentity is what SelfSubjectReview reports for the client in use.
+// KubernetesUsername is the Kubernetes username from
+// status.userInfo.username, never the username field of a Rancher User.
 type callerIdentity struct {
-	Username string
-	Groups   []string
+	KubernetesUsername string
+	Groups             []string
 }
 
 // proxyDenial records that the Rancher proxy refused the subject's access
@@ -68,7 +70,7 @@ func whoami(ctx context.Context, c engine.ClusterClient) (callerIdentity, review
 	name, _, _ := unstructured.NestedString(r.resp.Object.Object, "status", "userInfo", "username")
 	groups, _, _ := unstructured.NestedStringSlice(r.resp.Object.Object, "status", "userInfo", "groups")
 	slices.Sort(groups)
-	return callerIdentity{Username: name, Groups: groups}, r
+	return callerIdentity{KubernetesUsername: name, Groups: groups}, r
 }
 
 // callerPreflight is the first identity check: the caller's own
@@ -116,7 +118,7 @@ func tlsTrustCause(err error) *clierr.Error {
 // callerClient is the caller's client on the target cluster.
 func planIdentity(ctx context.Context, clients engine.ClusterClientFactory, callerClient, local engine.ClusterClient,
 	attrs *steve.UserAttributes, clusterID string, caller callerIdentity, as ParsedSubject, forList bool) (identityPlan, error) {
-	callerSubject, callerPrincipals := enrichCaller(ctx, local, caller.Username)
+	callerSubject, callerPrincipals := enrichCaller(ctx, local, caller.KubernetesUsername)
 	if as.Raw == "" {
 		return identityPlan{Subject: callerSubject, Identity: IdentityCaller, Client: callerClient, AsCaller: true, PrincipalIDs: callerPrincipals}, nil
 	}
@@ -164,7 +166,7 @@ func planIdentity(ctx context.Context, clients engine.ClusterClientFactory, call
 	who, r := whoami(ctx, impersonated)
 	switch r.kind {
 	case outcomeAnswer:
-		if who.Username != resolved.Subject.Name {
+		if who.KubernetesUsername != resolved.Subject.Name {
 			// The route dropped the header and answered for the caller.
 			return sarFallback(sarPlan, forList, resolved, clusterID)
 		}
@@ -206,23 +208,23 @@ func groupsUnavailableWarning(resolved ResolvedSubject) string {
 func isCallerSubject(subject AccessSubject, caller callerIdentity) bool {
 	switch subject.Kind {
 	case KindUser, KindServiceAccount:
-		return subject.Name == caller.Username
+		return subject.Name == caller.KubernetesUsername
 	default:
 		return false
 	}
 }
 
-// enrichCaller adds the caller's Rancher user id and display name when the
-// management cluster knows the username as a User; any failure leaves the
-// bare name (best-effort, never an error).
+// enrichCaller adds the caller's Rancher user id, display name and username
+// when the management cluster knows the Kubernetes username as a User; any
+// failure leaves the bare name (best-effort, never an error).
 func enrichCaller(ctx context.Context, local engine.ClusterClient, username string) (AccessSubject, []string) {
 	subject := AccessSubject{Kind: KindUser, Name: username}
 	u, err := getUser(ctx, local, username)
 	if err != nil {
 		return subject, nil
 	}
-	subject.ID = u.GetName()
-	subject.DisplayName, _, _ = unstructured.NestedString(u.Object, "displayName")
+	subject = userSubject(u)
+	subject.Name = username
 	principals, _, _ := unstructured.NestedStringSlice(u.Object, "principalIds")
 	return subject, principals
 }

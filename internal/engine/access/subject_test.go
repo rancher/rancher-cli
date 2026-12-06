@@ -102,7 +102,7 @@ func TestResolveSubjectRancherUser(t *testing.T) {
 			got, err := ResolveSubject(t.Context(), local, attrsFor(local), p, "")
 			require.NoError(t, err)
 			assert.True(t, got.IsRancherUser)
-			assert.Equal(t, AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice A"}, got.Subject)
+			assert.Equal(t, AccessSubject{Kind: KindUser, Name: "u-abc12", ID: "u-abc12", DisplayName: "Alice A", Username: "alice"}, got.Subject)
 			assert.Equal(t, GroupsRancherUserAttribute, got.GroupsFrom)
 			assert.ElementsMatch(t, []string{"okta_group://eng", "system:authenticated", "system:cattle:authenticated"}, got.Groups)
 		})

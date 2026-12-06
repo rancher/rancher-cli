@@ -40,7 +40,7 @@ func TestATypedNameWithHiddenRunesIsShownAsEscapesInUserErrors(t *testing.T) {
 // escapes, never with the runes removed.
 func TestTheProxyIdentityMismatchShowsNamesWithHiddenRunesAsEscapes(t *testing.T) {
 	t.Parallel()
-	out := classifyProbe("c-1", hiddenRunesName, callerIdentity{Username: hiddenRunesName + "-other"}, reviewResult{kind: outcomeAnswer}, 1, 3)
+	out := classifyProbe("c-1", hiddenRunesName, callerIdentity{KubernetesUsername: hiddenRunesName + "-other"}, reviewResult{kind: outcomeAnswer}, 1, 3)
 	require.Error(t, out.terminal)
 	ce, ok := errors.AsType[*clierr.Error](out.terminal)
 	require.True(t, ok)

@@ -180,6 +180,7 @@ var evFilterRows = []evFilterRow{
 	{"internal/engine/access.projectsText", evFilterRemedies, true, "", "the note and the issues of an access answer, which can hold a remedy"},
 	{"internal/engine/access.projectsText", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
 	{"internal/engine/access.renderTree", evFilterRemedies, true, "", "the note of a node of the access chain, which can hold a remedy"},
+	{"internal/engine/access.subjectLabel", evFilterValue, false, "", "the display name, the username and the name of a subject as the server sent them, named in prose; no command is built from them here"},
 	{"internal/engine/access.whoCanText", evFilterRemedies, true, "", "the note of an access answer, which can hold a remedy"},
 	{"internal/engine/access.whoCanText", evFilterValue, false, "", "names, states and messages the server sent, named in prose; no command is built from them here"},
 	{"internal/engine/catalog.Values.Filter", evValuesFilterFunc, true, "", "the values filter itself"},

@@ -484,10 +484,7 @@ func listText(out listResult, implicitDefault bool) clierr.Filtered {
 	// The subject name, the note, namespace names, and issue messages are
 	// the server's text: each passes the terminal-safety boundary at
 	// insertion, as the cells do inside tableLines.
-	who := output.FilterValue(out.Subject.Name)
-	if out.Identity == IdentityCaller {
-		who = clierr.Plain("you")
-	}
+	who := subjectLine(out.Subject, out.Identity)
 	var b clierr.Builder
 	if out.Note != "" {
 		b.Printf("note: %s\n\n", runtime.FilterRemedies(out.Note))

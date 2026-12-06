@@ -147,6 +147,14 @@ func terminalProvenanceError(ctx context.Context, err error) bool {
 	return ok && ce.Code == clierr.CodeAuth
 }
 
+// subjectWithReadUser is s with the id, display name and username of the
+// Rancher User u, which the CLI read.
+func subjectWithReadUser(s AccessSubject, u *unstructured.Unstructured) AccessSubject {
+	read := userSubject(u)
+	s.ID, s.DisplayName, s.Username = read.ID, read.DisplayName, read.Username
+	return s
+}
+
 // readProvenance performs the GRANTED BY reads on the management cluster
 // and matches the bindings to the subject. The returned error is only a
 // terminal one (see terminalProvenanceError); every other failure is an
@@ -167,8 +175,7 @@ func readProvenance(ctx context.Context, local engine.ClusterClient, attrs *stev
 		u, err := getUser(ctx, local, in.Subject.Name)
 		switch {
 		case err == nil:
-			out.Subject.ID = u.GetName()
-			out.Subject.DisplayName, _, _ = unstructured.NestedString(u.Object, "displayName")
+			out.Subject = subjectWithReadUser(out.Subject, u)
 			out.PrincipalIDs, _, _ = unstructured.NestedStringSlice(u.Object, "principalIds")
 		case clierr.IsNotFound(err):
 			// Not a Rancher User (a service account, or an identity Rancher

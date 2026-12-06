@@ -28,21 +28,31 @@ func getUser(ctx context.Context, local engine.ClusterClient, name string) (*uns
 type rancherUser struct {
 	ID           string
 	DisplayName  string
+	Username     string
 	PrincipalIDs []string
 	// Typed is the --as value as typed.
 	Typed string
 	// Unread is set when Rancher refused the read of users and the typed
 	// value is used as the user id exactly as typed: it looks like a
 	// generated id (rbac.ContinuesUnread), or it is local://<id>. Nothing
-	// the server said backs the id; DisplayName is empty, and PrincipalIDs
-	// holds the typed local://<id> only.
+	// the server said backs the id; DisplayName and Username are empty, and
+	// PrincipalIDs has only the typed local://<id>.
 	Unread bool
 }
 
 // subject is the user as Kubernetes sees it: Rancher's proxy and the
 // downstream bindings name a Rancher user by its id.
 func (u rancherUser) subject() AccessSubject {
-	return AccessSubject{Kind: KindUser, Name: u.ID, ID: u.ID, DisplayName: u.DisplayName}
+	return AccessSubject{Kind: KindUser, Name: u.ID, ID: u.ID, DisplayName: u.DisplayName, Username: u.Username}
+}
+
+// userSubject is the Rancher user u as Kubernetes sees it, with the display
+// name and the username of the User. It reads both fields for every command;
+// findRancherUser also reads the username, to match a --as value.
+func userSubject(u *unstructured.Unstructured) AccessSubject {
+	display, _, _ := unstructured.NestedString(u.Object, "displayName")
+	username, _, _ := unstructured.NestedString(u.Object, "username")
+	return AccessSubject{Kind: KindUser, Name: u.GetName(), ID: u.GetName(), DisplayName: display, Username: username}
 }
 
 // findRancherUser resolves a --as value by exact id, then username, then
@@ -130,9 +140,9 @@ func findRancherUser(ctx context.Context, local engine.ClusterClient, raw, clust
 }
 
 func userFrom(u *unstructured.Unstructured, typed string) rancherUser {
-	display, _, _ := unstructured.NestedString(u.Object, "displayName")
+	s := userSubject(u)
 	principals, _, _ := unstructured.NestedStringSlice(u.Object, "principalIds")
-	return rancherUser{ID: u.GetName(), DisplayName: display, PrincipalIDs: principals, Typed: typed}
+	return rancherUser{ID: s.ID, DisplayName: s.DisplayName, Username: s.Username, PrincipalIDs: principals, Typed: typed}
 }
 
 func userNotFound(raw string) *clierr.Error {

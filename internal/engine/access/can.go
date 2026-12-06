@@ -428,12 +428,10 @@ func exitFor(d Decision) int {
 
 // canText renders the decision first, then the reason or note, one line
 // per namespace for a project, then the source line. Authored text is
-// plain ASCII; subject names and reasons are printed verbatim.
+// plain ASCII; the subject and the server's text pass through
+// output.FilterValue.
 func canText(out canResult, clusterWide bool) clierr.Filtered {
-	who := out.Subject.Name
-	if out.Identity == IdentityCaller {
-		who = "you"
-	}
+	who := subjectLine(out.Subject, out.Identity)
 	target := out.Question.Resource
 	if out.Question.Name != "" {
 		target += "/" + out.Question.Name

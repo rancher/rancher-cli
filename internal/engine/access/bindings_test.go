@@ -81,6 +81,7 @@ func TestReadProvenanceMatchesEveryAliasAndFiltersGlobalRoles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "u-alice", p.Subject.ID)
 	assert.Equal(t, "Alice", p.Subject.DisplayName)
+	assert.Equal(t, "alice", p.Subject.Username)
 	assert.Equal(t, []string{"github_org://eng"}, p.Groups)
 	assert.Equal(t, "complete", p.Discovery.Status)
 	assert.Empty(t, p.Discovery.Issues)
