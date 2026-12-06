@@ -1677,8 +1677,7 @@ func (k *keepRun) moveK3sImage() {
 	k.t.Helper()
 	k.state["k3sImage"] = "rancher/k3s:v0.0.1@sha256:" + strings.Repeat("0", 64)
 	delete(k.s.env, "STUB_FAIL_RUN")
-	k.s.replaceStub("openssl",
-		[]byte("#!/bin/sh\nprintf 'IP Address:172.30.%d.2\\n' 1 2 3 4 5 6 7 8 9\n"))
+	k.s.replaceStub("openssl", []byte(keepOpensslStub))
 }
 
 // TestEverySlotWaitsForTheFleetAgentAfterAnImport asserts, on every slot of
