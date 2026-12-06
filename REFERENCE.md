@@ -3829,8 +3829,9 @@ neither: no access review is sent. In the JSON, for a namespaced resource, a
 `data.scope` with no `namespace`, `project` or `allNamespaces` is that
 question. A subject that is allowed only by a RoleBinding in a namespace is
 denied by the cluster-wide question: ask with `-n`, `--project` or, for
-`access who-can`, `--all-namespaces`, which asks every namespace and prints
-`in all namespaces`. A named object is in one namespace: with no selector it
+`access who-can`, `--all-namespaces`, which asks each subject cluster-wide
+and in each namespace where a RoleBinding names it, and prints `in all
+namespaces`. A named object is in one namespace: with no selector it
 is refused with `VALIDATION` and the selectors the command takes. The label is
 in the text only. The note is in `data.note` too, on a denied or unknown answer of
 `access can` and `access explain` and on every cluster-wide `access who-can`
@@ -3903,8 +3904,9 @@ The core API group, which Kubernetes writes as the empty string
 
 `access who-can` answers the reverse question. It reads the subjects the
 cluster's RoleBindings and ClusterRoleBindings name (plus `system:masters`),
-posts one SubjectAccessReview per subject as you (per namespace with
-`--project` or `--all-namespaces`), and lists who is allowed; denied subjects
+posts one SubjectAccessReview per subject as you (with `--project` or
+`--all-namespaces`, also one per namespace where a RoleBinding names the
+subject, below), and lists who is allowed; denied subjects
 are listed with `--show-denied`, in the JSON as in the text. Without it
 `data.subjects` has no denied row, `data.deniedListed` is `false` and
 `data.rollup.denied` counts the denied rows (the rollup counts every row
@@ -3915,7 +3917,8 @@ once with or without the flag, and the text always folds them into one line
 that names each such subject. Every key of a row is always there, and so is
 `data.note`:
 `id`, `displayName`, `username`, `namespace` (`""` without `--project` or
-`--all-namespaces`), `groupsFrom` (`""` for a row whose identity was not read),
+`--all-namespaces`; with them, `*` on the row of the cluster-wide question),
+`groupsFrom` (`""` for a row whose identity was not read),
 `note` and `evaluationError` are `""` when they do not apply, `via` and `knownMembers`
 are `[]`, `issue` is `null` without one, and `data.note` is `""`; test a
 value, never whether a key is there. `data.scope` has `cluster` and the
@@ -3949,17 +3952,31 @@ never affect the exit code; a refused read of users or of their cached groups
 gives one warning for the run instead. Exit 0 therefore does not mean every
 row was answered: rows
 reported `unknown` with the note "groups unknown" are counted in
-`rollup.groupsUnknown`. With several namespaces there is one row per subject
-per namespace. A subject allowed in every one of them, with no evaluation
-error, is asked once more with the cluster-wide question (one review with no
-namespace); when that review allows it too, with no evaluation error, its rows
-collapse to one row with `namespace: "*"` and that review's `reason`: a grant
-in every namespace of the cluster, not only the namespaces asked. Any other answer
-keeps the rows: a subject granted only through RoleBindings, which the
-cluster-wide question denies, keeps one row per namespace. A review that fails
-keeps its subject's rows, and one warning gives the number of failed reviews.
-When the reviews are refused or the time limit runs out, every row is kept and
-one warning says so; the answer still stands. Exit 13 when a row has a
+`rollup.groupsUnknown`. With `--project` or `--all-namespaces` each subject is
+first asked the cluster-wide question (one review with no namespace), on a row
+with `namespace: "*"` that carries that review's `reason`. When that review
+allows, with no evaluation error, that row is the subject's only row: a grant in
+every namespace of the cluster. Otherwise the subject is also asked in each
+namespace where a RoleBinding names it (for `--project`, each such namespace of
+the project), one row per namespace, sorted by namespace. It is asked in no
+other namespace: there RBAC gives the same answer as the cluster-wide question,
+apart from a RoleBinding that names one of the subject's groups. Such a grant is
+on the group's row only. That row lists the user under `knownMembers` only for a
+group of the identity provider and a user Rancher has cached, never for a
+`system:` group or a service account. A RoleBinding that names a ServiceAccount
+with no namespace names the service account of its own namespace, in every
+scope. An authorizer other than RBAC can grant in a namespace where no
+RoleBinding names the subject; such a grant shows only with `-n` for that
+namespace, and only for a subject that a ClusterRoleBinding names.
+`--all-namespaces` lists no namespaces and needs no permission to
+list them; with `--show-denied`, a namespace not asked has no row. The text of a
+`--project` or `--all-namespaces` answer says what was asked under its first
+line, and `data.note` has the same words, after any other note; the answer for a
+project with no namespaces, which asks nothing, has neither. A review that fails
+shows as the `issue` of its row. The run ends with that error and no rows when
+the time limit runs out, the server refuses to create a review (HTTP 403), you
+lose access to the cluster, or the command is stopped, during any review.
+Exit 13 when a row has a
 request issue or is unknown because the authorizer returned an evaluation
 error; an allowed answer that also carries an evaluation error stays allowed
 and raises a warning. Needs `list` on rolebindings and clusterrolebindings on

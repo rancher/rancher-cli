@@ -5,13 +5,13 @@ USAGE:
    rancher access who-can [flags] <verb> [resource]
 
 FLAGS:
-   --all-namespaces, -A           ask in every namespace you can list, one row per subject per namespace; RoleBinding grants count
+   --all-namespaces, -A           ask each subject cluster-wide and in each namespace where a RoleBinding names it
    --cluster string               cluster name or id the question is about
    --group string                 API group when the resource name exists in several groups
    --help, -h                     show help
    --namespace string, -n string  namespace the question is about; omit for the cluster-wide question
    --non-resource-url string      ask about a non-resource path such as /healthz instead of a resource
-   --project string               ask about the project's namespaces
+   --project string               ask each subject cluster-wide and in each namespace of the project where a RoleBinding names it
    --show-denied                  list the denied subjects, in the JSON as in the text
    --subresource string           subresource such as status or log
    --timeout string               time limit for the whole command, e.g. 2m (default 60s)

@@ -137,6 +137,72 @@ func TestListCandidatesForbiddenNamesTheRights(t *testing.T) {
 	assert.True(t, ce.Retryable)
 }
 
+// TestListCandidatesKeepTheNamespacesOfTheirRoleBindings asserts each
+// candidate carries the namespaces of the RoleBindings that name it, sorted
+// and once each, a ClusterRoleBinding adding none, and that --project keeps
+// the namespaces of the project only. A RoleBinding that names a
+// ServiceAccount of another namespace adds its own namespace, not the
+// ServiceAccount's.
+func TestListCandidatesKeepTheNamespacesOfTheirRoleBindings(t *testing.T) {
+	t.Parallel()
+	namespacesOf := func(cands []candidate) map[string][]string {
+		out := map[string][]string{}
+		for _, c := range cands {
+			out[string(c.Kind)+" "+c.Name] = c.Namespaces
+		}
+		return out
+	}
+	client := func() *fakeClient {
+		c := bindingsClient()
+		rbs := c.Lists["rolebindings||"]
+		rbs.Items = append(rbs.Items, bindingObj("RoleBinding", "team-b", "rb-deployer", rbacSubject("ServiceAccount", "deployer", "ci")))
+		return c
+	}
+	cands, _, err := listCandidates(t.Context(), client(), Scope{Cluster: "c-phmj7", AllNamespaces: true, mode: scopeAllNamespaces})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{
+		"group github_org://eng": nil, "group system:masters": nil,
+		"serviceaccount system:serviceaccount:ci:deployer": {"team-b"},
+		"serviceaccount system:serviceaccount:team-a:ci":   {"team-a"},
+		"user oidc-external@corp":                          {"team-b"}, "user u-abc12": {"team-a"}, "user user-vwq4j": nil,
+	}, namespacesOf(cands), "u-abc12 is named by a ClusterRoleBinding too, which adds no namespace")
+
+	cands, _, err = listCandidates(t.Context(), client(), Scope{Cluster: "c-phmj7", mode: scopeProject, Project: "p-cvrp4", targets: []string{"team-b"}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{
+		"group github_org://eng": nil, "group system:masters": nil,
+		"serviceaccount system:serviceaccount:ci:deployer": {"team-b"},
+		"user oidc-external@corp":                          {"team-b"}, "user u-abc12": nil, "user user-vwq4j": nil,
+	}, namespacesOf(cands))
+}
+
+// TestListCandidatesSaysWhySubjectsWereSkipped asserts one warning per kind
+// of skipped subject, with the reason of that kind: a User or Group with no
+// name, a ServiceAccount with no name or with no namespace in a
+// ClusterRoleBinding, and a kind outside the three.
+func TestListCandidatesSaysWhySubjectsWereSkipped(t *testing.T) {
+	t.Parallel()
+	c := &fakeClient{Lists: map[string]*unstructured.UnstructuredList{
+		"clusterrolebindings||": {Items: []unstructured.Unstructured{
+			bindingObj("ClusterRoleBinding", "", "crb", rbacSubject("ServiceAccount", "ci", ""), rbacSubject("User", "", ""),
+				map[string]any{"kind": "Robot", "name": "r2"}),
+		}},
+		"rolebindings||": {Items: []unstructured.Unstructured{
+			bindingObj("RoleBinding", "team-a", "rb", rbacSubject("Group", "", ""), rbacSubject("ServiceAccount", "", "team-a"), rbacSubject("ServiceAccount", "ci", "")),
+		}},
+	}}
+	cands, warnings, err := listCandidates(t.Context(), c, Scope{Cluster: "c-phmj7", AllNamespaces: true, mode: scopeAllNamespaces})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"group system:masters", "serviceaccount system:serviceaccount:team-a:ci"}, candidateNames(cands),
+		"the RoleBinding's ServiceAccount with no namespace is the one of team-a")
+	assert.Equal(t, []string{
+		`1 binding subject(s) of kind "Group" skipped: no name`,
+		`1 binding subject(s) of kind "Robot" skipped: not a User, Group, or ServiceAccount`,
+		`2 binding subject(s) of kind "ServiceAccount" skipped: no name, or no namespace in a ClusterRoleBinding`,
+		`1 binding subject(s) of kind "User" skipped: no name`,
+	}, warnings)
+}
+
 // TestCandidateSourceForNamesBothBindingsAndTheFixedGroup asserts the
 // candidateSource states the two listed resources, the cluster they were
 // read on, and the group added independently of them.
@@ -148,26 +214,30 @@ func TestCandidateSourceForNamesBothBindingsAndTheFixedGroup(t *testing.T) {
 // TestCandidateFromSubjectKeepsNamesByteForByte asserts the one kind
 // conversion and that names are never normalized: a username that looks
 // like a service account stays a user, a ServiceAccount subject becomes
-// its username, and a subject without a name or (for a service account)
-// without a namespace is not a candidate.
+// its username, a service account with no namespace in a RoleBinding is
+// the one of the RoleBinding's namespace, and a subject without a name or
+// (for a service account in a ClusterRoleBinding) without a namespace is
+// not a candidate.
 func TestCandidateFromSubjectKeepsNamesByteForByte(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		kind, name, namespace string
-		want                  candidate
-		ok                    bool
+		kind, name, namespace, bindingNamespace string
+		want                                    candidate
+		ok                                      bool
 	}{
-		{"User", "u-abc12", "", candidate{Kind: KindUser, Name: "u-abc12"}, true},
-		{"User", "Alice Smith", "", candidate{Kind: KindUser, Name: "Alice Smith"}, true},
-		{"User", "system:serviceaccount:ns:x", "", candidate{Kind: KindUser, Name: "system:serviceaccount:ns:x"}, true},
-		{"Group", "github_org://eng", "", candidate{Kind: KindGroup, Name: "github_org://eng"}, true},
-		{"ServiceAccount", "ci", "team-a", candidate{Kind: KindServiceAccount, Name: "system:serviceaccount:team-a:ci"}, true},
-		{"ServiceAccount", "ci", "", candidate{}, false},
-		{"User", "", "", candidate{}, false},
-		{"Robot", "r2", "", candidate{}, false},
+		{"User", "u-abc12", "", "", candidate{Kind: KindUser, Name: "u-abc12"}, true},
+		{"User", "Alice Smith", "", "", candidate{Kind: KindUser, Name: "Alice Smith"}, true},
+		{"User", "system:serviceaccount:ns:x", "", "", candidate{Kind: KindUser, Name: "system:serviceaccount:ns:x"}, true},
+		{"Group", "github_org://eng", "", "", candidate{Kind: KindGroup, Name: "github_org://eng"}, true},
+		{"ServiceAccount", "ci", "team-a", "", candidate{Kind: KindServiceAccount, Name: "system:serviceaccount:team-a:ci"}, true},
+		{"ServiceAccount", "ci", "team-a", "team-b", candidate{Kind: KindServiceAccount, Name: "system:serviceaccount:team-a:ci"}, true},
+		{"ServiceAccount", "ci", "", "team-b", candidate{Kind: KindServiceAccount, Name: "system:serviceaccount:team-b:ci"}, true},
+		{"ServiceAccount", "ci", "", "", candidate{}, false},
+		{"User", "", "", "", candidate{}, false},
+		{"Robot", "r2", "", "", candidate{}, false},
 	}
 	for _, c := range cases {
-		got, ok := candidateFromSubject(c.kind, c.name, c.namespace)
+		got, ok := candidateFromSubject(c.kind, c.name, c.namespace, c.bindingNamespace)
 		assert.Equal(t, c.ok, ok, c.kind+" "+c.name)
 		if ok {
 			assert.Equal(t, c.want, got)

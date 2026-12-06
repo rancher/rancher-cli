@@ -104,10 +104,16 @@ type member[T any] struct {
 
 // fanOutFailure is the outcome that aborted a fan-out; Kind and Status
 // let a caller remap exactly one shape (see can.go) and nothing else.
+// Ended is set when the parent context ended the fan-out (the time
+// limit ran out or the run was cancelled). Evaluated is the number of
+// members answered before the fan-out ended; it is set when Ended is
+// and when the caller lost access to the cluster.
 type fanOutFailure struct {
-	Kind   ReviewOutcomeKind
-	Status int
-	Err    *clierr.Error
+	Kind      ReviewOutcomeKind
+	Status    int
+	Err       *clierr.Error
+	Ended     bool
+	Evaluated int
 }
 
 func (f *fanOutFailure) Error() string { return f.Err.Error() }
@@ -157,11 +163,11 @@ func runFanOut[T any](parent context.Context, keys []string, fn func(ctx context
 					iss := issueFrom(r.err)
 					out[i] = member[T]{Key: keys[i], Source: MemberRequest, Issue: &iss, Value: val}
 				case outcomeNoClusterAccess:
-					// The subject passed the preflight and lost cluster access
-					// mid-run: terminal, never a row.
+					// The caller passed the preflight and lost access to the
+					// cluster mid-run: terminal, never a row.
 					if terminal == nil {
 						terminal = &fanOutFailure{Kind: r.kind, Status: r.resp.Status,
-							Err: clierr.New(clierr.CodeRBAC, fmt.Sprintf("cluster access changed during the run; evaluated %d of %d", evaluated, len(keys)))}
+							Err: clierr.New(clierr.CodeRBAC, clusterAccessChangedMessage(evaluated, len(keys))), Evaluated: evaluated}
 					}
 					mu.Unlock()
 					cancel()
@@ -191,17 +197,31 @@ feed:
 	// Budget or parent cancellation wins over whatever a member reported
 	// while the context was already dead.
 	if parent.Err() != nil {
-		progress := fmt.Sprintf("evaluated %d of %d", evaluated, len(keys))
-		msg := "cancelled; " + progress
-		if budget, exhausted := exhaustedBudget(parent); exhausted {
-			msg = budgetMessage(budget, "the reviews", progress)
-		}
-		return nil, &fanOutFailure{Kind: outcomeTerminal, Err: clierr.New(clierr.CodeGeneric, msg)}
+		return nil, &fanOutFailure{Kind: outcomeTerminal, Err: clierr.New(clierr.CodeGeneric, endedMessage(parent, evaluated, len(keys))),
+			Ended: true, Evaluated: evaluated}
 	}
 	if terminal != nil {
 		return nil, terminal
 	}
 	return out, nil
+}
+
+// clusterAccessChangedMessage is the text of reviews that ended because
+// the caller lost access to the cluster during the run, with how many of the
+// total reviews were answered.
+func clusterAccessChangedMessage(evaluated, total int) string {
+	return fmt.Sprintf("cluster access changed during the run; evaluated %d of %d", evaluated, total)
+}
+
+// endedMessage is the text of reviews the parent context ended: the
+// budget message when the budget ran out, else "cancelled", with how many
+// of the total reviews were answered.
+func endedMessage(parent context.Context, evaluated, total int) string {
+	progress := fmt.Sprintf("evaluated %d of %d", evaluated, total)
+	if budget, exhausted := exhaustedBudget(parent); exhausted {
+		return budgetMessage(budget, "the reviews", progress)
+	}
+	return "cancelled; " + progress
 }
 
 // deriveSource applies the rollup rule: no members -> scopeDiscovery; one

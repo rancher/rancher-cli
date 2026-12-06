@@ -28,7 +28,7 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/access/candidates.go:listCandidates":                    reasonAcrossTheCluster,
 	"internal/engine/access/chain.go:aggregatedRoles":                        reasonAcrossTheCluster,
 	"internal/engine/access/identity.go:noRancherBindingsFor":                reasonAcrossTheCluster,
-	"internal/engine/access/scope.go:resolveScope":                           "lists the namespaces of the cluster for access --all-namespaces; a caller who cannot list them is refused",
+	"internal/engine/access/scope.go:resolveScope":                           "lists the namespaces of the cluster for access list --all-namespaces; a caller who cannot list them is refused",
 	"internal/engine/access/userread.go:findRancherUser":                     reasonAcrossTheCluster,
 	"internal/engine/catalog/charts.go:enabledRepos":                         reasonAcrossTheCluster,
 	"internal/engine/catalog/extensionadd.go:Plan":                           reasonAcrossTheCluster,
@@ -67,7 +67,7 @@ var listsAcrossAllNamespaces = map[string]string{
 // every namespace of the cluster and are refused for a caller who cannot.
 var namespaceListFiles = map[string]string{
 	"internal/engine/steve/projects.go":        "the Steve namespace read: the project's namespaces through the Kubernetes API, then the Steve API after a 403",
-	"internal/engine/access/scope.go":          "access --all-namespaces lists every namespace of the cluster",
+	"internal/engine/access/scope.go":          "access list --all-namespaces lists every namespace of the cluster",
 	"internal/engine/inspect/usage_project.go": "usage --by project lists every namespace of the cluster",
 }
 

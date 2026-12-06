@@ -24,7 +24,9 @@ const (
 
 // Scope is the resolved target of a question: the wire scope plus the
 // unexported fan-out targets (one for -n, the project's members for --project,
-// every listed namespace for --all-namespaces; nil for cluster scope).
+// every listed namespace for access list --all-namespaces; nil for cluster
+// scope and for access who-can --all-namespaces, which takes its namespaces
+// from the RoleBindings that name each subject).
 type Scope struct {
 	Cluster       string   `json:"cluster"`
 	Namespace     string   `json:"namespace,omitempty"`
@@ -151,6 +153,15 @@ func resolveScope(ctx context.Context, client engine.ClusterClient, clusterID st
 		sc.mode = scopeCluster
 	}
 	return sc, nil
+}
+
+// allNamespacesScope is the scope of access who-can --all-namespaces on
+// clusterID: every namespace of the cluster, with no targets, and no
+// request sent. Each subject is asked the cluster-wide question and in the
+// namespaces of the RoleBindings that name it, which the RoleBinding list
+// of the whole cluster gives; the namespaces themselves are not listed.
+func allNamespacesScope(clusterID string) Scope {
+	return Scope{Cluster: clusterID, AllNamespaces: true, mode: scopeAllNamespaces}
 }
 
 // namespaceFlag is the --namespace of an access command, with the command's

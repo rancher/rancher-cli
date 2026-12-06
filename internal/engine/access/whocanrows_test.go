@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -137,7 +136,10 @@ func TestWhoCanTemplateReadsEveryRowField(t *testing.T) {
 // because the groups are unknown only with --show-denied, as the text
 // leaves them out; the rollup counts them either way, deniedListed says
 // which it is, and groupsUnknown names each such subject once, the names
-// of the one text line.
+// of the one text line. With -A the rows with namespace "*" follow the same
+// rule: a denied one and one unknown only because the groups are unknown
+// are listed only with --show-denied, and one unknown through a request
+// issue is always listed, with exit 13.
 func TestWhoCanListsDeniedRowsOnlyWithShowDenied(t *testing.T) {
 	scopes := map[string]fakeInput{
 		"cluster-wide":            canInput(nil, "list", "pods"),
@@ -188,6 +190,22 @@ func TestWhoCanListsDeniedRowsOnlyWithShowDenied(t *testing.T) {
 					assert.Zero(t, groupsOnly, "no row unknown only for the groups is listed")
 					assert.Contains(t, res.Text, fmt.Sprintf("  %d denied not shown; pass --show-denied to list them\n", out.Rollup.Denied))
 				}
+				if name == "all" {
+					// The service account's cluster-wide row is denied and
+					// oidc-external@corp's is unknown only for its groups.
+					var starRows []string
+					for _, r := range out.Subjects {
+						if r.Namespace == "*" && r.Decision != DecisionAllowed {
+							starRows = append(starRows, r.Name+" "+string(r.Decision))
+						}
+					}
+					want := []string(nil)
+					if showDenied {
+						want = []string{"system:masters denied", "system:serviceaccount:team-a:ci denied", "oidc-external@corp unknown", "u-abc12 denied", "user-vwq4j denied"}
+					}
+					assert.Equal(t, want, starRows)
+					assert.Equal(t, 0, res.ExitStatus, "a row unknown only for the groups leaves the exit code alone")
+				}
 				groupsUnknown[showDenied] = out.GroupsUnknown
 				if len(out.GroupsUnknown) > 0 {
 					assert.Contains(t, res.Text, fmt.Sprintf("  %d subject(s) with unknown groups could not be ruled out: %s\n",
@@ -198,215 +216,24 @@ func TestWhoCanListsDeniedRowsOnlyWithShowDenied(t *testing.T) {
 		assert.Equal(t, rollups[false], rollups[true], "%s: the rollup does not depend on --show-denied", name)
 		assert.Equal(t, groupsUnknown[false], groupsUnknown[true], "%s: groupsUnknown does not depend on --show-denied", name)
 	}
-}
 
-// collapseCase is one subject's responses in team-a and team-b under -A, the
-// response of the cluster-wide review when one is sent, the reason the
-// subject's first row must carry, and the warning the run carries about
-// that review, if any.
-type collapseCase struct {
-	name        string
-	rows        []scripted
-	clusterWide *scripted
-	want        []string
-	wantReason  string
-	warning     string
-}
-
-// collapseCandidates is the number of candidates under -A in whoCanFactory;
-// every one but user-vwq4j, the last, is denied in the cases below.
-const collapseCandidates = 6
-
-// TestWhoCanCollapsesOnlyWhatTheClusterWideQuestionAllows asserts a subject
-// is one row with namespace "*" exactly when it is allowed in every
-// namespace asked, with no evaluation error, and the cluster-wide review (no
-// namespace, the same user, groups and question) allows it with no
-// evaluation error; the collapsed row carries that review's reason. The
-// authorizer names the first ClusterRoleBinding it visits, in no fixed
-// order; the reasons of a user that several ClusterRoleBindings allow can
-// differ by namespace. A subject granted only through a RoleBinding in each
-// namespace, which the cluster-wide review denies, keeps one row per
-// namespace; a subject not allowed everywhere sends no cluster-wide review.
-// A review that fails keeps its subject's rows, with one warning that counts
-// the failed reviews. When the reviews are refused or the time limit runs
-// out, every row is kept with one warning. A cancelled run is an error.
-func TestWhoCanCollapsesOnlyWhatTheClusterWideQuestionAllows(t *testing.T) {
-	ownerReason := `RBAC: allowed by ClusterRoleBinding "crb-eeoujzmlqy" of ClusterRole "cluster-owner" to User "user-vwq4j"`
-	rbA := `RBAC: allowed by RoleBinding "team-a/owner" of ClusterRole "admin" to User "user-vwq4j"`
-	rbB := `RBAC: allowed by RoleBinding "team-b/owner" of ClusterRole "admin" to User "user-vwq4j"`
-	evalErr := scripted{resp: review(engine.ReviewSubjectAccess, map[string]any{"allowed": true, "reason": rbB, "evaluationError": "webhook slow"})}
-	cwEvalErr := scripted{resp: review(engine.ReviewSubjectAccess, map[string]any{"allowed": true, "reason": clusterWideReason, "evaluationError": "webhook slow"})}
-	failed := scripted{err: clierr.Retryable(clierr.CodeGeneric, "POST subjectaccessreviews: 503 Service Unavailable")}
-	refusedStatus := scripted{resp: http403(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"subjectaccessreviews.authorization.k8s.io is forbidden","reason":"Forbidden","code":403}`)}
-	allowCW, denyCW := sarAnswer(true, clusterWideReason), sarAnswer(false, "")
-	cases := []collapseCase{
-		{name: "a different ClusterRoleBinding named in each namespace", rows: []scripted{sarAnswer(true, adminReason), sarAnswer(true, ownerReason)}, clusterWide: &allowCW,
-			want: []string{"*"}, wantReason: clusterWideReason},
-		{name: "the same ClusterRoleBinding in each namespace", rows: []scripted{sarAnswer(true, adminReason), sarAnswer(true, adminReason)}, clusterWide: &allowCW,
-			want: []string{"*"}, wantReason: clusterWideReason},
-		{name: "a RoleBinding in each namespace and no cluster-wide grant", rows: []scripted{sarAnswer(true, rbA), sarAnswer(true, rbB)}, clusterWide: &denyCW,
-			want: []string{"team-a", "team-b"}, wantReason: rbA},
-		{name: "the cluster-wide review has an evaluation error", rows: []scripted{sarAnswer(true, adminReason), sarAnswer(true, ownerReason)}, clusterWide: &cwEvalErr,
-			want: []string{"team-a", "team-b"}, wantReason: adminReason},
-		{name: "the cluster-wide review failed", rows: []scripted{sarAnswer(true, rbA), sarAnswer(true, rbB)}, clusterWide: &failed,
-			want: []string{"team-a", "team-b"}, wantReason: rbA,
-			warning: "1 of 1 cluster-wide reviews of the subjects allowed in every namespace failed (first failure: POST subjectaccessreviews: 503 Service Unavailable); " +
-				"the rows of the subjects whose review failed are listed per namespace"},
-		{name: "the cluster-wide review was refused", rows: []scripted{sarAnswer(true, adminReason), sarAnswer(true, adminReason)}, clusterWide: &refusedStatus,
-			want: []string{"team-a", "team-b"}, wantReason: adminReason,
-			warning: collapseStage + " did not finish (cannot ask the authorizer about other subjects on cluster c-phmj7: you lack create subjectaccessreviews there); " +
-				"every row is listed per namespace"},
-		{name: "allowed in one namespace", rows: []scripted{sarAnswer(true, rbA), sarAnswer(false, "")},
-			want: []string{"team-a"}, wantReason: rbA},
-		{name: "an evaluation error in one namespace", rows: []scripted{sarAnswer(true, rbA), evalErr},
-			want: []string{"team-a", "team-b"}, wantReason: rbA},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			serialFanOut(t)
-			f := whoCanFactory(collapseScript(tc)...)
-			res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(),
-				fakeInput{strs: map[string]string{"cluster": "prod"}, bools: map[string]bool{"all-namespaces": true}, args: []string{"get", "pods"}}, nil)
-			require.NoError(t, err)
-			out := decodeSubjects(t, res)
-			assert.Equal(t, 0, res.ExitStatus)
-			assert.Zero(t, out.Rollup.Issues, "the cluster-wide review is no row's issue")
-			assert.Equal(t, tc.want, namespacesOf(t, out, "user-vwq4j"))
-			assert.Equal(t, tc.wantReason, rowByName(t, out, "user-vwq4j").Reason)
-			// whoami, then one review per row: the cluster-wide review, when
-			// one is sent, comes after them and asks what the subject's
-			// last row review asks, with no namespace.
-			rowReviews := 1 + out.Rollup.Rows
-			reviews := rowReviews
-			if tc.clusterWide != nil {
-				reviews++
-				require.Len(t, f.caller.Reviews, reviews)
-				assertSameQuestionWithoutNamespace(t, f.caller.Reviews[rowReviews-1], f.caller.Reviews[rowReviews])
-			}
-			assert.Len(t, f.caller.Reviews, reviews, "one cluster-wide review, only for a subject allowed in every namespace")
-			assert.Equal(t, nonEmpty(tc.warning), collapseWarnings(res.Warnings))
-		})
-	}
-
-	// endLimit replaces the time limit of the run with one the test ends
-	// itself, and returns the function that ends it.
-	endLimit := func(t *testing.T) func(cause error) {
-		t.Helper()
-		old := fanOutDeadline
-		var end context.CancelCauseFunc
-		fanOutDeadline = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
-			ctx, cancel := context.WithCancelCause(ctx)
-			end = cancel
-			return ctx, func() { cancel(nil) }
-		}
-		t.Cleanup(func() { fanOutDeadline = old })
-		return func(cause error) { end(cause) }
-	}
-	for name, tc := range map[string]struct {
-		cause   error
-		warning string
-		err     string
-	}{
-		"the time limit runs out in the cluster-wide review": {cause: &budgetExhausted{budget: time.Minute},
-			warning: "the time limit of 1m0s ran out during " + collapseStage + "; every row is listed per namespace"},
-		"the run is cancelled in the cluster-wide review": {cause: context.Canceled, err: "cancelled"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			serialFanOut(t)
-			end := endLimit(t)
-			f := whoCanFactory(collapseScript(collapseCase{rows: []scripted{sarAnswer(true, adminReason), sarAnswer(true, adminReason)}})...)
-			// The client responds to whoami and to every row review; the
-			// cluster-wide review ends the context with the case's cause, the
-			// time limit or a cancel, and waits until its own context ends.
-			f.clusterClients = map[string]engine.ClusterClient{"c-phmj7": &holdAfterClient{fakeClient: f.caller, answered: 1 + 2*collapseCandidates,
-				onHold: func() { end(tc.cause) }}}
-			res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(),
-				fakeInput{strs: map[string]string{"cluster": "prod"}, bools: map[string]bool{"all-namespaces": true}, args: []string{"get", "pods"}}, nil)
-			if tc.err != "" {
-				require.ErrorContains(t, err, tc.err)
-				return
-			}
-			require.NoError(t, err, "a finished answer stands")
-			out := decodeSubjects(t, res)
-			assert.Equal(t, 0, res.ExitStatus)
-			assert.Equal(t, []string{"team-a", "team-b"}, namespacesOf(t, out, "user-vwq4j"))
-			assert.Equal(t, []string{tc.warning}, collapseWarnings(res.Warnings))
-		})
-	}
-
-	t.Run("one namespace with --all-namespaces", func(t *testing.T) {
+	t.Run("all with a request issue on a cluster-wide row", func(t *testing.T) {
 		serialFanOut(t)
-		f := whoCanFactory(sarAnswer(true, adminReason))
-		f.caller.Lists["namespaces||"] = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{nsObj("team-a", nil)}}
+		// candidates: group eng, group masters, serviceaccount team-a:ci
+		// (its cluster-wide review fails), user oidc-external@corp, user
+		// u-abc12, user user-vwq4j
+		f := whoCanFactory(sarAnswer(true, adminReason), mastersAnswer(),
+			scripted{err: clierr.Retryable(clierr.CodeGeneric, "POST subjectaccessreviews: 503 Service Unavailable")}, sarAnswer(false, ""))
 		res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(),
 			fakeInput{strs: map[string]string{"cluster": "prod"}, bools: map[string]bool{"all-namespaces": true}, args: []string{"get", "pods"}}, nil)
 		require.NoError(t, err)
 		out := decodeSubjects(t, res)
-		require.NotEmpty(t, out.Subjects)
-		for _, r := range out.Subjects {
-			assert.Equal(t, "team-a", r.Namespace, r.Name)
-		}
-		assert.Len(t, f.caller.Reviews, 1+out.Rollup.Candidates, "one row review per candidate, no cluster-wide review")
+		assert.Equal(t, exitUnknown, res.ExitStatus)
+		sa := rowByName(t, out, "system:serviceaccount:team-a:ci")
+		assert.Equal(t, "*", sa.Namespace, "listed without --show-denied")
+		assert.Equal(t, DecisionUnknown, sa.Decision)
+		require.NotNil(t, sa.Issue)
 	})
-
-	t.Run("a single namespace", func(t *testing.T) {
-		serialFanOut(t)
-		f := whoCanFactory(sarAnswer(true, adminReason))
-		res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a"}, "get", "pods"), nil)
-		require.NoError(t, err)
-		out := decodeSubjects(t, res)
-		assert.Len(t, f.caller.Reviews, 1+out.Rollup.Rows, "no cluster-wide review for one namespace")
-		for _, r := range out.Subjects {
-			assert.Equal(t, "", r.Namespace, r.Name)
-		}
-	})
-}
-
-// collapseScript is the review script of a collapse case: every candidate
-// before user-vwq4j denied in both namespaces, user-vwq4j's two responses,
-// the cluster-wide response when the case has one, and an error for any
-// review no case expects.
-func collapseScript(tc collapseCase) []scripted {
-	script := slices.Repeat([]scripted{sarAnswer(false, "")}, 2*(collapseCandidates-1))
-	script = append(script, tc.rows...)
-	if tc.clusterWide != nil {
-		script = append(script, *tc.clusterWide)
-	}
-	return append(script, scripted{err: clierr.New(clierr.CodeGeneric, "no review expected")})
-}
-
-// namespacesOf lists the namespaces of a subject's rows, in order.
-func namespacesOf(t *testing.T, out subjectsResult, name string) []string {
-	t.Helper()
-	var got []string
-	for _, r := range out.Subjects {
-		if r.Name == name {
-			got = append(got, r.Namespace)
-			if r.Namespace == "*" {
-				assert.Empty(t, r.EvaluationError, "a collapsed row carries no evaluation error")
-			}
-		}
-	}
-	return got
-}
-
-// collapseWarnings are the warnings about the cluster-wide reviews.
-func collapseWarnings(warnings []string) []string {
-	got := []string{}
-	for _, w := range warnings {
-		if strings.Contains(w, "cluster-wide reviews of the subjects allowed in every namespace") {
-			got = append(got, w)
-		}
-	}
-	return got
-}
-
-// nonEmpty is the one-element list of w, or an empty list for "".
-func nonEmpty(w string) []string {
-	if w == "" {
-		return []string{}
-	}
-	return []string{w}
 }
 
 // assertSameQuestionWithoutNamespace asserts the cluster-wide review asks

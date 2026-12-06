@@ -45,7 +45,7 @@ func (c *whoCanCmd) Describe() runtime.Descriptor {
 		Name:  "access who-can",
 		Usage: "List the subjects the cluster's authorizer allows to perform a verb on a resource",
 		Desc: "Reads the subjects named in the cluster's RoleBindings and ClusterRoleBindings, adds system:masters, and posts one " +
-			"SubjectAccessReview per subject as you (per namespace with --project or --all-namespaces). Every row is the server's " +
+			"SubjectAccessReview per subject as you. Every row is the server's " +
 			"decision. A subject whose groups Rancher does not know, such " +
 			"as a user the CLI could not read or whose cached groups it could not read, is unknown when denied, never denied, " +
 			"and an allowed answer stands. Such rows leave the exit code unchanged: exit 0 does not mean every row was " +
@@ -54,10 +54,12 @@ func (c *whoCanCmd) Describe() runtime.Descriptor {
 			"--show-denied, in the JSON as in the text. Without it, data.rollup.denied counts them and data.deniedListed is " +
 			"false. The same goes for the rows that are unknown only because the subject's groups are unknown: the JSON has " +
 			"them only with --show-denied, data.groupsUnknown names each such subject once with or without the flag, and the " +
-			"text always folds them into one line that names each such subject. With several namespaces there is one row per " +
-			"subject per namespace. A subject allowed in every one of them, and also by the cluster-wide question (a review " +
-			"with no namespace), is one row with namespace \"*\": a grant in every namespace of the cluster, not only the " +
-			"namespaces asked. A subject granted only through RoleBindings keeps one row per namespace. Every row has every " +
+			"text always folds them into one line that names each such subject. With --project or --all-namespaces each " +
+			"subject is first asked the cluster-wide question (one review with no namespace), on a row with namespace \"*\". " +
+			"When that answer is allowed with no evaluation error, that row is the subject's only row: a grant in every " +
+			"namespace of the cluster. Otherwise the subject is also asked in each namespace where a RoleBinding names it " +
+			"(with --project, each such namespace of the project), one row for each. A grant through a RoleBinding that " +
+			"names one of the subject's groups shows on the group's row only. Every row has every " +
 			"key, and data.note is always there: a value that does not apply is \"\", [] or, for issue, null. Test a value, " +
 			"never whether a key is there. " + clusterWideDesc(whoCanSelectors) +
 			" Rows are the cluster's own RBAC answer, apart from the fixed system:masters row: to reach the cluster through " +
@@ -71,8 +73,8 @@ func (c *whoCanCmd) Describe() runtime.Descriptor {
 		Flags: []runtime.ArgSpec{
 			clusterFlag("cluster name or id the question is about"),
 			namespaceFlag("namespace the question is about; " + clusterWideFlagText),
-			runtime.ProjectFlag(false, "ask about the project's namespaces"),
-			{Name: "all-namespaces", Type: "bool", Aliases: []string{"A"}, Desc: "ask in every namespace you can list, one row per subject per namespace; RoleBinding grants count"},
+			runtime.ProjectFlag(false, "ask each subject cluster-wide and in each namespace of the project where a RoleBinding names it"),
+			{Name: "all-namespaces", Type: "bool", Aliases: []string{"A"}, Desc: "ask each subject cluster-wide and in each namespace where a RoleBinding names it"},
 			{Name: "group", Type: "string", Desc: "API group when the resource name exists in several groups"},
 			{Name: "subresource", Type: "string", Desc: "subresource such as status or log"},
 			{Name: "non-resource-url", Type: "string", Desc: "ask about a non-resource path such as /healthz instead of a resource"},
@@ -92,9 +94,11 @@ func (c *whoCanCmd) Describe() runtime.Descriptor {
 	}
 }
 
-// subjectRow is one candidate's decision, in one namespace when the scope
-// has several. Name is the binding's subject name byte for byte; ID,
-// DisplayName and Username are set for a Rancher user the CLI read. Via
+// subjectRow is one candidate's decision. With --project or
+// --all-namespaces it is the answer in one namespace, or in every namespace
+// at once (namespace "*", the cluster-wide question). Name is the binding's
+// subject name byte for byte; ID, DisplayName and Username are set for a
+// Rancher user the CLI read. Via
 // marks how a binding-derived subject is reachable ("direct", "group <g>"
 // for a cached member of a bound group); KnownMembers lists the users
 // Rancher has cached in a group. Every field is written on every row, empty
@@ -119,11 +123,10 @@ type subjectRow struct {
 	Issue           *Issue       `json:"issue"`
 }
 
-// subjectsRollup counts every subject x namespace pair the fan-out
-// produced, before any collapse and counting the rows Subjects leaves out
-// without --show-denied: the denied rows and the rows unknown only because
-// the groups are unknown. GroupsUnknown is the subset of Unknown whose only
-// cause is a subject with unknown groups.
+// subjectsRollup counts every row the reviews produced, the rows Subjects
+// leaves out without --show-denied included: the denied rows and the rows
+// unknown only because the groups are unknown. GroupsUnknown is the subset
+// of Unknown whose only cause is a subject with unknown groups.
 type subjectsRollup struct {
 	Candidates          int      `json:"candidates"`
 	Rows                int      `json:"rows"`
@@ -159,8 +162,10 @@ func outsideCandidateSet() []string {
 	return []string{"system:masters members", "non-RBAC authorizers"}
 }
 
-// rowSpec is one fan-out row: a candidate asked in one namespace ("" for
-// the cluster scope or all namespaces).
+// rowSpec is one fan-out row: a candidate asked in one namespace, or with
+// namespace "" for the cluster-wide question. The row of a cluster-wide
+// review with --project or --all-namespaces says "*"; the review never
+// does.
 type rowSpec struct {
 	cand      int
 	namespace string
@@ -219,9 +224,14 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "project resolution")
 	}
-	scope, err := resolveScope(ctx, callerClient, clusterID, p.scope, project)
-	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
+	// --all-namespaces sends no namespace LIST: the RoleBindings that name a
+	// subject give the namespaces it is asked in.
+	scope := allNamespacesScope(clusterID)
+	if !p.scope.allNamespaces {
+		scope, err = resolveScope(ctx, callerClient, clusterID, p.scope, project)
+		if err != nil {
+			return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
+		}
 	}
 	clusterWide, err := askClusterWide(ref, scope, p)
 	if err != nil {
@@ -305,41 +315,93 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		}
 		warnings = append(warnings, groupsCacheWarning)
 	}
-	targets := scope.targets
+	ask := func(specs []rowSpec) ([]member[Outcome], *fanOutFailure) {
+		return runFanOut(ctx, indexKeys(len(specs)), func(ctx context.Context, key string) (Outcome, reviewResult) {
+			spec := specs[atoi(key)]
+			id := identities[spec.cand]
+			if id.Issue != nil {
+				return Outcome{}, reviewResult{kind: outcomeDegradable, err: clierr.New(id.Issue.Code, id.Issue.Message).WithRetryable(id.Issue.Retryable)}
+			}
+			r := postReview(ctx, callerClient, engine.ReviewSubjectAccess,
+				subjectAccessReviewObject(p.question, spec.namespace, sarUser(id.Value.Subject), id.Value.Groups))
+			if r.kind != outcomeAnswer {
+				return Outcome{}, r
+			}
+			outcome := classifyAccess(r.resp.Object)
+			if id.Value.groupsUnknown() && outcome.Decision == DecisionDenied {
+				outcome.Decision, outcome.Note = DecisionUnknown, groupsUnknownNote
+			}
+			return outcome, r
+		})
+	}
 	multi := scope.mode == scopeProject || scope.mode == scopeAllNamespaces
-	if len(targets) == 0 {
-		// Cluster scope, or any verb on the whole of a namespaced resource:
-		// one review with the empty namespace.
-		targets = []string{""}
-	}
-	specs := make([]rowSpec, 0, len(cands)*len(targets))
-	for ci := range cands {
-		for _, ns := range targets {
-			specs = append(specs, rowSpec{cand: ci, namespace: ns})
-		}
-	}
-	rows, failure := runFanOut(ctx, indexKeys(len(specs)), func(ctx context.Context, key string) (Outcome, reviewResult) {
-		spec := specs[atoi(key)]
-		id := identities[spec.cand]
-		if id.Issue != nil {
-			return Outcome{}, reviewResult{kind: outcomeDegradable, err: clierr.New(id.Issue.Code, id.Issue.Message).WithRetryable(id.Issue.Retryable)}
-		}
-		r := postReview(ctx, callerClient, engine.ReviewSubjectAccess,
-			subjectAccessReviewObject(p.question, spec.namespace, sarUser(id.Value.Subject), id.Value.Groups))
-		if r.kind != outcomeAnswer {
-			return Outcome{}, r
-		}
-		outcome := classifyAccess(r.resp.Object)
-		if id.Value.groupsUnknown() && outcome.Decision == DecisionDenied {
-			outcome.Decision, outcome.Note = DecisionUnknown, groupsUnknownNote
-		}
-		return outcome, r
-	})
-	if failure != nil {
+	// A failure that stops the reviews, in either fan-out, is the run's
+	// error and no row is returned. When the time limit, a stopped command
+	// or lost access to the cluster ends the reviews, the progress counts
+	// both fan-outs: answered is the number of reviews answered before
+	// this fan-out, and total the reviews of both. With --project or
+	// --all-namespaces the time limit error also says how to ask for less;
+	// it does not name --project when the run already has it.
+	fanOutError := func(failure *fanOutFailure, answered, total int) error {
 		if failure.Kind == outcomeTerminal && failure.Status == 403 {
-			return runtime.Result{}, whoCanSARRefusal(clusterID)
+			return whoCanSARRefusal(clusterID)
 		}
-		return runtime.Result{}, failure.Err
+		if failure.Kind == outcomeNoClusterAccess {
+			return failure.Err.WithMessage(clusterAccessChangedMessage(answered+failure.Evaluated, total))
+		}
+		if !failure.Ended {
+			return failure.Err
+		}
+		msg := endedMessage(ctx, answered+failure.Evaluated, total)
+		if _, exhausted := exhaustedBudget(ctx); exhausted && multi {
+			advice := "; raise --timeout, or ask in fewer namespaces with -n or --project"
+			if scope.mode == scopeProject {
+				advice = "; raise --timeout, or ask in fewer namespaces with -n"
+			}
+			msg += advice
+		}
+		return clierr.New(clierr.CodeGeneric, msg)
+	}
+	// One review per candidate: in the namespace of -n, else with the empty
+	// namespace, the cluster-wide question, which --project and
+	// --all-namespaces ask first.
+	ns := ""
+	if scope.mode == scopeNamespace {
+		ns = scope.Namespace
+	}
+	specs := make([]rowSpec, 0, len(cands))
+	for ci := range cands {
+		specs = append(specs, rowSpec{cand: ci, namespace: ns})
+	}
+	rows, failure := ask(specs)
+	if failure != nil {
+		return runtime.Result{}, fanOutError(failure, 0, len(specs))
+	}
+	if multi {
+		// A cluster-wide answer that allows with no evaluation error is a
+		// grant in every namespace and ends the subject's questions. Any
+		// other subject is asked in each namespace of the RoleBindings that
+		// name it. In any other namespace RBAC answers as for the
+		// cluster-wide question, apart from a RoleBinding that names one of
+		// the subject's groups, whose grant is on the group's row.
+		var more []rowSpec
+		answered := 0
+		for ci, m := range rows {
+			if m.Source == MemberAuthorizer {
+				answered++
+			}
+			if m.Source == MemberAuthorizer && m.Value.Decision == DecisionAllowed && m.Value.EvaluationError == "" {
+				continue
+			}
+			for _, ns := range cands[ci].Namespaces {
+				more = append(more, rowSpec{cand: ci, namespace: ns})
+			}
+		}
+		moreRows, failure := ask(more)
+		if failure != nil {
+			return runtime.Result{}, fanOutError(failure, answered, len(specs)+len(more))
+		}
+		specs, rows = append(specs, more...), append(rows, moreRows...)
 	}
 	out.Rollup.Candidates, out.Rollup.Rows = len(cands), len(rows)
 	byCandidate := make([][]subjectRow, len(cands))
@@ -350,6 +412,9 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		row := newSubjectRow(cand, id, m)
 		if multi {
 			row.Namespace = spec.namespace
+			if spec.namespace == "" {
+				row.Namespace = "*"
+			}
 		}
 		if m.Source == MemberAuthorizer {
 			out.Rollup.Evaluated++
@@ -359,7 +424,10 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 				// error another authorizer reported is a warning, as in
 				// every access command.
 				where := ""
-				if multi {
+				switch {
+				case multi && spec.namespace == "":
+					where = " cluster-wide"
+				case multi:
 					where = " in " + spec.namespace
 				}
 				warnings = append(warnings, fmt.Sprintf("the authorizer reported an evaluation error for %s%s: %s", cand.Name, where, row.EvaluationError))
@@ -396,13 +464,6 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		}
 		byCandidate[spec.cand] = append(byCandidate[spec.cand], row)
 	}
-	if multi {
-		collapseWarnings, err := collapseAllowedEverywhere(ctx, callerClient, clusterID, p.question, identities, byCandidate)
-		if err != nil {
-			return runtime.Result{}, err
-		}
-		warnings = append(warnings, collapseWarnings...)
-	}
 	for _, group := range byCandidate {
 		for _, r := range group {
 			if groupsUnknownOnly(r) && !slices.Contains(out.GroupsUnknown, r.Name) {
@@ -422,6 +483,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	if clusterWide {
 		out.Note = withClusterWideNote(out.Note, whoCanSelectors)
 	}
+	out.Note = withWhoCanScopeNote(out.Note, out.Scope)
 	return runtime.Result{Kind: "AccessSubjects", Data: out, ExitStatus: exit, Warnings: warnings, Text: text.Marked()}, nil
 }
 
@@ -499,91 +561,6 @@ func cachedGroup(c candidate) bool {
 	return c.Kind == KindGroup && !c.Fixed && !strings.HasPrefix(c.Name, "system:")
 }
 
-// collapseStage names the cluster-wide reviews collapseAllowedEverywhere
-// sends, in the warnings that say they ran out of time or did not finish.
-const collapseStage = "the cluster-wide reviews of the subjects allowed in every namespace"
-
-// collapseAllowedEverywhere asks the cluster-wide question (one review with
-// no namespace) about every subject allowed in each namespace asked, with
-// no evaluation error. A subject the review allows, with no evaluation
-// error, becomes one row with namespace "*" and that review's reason: the
-// server's evidence of a grant for every namespace at once, through a
-// ClusterRoleBinding or membership of system:masters. Any other response
-// keeps the rows. The reviews only shorten an answer that is already
-// complete: a review that fails keeps its subject's rows, and one warning
-// counts the failed reviews; a refusal, any other failure that stops the
-// reviews, or the time limit keeps every row, with one warning. Only a
-// cancelled run returns an error, as every stage of a cancelled run does.
-func collapseAllowedEverywhere(ctx context.Context, callerClient engine.ClusterClient, clusterID string, q Question, identities []member[candidateIdentity], byCandidate [][]subjectRow) ([]string, error) {
-	var collapse []int
-	for ci, rows := range byCandidate {
-		if allowedInEvery(rows) {
-			collapse = append(collapse, ci)
-		}
-	}
-	if len(collapse) == 0 {
-		return nil, nil
-	}
-	answers, failure := runFanOut(ctx, indexKeys(len(collapse)), func(ctx context.Context, key string) (Outcome, reviewResult) {
-		id := identities[collapse[atoi(key)]].Value
-		r := postReview(ctx, callerClient, engine.ReviewSubjectAccess, subjectAccessReviewObject(q, "", sarUser(id.Subject), id.Groups))
-		if r.kind != outcomeAnswer {
-			return Outcome{}, r
-		}
-		return classifyAccess(r.resp.Object), r
-	})
-	if failure != nil {
-		if budget, exhausted := exhaustedBudget(ctx); exhausted {
-			return []string{fmt.Sprintf("the time limit of %s ran out during %s; every row is listed per namespace", budget, collapseStage)}, nil
-		}
-		if ctx.Err() != nil {
-			return nil, failure.Err
-		}
-		cause := failure.Err.Message
-		if failure.Kind == outcomeTerminal && failure.Status == 403 {
-			cause = whoCanSARRefusal(clusterID).Message
-		}
-		return []string{fmt.Sprintf("%s did not finish (%s); every row is listed per namespace", collapseStage, cause)}, nil
-	}
-	failed, firstCause := 0, ""
-	for i, a := range answers {
-		if a.Source != MemberAuthorizer {
-			if failed == 0 {
-				firstCause = a.Issue.Message
-			}
-			failed++
-			continue
-		}
-		if a.Value.Decision != DecisionAllowed || a.Value.EvaluationError != "" {
-			continue
-		}
-		ci := collapse[i]
-		one := byCandidate[ci][0]
-		one.Namespace, one.Reason = "*", a.Value.Reason
-		byCandidate[ci] = []subjectRow{one}
-	}
-	if failed > 0 {
-		return []string{fmt.Sprintf("%d of %d cluster-wide reviews of the subjects allowed in every namespace failed (first failure: %s); "+
-			"the rows of the subjects whose review failed are listed per namespace", failed, len(answers), firstCause)}, nil
-	}
-	return nil, nil
-}
-
-// allowedInEvery reports whether a subject's rows, one per namespace, are
-// each an allowed answer of the authorizer with no evaluation error (an
-// error must stay attributable to its namespace).
-func allowedInEvery(rows []subjectRow) bool {
-	if len(rows) < 2 {
-		return false
-	}
-	for _, r := range rows {
-		if r.Source != MemberAuthorizer || r.Decision != DecisionAllowed || r.EvaluationError != "" {
-			return false
-		}
-	}
-	return true
-}
-
 // whoCanText renders the question, then the allowed rows, then the
 // unknown rows that carry an issue or an evaluation error, then one folded
 // line for the subjects whose groups are unknown, then (with --show-denied)
@@ -608,6 +585,11 @@ func whoCanText(out subjectsResult, showDenied, clusterWide bool) clierr.Filtere
 	}
 	if clusterWide {
 		b.Printf("  note: %s\n", clusterWideNote(whoCanSelectors))
+	}
+	// The answer for a project with no namespaces asks nothing and has no
+	// note about what was asked.
+	if n := whoCanScopeNote(out.Scope); n != "" && out.Rollup.Rows > 0 {
+		b.Printf("  note: %s\n", n)
 	}
 	multi := out.Scope.Project != "" || out.Scope.AllNamespaces
 	var shown []subjectRow

@@ -86,7 +86,7 @@ func askClusterWide(ref *ResourceRef, scope Scope, p parsedCan) (bool, error) {
 
 // scopeClause is the end of the first line of an answer: where the question
 // was asked. A cluster-wide question says so, and an all-namespaces
-// question (one review per namespace) says that.
+// question says "in all namespaces".
 func scopeClause(s Scope, clusterWide bool) string {
 	where := " on " + s.Cluster
 	switch {
@@ -118,6 +118,57 @@ func withClusterWideNote(note string, f scopeFlags) string {
 		return clusterWideNote(f)
 	}
 	return note + "; " + clusterWideNote(f)
+}
+
+// allNamespacesNote says what an access who-can --all-namespaces answer
+// asked: an allowed cluster-wide answer is a grant in every namespace,
+// any other subject is also asked in the namespaces of the RoleBindings
+// that name it, and RBAC answers elsewhere as it does for the
+// cluster-wide question, apart from a RoleBinding that names one of the
+// subject's groups.
+func allNamespacesNote() string {
+	return "with --all-namespaces each subject is asked once cluster-wide, on a row with namespace * (an allowed answer " +
+		"there is a grant in every namespace of the cluster); unless that answer is allowed with no evaluation error, " +
+		"the subject is also asked in each namespace where a RoleBinding names it; in any other namespace RBAC answers " +
+		"as it does for the cluster-wide question, apart from a RoleBinding that names one of the subject's groups, " +
+		"whose grant shows only on that group's row"
+}
+
+// projectNote says what an access who-can --project answer asked, as
+// allNamespacesNote does for --all-namespaces, within the project.
+func projectNote() string {
+	return "with --project each subject is asked once cluster-wide, on a row with namespace * (an allowed answer " +
+		"there is a grant in every namespace of the cluster); unless that answer is allowed with no evaluation error, " +
+		"the subject is also asked in each namespace of the project where a RoleBinding names it; in any other " +
+		"namespace of the project RBAC answers as it does for the cluster-wide question, apart from a RoleBinding " +
+		"that names one of the subject's groups, whose grant shows only on that group's row"
+}
+
+// whoCanScopeNote is the note of an access who-can answer about several
+// namespaces: allNamespacesNote for --all-namespaces, projectNote for
+// --project, "" for any other scope.
+func whoCanScopeNote(s Scope) string {
+	switch {
+	case s.AllNamespaces:
+		return allNamespacesNote()
+	case s.Project != "":
+		return projectNote()
+	}
+	return ""
+}
+
+// withWhoCanScopeNote adds whoCanScopeNote to the JSON note of an access
+// who-can answer that asked about several namespaces, after any other note
+// and separated from it by "; ", as withClusterWideNote does.
+func withWhoCanScopeNote(note string, s Scope) string {
+	n := whoCanScopeNote(s)
+	switch {
+	case n == "":
+		return note
+	case note == "":
+		return n
+	}
+	return note + "; " + n
 }
 
 // clusterWideDesc is the sentence of the three commands' descriptions about

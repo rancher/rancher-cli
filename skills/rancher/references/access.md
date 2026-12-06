@@ -19,7 +19,9 @@ question instead). Read `data.decision`,
 `data.identity`; `unknown` means nothing was decided, never "no".
 `rancher access who-can <verb> <resource> --cluster <c> [-n <ns> | --project <p> | -A] [--show-denied]`
 lists the binding subjects the authorizer allows (one SubjectAccessReview
-each; `--project` and `-A` give one row per subject per namespace). Read
+each; with `--project` or `-A`, a row with namespace `*` for the cluster-wide
+question, then one row per namespace where a RoleBinding names the subject,
+unless the `*` row is allowed with no evaluation error). Read
 `data.subjects[].decision`; a row `unknown` with note `groups unknown` is a
 subject Rancher knows no groups for - "could not be ruled out", never
 "no" - and does not change the exit code; `data.rollup.outsideCandidateSet`
@@ -90,7 +92,9 @@ Reading `access can` and `access who-can` answers:
   A denied or unknown `can` or `explain` answer, and every cluster-wide `who-can`
   answer, says what was counted in `data.note`: relay that note with the answer.
   For "who can do this anywhere in the cluster", ask `who-can` with `-A` and read
-  `data.subjects[].namespace`; the text says `in all namespaces`.
+  `data.subjects[].namespace`; the text says `in all namespaces`. A namespace
+  row exists only where a RoleBinding names that subject; a grant through a
+  RoleBinding that names a group is on the group's row only.
 - Name a user as the answer does: `data.subject.displayName` (else
   `data.subject.username`) with `data.subject.id`; a `who-can` row has `id`,
   `displayName` and `username` too. Pass `--as` the id or the username, never
@@ -106,9 +110,11 @@ Reading `access can` and `access who-can` answers:
   Say whether the answer is the cluster's RBAC or Rancher's access.
 - `who-can` lists denied rows only with `--show-denied`, in the JSON as in the
   text; `data.deniedListed` says whether they are there, and `data.rollup.denied`
-  counts them either way. A subject allowed in every namespace asked and also by
-  the cluster-wide question is one row with `namespace` `*`; a subject granted
-  only through RoleBindings keeps one row per namespace. A subject whose rows are
+  counts them either way. With `--project` or `-A`, the row with `namespace` `*`
+  answers the cluster-wide question: allowed means a grant in every
+  namespace, and when it is allowed with no evaluation error it is the
+  subject's only row; otherwise the subject has a row for each namespace where
+  a RoleBinding names it. A subject whose rows are
   `unknown` only because its groups are unknown is named once in
   `data.groupsUnknown`. Its rows are in `data.subjects` only with
   `--show-denied`; the text always folds them into one line that names each such

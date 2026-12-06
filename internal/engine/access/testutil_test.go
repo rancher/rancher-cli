@@ -26,10 +26,11 @@ type scripted struct {
 // fakeClient records every review it receives and answers from a script
 // in order; when the script is exhausted it repeats the last entry.
 // Fan-out tests set fanOutLimit to 1 so the sorted key order is the call
-// order.
+// order. Answer, when set, answers every review instead of the script.
 type fakeClient struct {
 	mu        sync.Mutex
 	script    []scripted
+	Answer    func(engine.ReviewRequest) (engine.ReviewResponse, error)
 	Before    func(ctx context.Context) error // optional; runs first in every call (tests block here to spend a budget)
 	Reviews   []engine.ReviewRequest
 	Resources []engine.APIResource
@@ -70,6 +71,9 @@ func (f *fakeClient) PostReview(ctx context.Context, req engine.ReviewRequest) (
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Reviews = append(f.Reviews, req)
+	if f.Answer != nil {
+		return f.Answer(req)
+	}
 	if len(f.script) == 0 {
 		return engine.ReviewResponse{}, errors.New("no scripted review answer")
 	}

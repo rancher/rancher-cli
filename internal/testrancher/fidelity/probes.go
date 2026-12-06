@@ -570,11 +570,10 @@ func accessProbes() []Probe {
 			// The SubjectAccessReview answers who-can classifies, about
 			// subjects Kubernetes' bootstrap policy fixes: the reason
 			// grammar for a ClusterRoleBinding grant (system:kube-scheduler,
-			// identical in two namespaces - the collapse evidence), a denial
-			// without a reason (system:kube-controller-manager on pods), the
-			// privileged group allowed with NO reason (system:masters, so
-			// the fixed row never collapses), and a non-resource grant to
-			// system:unauthenticated.
+			// identical in two namespaces), a denial without a reason
+			// (system:kube-controller-manager on pods), the privileged group
+			// allowed with NO reason (system:masters), and a non-resource
+			// grant to system:unauthenticated.
 			Name: "access/subject-access-review-reason-grammar", OracleOnly: true,
 			Observations: []Observation{
 				{Name: "scheduler-default", Request: RequestSpec{Method: http.MethodPost, Path: reviews + "subjectaccessreviews", Body: sarSchedulerDefault, Identity: IdentityAdmin}},

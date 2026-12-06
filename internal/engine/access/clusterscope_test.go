@@ -311,17 +311,21 @@ func TestEmptyProjectAsksNothing(t *testing.T) {
 	assert.Contains(t, lines[len(lines)-2], wantFooterStart)
 }
 
-// TestWhoCanAllNamespacesKeepsItsLabel asserts a question asked in every
-// namespace still says so: the cluster-wide label is for the question that
-// sends one review with no namespace.
+// TestWhoCanAllNamespacesKeepsItsLabel asserts a question asked about every
+// namespace still says so: the cluster-wide label is for the question with
+// no namespace selector. The note under the first line, and the same words
+// in data.note, say what -A asked: each subject cluster-wide and in the
+// namespaces where a RoleBinding names it. The note of the cluster-wide
+// question is not there.
 func TestWhoCanAllNamespacesKeepsItsLabel(t *testing.T) {
 	serialFanOut(t)
 	f := whoCanFactory(sarAnswer(false, ""))
 	res, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), fakeInput{
 		strs: map[string]string{"cluster": "prod"}, bools: map[string]bool{"all-namespaces": true}, args: []string{"list", "pods"}}, nil)
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(res.Text, "who can list pods in all namespaces on c-phmj7\n"), res.Text)
-	assert.NotContains(t, res.Text, "cluster-wide")
+	assert.True(t, strings.HasPrefix(res.Text, "who can list pods in all namespaces on c-phmj7\n  note: "+allNamespacesNote()+"\n"), res.Text)
+	assert.Equal(t, allNamespacesNote(), jsonNote(t, res))
+	assert.NotContains(t, res.Text, clusterWideNote(whoCanSelectors))
 }
 
 // TestQuestionDescriptorsShareTheClusterScopeText asserts the three
@@ -409,7 +413,7 @@ func TestWhoCanSaysItsRowsAreTheClusterRBACAnswer(t *testing.T) {
 			assert.Contains(t, footer, "; to see whether Rancher lets a user in, run: ")
 			assert.Contains(t, footer, wantFooterCommand)
 			assert.Equal(t, "source: authorizer | identity: subjectAccessReview", lines[len(lines)-1])
-			assert.NotContains(t, decodeSubjects(t, res).Note, "RBAC answer", "the JSON note is unchanged")
+			assert.NotContains(t, decodeSubjects(t, res).Note, "own RBAC answer", "the JSON note is unchanged")
 		})
 	}
 }
@@ -428,8 +432,10 @@ func TestWhoCanDescriptorSaysExitZeroIsNotEveryRowAnswered(t *testing.T) {
 }
 
 // TestProjectQuestionIsNotClusterWide asserts a question about the
-// namespaces of a project is not the cluster-wide question: no label and no
-// note about what a cluster-wide answer counts.
+// namespaces of a project is not the cluster-wide question: no label on the
+// first line and no note about what a cluster-wide answer counts. The
+// who-can note about what --project asked says "cluster-wide" for the rows
+// with namespace "*".
 func TestProjectQuestionIsNotClusterWide(t *testing.T) {
 	serialFanOut(t)
 	f := canFactory("user-vwq4j", scripted{resp: sar(false, "")})
@@ -443,7 +449,8 @@ func TestProjectQuestionIsNotClusterWide(t *testing.T) {
 	res, err = NewWhoCan(g, attrRootsFor(g.caller), g.caller).(runtime.ReadCommand).Execute(projectContext(t, g.caller, "p-cvrp4", "Team"), canInput(map[string]string{"project": "p-cvrp4"}, "get", "pods"), nil)
 	require.NoError(t, err)
 	assert.Contains(t, firstLine(res.Text), " in project p-cvrp4 on c-phmj7")
-	assert.NotContains(t, res.Text, "cluster-wide")
+	assert.NotContains(t, firstLine(res.Text), "cluster-wide")
+	assert.NotContains(t, res.Text, clusterWideNote(whoCanSelectors))
 	assert.NotContains(t, res.Text, "counts only RBAC grants made")
 }
 
