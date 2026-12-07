@@ -17,7 +17,7 @@ ENVTEST_TOOL_DIR="$(mktemp -d)"
 # that failed and then worked leaves its report in the log of a passing run;
 # the `if` and `|| true` keep a failed print from changing the exit status.
 trap 'if [ -s "${ENVTEST_START_RETRY_LOG:-}" ]; then echo "==> envtest starts that failed and were retried"; cat "${ENVTEST_START_RETRY_LOG}" || true; fi; rm -rf "${ENVTEST_TOOL_DIR}"' EXIT
-GOBIN="${ENVTEST_TOOL_DIR}" go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.24.1
+GOBIN="${ENVTEST_TOOL_DIR}" go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.3
 ENVTEST_TOOL="${ENVTEST_TOOL_DIR}/envtest-assets$(go env GOEXE)"
 mv "${ENVTEST_TOOL_DIR}/setup-envtest$(go env GOEXE)" "${ENVTEST_TOOL}"
 KUBEBUILDER_ASSETS="$("${ENVTEST_TOOL}" use "${ENVTEST_K8S_VERSION}" -p path)"

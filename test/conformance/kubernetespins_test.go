@@ -28,7 +28,7 @@ var (
 )
 
 // kubernetesPins is the content of rancher-kubernetes-pins.json: for each
-// module that go.mod must not have at a newer version than Rancher main, the
+// module that go.mod must not have at a newer minor than Rancher main, the
 // version the go.mod of Rancher main has. Modules maps a module path to that
 // version: the replacement version of a replace directive when Rancher main
 // has one, else the version of its require directive. The modules in it are
@@ -65,9 +65,11 @@ func kubernetesCovered(path string) bool {
 // and returns one message for each problem between go.mod and the pins file:
 // a commit that is not 40 hexadecimal digits, a covered module with no entry,
 // a covered module replaced by another module, a replace directive that names
-// an old version, a version newer than the entry, versions this package
-// cannot compare, and an entry go.mod has no directive for. An error means the
-// input is not that JSON.
+// an old version, a release with a newer minor than the entry, a
+// pseudo-version newer than the entry, versions this package cannot compare,
+// and an entry go.mod has no directive for. A release with a newer patch of
+// the entry's minor is not a problem. An error means the input is not that
+// JSON.
 func kubernetesVersionProblems(modEdit []byte, pins kubernetesPins) ([]string, error) {
 	var edit struct {
 		Require []struct {
@@ -132,9 +134,31 @@ func kubernetesVersionProblems(modEdit []byte, pins kubernetesPins) ([]string, e
 			problems = append(problems, fmt.Sprintf("%s: go.mod has %s and the entry in %s has %s; %v; write both in the same form, as the go.mod of Rancher main does", path, ours, kubernetesPinsPath, theirs, err))
 			continue
 		}
-		if cmp > 0 {
-			problems = append(problems, fmt.Sprintf("go.mod has %s %s, which is newer than the entry %s in %s (the version in the go.mod of Rancher main at %s); lower the version in go.mod, or update the entry, and the file's \"commit\" and \"date\", when Rancher main has moved to it", path, ours, theirs, kubernetesPinsPath, pins.Commit))
+		if cmp <= 0 {
+			continue
 		}
+		oursMinor, oursRelease := releaseMinor(ours)
+		theirsMinor, theirsRelease := releaseMinor(theirs)
+		if !oursRelease || !theirsRelease {
+			// Only two pseudo-versions of the same base reach this point: a
+			// release against a pseudo-version already failed in
+			// compareModuleVersions. A pseudo-version has no minor to compare,
+			// so any newer timestamp fails.
+			problems = append(problems, fmt.Sprintf("go.mod has %s %s, which is newer than the entry %s in %s (the version in the go.mod of Rancher main at %s); lower the version in go.mod, or update the entry, and the file's \"commit\" and \"date\", when Rancher main has moved to it", path, ours, theirs, kubernetesPinsPath, pins.Commit))
+			continue
+		}
+		oursMajor, _, _ := strings.Cut(oursMinor, ".")
+		theirsMajor, _, _ := strings.Cut(theirsMinor, ".")
+		var newer string
+		switch {
+		case oursMajor != theirsMajor:
+			newer = "major"
+		case oursMinor != theirsMinor:
+			newer = "minor"
+		default:
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("go.mod has %s %s, a newer %s than the entry %s in %s (the version in the go.mod of Rancher main at %s); lower the version in go.mod to the minor of the entry or older, or update the entry, and the file's \"commit\" and \"date\", when Rancher main has moved to it", path, ours, newer, theirs, kubernetesPinsPath, pins.Commit))
 	}
 
 	for _, path := range slices.Sorted(maps.Keys(pins.Modules)) {
@@ -143,6 +167,17 @@ func kubernetesVersionProblems(modEdit []byte, pins kubernetesPins) ([]string, e
 		}
 	}
 	return problems, nil
+}
+
+// releaseMinor returns the major and minor numbers of a release version as
+// "MAJOR.MINOR", and false when v is not a release (a pseudo-version, a
+// pre-release version and +incompatible are not).
+func releaseMinor(v string) (string, bool) {
+	m := releaseVersionPattern.FindStringSubmatch(v)
+	if m == nil {
+		return "", false
+	}
+	return m[1] + "." + m[2], true
 }
 
 // compareModuleVersions returns -1, 0 or 1 when a is older than, equal to or
@@ -320,11 +355,12 @@ func baseKubernetesPins() kubernetesPins {
 }
 
 // TestKubernetesVersionCheck asserts that kubernetesVersionProblems reports no
-// problem for the unmodified go.mod and reports each problem kind: a covered
-// module newer than its entry in the pins file, a module with no entry, an
-// entry go.mod does not have, a replace by another module, a replace that names
-// a version on its left side, versions that cannot be compared, and a bad
-// commit or bad input.
+// problem for the unmodified go.mod, for a newer patch of the entry's minor and
+// for an older version, and reports each problem kind: a covered module with a
+// newer minor or major than its entry in the pins file, a pseudo-version newer
+// than its entry, a module with no entry, an entry go.mod does not have, a
+// replace by another module, a replace that names a version on its left side,
+// versions that cannot be compared, and a bad commit or bad input.
 func TestKubernetesVersionCheck(t *testing.T) {
 	t.Parallel()
 
@@ -337,19 +373,53 @@ func TestKubernetesVersionCheck(t *testing.T) {
 	}{
 		{name: "the unmodified module has no problem"},
 		{
-			name:   "apiserver replaced by a newer version",
+			name:   "apiserver replaced by a newer patch",
 			change: func(m *testModule, p *kubernetesPins) { m.setReplace("k8s.io/apiserver", "v0.37.3") },
-			want:   []string{"go.mod has k8s.io/apiserver v0.37.3, which is newer than the entry v0.37.2"},
 		},
 		{
-			name:   "api required at a newer version",
+			name:   "api required at a newer patch",
 			change: func(m *testModule, p *kubernetesPins) { m.setRequire("k8s.io/api", "v0.37.3") },
-			want:   []string{"go.mod has k8s.io/api v0.37.3, which is newer than the entry v0.37.2"},
 		},
 		{
-			name:   "controller-runtime required at a newer version",
+			name:   "controller-runtime required at a newer patch",
 			change: func(m *testModule, p *kubernetesPins) { m.setRequire("sigs.k8s.io/controller-runtime", "v0.25.3") },
-			want:   []string{"go.mod has sigs.k8s.io/controller-runtime v0.25.3, which is newer than the entry v0.25.2"},
+		},
+		{
+			name:   "kubernetes replaced by a newer patch",
+			change: func(m *testModule, p *kubernetesPins) { m.setReplace("k8s.io/kubernetes", "v1.37.3") },
+		},
+		{
+			name:   "api required at an older patch",
+			change: func(m *testModule, p *kubernetesPins) { m.setRequire("k8s.io/api", "v0.37.1") },
+		},
+		{
+			name:   "api required at an older minor",
+			change: func(m *testModule, p *kubernetesPins) { m.setRequire("k8s.io/api", "v0.36.9") },
+		},
+		{
+			name:   "api required at a newer minor",
+			change: func(m *testModule, p *kubernetesPins) { m.setRequire("k8s.io/api", "v0.38.0") },
+			want:   []string{"go.mod has k8s.io/api v0.38.0, a newer minor than the entry v0.37.2"},
+		},
+		{
+			name:   "api required at a newer major",
+			change: func(m *testModule, p *kubernetesPins) { m.setRequire("k8s.io/api", "v1.0.0") },
+			want:   []string{"go.mod has k8s.io/api v1.0.0, a newer major than the entry v0.37.2"},
+		},
+		{
+			name:   "apiserver replaced by a newer minor",
+			change: func(m *testModule, p *kubernetesPins) { m.setReplace("k8s.io/apiserver", "v0.38.0") },
+			want:   []string{"go.mod has k8s.io/apiserver v0.38.0, a newer minor than the entry v0.37.2"},
+		},
+		{
+			name:   "kubernetes replaced by a newer minor",
+			change: func(m *testModule, p *kubernetesPins) { m.setReplace("k8s.io/kubernetes", "v1.38.0") },
+			want:   []string{"go.mod has k8s.io/kubernetes v1.38.0, a newer minor than the entry v1.37.2"},
+		},
+		{
+			name:   "controller-runtime required at a newer minor",
+			change: func(m *testModule, p *kubernetesPins) { m.setRequire("sigs.k8s.io/controller-runtime", "v0.26.0") },
+			want:   []string{"go.mod has sigs.k8s.io/controller-runtime v0.26.0, a newer minor than the entry v0.25.2"},
 		},
 		{
 			name:   "kubernetes has no entry",
@@ -383,9 +453,13 @@ func TestKubernetesVersionCheck(t *testing.T) {
 			want: []string{"go.mod replaces k8s.io/kubernetes with ./nowhere, which this test cannot compare; replace it only with another version of k8s.io/kubernetes, or remove the replace directive"},
 		},
 		{
-			name:   "the client-go entry is older than the replacement version",
+			name:   "the client-go entry is a patch older than the replacement version",
 			change: func(m *testModule, p *kubernetesPins) { p.Modules["k8s.io/client-go"] = "v0.37.1" },
-			want:   []string{"go.mod has k8s.io/client-go v0.37.2, which is newer than the entry v0.37.1"},
+		},
+		{
+			name:   "the client-go entry is a minor older than the replacement version",
+			change: func(m *testModule, p *kubernetesPins) { p.Modules["k8s.io/client-go"] = "v0.36.9" },
+			want:   []string{"go.mod has k8s.io/client-go v0.37.2, a newer minor than the entry v0.36.9"},
 		},
 		{
 			name: "pseudo-version entries dated before the module versions",
@@ -401,7 +475,7 @@ func TestKubernetesVersionCheck(t *testing.T) {
 		{
 			name:   "the klog entry is older than the indirect require",
 			change: func(m *testModule, p *kubernetesPins) { p.Modules["k8s.io/klog/v2"] = "v2.139.0" },
-			want:   []string{"go.mod has k8s.io/klog/v2 v2.140.0, which is newer than the entry v2.139.0"},
+			want:   []string{"go.mod has k8s.io/klog/v2 v2.140.0, a newer minor than the entry v2.139.0"},
 		},
 		{
 			name:   "a pseudo-version entry where go.mod has a release",
@@ -526,9 +600,9 @@ func TestKubernetesVersionComparison(t *testing.T) {
 }
 
 // TestKubernetesModulesAreNotAheadOfRancher asserts that go.mod has no k8s.io
-// module and no controller-runtime at a version newer than the one in the
-// go.mod of Rancher main at the commit in the pins file. "Not ahead of" in the
-// name means "not newer than".
+// module and no controller-runtime at a newer minor than the one in the go.mod
+// of Rancher main at the commit in the pins file. A newer patch of the same
+// minor passes. "Not ahead of" in the name means "not a newer minor than".
 func TestKubernetesModulesAreNotAheadOfRancher(t *testing.T) {
 	t.Parallel()
 
