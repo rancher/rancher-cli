@@ -1,9 +1,9 @@
 name: e2e-fidelity
 
-# Fidelity oracle: boots the digest-pinned rancher/rancher image in Docker
-# and verifies the recorded goldens against it (~15 min). Too heavy for PRs:
-# on-demand via workflow_dispatch, plus one weekly scheduled run to surface
-# golden rot early.
+# Fidelity oracle: boots the digest-pinned rancher/rancher-server image from
+# the Rancher chart in a k3s container in Docker and verifies the recorded
+# goldens against it. Too heavy for PRs: on-demand via workflow_dispatch, plus
+# one weekly scheduled run to surface golden rot early.
 on:
   workflow_dispatch:
   schedule:

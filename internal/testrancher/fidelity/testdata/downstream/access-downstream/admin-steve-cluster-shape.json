@@ -1,5 +1,5 @@
 {
-  "oracleImage": "rancher/rancher:v2.15.3@sha256:3f3a50c6e49c1cf5b4673bef236e0f260f36055de4d073438e38c441dc97aa9b",
+  "oracleImage": "rancher/rancher-server:v2.16.0@sha256:ae86dc8a452b95e96cf4c9eddac995d81d4a744212b08740074f9622340dd628",
   "observations": [
     {
       "name": "steve",
@@ -40,9 +40,11 @@
         },
         "spec": {
           "agentImageOverride": "\u003cvalue\u003e",
+          "assetsImageOverride": "",
           "clusterSecrets": {},
           "description": "\u003cvalue\u003e",
           "desiredAgentImage": "\u003cvalue\u003e",
+          "desiredAssetsImage": "\u003cvalue\u003e",
           "desiredAuthImage": "\u003cvalue\u003e",
           "displayName": "\u003cvalue\u003e",
           "enableNetworkPolicy": "\u003cvalue\u003e",
@@ -52,6 +54,7 @@
           },
           "internal": "\u003cvalue\u003e",
           "k3sConfig": {
+            "etcd": "\u003cvalue\u003e",
             "k3supgradeStrategy": "\u003cvalue\u003e",
             "kubernetesVersion": "\u003cvalue\u003e"
           },
@@ -66,11 +69,9 @@
             "managed-system-upgrade-controller": "\u003cvalue\u003e",
             "multi-cluster-management": "\u003cvalue\u003e",
             "multi-cluster-management-agent": "\u003cvalue\u003e",
-            "provisioningprebootstrap": "\u003cvalue\u003e",
             "provisioningv2": "\u003cvalue\u003e",
             "rke2": "\u003cvalue\u003e",
-            "turtles": "\u003cvalue\u003e",
-            "ui-sql-cache": "\u003cvalue\u003e"
+            "turtles": "\u003cvalue\u003e"
           },
           "agentImage": "\u003cvalue\u003e",
           "aksStatus": "\u003cvalue\u003e",
@@ -85,9 +86,11 @@
           "appliedEnableNetworkPolicy": "\u003cvalue\u003e",
           "appliedSpec": {
             "agentImageOverride": "\u003cvalue\u003e",
+            "assetsImageOverride": "",
             "clusterSecrets": {},
             "description": "\u003cvalue\u003e",
             "desiredAgentImage": "\u003cvalue\u003e",
+            "desiredAssetsImage": "\u003cvalue\u003e",
             "desiredAuthImage": "\u003cvalue\u003e",
             "displayName": "\u003cvalue\u003e",
             "enableNetworkPolicy": "\u003cvalue\u003e",
@@ -97,6 +100,7 @@
             },
             "windowsPreferedCluster": "\u003cvalue\u003e"
           },
+          "assetsImage": "\u003cvalue\u003e",
           "authImage": "\u003cvalue\u003e",
           "caCert": "\u003cvalue\u003e",
           "capabilities": {
@@ -131,6 +135,12 @@
               "status": "True",
               "transitioning": false,
               "type": "Connected"
+            },
+            {
+              "error": false,
+              "status": "True",
+              "transitioning": false,
+              "type": "ControllersRunning"
             },
             {
               "error": false,
@@ -173,6 +183,12 @@
               "status": "True",
               "transitioning": false,
               "type": "Pending"
+            },
+            {
+              "error": false,
+              "status": "True",
+              "transitioning": false,
+              "type": "ProbeSucceeded"
             },
             {
               "error": false,
@@ -273,9 +289,11 @@
         },
         "spec": {
           "agentImageOverride": "\u003cvalue\u003e",
+          "assetsImageOverride": "",
           "clusterSecrets": {},
           "description": "\u003cvalue\u003e",
           "desiredAgentImage": "\u003cvalue\u003e",
+          "desiredAssetsImage": "\u003cvalue\u003e",
           "desiredAuthImage": "\u003cvalue\u003e",
           "displayName": "\u003cvalue\u003e",
           "enableNetworkPolicy": "\u003cvalue\u003e",
@@ -285,6 +303,7 @@
           },
           "internal": "\u003cvalue\u003e",
           "k3sConfig": {
+            "etcd": "\u003cvalue\u003e",
             "k3supgradeStrategy": "\u003cvalue\u003e",
             "kubernetesVersion": "\u003cvalue\u003e"
           },
@@ -299,11 +318,9 @@
             "managed-system-upgrade-controller": "\u003cvalue\u003e",
             "multi-cluster-management": "\u003cvalue\u003e",
             "multi-cluster-management-agent": "\u003cvalue\u003e",
-            "provisioningprebootstrap": "\u003cvalue\u003e",
             "provisioningv2": "\u003cvalue\u003e",
             "rke2": "\u003cvalue\u003e",
-            "turtles": "\u003cvalue\u003e",
-            "ui-sql-cache": "\u003cvalue\u003e"
+            "turtles": "\u003cvalue\u003e"
           },
           "agentImage": "\u003cvalue\u003e",
           "aksStatus": "\u003cvalue\u003e",
@@ -318,9 +335,11 @@
           "appliedEnableNetworkPolicy": "\u003cvalue\u003e",
           "appliedSpec": {
             "agentImageOverride": "\u003cvalue\u003e",
+            "assetsImageOverride": "",
             "clusterSecrets": {},
             "description": "\u003cvalue\u003e",
             "desiredAgentImage": "\u003cvalue\u003e",
+            "desiredAssetsImage": "\u003cvalue\u003e",
             "desiredAuthImage": "\u003cvalue\u003e",
             "displayName": "\u003cvalue\u003e",
             "enableNetworkPolicy": "\u003cvalue\u003e",
@@ -330,6 +349,7 @@
             },
             "windowsPreferedCluster": "\u003cvalue\u003e"
           },
+          "assetsImage": "\u003cvalue\u003e",
           "authImage": "\u003cvalue\u003e",
           "caCert": "\u003cvalue\u003e",
           "capabilities": {
@@ -359,6 +379,10 @@
             },
             {
               "status": "True",
+              "type": "ControllersRunning"
+            },
+            {
+              "status": "True",
               "type": "CreatorMadeOwner"
             },
             {
@@ -384,6 +408,10 @@
             {
               "status": "True",
               "type": "Pending"
+            },
+            {
+              "status": "True",
+              "type": "ProbeSucceeded"
             },
             {
               "status": "True",

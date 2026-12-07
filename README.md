@@ -405,8 +405,9 @@ Requires the Go version set in go.mod (1.27); with the default
     make e2e-fidelity-downstream  # verify downstream-cluster fidelity goldens against your own Rancher
     make              # the full ci pipeline (build + validate)
 
-`make e2e-fidelity` boots the pinned `rancher/rancher` image, imports a pinned
-`rancher/k3s` container as a downstream cluster (~7-9 min in all), and
+`make e2e-fidelity` boots the pinned `rancher/rancher-server` image from the
+Rancher chart in a k3s container, imports a pinned `rancher/k3s` container as
+a downstream cluster (about 19 min for a fresh boot), and
 checks that the fake Rancher the e2e suite runs against still behaves
 like the real one, downstream proxy behavior included; `make
 e2e-fidelity-update` re-records those goldens. `make e2e-fidelity-downstream`

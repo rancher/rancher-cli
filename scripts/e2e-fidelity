@@ -8,31 +8,31 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 #
 # ORACLE_IMAGE is the single bump point for the community golden oracle: one
 # literal tag+digest, changed only through a reviewed golden-regeneration
-# change. PRIME_ORACLE_IMAGE is the opt-in Prime oracle (E2E_FIDELITY_PRIME=1) -
-# it has no goldens; the suite boots it with the same downstream, smoke-checks
-# it, and leaves a kept pair for hand runs and fact probes against Prime. The
+# change, together with the chart and the node container's k3s image of its
+# helm boot.
+# PRIME_ORACLE_IMAGE is the opt-in Prime oracle (E2E_FIDELITY_PRIME=1) - it has
+# no goldens; the suite boots it with the same downstream, smoke-checks it, and
+# leaves a kept pair for hand runs and fact probes against Prime. The
 # upcoming-minor oracle (E2E_FIDELITY_MINOR=<major>.<minor>) is the third
-# opt-in oracle, described below. The helm-check (E2E_FIDELITY_HELM_CHECK=1) is
-# the fourth: it boots the community pin's image with the Rancher chart.
+# opt-in oracle, described below.
 #
 # Every pin names its boot on the line after it. container is one docker run
 # of the single-container image. helm is a k3s container with the Rancher
 # chart installed into it; a helm pin also names <PREFIX>_CHART (archive URL
 # and sha256) and <PREFIX>_LOCAL_K3S_IMAGE (the k3s image of the node
 # container), and an image of the rancher-server repository is always helm.
+# A helm pin's chart is the Rancher chart of the same version as its image's
+# tag, and its node container runs the k3s that the image's CATTLE_K3S_VERSION
+# names.
 # The upcoming-minor oracle uses the container boot unless
 # E2E_FIDELITY_UPCOMING_BOOT=helm, which boots rancher/rancher-server from its
 # chart in a node container.
-ORACLE_IMAGE="rancher/rancher:v2.15.3@sha256:3f3a50c6e49c1cf5b4673bef236e0f260f36055de4d073438e38c441dc97aa9b"
-ORACLE_BOOT="container"
-PRIME_ORACLE_IMAGE="registry.rancher.com/rancher/rancher:v2.14.8@sha256:f84ff4b0d23d3068e9fc48bc26e13986d84cd319cc69b9717a7f9998e829b249"
+ORACLE_IMAGE="rancher/rancher-server:v2.16.0@sha256:ae86dc8a452b95e96cf4c9eddac995d81d4a744212b08740074f9622340dd628"
+ORACLE_BOOT="helm"
+ORACLE_CHART="https://releases.rancher.com/server-charts/latest/rancher-2.16.0.tgz@sha256:d4d2f0cb4e6bdf1a797dfa416a375830594fa31eea04283a764a9a9ce3c849b7"
+ORACLE_LOCAL_K3S_IMAGE="rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332"
+PRIME_ORACLE_IMAGE="registry.rancher.com/rancher/rancher:v2.15.4@sha256:267f00014f4fa2f8db03ff305243fa4b0550daaf66cb6057b930294518a3c710"
 PRIME_ORACLE_BOOT="container"
-# The helm-check (E2E_FIDELITY_HELM_CHECK=1) boots ORACLE_IMAGE with helm and
-# compares it with the goldens recorded from the same image under container.
-# Its chart is the Rancher chart of the same version as ORACLE_IMAGE's tag; its
-# node container runs the k3s the image embeds.
-HELMCHECK_CHART="https://releases.rancher.com/server-charts/latest/rancher-2.15.3.tgz@sha256:343888c66421a9f5666b562cdfeca751d63da994edbe7b1b36752f8ffcf5ecd4"
-HELMCHECK_LOCAL_K3S_IMAGE="rancher/k3s:v1.36.5-k3s1@sha256:057cfd5a9d51b89f1f0ee139c28d5d5fdd5aa7ddeac2742a0ba90c6dbc0329bb"
 # CERT_MANAGER_MANIFEST is the cert-manager release every helm boot applies
 # before the chart; bumped through a reviewed change like the pins above.
 CERT_MANAGER_MANIFEST="https://github.com/cert-manager/cert-manager/releases/download/v1.15.3/cert-manager.yaml@sha256:10b0b5ea875cd62c8ce39b4b6b488f032788cc6aa7d1c5437c4ff38d8304c2c0"
@@ -41,7 +41,7 @@ CERT_MANAGER_MANIFEST="https://github.com/cert-manager/cert-manager/releases/dow
 # record against the pinned oracle rather than an external server. One
 # literal tag+digest, bumped through a reviewed golden-regeneration change
 # like ORACLE_IMAGE.
-K3S_IMAGE="rancher/k3s:v1.34.4-k3s1@sha256:a5f627f1ed014dede348fdc77bc7e452d03712a8daff000e0f2667d28f9a2d11"
+K3S_IMAGE="rancher/k3s:v1.35.10-k3s1@sha256:8262ca99a558dca0c0437443421986480b2359f9118f2371359f88a41514522f"
 # The community goldens' images, read before the profile block below
 # overwrites ORACLE_IMAGE and K3S_IMAGE for an upcoming minor. A drift run
 # (E2E_FIDELITY_DRIFT=1) compares that minor with the goldens recorded against
@@ -139,30 +139,9 @@ if [ -n "${E2E_FIDELITY_HEAD:-}" ]; then
   echo "error: E2E_FIDELITY_HEAD is no longer read; set E2E_FIDELITY_MINOR=<major>.<minor> (for example 2.16)" >&2
   exit 1
 fi
-# The helm-check profile boots ORACLE_IMAGE with helm and compares it with the
-# community goldens; it has no minor, no Prime pin and never records.
-HELM_CHECK="${E2E_FIDELITY_HELM_CHECK:-}"
-if [ -n "${HELM_CHECK}" ]; then
-  if [ "${HELM_CHECK}" != "1" ]; then
-    echo "error: E2E_FIDELITY_HELM_CHECK=${HELM_CHECK} is not 1; set E2E_FIDELITY_HELM_CHECK=1 or unset it" >&2
-    exit 1
-  fi
-  if [ "${E2E_FIDELITY_PRIME:-}" = "1" ]; then
-    echo "error: E2E_FIDELITY_HELM_CHECK and E2E_FIDELITY_PRIME select different oracles; set one" >&2
-    exit 1
-  fi
-  if [ -n "${MINOR}" ]; then
-    echo "error: E2E_FIDELITY_HELM_CHECK and E2E_FIDELITY_MINOR select different oracles; set one" >&2
-    exit 1
-  fi
-  if [ -n "${E2E_FIDELITY_UPDATE_FLAG:-}" ]; then
-    echo "error: E2E_FIDELITY_HELM_CHECK cannot record goldens; it only compares a run with them" >&2
-    exit 1
-  fi
-  if [ "${ORACLE_BOOT}" = "helm" ]; then
-    echo "error: E2E_FIDELITY_HELM_CHECK compares a helm boot with goldens recorded under the container boot, but ORACLE_BOOT is helm" >&2
-    exit 1
-  fi
+if [ -n "${E2E_FIDELITY_HELM_CHECK:-}" ]; then
+  echo "error: E2E_FIDELITY_HELM_CHECK is no longer read; unset it (the community pin always boots with helm)" >&2
+  exit 1
 fi
 if [ -n "${MINOR}" ] && [ "${E2E_FIDELITY_PRIME:-}" = "1" ]; then
   echo "error: E2E_FIDELITY_PRIME and E2E_FIDELITY_MINOR select different oracles; set one" >&2
@@ -200,7 +179,7 @@ DRIFT_PROFILE=""
 DRIFT_LABEL=""
 # DRIFT_SLOT is 1 on the slots where a drift run is allowed.
 DRIFT_SLOT=""
-if [ -n "${MINOR}" ] || [ -n "${HELM_CHECK}" ]; then DRIFT_SLOT=1; fi
+[ -z "${MINOR}" ] || DRIFT_SLOT=1
 if [ "${DRIFT}" = 1 ]; then
   if [ -z "${DRIFT_SLOT}" ]; then
     echo "error: E2E_FIDELITY_DRIFT needs E2E_FIDELITY_MINOR=<major>.<minor>; the drift run compares an upcoming minor with the community goldens" >&2
@@ -226,26 +205,9 @@ if [ "${DRIFT}" = 1 ]; then
     echo "error: E2E_FIDELITY_DRIFT_PROFILE is set by scripts/e2e-fidelity; unset it" >&2
     exit 1
   fi
-  if [ -n "${HELM_CHECK}" ]; then
-    # The helm-check drift run names the minor of ORACLE_IMAGE's tag, for the
-    # test binary only; this script's own MINOR stays empty.
-    helm_check_tag="${ORACLE_IMAGE%%@*}"
-    helm_check_tag="${helm_check_tag##*:}"
-    helm_check_pattern='^v([1-9][0-9]*\.(0|[1-9][0-9]*))\.'
-    if ! [[ "${helm_check_tag}" =~ ${helm_check_pattern} ]]; then
-      echo "error: ORACLE_IMAGE tag ${helm_check_tag} does not start with v<major>.<minor>.; the helm-check drift run cannot tell which minor the image is" >&2
-      exit 1
-    fi
-    DRIFT_MINOR="${BASH_REMATCH[1]}"
-    DRIFT_PROFILE="helm-check"
-    DRIFT_LABEL="helm-check (${DRIFT_MINOR})"
-    DRIFT_KNOWN="${REPO_ROOT}/internal/testrancher/fidelity/testdata/install/v${DRIFT_MINOR}.json"
-  else
-    DRIFT_MINOR="${MINOR}"
-    DRIFT_PROFILE="upcoming"
-    DRIFT_LABEL="${MINOR}"
-    DRIFT_KNOWN="${REPO_ROOT}/internal/testrancher/fidelity/testdata/upcoming/v${MINOR}.json"
-  fi
+  DRIFT_PROFILE="upcoming"
+  DRIFT_LABEL="${MINOR}"
+  DRIFT_KNOWN="${REPO_ROOT}/internal/testrancher/fidelity/testdata/upcoming/v${MINOR}.json"
 else
   for var in E2E_FIDELITY_DRIFT_PROFILE E2E_FIDELITY_DRIFT_REPORT E2E_FIDELITY_DRIFT_KNOWN E2E_FIDELITY_DRIFT_STARTED E2E_FIDELITY_GOLDEN_IMAGE E2E_FIDELITY_GOLDEN_K3S_IMAGE E2E_FIDELITY_DOWNSTREAM_IMAGE; do
     if [ -n "${!var:-}" ]; then
@@ -318,6 +280,7 @@ if [ "${E2E_FIDELITY_PRIME:-}" = "1" ]; then
   CHART_PIN="${PRIME_ORACLE_CHART:-}"
   LOCAL_K3S_PIN="${PRIME_ORACLE_LOCAL_K3S_IMAGE:-}"
   SMOKE_PROFILE="prime"
+  SLOT_LABEL="prime"
   CONTAINER="rancher-cli-e2e-fidelity-prime"
   HOST_PORT="8444"
   STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/rancher-cli-e2e-fidelity-prime"
@@ -339,22 +302,11 @@ elif [ -n "${MINOR}" ]; then
   CONTAINER="rancher-cli-e2e-fidelity-v${MINOR}"
   STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/rancher-cli-e2e-fidelity-v${MINOR}"
   SMOKE_PROFILE="v${MINOR}"
-elif [ -n "${HELM_CHECK}" ]; then
-  # Slot 8447 and 172.30.5.0/24 belong to the helm-check beside the
-  # upcoming-minor slots.
-  BOOT="helm"
-  CHART_PIN="${HELMCHECK_CHART}"
-  LOCAL_K3S_PIN="${HELMCHECK_LOCAL_K3S_IMAGE}"
-  SLOT_LABEL="helm-check"
-  HOST_PORT="8447"
-  SUBNET="172.30.5.0/24"
-  CONTAINER="rancher-cli-e2e-fidelity-helm-check"
-  STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/rancher-cli-e2e-fidelity-helm-check"
-  SMOKE_PROFILE="helm-check"
 else
   BOOT="${ORACLE_BOOT}"
   CHART_PIN="${ORACLE_CHART:-}"
   LOCAL_K3S_PIN="${ORACLE_LOCAL_K3S_IMAGE:-}"
+  SLOT_LABEL="community"
   CONTAINER="rancher-cli-e2e-fidelity"
   HOST_PORT="8443"
   STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/rancher-cli-e2e-fidelity"
@@ -394,7 +346,6 @@ if [ "${BOOT}" != "container" ] && [ "${BOOT}" != "helm" ]; then
 fi
 HELM_COMPUTED=""
 HELM_ASSETS_IMAGE=""
-LOCAL_K3S_SOURCE=""
 CERT_MANAGER_IMAGES="[]"
 DL_DIR=""
 platform=""
@@ -625,7 +576,6 @@ holder_note() {
   case "${name}" in
     rancher-cli-e2e-fidelity | rancher-cli-e2e-fidelity-k3s | rancher-cli-e2e-fidelity-net) printf ', the community pair' ;;
     rancher-cli-e2e-fidelity-prime | rancher-cli-e2e-fidelity-prime-k3s | rancher-cli-e2e-fidelity-prime-net) printf ', the Prime pair' ;;
-    rancher-cli-e2e-fidelity-helm-check | rancher-cli-e2e-fidelity-helm-check-k3s | rancher-cli-e2e-fidelity-helm-check-net) printf ', the helm-check pair' ;;
   esac
 }
 
@@ -782,7 +732,7 @@ for arg in sys.argv[2:]:
 # load_helm_state reads what a kept helm pair recorded that a run which
 # skipped the steps before the lock does not compute again.
 load_helm_state() {
-  read_state HELM_ASSETS_IMAGE=assetsImage LOCAL_K3S_SOURCE=localK3sSource CERT_MANAGER_IMAGES=certManager.images
+  read_state HELM_ASSETS_IMAGE=assetsImage CERT_MANAGER_IMAGES=certManager.images
   [ -n "${CERT_MANAGER_IMAGES}" ] || CERT_MANAGER_IMAGES="[]"
 }
 
@@ -924,11 +874,10 @@ helm_check_chart() {
 # is removed: the pulls, the chart archive and cert-manager manifest
 # downloads with their sha256 checks, the archive's appVersion against the
 # server image's version, the assets image digest and the check of the k3s
-# image of the node container.
-# It sets HELM_COMPUTED, HELM_ASSETS_IMAGE and LOCAL_K3S_SOURCE.
+# image of the node container against the server image's CATTLE_K3S_VERSION.
+# It sets HELM_COMPUTED and HELM_ASSETS_IMAGE.
 helm_prepare() {
-  local k3s_version want_tag version_line embedded
-  local version_pattern='v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+'
+  local k3s_version want_tag want_version
   HELM_COMPUTED=1
   if [ -z "${platform}" ]; then
     platform="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')" ||
@@ -936,7 +885,6 @@ helm_prepare() {
   fi
   pull_or_stop "${LOCAL_K3S_PIN}"
   pull_or_stop "${K3S_IMAGE}"
-  [ "${IMAGE_REPOSITORY##*/}" = "rancher-server" ] || pull_or_stop "${ORACLE_IMAGE}"
   ensure_download_dir
   fetch_pinned "chart archive" "${CHART_PIN}" "${DL_DIR}/chart.tgz"
   fetch_pinned "cert-manager manifest" "${CERT_MANAGER_MANIFEST}" "${DL_DIR}/cert-manager.yaml"
@@ -944,27 +892,10 @@ helm_prepare() {
   k3s_version="${HELM_SERVER_K3S_VERSION}"
   want_tag="${LOCAL_K3S_PIN%%@*}"
   want_tag="${want_tag##*:}"
-  if [ "${IMAGE_REPOSITORY##*/}" = "rancher-server" ]; then
-    LOCAL_K3S_SOURCE="CATTLE_K3S_VERSION"
-    embedded="${k3s_version//+/-}"
-    if [ "${embedded}" != "${want_tag}" ]; then
-      echo "error: ${ORACLE_IMAGE} names CATTLE_K3S_VERSION ${k3s_version}, but the k3s image of the node container is tagged ${want_tag}; nothing was removed" >&2
-      exit 1
-    fi
-  else
-    LOCAL_K3S_SOURCE="embedded"
-    version_line="$(docker run --rm --entrypoint k3s "${ORACLE_IMAGE}" --version 2>/dev/null)" ||
-      { echo "error: could not read the k3s version of ${ORACLE_IMAGE}; nothing was removed" >&2; exit 1; }
-    version_line="${version_line%%$'\n'*}"
-    if ! [[ "${version_line}" =~ ${version_pattern} ]]; then
-      echo "error: the first line of the k3s --version output of ${ORACLE_IMAGE} shows no k3s version (\"${version_line}\"); nothing was removed" >&2
-      exit 1
-    fi
-    embedded="${BASH_REMATCH[0]//+/-}"
-    if [ "${embedded}" != "${want_tag}" ]; then
-      echo "error: ${ORACLE_IMAGE} embeds k3s ${embedded}, but the k3s image of the node container is tagged ${want_tag}; nothing was removed" >&2
-      exit 1
-    fi
+  want_version="${k3s_version//+/-}"
+  if [ "${want_version}" != "${want_tag}" ]; then
+    echo "error: ${ORACLE_IMAGE} names CATTLE_K3S_VERSION ${k3s_version}, but the k3s image of the node container is tagged ${want_tag}; nothing was removed" >&2
+    exit 1
   fi
 }
 
@@ -1546,8 +1477,8 @@ try:
         print("failed: " + "; ".join(str(f["name"]) + ": " + "; ".join(str(f["reason"]).splitlines()) for f in failures))
         sys.exit(0)
     c = r["counts"]
-    summary = "drift v%s%s: new %d (wait ran out %d), known %d, known no ruling %d, no longer seen %d, entries not checked %d, probes not checked %d, errored %d, failed CLI tests %d, suites with no probe %d; report %s" % (
-        r["minor"], " (helm-check)" if r.get("profile") == "helm-check" else "", c["new"], c["waitRanOut"], c["known"], c["knownNoRuling"], c["noLongerSeen"],
+    summary = "drift v%s: new %d (wait ran out %d), known %d, known no ruling %d, no longer seen %d, entries not checked %d, probes not checked %d, errored %d, failed CLI tests %d, suites with no probe %d; report %s" % (
+        r["minor"], c["new"], c["waitRanOut"], c["known"], c["knownNoRuling"], c["noLongerSeen"],
         c["notChecked"], c["notCheckedProbes"], c["errored"], c["failedCLITests"], c["suitesWithNoProbe"], path)
     print("clean" if r["clean"] is True else "drift")
     print(summary)
@@ -1590,12 +1521,29 @@ PY
 # fails minutes later with webhook endpoints gone and pods evicted, which
 # reads like a server bug. Docker Desktop keeps its data in a VM, so on
 # a host where the reported root does not exist the check uses /.
+# With the argument replacing, the run is about to remove this slot's pair
+# and boot a new one. While a container of the pair exists, the refusal says
+# that the pair still uses disk space. Under E2E_FIDELITY_KEEP=1 it also
+# prints the commands that remove the pair; a run without it removes the pair
+# when it exits.
 require_disk() {
   root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
   [ -n "${root}" ] && [ -d "${root}" ] || root=/
   avail_kb="$(df -Pk "${root}" | awk 'NR==2 {print $4}')"
   if [ "${avail_kb}" -lt $((15 * 1024 * 1024)) ]; then
     echo "error: $((avail_kb / 1024 / 1024)) GiB free on ${root}; the oracle needs 15 GiB or k3s evicts pods under disk pressure mid-run" >&2
+    if [ "${1:-}" = "replacing" ] && { docker inspect --format '{{.Id}}' "${CONTAINER}" >/dev/null 2>&1 || docker inspect --format '{{.Id}}' "${K3S_CONTAINER}" >/dev/null 2>&1; }; then
+      {
+        echo "error: the old pair ${CONTAINER} on port ${HOST_PORT} still uses disk space; this run removes it only after this check"
+        if [ "${E2E_FIDELITY_KEEP:-}" = "1" ]; then
+          echo "error: to free that space, remove the pair first, then run again:"
+          printf 'error:   docker rm -f -v %q %q\n' "${CONTAINER}" "${K3S_CONTAINER}"
+          printf 'error:   docker network rm %q\n' "${NETWORK}"
+        else
+          echo "error: without E2E_FIDELITY_KEEP=1 this run removes the pair when it exits; run it again"
+        fi
+      } >&2
+    fi
     exit 1
   fi
 }
@@ -1689,10 +1637,10 @@ wait_for_ping() {
 # the pinned releases (its chart branch is fetched fresh and its aggregation
 # check restarts the server when the embedded k3s is slow), so it gets
 # twice the webhook window. A helm boot installs the chart in a pod and is
-# slower than a container boot, so the helm-check also gets 60 tries.
+# slower than a container boot; every helm boot also gets 60 tries.
 WEBHOOK_WAIT_TRIES=30
 [ -z "${MINOR}" ] || WEBHOOK_WAIT_TRIES=60
-[ -z "${HELM_CHECK}" ] || WEBHOOK_WAIT_TRIES=60
+[ "${BOOT}" != helm ] || WEBHOOK_WAIT_TRIES=60
 echo "==> rancher-webhook wait: ${WEBHOOK_WAIT_TRIES} tries, 10 s apart"
 
 wait_for_webhook() {
@@ -1930,10 +1878,10 @@ reuse_state() {
   }
   # One read of the file gives every field the checks below use. It is read
   # again here and not taken from read_kept_state, which ran before the lock.
-  local saved_image saved_boot saved_chart saved_k3s_image saved_manifest saved_assets saved_source cid saved_token
+  local saved_image saved_boot saved_chart saved_k3s_image saved_manifest saved_assets cid saved_token
   if ! read_state saved_image=string:oracleImage saved_boot=boot saved_chart=chart \
       saved_k3s_image=localK3sImage saved_manifest=certManager.manifest saved_assets=assetsImage \
-      saved_source=localK3sSource cid=containerId saved_token=adminToken 2>/dev/null; then
+      cid=containerId saved_token=adminToken 2>/dev/null; then
     REUSE_FAILED_CHECK="state-file"
     REUSE_FAILED_DETAIL="the state file ${STATE_FILE} could not be read"
     return 1
@@ -1955,8 +1903,8 @@ reuse_state() {
   }
   # A state file written before the boot was recorded describes a container
   # boot. The helm fields are compared only for a helm pair; the assets image
-  # and the source of the k3s version only in a run that computed them,
-  # otherwise the script reads them from the state file.
+  # only in a run that computed it, otherwise the script reads it from the
+  # state file.
   [ -n "${saved_boot}" ] || saved_boot="container"
   [ "${saved_boot}" = "${BOOT}" ] || {
     REUSE_RECREATE="a different boot"
@@ -1976,10 +1924,9 @@ reuse_state() {
     # helm_prepare sets HELM_COMPUTED only after read_kept_state failed, and
     # reuse_state returns on the same fields before this line.
     if [ -n "${HELM_COMPUTED}" ]; then
-      if [ "${saved_assets}" != "${HELM_ASSETS_IMAGE}" ] ||
-        [ "${saved_source}" != "${LOCAL_K3S_SOURCE}" ]; then
-        REUSE_RECREATE="a different assets image or source of the k3s version"
-        echo "==> kept pair has a different assets image or a different source of its k3s version (the server image or CATTLE_K3S_VERSION); recreating"
+      if [ "${saved_assets}" != "${HELM_ASSETS_IMAGE}" ]; then
+        REUSE_RECREATE="a different assets image"
+        echo "==> kept pair has a different assets image; recreating"
         return 1
       fi
     else
@@ -2236,17 +2183,16 @@ import sys
 state = {"containerId": sys.argv[1], "adminToken": os.environ["ADMIN_TOKEN"]}
 state.update(zip(("oracleImage", "k3sContainerId", "k3sImage", "downstream"), sys.argv[2:6]))
 state["boot"] = sys.argv[7]
-state["installUuid"] = sys.argv[14]
+state["installUuid"] = sys.argv[13]
 if sys.argv[7] == "helm":
     state["chart"] = sys.argv[8]
     state["localK3sImage"] = sys.argv[9]
-    state["localK3sSource"] = sys.argv[10]
-    state["certManager"] = {"manifest": sys.argv[11], "images": json.loads(sys.argv[12])}
-    state["assetsImage"] = sys.argv[13]
+    state["certManager"] = {"manifest": sys.argv[10], "images": json.loads(sys.argv[11])}
+    state["assetsImage"] = sys.argv[12]
 json.dump(state, open(sys.argv[6], "w"))
 ' \
       "${cid}" "${ORACLE_IMAGE}" "${k3s_cid}" "${K3S_IMAGE}" "${DOWNSTREAM_ID}" "${STATE_FILE}" \
-      "${BOOT}" "${CHART_PIN}" "${LOCAL_K3S_PIN}" "${LOCAL_K3S_SOURCE}" "${CERT_MANAGER_MANIFEST}" "${CERT_MANAGER_IMAGES}" "${HELM_ASSETS_IMAGE}" \
+      "${BOOT}" "${CHART_PIN}" "${LOCAL_K3S_PIN}" "${CERT_MANAGER_MANIFEST}" "${CERT_MANAGER_IMAGES}" "${HELM_ASSETS_IMAGE}" \
       "${PAIR_INSTALL_UUID}"
   )
 }
@@ -2501,6 +2447,9 @@ else
   # not reused skipped the steps before the lock of a helm boot; they run
   # now, before anything is removed.
   [ "${BOOT}" != "helm" ] || [ -n "${HELM_COMPUTED}" ] || helm_prepare
+  # The free space is checked while the old pair still exists: a run that
+  # stops here leaves the pair as it was.
+  require_disk replacing
   refuse_pre_rename_leftovers
   docker rm -f -v "${K3S_CONTAINER}" "${CONTAINER}" >/dev/null 2>&1 || true
   docker network rm "${NETWORK}" >/dev/null 2>&1 || true
@@ -2509,7 +2458,6 @@ else
   ensure_network
   BOOTSTRAP_PW="$(head -c 24 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 20)"
   if [ "${BOOT}" = "helm" ]; then
-    require_disk
     boot_helm
   else
     # Keep the bootstrap password out of argv (visible via `ps` and
@@ -2517,7 +2465,6 @@ else
     # pass it with --env-file, and remove it as soon as docker run returns.
     ENV_FILE="${STATE_ROOT}/bootstrap.env"
     ( umask 177; printf 'CATTLE_BOOTSTRAP_PASSWORD=%s\n' "${BOOTSTRAP_PW}" >"${ENV_FILE}" )
-    require_disk
     echo "==> booting ${ORACLE_IMAGE}"
     # --privileged is required: the image runs an embedded k3s (containerd, CNI,
     # kernel mounts) that will not start unprivileged. It is an accepted tradeoff
@@ -2574,7 +2521,7 @@ export E2E_FIDELITY_PAIR_INSTALL_UUID="${PAIR_INSTALL_UUID}"
 export E2E_FIDELITY_DOWNSTREAM="${DOWNSTREAM_ID}"
 
 if [ -n "${SMOKE_PROFILE}" ]; then
-  # No goldens for the Prime, upcoming-minor or helm-check oracle: golden verification
+  # No goldens for the Prime or upcoming-minor oracle: golden verification
   # runs only against the community pin. This is boot, bootstrap, and
   # downstream-proxy verification; the kept pair then serves hand runs and
   # fact probes with the same downstream shape as the community pair.
@@ -2601,8 +2548,6 @@ if [ -n "${SMOKE_PROFILE}" ]; then
     export E2E_FIDELITY_DRIFT_STARTED="${STARTED}"
     export E2E_FIDELITY_DRIFT_KNOWN="${DRIFT_KNOWN}"
     export E2E_FIDELITY_DRIFT_PROFILE="${DRIFT_PROFILE}"
-    # The helm-check names the minor of its image for the test binary only.
-    [ -z "${HELM_CHECK}" ] || export E2E_FIDELITY_MINOR="${DRIFT_MINOR}"
     export E2E_FIDELITY_GOLDEN_IMAGE="${GOLDEN_ORACLE_IMAGE}"
     export E2E_FIDELITY_GOLDEN_K3S_IMAGE="${GOLDEN_K3S_IMAGE}"
     export E2E_FIDELITY_DOWNSTREAM_IMAGE="${K3S_IMAGE}"

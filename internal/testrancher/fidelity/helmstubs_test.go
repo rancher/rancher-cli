@@ -112,8 +112,10 @@ exit 0
 `
 
 // opensslStubScript stands in for openssl; nothing a run reaches reads its
-// output.
-const opensslStubScript = "#!/bin/sh\nexit 0\n"
+// output. It reads all of its input first: a writer in a pipe to it that is
+// still writing when it exits gets SIGPIPE, which fails the pipe under
+// set -o pipefail.
+const opensslStubScript = "#!/bin/sh\ncat >/dev/null\nexit 0\n"
 
 // memoryPressureStubScript stands in for memory_pressure -Q with a fixed
 // reading.
@@ -123,10 +125,10 @@ echo "System-wide memory free percentage: 37%"
 `
 
 // dfStubScript stands in for df with ample free space, so no run depends on
-// the host's disk.
+// the host's disk. A case sets STUB_DF_AVAILABLE_KB to report less.
 const dfStubScript = `#!/bin/sh
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
-echo "stub 999999999 1 999999999 1% /"
+echo "stub 999999999 1 ${STUB_DF_AVAILABLE_KB:-999999999} 1% /"
 `
 
 // helmDockerStubScript stands in for docker in the helm rows. Every call is
@@ -228,7 +230,6 @@ update)
   exit 0 ;;
 run)
   case "$*" in
-  "run --rm --entrypoint k3s "*) cat "$STUB_DIR/k3s_version"; exit 0 ;;
   "run -d "*) echo stub-container-id; exit 0 ;;
   esac ;;
 exec)
@@ -360,7 +361,7 @@ func imageTag(ref string) string {
 
 // installHelmDocker creates the files the helm docker stub reads its output
 // from, with the defaults of a healthy boot of the pinned image: a Rancher pod
-// that runs it, a k3s binary that matches the pin, no ready webhook. Build the
+// that runs it, no ready webhook. Build the
 // scenario with the helm docker stub (newScenarioWithDocker): writing the helm
 // stub over the linked plain stub would change the plain stub for every
 // scenario.
@@ -371,10 +372,6 @@ func (s *scenario) installHelmDocker() *helmFixture {
 	require.NoError(s.t, os.MkdirAll(f.dir, 0o755))
 	f.files["ids"] = ""
 	f.files["pull_fail"] = ""
-	pinTag := imageTag(scriptLiteral(s.t, "HELMCHECK_LOCAL_K3S_IMAGE"))
-	i := strings.LastIndex(pinTag, "-k3s")
-	require.GreaterOrEqual(s.t, i, 0, "the k3s pin tag %q has no -k3s part", pinTag)
-	f.files["k3s_version"] = "k3s version " + pinTag[:i] + "+k3s" + pinTag[i+len("-k3s"):] + " (0000000)\ngo version go1.24.0\n"
 	f.files["cm_imageids"] = "quay.io/jetstack/cert-manager-controller@sha256:" + strings.Repeat("c", 64) + "\n" +
 		"quay.io/jetstack/cert-manager-cainjector@sha256:" + strings.Repeat("d", 64) + "\n" +
 		"quay.io/jetstack/cert-manager-webhook@sha256:" + strings.Repeat("e", 64) + "\n"
@@ -384,19 +381,17 @@ func (s *scenario) installHelmDocker() *helmFixture {
 	return f
 }
 
-// serveCharts publishes the oracle image of a helm-check row (the combined
-// image, or with server set an image of the rancher-server repository),
-// starts a local HTTP server that returns a chart archive and the
-// cert-manager manifest, and rewrites the pin lines of the script copy to name
-// them. It returns the image reference the copy names.
-func (s *scenario) serveCharts(appVersion, assets string, server bool) string {
+// serveCharts publishes the oracle image of a row of the community helm boot:
+// an image of the rancher-server repository whose CATTLE_K3S_VERSION is
+// v1.37.1+k3s1. It starts a local HTTP server that returns a chart archive and
+// the cert-manager manifest, and rewrites the pin lines of the script copy to
+// name them and a node k3s image of that version. It returns the image
+// reference the copy names.
+func (s *scenario) serveCharts(appVersion, assets string) string {
 	s.t.Helper()
 	f := s.helm
 	require.NotNil(s.t, f, "installHelmDocker comes first")
-	repo, tag, k3s := "rancher/rancher", "v2.15.2", "v1.36.1+k3s1"
-	if server {
-		repo, tag, k3s = "rancher/rancher-server", "v2.16.0", "v1.37.1+k3s1"
-	}
+	const repo, tag, k3s = "rancher/rancher-server", "v2.16.0", "v1.37.1+k3s1"
 	image := s.reg.publish(s.t, repo, tag, tag, k3s)
 	f.oracleImage = repo + ":" + tag + "@" + image.ListDigest
 	if assets != "" {
@@ -416,12 +411,10 @@ func (s *scenario) serveCharts(appVersion, assets string, server bool) string {
 	f.manifestURL = f.server.URL + "/cm/cert-manager.yaml"
 
 	s.pinRewrites = map[string]string{
-		"ORACLE_IMAGE":          f.oracleImage,
-		"HELMCHECK_CHART":       f.chartURL + "@sha256:" + f.chartSHA,
-		"CERT_MANAGER_MANIFEST": f.manifestURL + "@sha256:" + f.manifestSHA,
-	}
-	if server {
-		s.pinRewrites["HELMCHECK_LOCAL_K3S_IMAGE"] = "rancher/k3s:v1.37.1-k3s1@sha256:" + strings.Repeat("a", 64)
+		"ORACLE_IMAGE":           f.oracleImage,
+		"ORACLE_CHART":           f.chartURL + "@sha256:" + f.chartSHA,
+		"ORACLE_LOCAL_K3S_IMAGE": "rancher/k3s:v1.37.1-k3s1@sha256:" + strings.Repeat("a", 64),
+		"CERT_MANAGER_MANIFEST":  f.manifestURL + "@sha256:" + f.manifestSHA,
 	}
 	f.setPod(f.oracleImage, "docker.io/"+repo+"@"+image.ListDigest)
 	return f.oracleImage
@@ -444,7 +437,7 @@ func (s *scenario) helmEnviron() []string {
 	}
 	env := []string{
 		"STUB_DIR=" + f.dir, "STUB_BOUND_IP=127.0.0.1",
-		"STUB_LOCK_DIR=" + filepath.Join(s.stateHome, helmCheckName, "lock"),
+		"STUB_LOCK_DIR=" + filepath.Join(s.stateHome, communityName, "lock"),
 	}
 	if f.server != nil {
 		realCurl, err := exec.LookPath("curl")

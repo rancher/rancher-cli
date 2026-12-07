@@ -52,11 +52,10 @@ type keepSlot struct {
 }
 
 var keepSlots = []keepSlot{
-	{"community", "rancher-cli-e2e-fidelity", "community", "", "", "container"},
+	{"community", communityName, "helm", "", communitySubnet, "helm"},
 	{"prime", "rancher-cli-e2e-fidelity-prime", "prime", "", "", "container"},
 	{"2.16", "rancher-cli-e2e-fidelity-v2.16", "upcoming", "2.16", "172.30.3.0/24", "container"},
 	{"2.17", "rancher-cli-e2e-fidelity-v2.17", "upcoming", "2.17", "172.30.4.0/24", "container"},
-	{"helm-check", helmCheckName, "helm", "", helmCheckSubnet, "helm"},
 	{"2.16-helm", upcomingContainerName, "upcominghelm", "2.16", upcomingSubnet, "helm"},
 }
 
@@ -250,7 +249,6 @@ func upcomingHelmKeptState(s *scenario, u *upcomingFixture) map[string]any {
 	state["boot"] = "helm"
 	state["chart"] = u.pin
 	state["localK3sImage"] = u.nodeImage
-	state["localK3sSource"] = "CATTLE_K3S_VERSION"
 	state["assetsImage"] = ""
 	state["certManager"] = map[string]any{"manifest": s.pinRewrites["CERT_MANAGER_MANIFEST"], "images": []string{}}
 	return state
@@ -275,13 +273,13 @@ func newKeepRunIn(t *testing.T, slot keepSlot, home string) *keepRun {
 	k.ids = slot.container + " oracle-id\n" + slot.container + "-k3s k3s-id\n"
 	switch slot.kind {
 	case "helm":
-		s := newHelmCheckScenario(t, helmRowOptions{})
+		s := newCommunityHelmScenario(t, helmRowOptions{})
 		moveHome(s)
 		k.s = s
 		k.port = s.slotScript()
 		stub := ownPair(slot.container, k.port, slot.subnet)
 		s.slot = &stub
-		k.root = s.helmCheckRoot()
+		k.root = s.communityRoot()
 		k.state = s.helmState(t)
 		k.state["adminToken"] = keepToken
 	case "upcominghelm":
@@ -310,21 +308,19 @@ func newKeepRunIn(t *testing.T, slot keepSlot, home string) *keepRun {
 		k.root = filepath.Join(s.stateHome, slot.container)
 		k.state = keepContainerState(oracle, s.k3sRef)
 		k.oldImage = "rancher/rancher:head@sha256:" + zeros
-	default:
+	case "prime":
 		s := newScenarioWithDocker(t, dockerHelm)
 		moveHome(s)
 		k.s = s
 		s.minor = ""
 		s.installHelmDocker()
-		k.port = s.slotScript()
-		oracle := scriptLiteral(t, "ORACLE_IMAGE")
-		if slot.kind == "prime" {
-			oracle = scriptLiteral(t, "PRIME_ORACLE_IMAGE")
-			s.env["E2E_FIDELITY_PRIME"] = "1"
-			k.port = 8444
-		}
+		s.slotScript()
+		s.env["E2E_FIDELITY_PRIME"] = "1"
+		k.port = 8444
 		k.root = filepath.Join(s.stateHome, slot.container)
-		k.state = keepContainerState(oracle, scriptLiteral(t, "K3S_IMAGE"))
+		k.state = keepContainerState(scriptLiteral(t, "PRIME_ORACLE_IMAGE"), scriptLiteral(t, "K3S_IMAGE"))
+	default:
+		require.Failf(t, "no setup for the slot kind", "%s", slot.kind)
 	}
 	realDocker := filepath.Join(k.s.stubDir, "docker-helm")
 	require.NoError(t, os.Rename(filepath.Join(k.s.stubDir, "docker"), realDocker))
@@ -537,18 +533,19 @@ var keepFailureRows = []string{
 	"container is published on another address",
 }
 
-// keepFullSlots are the slots that run every failure row. One is a container
-// boot with no drift run and one is a helm boot with a drift run, so every row
-// meets each boot and the drift reports line.
-var keepFullSlots = []string{"community", "helm-check"}
+// keepFullSlots are the slots that run every failure row. One is a helm boot
+// and one is a container boot; every row meets each boot. Neither allows a
+// drift run; the rows of keepFailureRows assert the refusal line about drift
+// reports on every slot that allows one.
+var keepFullSlots = []string{"community", "prime"}
 
 // keepOtherSlots are the slots that run only the rows of keepFailureRows.
-var keepOtherSlots = []string{"prime", "2.16", "2.17", "2.16-helm"}
+var keepOtherSlots = []string{"2.16", "2.17", "2.16-helm"}
 
 // keepDriftSlot reports whether the slot allows a drift run, so its refusal
 // names the drift reports it deletes.
 func keepDriftSlot(slot keepSlot) bool {
-	return slot.kind == "upcoming" || slot.kind == "helm" || slot.kind == "upcominghelm"
+	return slot.kind == "upcoming" || slot.kind == "upcominghelm"
 }
 
 // keepStopCase is one failure row run on one slot.
@@ -561,9 +558,8 @@ type keepStopCase struct {
 // row on each slot of keepFullSlots and the rows of keepFailureRows on each slot
 // of keepOtherSlots. It fails the test when a row of keepFailureRows is missing
 // from keepStopRows or no longer has the properties that make it the row for
-// its kind of failure, when keepFullSlots lacks a container boot without a
-// drift run or a helm boot with one, and when a slot of keepSlots gets fewer
-// cases than it needs.
+// its kind of failure, when keepFullSlots lacks a container boot or a helm
+// boot, and when a slot of keepSlots gets fewer cases than it needs.
 func keepStopCases(t *testing.T) []keepStopCase {
 	t.Helper()
 	require.Len(t, keepFailureRows, 3, "one row for each of the three kinds of failure")
@@ -583,10 +579,10 @@ func keepStopCases(t *testing.T) []keepStopCase {
 		i := slices.IndexFunc(keepSlots, func(slot keepSlot) bool { return slot.name == name })
 		require.GreaterOrEqualf(t, i, 0, "keepSlots has no slot named %q", name)
 		slot := keepSlots[i]
-		fullBoots = append(fullBoots, slot.boot+" boot, drift run: "+strconv.FormatBool(keepDriftSlot(slot)))
+		fullBoots = append(fullBoots, slot.boot)
 	}
-	require.Contains(t, fullBoots, "container boot, drift run: false", "keepFullSlots holds a container boot with no drift run")
-	require.Contains(t, fullBoots, "helm boot, drift run: true", "keepFullSlots holds a helm boot with a drift run")
+	require.Contains(t, fullBoots, "container", "keepFullSlots has a container boot")
+	require.Contains(t, fullBoots, "helm", "keepFullSlots has a helm boot")
 
 	var cases []keepStopCase
 	for _, slot := range keepSlots {
@@ -631,13 +627,16 @@ func keepStopCases(t *testing.T) []keepStopCase {
 // downloads its chart before the lock). A failure that sets no check name stops
 // the run too.
 //
-// Each failure row runs on the community slot and on helm-check. Every other
-// slot runs one row for each kind of failure: the state file, the container,
-// and the bind address with its hint. That covers the other slots because the
-// checks depend on the slot only through the boot, the drift reports line, the
-// chart, k3s and cert-manager pins, the oracle image, and the URL and paths
-// derived from the port, state root and container name:
-//   - the boot and the drift reports line differ between the two full slots;
+// Each failure row runs on the community slot (helm) and on prime (container).
+// Every other slot runs one row for each kind of failure: the state file, the
+// container, and the bind address with its hint. That covers the other slots
+// because the checks depend on the slot only through the boot, the refusal
+// line about drift reports, the chart, k3s and cert-manager pins, the oracle
+// image, and the URL and paths derived from the port, state root and
+// container name:
+//   - the boot differs between the two full slots, and the refusal line about
+//     drift reports is asserted on every case of a slot that allows a drift
+//     run;
 //   - the two rows that fail before the lock run on both helm slots, which
 //     covers the values a helm slot computes before that point;
 //   - the pins and the oracle image of every slot are compared in
@@ -728,7 +727,7 @@ func TestKeepRunStopsOnAFailedPairCheck(t *testing.T) {
 // names.
 func TestKeepRefusalCommandsRunVerbatim(t *testing.T) {
 	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
-	for _, slot := range []keepSlot{keepSlots[0], keepSlots[4]} {
+	for _, slot := range []keepSlot{keepSlots[0], keepSlots[1]} {
 		t.Run(slot.name, func(t *testing.T) {
 			k := newKeepRunIn(t, slot, "state it's a $HOME `home`")
 			require.Contains(t, k.root, " ")
@@ -787,11 +786,11 @@ type pinChange struct {
 
 func keepPinChanges() []pinChange {
 	zeros := strings.Repeat("0", 64)
-	helmOnly := []string{"helm-check"}
+	helmOnly := []string{"community"}
 	return []pinChange{
-		{"oracleImage", []string{"community", "prime", "2.16", "2.17", "helm-check", "2.16-helm"}, func(k *keepRun) { k.state["oracleImage"] = k.oldImage },
+		{"oracleImage", []string{"community", "prime", "2.16", "2.17", "2.16-helm"}, func(k *keepRun) { k.state["oracleImage"] = k.oldImage },
 			"==> kept container was created from a different oracle image; recreating", false},
-		{"boot", []string{"community"}, func(k *keepRun) { k.state["boot"] = "helm" },
+		{"boot", []string{"prime"}, func(k *keepRun) { k.state["boot"] = "helm" },
 			"==> kept pair was created with a different boot; recreating", false},
 		{"boot", helmOnly, func(k *keepRun) { k.state["boot"] = "container" },
 			"==> kept pair was created with a different boot; recreating", false},
@@ -803,23 +802,20 @@ func keepPinChanges() []pinChange {
 			k.state["certManager"] = map[string]any{"manifest": "https://example.com/cert-manager.yaml@sha256:" + zeros, "images": []string{}}
 		}, "==> kept pair was created from different chart, k3s or cert-manager pins; recreating", false},
 		{"assetsImage", helmOnly, func(k *keepRun) { k.state["assetsImage"] = "other@sha256:" + zeros },
-			"==> kept pair has a different assets image or a different source of its k3s version (the server image or CATTLE_K3S_VERSION); recreating", true},
-		{"localK3sSource", helmOnly, func(k *keepRun) { k.state["localK3sSource"] = "CATTLE_K3S_VERSION" },
-			"==> kept pair has a different assets image or a different source of its k3s version (the server image or CATTLE_K3S_VERSION); recreating", true},
+			"==> kept pair has a different assets image; recreating", true},
 	}
 }
 
 // TestKeepRunRecreatesOnAChangedPinOrNoState asserts what stays as it was
 // under E2E_FIDELITY_KEEP=1: a kept pair whose pin differs from the run's (an
 // image, including a moved upcoming-minor head, the boot, or a helm pair's
-// chart, node k3s image, cert-manager manifest, assets image or source of the
-// k3s version) is removed and booted again, and so is a run with no state
-// file. A changed pin recreates the pair whatever else is wrong with it: the
-// pin checks come before the container, bind address, /ping and token checks,
-// and the state file needs only a readable image to compare. A moved k3s
-// image goes to the downstream rebuild and removes neither the oracle
-// container, the network nor the state file. A pair that is not a helm pair
-// compares no helm field.
+// chart, node k3s image, cert-manager manifest or assets image) is removed and
+// booted again, and so is a run with no state file. A changed pin recreates
+// the pair whatever else is wrong with it: the pin checks come before the
+// container, bind address, /ping and token checks, and the state file needs
+// only a readable image to compare. A moved k3s image goes to the downstream
+// rebuild and removes neither the oracle container, the network nor the state
+// file. A pair that is not a helm pair compares no helm field.
 func TestKeepRunRecreatesOnAChangedPinOrNoState(t *testing.T) {
 	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
 	requireKeepSlotsMatchTheScript(t)
@@ -860,7 +856,7 @@ func TestKeepRunRecreatesOnAChangedPinOrNoState(t *testing.T) {
 	t.Run("a changed pin recreates the pair whatever else fails", func(t *testing.T) {
 		t.Parallel()
 		for _, slot := range keepSlots {
-			if slot.name != "community" && slot.name != "helm-check" {
+			if slot.name != "community" && slot.name != "prime" {
 				continue
 			}
 			for _, row := range keepStopRows() {
@@ -903,14 +899,14 @@ func TestKeepRunRecreatesOnAChangedPinOrNoState(t *testing.T) {
 	t.Run("a state file with no readable image stops the run before any pin is compared", func(t *testing.T) {
 		t.Parallel()
 		for _, slot := range keepSlots {
-			if slot.name != "community" && slot.name != "helm-check" {
+			if slot.name != "community" && slot.name != "prime" {
 				continue
 			}
 			t.Run(slot.name, func(t *testing.T) {
 				t.Parallel()
 				k := newKeepRun(t, slot)
 				delete(k.state, "oracleImage")
-				k.state["boot"] = map[string]string{"community": "helm", "helm-check": "container"}[slot.name]
+				k.state["boot"] = map[string]string{"community": "container", "prime": "helm"}[slot.name]
 				res := k.run()
 				require.Equalf(t, 4, res.code, "stderr: %s", res.stderr)
 				assert.Contains(t, res.stderr, "failed its state-file check: the state file "+k.stateFile()+" has no oracleImage")
@@ -941,11 +937,11 @@ func TestKeepRunRecreatesOnAChangedPinOrNoState(t *testing.T) {
 
 	t.Run("a pair that is not a helm pair compares no helm field", func(t *testing.T) {
 		t.Parallel()
-		k := newKeepRun(t, keepSlots[0])
+		k := newKeepRun(t, keepSlots[1])
+		require.Equal(t, "container", k.slot.boot)
 		k.state["chart"] = "left over from another pin"
 		k.state["localK3sImage"] = "left over"
 		k.state["assetsImage"] = "left over"
-		k.state["localK3sSource"] = "left over"
 		k.state["certManager"] = map[string]any{"manifest": "left over", "images": []string{}}
 		res := k.run()
 
@@ -957,19 +953,115 @@ func TestKeepRunRecreatesOnAChangedPinOrNoState(t *testing.T) {
 	})
 }
 
-// TestNoKeepRunStillRemovesAndBoots asserts that a run without
-// E2E_FIDELITY_KEEP=1 never checks a kept pair: it removes the pair and boots
-// a new one, whatever state the pair is in, with no refusal.
+// TestNoKeepRunStillRemovesAndBoots asserts, for a helm boot and a container
+// boot, that a run without E2E_FIDELITY_KEEP=1 never checks a kept pair: it
+// removes the pair and boots a new one, whatever state the pair is in, with no
+// refusal. A helm boot downloads its chart and manifest; nothing is sent to the
+// kept pair.
 func TestNoKeepRunStillRemovesAndBoots(t *testing.T) {
 	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
-	k := newKeepRun(t, keepSlots[0])
-	k.noKeep = true
-	k.ping = "no reply"
-	res := k.run()
+	for _, slot := range []keepSlot{keepSlots[0], keepSlots[1]} {
+		t.Run(slot.name, func(t *testing.T) {
+			t.Parallel()
+			k := newKeepRun(t, slot)
+			k.noKeep = true
+			k.ping = "no reply"
+			res := k.run()
 
-	requireRecreated(t, k, res)
-	assert.NotContains(t, res.stdout, "reusing healthy kept container")
-	assert.Empty(t, k.s.curlLog(), "no request is sent to the kept pair")
+			requireRecreated(t, k, res)
+			assert.NotContains(t, res.stdout, "reusing healthy kept container")
+			for _, line := range k.s.curlLog() {
+				assert.Falsef(t, strings.HasPrefix(line, "canned "), "no request is sent to the kept pair: %v", k.s.curlLog())
+			}
+		})
+	}
+}
+
+// TestDiskRefusalComesBeforeThePairIsRemoved asserts, for a helm boot and a
+// container boot, that a run which would replace the pair checks the free disk
+// space before it removes anything: with less than 15 GiB free, a run under
+// E2E_FIDELITY_KEEP=1 whose pin changed exits 1 with the refusal and removes no
+// container, no network and no state file. The refusal says that the pair still
+// uses disk space and prints the commands that remove the pair; a run without
+// E2E_FIDELITY_KEEP=1 says instead that it removes the pair when it exits.
+// A reused pair and a run with no pair get the refusal without the lines about
+// the pair.
+func TestDiskRefusalComesBeforeThePairIsRemoved(t *testing.T) {
+	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
+	t.Parallel()
+	const oneGiB = "1048576"
+	const refusal = "error: 1 GiB free on /; the oracle needs 15 GiB or k3s evicts pods under disk pressure mid-run\n"
+	const pairPrefix = "error: the old pair "
+	pairLine := func(k *keepRun) string {
+		return fmt.Sprintf("%s%s on port %d still uses disk space; this run removes it only after this check\n", pairPrefix, k.slot.container, k.port)
+	}
+	requireNothingRemoved := func(t *testing.T, k *keepRun, res runResult) {
+		t.Helper()
+		for _, prefix := range []string{"rm ", "network rm", "run "} {
+			assert.Falsef(t, hasCall(res.log, prefix), "the refused run makes no %q call: %v", prefix, res.log)
+		}
+		assert.Equal(t, k.before, k.snapshot(), "the state file and the CA file stay")
+	}
+	for _, slot := range []keepSlot{keepSlots[0], keepSlots[1]} {
+		t.Run(slot.name+"/a changed pin under keep", func(t *testing.T) {
+			t.Parallel()
+			k := newKeepRun(t, slot)
+			k.state["oracleImage"] = k.oldImage
+			k.s.env["STUB_DF_AVAILABLE_KB"] = oneGiB
+			res := k.run()
+
+			require.Equalf(t, 1, res.code, "stdout: %s\nstderr: %s", res.stdout, res.stderr)
+			assert.Contains(t, res.stdout, "==> kept container was created from a different oracle image; recreating")
+			c := k.slot.container
+			assert.Contains(t, res.stderr, refusal+pairLine(k)+
+				"error: to free that space, remove the pair first, then run again:\n"+
+				"error:   docker rm -f -v "+shellWord(t, c)+" "+shellWord(t, c+"-k3s")+"\n"+
+				"error:   docker network rm "+shellWord(t, c+"-net")+"\n")
+			requireNothingRemoved(t, k, res)
+		})
+
+		t.Run(slot.name+"/without keep", func(t *testing.T) {
+			t.Parallel()
+			k := newKeepRun(t, slot)
+			k.noKeep = true
+			k.s.env["STUB_DF_AVAILABLE_KB"] = oneGiB
+			res := k.run()
+
+			require.Equalf(t, 1, res.code, "stdout: %s\nstderr: %s", res.stdout, res.stderr)
+			assert.Contains(t, res.stderr, refusal+pairLine(k)+
+				"error: without E2E_FIDELITY_KEEP=1 this run removes the pair when it exits; run it again\n")
+			assert.NotContains(t, res.stderr, "error:   docker rm -f -v")
+			assert.False(t, hasCall(res.log, "run "), "no container is started: %v", res.log)
+		})
+
+		t.Run(slot.name+"/a reused pair", func(t *testing.T) {
+			t.Parallel()
+			k := newKeepRun(t, slot)
+			k.s.env["STUB_DF_AVAILABLE_KB"] = oneGiB
+			res := k.run()
+
+			require.Equalf(t, 1, res.code, "stdout: %s\nstderr: %s", res.stdout, res.stderr)
+			assert.Contains(t, res.stderr, refusal)
+			assert.NotContains(t, res.stderr, pairPrefix)
+			requireNothingRemoved(t, k, res)
+		})
+
+		t.Run(slot.name+"/no pair", func(t *testing.T) {
+			t.Parallel()
+			k := newKeepRun(t, slot)
+			k.noState = true
+			k.ids = ""
+			k.s.env["STUB_DF_AVAILABLE_KB"] = oneGiB
+			res := k.run()
+
+			require.Equalf(t, 1, res.code, "stdout: %s\nstderr: %s", res.stdout, res.stderr)
+			assert.Contains(t, res.stderr, refusal)
+			assert.NotContains(t, res.stderr, pairPrefix)
+			for _, prefix := range []string{"rm ", "network rm", "run "} {
+				assert.Falsef(t, hasCall(res.log, prefix), "the refused run makes no %q call: %v", prefix, res.log)
+			}
+		})
+	}
 }
 
 // TestKeepRunReusesAHealthyPairWithoutRemoval asserts that a healthy kept pair
@@ -1002,6 +1094,37 @@ func TestKeepRunReusesAHealthyPairWithoutRemoval(t *testing.T) {
 			}
 			assert.Equal(t, k.before, k.snapshot(), "the state file and the CA file stay")
 		})
+	}
+}
+
+// TestKeepRunReusesAHelmPairWhoseStateHasARemovedKey asserts that a kept helm
+// pair whose state file still has localK3sSource, a key the script no longer
+// writes or reads, is reused as it is: the key is ignored, no pin comparison
+// involves it, nothing is removed and the state file stays as it was.
+func TestKeepRunReusesAHelmPairWhoseStateHasARemovedKey(t *testing.T) {
+	t.Parallel()
+	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
+	requireKeepSlotsMatchTheScript(t)
+	for _, slot := range keepSlots {
+		if slot.boot != "helm" {
+			continue
+		}
+		for _, value := range []string{"CATTLE_K3S_VERSION", "embedded", ""} {
+			t.Run(slot.name+"/"+value, func(t *testing.T) {
+				t.Parallel()
+				k := newKeepRun(t, slot)
+				k.state["localK3sSource"] = value
+				res := k.run()
+
+				require.Equalf(t, 0, res.code, "stdout: %s\nstderr: %s", res.stdout, res.stderr)
+				assert.Contains(t, res.stdout, "==> reusing healthy kept container")
+				assert.NotContains(t, res.stdout, "recreating")
+				for _, prefix := range []string{"rm ", "run ", "start ", "network rm", "network create", "container rm"} {
+					assert.Falsef(t, hasCall(res.log, prefix), "a reused pair makes no %q call: %v", prefix, res.log)
+				}
+				assert.Equal(t, k.before, k.snapshot(), "the state file and the CA file stay")
+			})
+		}
 	}
 }
 
@@ -1425,7 +1548,6 @@ func TestKeepChecksDependOnTheSlotOnlyThroughKnownVariables(t *testing.T) {
 		"CERT_MANAGER_MANIFEST": "cert-manager manifest of a helm slot",
 		"HELM_COMPUTED":         "set by helm_prepare, which only a helm slot runs",
 		"HELM_ASSETS_IMAGE":     "computed by helm_prepare or read from the state file, on a helm slot",
-		"LOCAL_K3S_SOURCE":      "computed by helm_prepare or read from the state file, on a helm slot",
 		"BIND_ADDR":             "the same on every slot",
 		"REUSE_FAILED_CHECK":    "result of reuse_state or reuse_downstream, the same on every slot",
 		"REUSE_FAILED_DETAIL":   "result of reuse_state or reuse_downstream, the same on every slot",
@@ -1791,7 +1913,6 @@ var keptRunDockerCalls = []struct{ prefix, reason string }{
 	{"info", "the Docker root directory and the daemon's information"},
 	{"image inspect ", "the check that a pinned image is present"},
 	{"pull -q ", "a helm pair whose kept state cannot be read pulls its pinned images before the lock"},
-	{"run --rm --entrypoint k3s ", "a helm pair reads the k3s version from an image in a container that removes itself"},
 	{"inspect --format ", "the container id and published address of the kept containers"},
 	{"inspect -f ", "the state of the containers in the diagnostics, and the port bindings of every container"},
 	{"network ls -q", "the check for a network that overlaps the slot's"},
@@ -1886,7 +2007,7 @@ type keepDownstreamStop struct {
 	// shortens the wait, 120 for the script's own.
 	limit string
 	// everySlot is true for the one row of each check that runs on every slot;
-	// the other rows run on the community and helm-check slots only, because
+	// the other rows run on the community and prime slots only, because
 	// what they vary (the shape of a state file value, the words for the last
 	// read) does not depend on the slot.
 	everySlot bool
@@ -2198,7 +2319,7 @@ func requireKeepRefusal(t *testing.T, k *keepRun, stderr, check, detail, hint st
 		"error:   docker network rm "+shellWord(t, c+"-net"),
 		"error:   rm -rf "+shellWord(t, k.root),
 	)
-	if k.slot.kind == "upcoming" || k.slot.kind == "helm" || k.slot.kind == "upcominghelm" {
+	if keepDriftSlot(k.slot) {
 		block = append(block, "error: this also deletes drift reports under "+k.root)
 	}
 	require.Contains(t, stderr, strings.Join(block, "\n")+"\n")
@@ -2219,7 +2340,7 @@ func requireKeepRefusal(t *testing.T, k *keepRun, stderr, check, detail, hint st
 // variable named downstream_pin_changed in the environment changes nothing.
 // Each check has one row on every slot; the variants of a state file value, the
 // other words for the last read, the proxy path and the exported variable run on
-// the community and helm-check slots. The rows that watch a wait replace sleep
+// the community and prime slots. The rows that watch a wait replace sleep
 // and curl with stubs that count their calls. A stub ends a wait that ignores
 // its limit once the wait has made keepRunawayCalls calls to sleep or reads of
 // the kept downstream cluster. The case then fails with a message that says so.
@@ -2230,10 +2351,10 @@ func TestKeepRunStopsOnAFailedDownstreamCheck(t *testing.T) {
 	for _, slot := range keepSlots {
 		slotNames = append(slotNames, slot.name)
 	}
-	require.Subset(t, slotNames, []string{"community", "helm-check"}, "the slots that run every row are slots of the script")
+	require.Subset(t, slotNames, []string{"community", "prime"}, "the slots that run every row are slots of the script")
 	for _, slot := range keepSlots {
 		for _, row := range keepDownstreamStopRows() {
-			if !row.everySlot && slot.name != "community" && slot.name != "helm-check" {
+			if !row.everySlot && slot.name != "community" && slot.name != "prime" {
 				continue
 			}
 			t.Run(slot.name+"/"+row.name, func(t *testing.T) {
@@ -2258,7 +2379,7 @@ func TestKeepRunStopsOnAFailedDownstreamCheck(t *testing.T) {
 				require.NotContains(t, res.stderr, keepToken, "the admin token must never be printed")
 				require.Equalf(t, 4, res.code, "stdout: %s\nstderr: %s", res.stdout, res.stderr)
 				requireKeepRefusal(t, k, res.stderr, row.check, row.detail(k), row.hint)
-				if slot.kind == "community" || slot.kind == "prime" {
+				if !keepDriftSlot(slot) {
 					assert.NotContains(t, res.stderr, "drift reports", "a slot that allows no drift run has no drift reports")
 				}
 

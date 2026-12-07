@@ -150,14 +150,20 @@ func checkOwnPair(ctx context.Context, tgt Target, p Probe) error {
 	if status != http.StatusOK {
 		return fmt.Errorf("probe %s: reading the install-uuid setting: status %d", p.Name, status)
 	}
+	if installUUIDValue(setting) != named.PairInstallUUID() {
+		return &notOwnPair{probe: p.Name, why: "the server's install-uuid setting differs from that pair's"}
+	}
+	return nil
+}
+
+// installUUIDValue is the install id an install-uuid setting has: its
+// value, or its default when the value is empty.
+func installUUIDValue(setting map[string]any) string {
 	value, _ := setting["value"].(string)
 	if value == "" {
 		value, _ = setting["default"].(string)
 	}
-	if value != named.PairInstallUUID() {
-		return &notOwnPair{probe: p.Name, why: "the server's install-uuid setting differs from that pair's"}
-	}
-	return nil
+	return value
 }
 
 // logKey is the context key of the function a step logs through.

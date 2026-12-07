@@ -253,7 +253,7 @@ func TestEveryScenarioLinksTheSharedStubs(t *testing.T) {
 	upcoming, _ := newUpcomingHelmScenario(t, upcomingOptions{})
 	kinds := map[string]*scenario{
 		"plain":    newScenario(t),
-		"helm":     newHelmCheckScenario(t, helmRowOptions{}),
+		"helm":     newCommunityHelmScenario(t, helmRowOptions{}),
 		"upcoming": upcoming,
 	}
 	for _, slot := range keepSlots {
@@ -300,7 +300,7 @@ func TestCheckSharedFileReportsAChangedModeAndChangedBytes(t *testing.T) {
 func TestEveryReplacedStubRowIsUsed(t *testing.T) {
 	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
 	t.Parallel()
-	community, helm := keepSlots[0], keepSlots[4]
+	container, helm := keepSlots[1], keepSlots[0]
 	replacers := map[string]func(k *keepRun){
 		"recordRequestOptions": func(k *keepRun) { k.recordRequestOptions() },
 		"watchWait":            func(k *keepRun) { k.watchWait() },
@@ -320,7 +320,7 @@ func TestEveryReplacedStubRowIsUsed(t *testing.T) {
 
 	used := map[string]bool{}
 	for i, name := range slices.Sorted(maps.Keys(replacers)) {
-		slot := community
+		slot := container
 		if i%2 == 1 {
 			slot = helm
 		}

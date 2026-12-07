@@ -19,7 +19,7 @@ Go: the version go.mod names (1.27). Automation is `make`, dispatching to
 | `make test` | `go test -cover` on every package, with `-race` on all but `test/conformance` and `test/cachemodel`; `test/conformance` runs uncached |
 | `make validate` | gofmt, vet, lint, tests (race detector except the source scans and the cache model) - the commit gate; CI runs it as six parallel jobs, with the race pass in three shards: `./scripts/validate static`, `tests-race-1`, `tests-race-2`, `tests-race-3`, `tests-conformance` and `tests-cachemodel` |
 | `make e2e` | envtest provider suite + testscript scenarios |
-| `make e2e-fidelity` | verify recorded fidelity goldens against a real Rancher in Docker with an imported k3s downstream (~7-9 min boot; never on PRs - CI runs it on demand or weekly) |
+| `make e2e-fidelity` | verify recorded fidelity goldens against a real Rancher in Docker, installed with its Helm chart in a k3s container, with an imported k3s downstream (never on PRs - CI runs it on demand or weekly) |
 | `make e2e-fidelity-update` | re-record the fidelity oracle goldens, downstream family included (review the diff like the schema golden) |
 | `make e2e-fidelity-downstream` | compare a Rancher you run yourself, with its own downstream cluster, against the downstream goldens (never on PRs) |
 | `make e2e-fidelity-downstream-update` | re-record the downstream fidelity goldens from that server instead of the pinned oracle |
@@ -45,13 +45,14 @@ Gotchas:
   `RANCHER_CLI_CONFIG_DIR=$(mktemp -d) RANCHER_CLI_CREDENTIAL_STORE=file`. A bare
   run writes to the real OS keychain and config directory.
 - **The fidelity oracle never runs on PRs.** `make e2e-fidelity` needs Docker and
-  boots the pinned `rancher/rancher` image; CI runs it only on demand
+  boots the pinned `rancher/rancher-server` image from the Rancher chart in a
+  k3s container; CI runs it only on demand
   (`workflow_dispatch` on e2e-fidelity.yaml) or on its weekly schedule. The image
-  pins (the oracle and the k3s downstream it imports) live in
-  `scripts/e2e-fidelity`; bumping either is a reviewed golden-regeneration
-  change.
+  pins (the oracle image with its chart and the k3s image of its node container,
+  and the k3s downstream image it imports) live in `scripts/e2e-fidelity`;
+  bumping any of them is a reviewed golden-regeneration change.
 - **Upcoming Rancher minors get their own oracle.**
-  `E2E_FIDELITY_MINOR=<major>.<minor>` (for example `2.16`) boots the
+  `E2E_FIDELITY_MINOR=<major>.<minor>` (for example `2.17`) boots the
   newest build of a minor with no GA release yet:
   `rancher/rancher:v<minor>-head` once `release/v<minor>` exists, else
   `rancher/rancher:head` when its `CATTLE_SERVER_VERSION` is of that
@@ -83,30 +84,32 @@ Gotchas:
   `E2E_FIDELITY_UPCOMING_IMAGE`, `E2E_FIDELITY_K3S_IMAGE`,
   `E2E_FIDELITY_PRINT_IMAGES=1`, `E2E_FIDELITY_UPCOMING_BOOT`,
   `E2E_FIDELITY_UPCOMING_CHART` and `E2E_FIDELITY_DRIFT` are refused
-  without `E2E_FIDELITY_MINOR` (`E2E_FIDELITY_DRIFT` is also accepted with
-  `E2E_FIDELITY_HELM_CHECK=1`).
+  without `E2E_FIDELITY_MINOR`.
 - **Every pin in `scripts/e2e-fidelity` names its boot.** `ORACLE_BOOT` and
   `PRIME_ORACLE_BOOT` sit beside their image lines; each is set to `container`
   (one `docker run` of the single-container image) or `helm` (a k3s container
   with the Rancher chart installed). A `helm` pin also names `<PREFIX>_CHART`
   (archive URL and sha256) and `<PREFIX>_LOCAL_K3S_IMAGE` (the k3s image of the
-  node container), and an image of the `rancher-server` repository is always
-  `helm`; a guard test in `internal/testrancher/fidelity` fails on any pin that
-  breaks a rule.
-- **The helm-check boots the community pin's image with the Rancher chart.**
-  `E2E_FIDELITY_HELM_CHECK=1` boots `ORACLE_IMAGE` with `helm`,
-  `HELMCHECK_CHART` and `HELMCHECK_LOCAL_K3S_IMAGE` (the k3s image of the node
-  container) on slot 8447 (172.30.5.0/24, containers
-  `rancher-cli-e2e-fidelity-helm-check` and its `-k3s`, own state root), runs
-  the boot smoke and, with `E2E_FIDELITY_DRIFT=1`, a drift run against the
-  community goldens recorded from the same image, with the known differences
-  in `testdata/install/v<minor>.json`; a new difference gets the cause
-  `install`.
-  It is refused with `E2E_FIDELITY_PRIME`, `E2E_FIDELITY_MINOR`, an override
-  (`E2E_FIDELITY_UPCOMING_IMAGE`, `E2E_FIDELITY_K3S_IMAGE`,
-  `E2E_FIDELITY_PRINT_IMAGES=1`, `E2E_FIDELITY_UPCOMING_BOOT`,
-  `E2E_FIDELITY_UPCOMING_CHART`), `E2E_FIDELITY_UPDATE_FLAG` (it never records)
-  and while `ORACLE_BOOT` is `helm`. Never on PRs.
+  node container). An image of the `rancher-server` repository is always
+  `helm`, and the image of a `helm` pin is always a `rancher-server` image. A
+  `helm` pin's chart is the Rancher chart of the same version as the image's
+  tag, and its node container runs the k3s the image's `CATTLE_K3S_VERSION`
+  names. The community pin is `helm`; the Prime pin is `container`. A guard
+  test in `internal/testrancher/fidelity` reads the pins and fails when:
+  - a pin has no boot line, or its boot is not `container` or `helm`;
+  - a `helm` pin lacks its chart or the k3s image of its node container, or a
+    `container` pin has either;
+  - a `helm` pin's chart version differs from its image tag;
+  - a `helm` pin's image is not a `rancher-server` image, or a `rancher-server`
+    image is not `helm`.
+
+  The script checks two more at boot, before it removes anything: the chart's
+  `appVersion` against the image's `CATTLE_SERVER_VERSION` (`helm_check_chart`),
+  and the tag of the node container's k3s image against the image's
+  `CATTLE_K3S_VERSION` (`helm_prepare`).
+  `testdata/install/v2.15.json` keeps the differences a `helm` boot of v2.15
+  showed against the goldens recorded under `container`; its entries are
+  checked for format and probe names only.
 - **The downstream fidelity axis rides on `make e2e-fidelity`.** The oracle
   imports a pinned `rancher/k3s` container on every boot and exports
   `E2E_FIDELITY_DOWNSTREAM`, so probes marked `Downstream: true` (family

@@ -98,7 +98,7 @@ func TestWriteStateTakesTheAdminTokenFromTheEnvironment(t *testing.T) {
 	t.Parallel()
 	const token = "token-secret-7f3a"
 	stateFile, _ := stateProgram(t, `python3() { printf '%s\n' "$@" >> "$(dirname "${STATE_FILE}")/python.argv"; command python3 "$@"; }
-ADMIN_TOKEN=`+token+`; BOOT=container; HELM_ASSETS_IMAGE=""; LOCAL_K3S_SOURCE=""; CERT_MANAGER_IMAGES="[]"; write_state`)
+ADMIN_TOKEN=`+token+`; BOOT=container; HELM_ASSETS_IMAGE=""; CERT_MANAGER_IMAGES="[]"; write_state`)
 
 	raw, err := os.ReadFile(stateFile)
 	require.NoError(t, err)
@@ -156,7 +156,7 @@ func stateReadProgram(t *testing.T, state map[string]any, functions []string, ca
 	require.NoError(t, os.WriteFile(stateFile, raw, 0o600))
 	program := "set -uo pipefail\n" +
 		"STATE_FILE=" + stateFile + " CONTAINER=pair K3S_CONTAINER=pair-k3s ORACLE_IMAGE=oracle K3S_IMAGE=k3s BIND_ADDR=127.0.0.1 BOOT=helm\n" +
-		"CHART_PIN=chart LOCAL_K3S_PIN=node-k3s CERT_MANAGER_MANIFEST=manifest HELM_COMPUTED='' HELM_ASSETS_IMAGE='' LOCAL_K3S_SOURCE=''\n" +
+		"CHART_PIN=chart LOCAL_K3S_PIN=node-k3s CERT_MANAGER_MANIFEST=manifest HELM_COMPUTED='' HELM_ASSETS_IMAGE=''\n" +
 		"BASE_URL=https://127.0.0.1:8443 CA_FILE=" + filepath.Join(dir, "ca.pem") + " ADMIN_TOKEN='' DOWNSTREAM_ID=''\n" +
 		`python3() {
   printf '%s\n' "$@" >> "` + filepath.Join(dir, "python.argv") + `"
@@ -205,7 +205,7 @@ func TestTheStateFileReadsKeepTheAdminTokenOffArgumentLists(t *testing.T) {
 	state := map[string]any{
 		"containerId": "oracle-id", "adminToken": token, "oracleImage": "oracle", "boot": "helm",
 		"k3sContainerId": "k3s-id", "k3sImage": "k3s", "downstream": "c-1", "installUuid": testPairInstallUUID,
-		"chart": "chart", "localK3sImage": "node-k3s", "localK3sSource": "embedded", "assetsImage": "recorded@sha256:aa",
+		"chart": "chart", "localK3sImage": "node-k3s", "assetsImage": "recorded@sha256:aa",
 		"certManager": map[string]any{"manifest": "manifest", "images": []string{}},
 	}
 	cases := []struct {

@@ -54,11 +54,13 @@ func imageRepository(image string) string {
 // checkPins applies every rule of the pin guard to the text of a script and
 // returns one message per broken rule. The rules: a1 every image pin has a
 // boot line; a2 the boot is container or helm; b1 and b2 a helm pin has a
-// chart archive and a k3s image of the node container; c1 and c2 a container
-// pin has neither; d a rancher-server image is helm; e1 to e4 the chart, the
-// k3s image and the chart version of the helm-check. Each rule reports on its
-// own: a value that is missing is reported by its existence rule only, and a
-// pin whose boot is missing or invalid is not checked against rules b and c.
+// chart archive and a k3s image of the node container; b3 a helm pin's chart
+// version equals its image tag without the v; b4 a helm pin's image is a
+// rancher-server image; c1 and c2 a container pin has neither a chart nor a
+// node k3s image; d a rancher-server image is helm. Each rule reports on its
+// own: a value that is missing or malformed is reported by its existence rule
+// only, and a pin whose boot is missing or invalid is not checked against
+// rules b and c.
 func checkPins(t *testing.T, script string) []string {
 	t.Helper()
 	var broken []string
@@ -89,6 +91,15 @@ func checkPins(t *testing.T, script string) []string {
 			if !hasK3s || !k3sImagePin.MatchString(k3s) {
 				broken = append(broken, fmt.Sprintf("rule b2: %s is helm; %s must be a rancher/k3s image with a tag and an @sha256: digest", bootName, k3sName))
 			}
+			if hasChart && sha256Suffix.MatchString(chart) {
+				tag := imageTag(parseScriptImagePin(t, script, name))
+				if m := chartVersion.FindStringSubmatch(chart); m == nil || "v"+m[1] != tag {
+					broken = append(broken, fmt.Sprintf("rule b3: %s is helm; the chart version in %s must equal the tag of %s without its v (%s)", bootName, chartName, name, tag))
+				}
+			}
+			if !strings.HasSuffix(imageRepository(parseScriptImagePin(t, script, name)), "/rancher-server") {
+				broken = append(broken, fmt.Sprintf("rule b4: %s is helm; %s must name a rancher-server image", bootName, name))
+			}
 		case "container":
 			if hasChart {
 				broken = append(broken, fmt.Sprintf("rule c1: %s is container; it has no %s", bootName, chartName))
@@ -100,34 +111,6 @@ func checkPins(t *testing.T, script string) []string {
 		image := parseScriptImagePin(t, script, name)
 		if strings.HasSuffix(imageRepository(image), "/rancher-server") && boot != "helm" {
 			broken = append(broken, fmt.Sprintf("rule d: %s names a rancher-server image; %s must be helm", name, bootName))
-		}
-	}
-	return append(broken, checkHelmCheckPins(t, script)...)
-}
-
-// checkHelmCheckPins applies rules e1 to e4: the pins of the helm-check.
-func checkHelmCheckPins(t *testing.T, script string) []string {
-	t.Helper()
-	var broken []string
-	chart, hasChart := "", pinPresent(script, "HELMCHECK_CHART")
-	if hasChart {
-		chart = parseScriptImagePin(t, script, "HELMCHECK_CHART")
-	}
-	if !hasChart || !sha256Suffix.MatchString(chart) {
-		broken = append(broken, "rule e1: HELMCHECK_CHART must exist and end in @sha256: and 64 hex digits")
-	}
-	if !pinPresent(script, "HELMCHECK_LOCAL_K3S_IMAGE") {
-		broken = append(broken, "rule e2: HELMCHECK_LOCAL_K3S_IMAGE must exist")
-	} else if k3s := parseScriptImagePin(t, script, "HELMCHECK_LOCAL_K3S_IMAGE"); !k3sImagePin.MatchString(k3s) {
-		broken = append(broken, "rule e3: HELMCHECK_LOCAL_K3S_IMAGE must be a rancher/k3s image with a tag and an @sha256: digest")
-	}
-	if hasChart && pinPresent(script, "ORACLE_IMAGE") {
-		image := parseScriptImagePin(t, script, "ORACLE_IMAGE")
-		name, _, _ := strings.Cut(image, "@")
-		tag := name[strings.LastIndex(name, ":")+1:]
-		m := chartVersion.FindStringSubmatch(chart)
-		if m == nil || "v"+m[1] != tag {
-			broken = append(broken, fmt.Sprintf("rule e4: the version in HELMCHECK_CHART must equal the tag of ORACLE_IMAGE without its v (%s)", tag))
 		}
 	}
 	return broken
@@ -154,13 +137,34 @@ const (
 )
 
 // TestPinGuardPassesTheScript asserts that scripts/e2e-fidelity breaks no
-// rule of the pin guard, and that the enumeration finds the two image pins and
-// no other line (not the golden copy, the indented reassignments or the
-// export).
+// rule of the pin guard, that the enumeration finds the community and Prime
+// image pins and no other line (not the golden copy, the indented
+// reassignments or the export), and that the community pin is a helm pin with
+// a chart archive and a k3s image of the node container.
 func TestPinGuardPassesTheScript(t *testing.T) {
 	script := realScriptText(t)
 	assert.ElementsMatch(t, []string{"ORACLE_IMAGE", "PRIME_ORACLE_IMAGE"}, scriptPinNames(script))
 	assert.Empty(t, checkPins(t, script))
+	assert.Equal(t, "helm", parseScriptImagePin(t, script, "ORACLE_BOOT"))
+	assert.Regexp(t, sha256Suffix, parseScriptImagePin(t, script, "ORACLE_CHART"))
+	assert.Regexp(t, k3sImagePin, parseScriptImagePin(t, script, "ORACLE_LOCAL_K3S_IMAGE"))
+}
+
+// primeServerImage is the Prime pin's image with its repository changed to
+// rancher-server, in the same registry and with the same tag, for the mutations
+// that make the Prime pin a helm pin without breaking rule b4.
+func primeServerImage(t *testing.T, script string) string {
+	t.Helper()
+	tag := imageTag(parseScriptImagePin(t, script, "PRIME_ORACLE_IMAGE"))
+	return "registry.rancher.com/rancher/rancher-server:" + tag + "@sha256:" + sampleHex
+}
+
+// primeChart is a chart archive pin with the same version as the Prime pin's
+// tag; rule b3 holds for the mutations that make the Prime pin a helm pin.
+func primeChart(t *testing.T, script string) string {
+	t.Helper()
+	tag := imageTag(parseScriptImagePin(t, script, "PRIME_ORACLE_IMAGE"))
+	return "https://charts.example.com/rancher-" + strings.TrimPrefix(tag, "v") + ".tgz@sha256:" + sampleHex
 }
 
 // TestPinGuardMutations asserts that each rule fails on its own mutation of
@@ -177,47 +181,40 @@ func TestPinGuardMutations(t *testing.T) {
 		}},
 		{"a2", func(t *testing.T, script string) string {
 			t.Helper()
-			return replaceLine(t, script, `ORACLE_BOOT=`, `ORACLE_BOOT="docker"`)
+			return replaceLine(t, script, `PRIME_ORACLE_BOOT=`, `PRIME_ORACLE_BOOT="docker"`)
 		}},
 		{"b1", func(t *testing.T, script string) string {
 			t.Helper()
+			script = replaceLine(t, script, `PRIME_ORACLE_IMAGE=`, `PRIME_ORACLE_IMAGE="`+primeServerImage(t, script)+`"`)
 			script = replaceLine(t, script, `PRIME_ORACLE_BOOT=`, `PRIME_ORACLE_BOOT="helm"`)
 			return script + "\nPRIME_ORACLE_LOCAL_K3S_IMAGE=\"" + sampleK3s + "\"\n"
 		}},
 		{"b2", func(t *testing.T, script string) string {
 			t.Helper()
+			script = replaceLine(t, script, `PRIME_ORACLE_IMAGE=`, `PRIME_ORACLE_IMAGE="`+primeServerImage(t, script)+`"`)
 			script = replaceLine(t, script, `PRIME_ORACLE_BOOT=`, `PRIME_ORACLE_BOOT="helm"`)
-			return script + "\nPRIME_ORACLE_CHART=\"https://charts.example.com/rancher-2.14.5.tgz@sha256:" + sampleHex + "\"\n"
+			return script + "\nPRIME_ORACLE_CHART=\"" + primeChart(t, script) + "\"\n"
+		}},
+		{"b3", func(t *testing.T, script string) string {
+			t.Helper()
+			return replaceLine(t, script, `ORACLE_CHART=`, `ORACLE_CHART="https://releases.rancher.com/server-charts/latest/rancher-1.0.0.tgz@sha256:`+sampleHex+`"`)
+		}},
+		{"b4", func(t *testing.T, script string) string {
+			t.Helper()
+			tag := imageTag(parseScriptImagePin(t, script, "ORACLE_IMAGE"))
+			return replaceLine(t, script, `ORACLE_IMAGE=`, `ORACLE_IMAGE="rancher/rancher:`+tag+`@sha256:`+sampleHex+`"`)
 		}},
 		{"c1", func(t *testing.T, script string) string {
 			t.Helper()
-			return script + "\nORACLE_CHART=\"https://charts.example.com/rancher-2.15.2.tgz@sha256:" + sampleHex + "\"\n"
+			return script + "\nPRIME_ORACLE_CHART=\"" + primeChart(t, script) + "\"\n"
 		}},
 		{"c2", func(t *testing.T, script string) string {
 			t.Helper()
-			return script + "\nORACLE_LOCAL_K3S_IMAGE=\"" + sampleK3s + "\"\n"
+			return script + "\nPRIME_ORACLE_LOCAL_K3S_IMAGE=\"" + sampleK3s + "\"\n"
 		}},
 		{"d", func(t *testing.T, script string) string {
 			t.Helper()
-			tag := imageTag(parseScriptImagePin(t, script, "ORACLE_IMAGE"))
-			return replaceLine(t, script, `ORACLE_IMAGE=`, `ORACLE_IMAGE="rancher/rancher-server:`+tag+`@sha256:`+sampleHex+`"`)
-		}},
-		{"e1", func(t *testing.T, script string) string {
-			t.Helper()
-			chartURL, _, _ := strings.Cut(parseScriptImagePin(t, script, "HELMCHECK_CHART"), "@")
-			return replaceLine(t, script, `HELMCHECK_CHART=`, `HELMCHECK_CHART="`+chartURL+`"`)
-		}},
-		{"e2", func(t *testing.T, script string) string {
-			t.Helper()
-			return replaceLine(t, script, `HELMCHECK_LOCAL_K3S_IMAGE=`, ``)
-		}},
-		{"e3", func(t *testing.T, script string) string {
-			t.Helper()
-			return replaceLine(t, script, `HELMCHECK_LOCAL_K3S_IMAGE=`, `HELMCHECK_LOCAL_K3S_IMAGE="rancher/k3s:v1.36.2-k3s1"`)
-		}},
-		{"e4", func(t *testing.T, script string) string {
-			t.Helper()
-			return replaceLine(t, script, `HELMCHECK_CHART=`, `HELMCHECK_CHART="https://releases.rancher.com/server-charts/latest/rancher-1.0.0.tgz@sha256:`+sampleHex+`"`)
+			return replaceLine(t, script, `PRIME_ORACLE_IMAGE=`, `PRIME_ORACLE_IMAGE="`+primeServerImage(t, script)+`"`)
 		}},
 	}
 	script := realScriptText(t)

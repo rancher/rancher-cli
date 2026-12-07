@@ -31,8 +31,8 @@ var keepStateValues = []keepStateValue{{"null", nil, "null"}, {"a number", 5, "5
 // from a value read as empty by the text they assert. The boot and chart rows
 // assert only the recreation: a value read as text and an empty value both
 // differ from the value the run expects, and a test cannot tell the two apart.
-// The rows run on the community and helm-check slots; the chart is compared on
-// a helm pair only.
+// The rows run on the community slot (helm) and the prime slot (container);
+// the chart is compared on a helm pair only.
 // The oracleImage field and the fields of the downstream are read as a string
 // or not at all: keepStopRows and keepDownstreamStopRows assert that.
 func TestKeepRunReadsAStateValueThatIsNotAString(t *testing.T) {
@@ -64,7 +64,7 @@ func TestKeepRunReadsAStateValueThatIsNotAString(t *testing.T) {
 			assert.Contains(t, res.stdout, "==> kept pair was created with a different boot; recreating")
 			requireRecreated(t, k, res)
 		}},
-		{"chart", []string{"helm-check"}, func(t *testing.T, k *keepRun, res runResult, _ string) {
+		{"chart", []string{"community"}, func(t *testing.T, k *keepRun, res runResult, _ string) {
 			t.Helper()
 			assert.Contains(t, res.stdout, "==> kept pair was created from different chart, k3s or cert-manager pins; recreating")
 			requireRecreated(t, k, res)

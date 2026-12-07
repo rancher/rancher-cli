@@ -255,9 +255,9 @@ func TestBootWaitsReadTheOracleContainer(t *testing.T) {
 		})
 	}
 
-	t.Run("past 3 restarts and restarting at the report/community", func(t *testing.T) {
+	t.Run("past 3 restarts and restarting at the report/prime", func(t *testing.T) {
 		t.Parallel()
-		k := newBootRun(t, slotNamed("community"), true)
+		k := newBootRun(t, slotNamed("prime"), true)
 		k.ping = "no reply"
 		k.s.helm.files["restart_seq"] = "running 1\nrunning 2\nrunning 3\nrunning 4\n"
 		k.s.helm.files["node_state"] = "restarting"
@@ -269,7 +269,7 @@ func TestBootWaitsReadTheOracleContainer(t *testing.T) {
 		assert.NotContains(t, res.stderr, "restarted 4 times during the boot (status")
 	})
 
-	for _, name := range []string{"community", "helm-check"} {
+	for _, name := range []string{"prime", "community"} {
 		t.Run("a restart in the last pass is printed/"+name, func(t *testing.T) {
 			t.Parallel()
 			k := newBootRun(t, slotNamed(name), false)
@@ -285,9 +285,9 @@ func TestBootWaitsReadTheOracleContainer(t *testing.T) {
 		})
 	}
 
-	t.Run("an exit in the last pass stops the run/community", func(t *testing.T) {
+	t.Run("an exit in the last pass stops the run/prime", func(t *testing.T) {
 		t.Parallel()
-		k := newBootRun(t, slotNamed("community"), false)
+		k := newBootRun(t, slotNamed("prime"), false)
 		passWaits(k)
 		k.s.helm.files["restart_seq"] = "running 0\nrunning 0\nexited 0\n"
 		k.s.helm.files["node_state"] = "exited"
@@ -298,9 +298,9 @@ func TestBootWaitsReadTheOracleContainer(t *testing.T) {
 		assert.Empty(t, updates(res.log))
 	})
 
-	t.Run("the environment cannot set the count/community", func(t *testing.T) {
+	t.Run("the environment cannot set the count/prime", func(t *testing.T) {
 		t.Parallel()
-		k := newBootRun(t, slotNamed("community"), false)
+		k := newBootRun(t, slotNamed("prime"), false)
 		k.ping = "no reply"
 		k.s.env["ORACLE_RESTARTS"] = "9"
 		k.s.helm.files["restart_seq"] = "running 0\n"
@@ -312,9 +312,9 @@ func TestBootWaitsReadTheOracleContainer(t *testing.T) {
 		assert.NotContains(t, res.stderr, "restarted")
 	})
 
-	t.Run("an unreadable state ends nothing/community", func(t *testing.T) {
+	t.Run("an unreadable state ends nothing/prime", func(t *testing.T) {
 		t.Parallel()
-		k := newBootRun(t, slotNamed("community"), false)
+		k := newBootRun(t, slotNamed("prime"), false)
 		k.ping = "no reply"
 		k.s.helm.files["restart_seq"] = "fail\njunk\n"
 		res := k.run()
@@ -326,9 +326,9 @@ func TestBootWaitsReadTheOracleContainer(t *testing.T) {
 		assert.Equal(t, "error: rancher did not answer /ping within ~7.5 minutes\n", res.stderr, "the shell raised no error on the unreadable count")
 	})
 
-	t.Run("a failed update fails the run/community", func(t *testing.T) {
+	t.Run("a failed update fails the run/prime", func(t *testing.T) {
 		t.Parallel()
-		k := newBootRun(t, slotNamed("community"), false)
+		k := newBootRun(t, slotNamed("prime"), false)
 		passWaits(k)
 		k.s.helm.files["node_state"] = "running"
 		k.s.helm.files["update_fail"] = "1"
@@ -341,9 +341,9 @@ func TestBootWaitsReadTheOracleContainer(t *testing.T) {
 		}
 	})
 
-	t.Run("a failed update on a restarting container exits 5/community", func(t *testing.T) {
+	t.Run("a failed update on a restarting container exits 5/prime", func(t *testing.T) {
 		t.Parallel()
-		k := newBootRun(t, slotNamed("community"), false)
+		k := newBootRun(t, slotNamed("prime"), false)
 		passWaits(k)
 		k.s.helm.files["node_state"] = "restarting"
 		k.s.helm.files["update_fail"] = "1"

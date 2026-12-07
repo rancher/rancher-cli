@@ -255,7 +255,6 @@ func TestUpcomingHelmRefusesBeforeDocker(t *testing.T) {
 		cases = append(cases,
 			tc{variable.name + " alone", map[string]string{variable.name: variable.value}, variable.name + withoutMinor},
 			tc{variable.name + " with prime", map[string]string{variable.name: variable.value, "E2E_FIDELITY_PRIME": "1"}, variable.name + withoutMinor},
-			tc{variable.name + " with the helm-check", map[string]string{variable.name: variable.value, "E2E_FIDELITY_HELM_CHECK": "1"}, variable.name + withoutMinor},
 		)
 	}
 	minor := func(extra map[string]string) map[string]string {
@@ -311,7 +310,8 @@ func TestUpcomingHelmRefusesBeforeDocker(t *testing.T) {
 		s.env = map[string]string{"E2E_FIDELITY_UPCOMING_BOOT": "", "E2E_FIDELITY_UPCOMING_CHART": ""}
 		res := s.run()
 		assert.NotContains(t, res.stderr, "E2E_FIDELITY_UPCOMING")
-		assert.Equal(t, 97, res.code, "the run goes on to the community profile and stops at the docker stub")
+		assert.Equal(t, 1, res.code, "the run goes on to the community profile's helm boot and stops at its slot check")
+		assert.Contains(t, res.stderr, "error: could not read the containers' published ports from docker", "the docker stub refuses the slot check's read")
 	})
 	t.Run("an empty boot with a minor is the container boot", func(t *testing.T) {
 		t.Parallel()
@@ -792,7 +792,7 @@ func TestUpcomingHelmKeptPair(t *testing.T) {
 		return map[string]any{
 			"containerId": "oracle-id", "adminToken": "token", "oracleImage": s.helm.oracleImage,
 			"k3sContainerId": "k3s-id", "k3sImage": u.nodeImage, "downstream": "c-m-abc",
-			"boot": "helm", "chart": u.pin, "localK3sImage": u.nodeImage, "localK3sSource": "CATTLE_K3S_VERSION", "assetsImage": "",
+			"boot": "helm", "chart": u.pin, "localK3sImage": u.nodeImage, "assetsImage": "",
 			"certManager": map[string]any{"manifest": s.pinRewrites["CERT_MANAGER_MANIFEST"], "images": []string{}},
 		}
 	}

@@ -384,11 +384,13 @@ func accessDownstreamProbes() []Probe {
 		// objects on the management plane, and the admin's globaladmin
 		// binding with its GlobalRole annotations. Captures are substituted
 		// back so the cluster id in label keys and values records as
-		// {downstream}.
+		// {downstream}. The server's install id, a value that differs per
+		// Rancher install, is captured the same way and records as
+		// {install}.
 		Name:               "access-downstream/explain-fixture-chain",
 		Downstream:         true,
 		SubstituteCaptures: true,
-		Setup:              explainSetupSteps(),
+		Setup:              append(explainSetupSteps(), captureInstallID()),
 		Observations: []Observation{
 			{Name: "reason-prtb-grant", Request: RequestSpec{Method: http.MethodPost, Path: downstreamReview + "subjectaccessreviews", Body: sarPodsNS, Identity: IdentityAdmin}},
 			{Name: "reason-crtb-grant", Request: RequestSpec{Method: http.MethodPost, Path: downstreamReview + "subjectaccessreviews", Body: sarNodes, Identity: IdentityAdmin}},
@@ -686,11 +688,11 @@ func directEndpointProbes() []Probe {
 			Normalize: append(append(append(metaRules,
 				// The cluster: the endpoint block and the CA's presence stay,
 				// every other spec and status field is instance detail.
-				drop("spec.agentImageOverride", "spec.clusterSecrets", "spec.description", "spec.desiredAgentImage", "spec.desiredAuthImage",
+				drop("spec.agentImageOverride", "spec.clusterSecrets", "spec.description", "spec.desiredAgentImage", "spec.desiredAssetsImage", "spec.desiredAuthImage",
 					"spec.enableNetworkPolicy", "spec.fleetWorkspaceName", "spec.importedConfig", "spec.internal", "spec.k3sConfig", "spec.rke2Config",
 					"spec.windowsPreferedCluster", "spec.defaultPodSecurityAdmissionConfigurationTemplateName",
 					"status.agentFeatures", "status.agentImage", "status.aksStatus", "status.aliStatus", "status.allocatable", "status.apiEndpoint",
-					"status.appliedAgentEnvVars", "status.appliedEnableNetworkPolicy", "status.appliedSpec", "status.authImage", "status.capabilities",
+					"status.appliedAgentEnvVars", "status.appliedEnableNetworkPolicy", "status.appliedSpec", "status.assetsImage", "status.authImage", "status.capabilities",
 					"status.capacity", "status.conditions", "status.driver", "status.eksStatus", "status.gkeStatus", "status.info", "status.limits",
 					"status.nodeCount", "status.provider", "status.requested", "status.serviceAccountTokenSecret", "status.version",
 					"status.description", "status.dynamic", "status.lockedValue")...),
@@ -933,13 +935,15 @@ func tokProbes() []Probe {
 				},
 			},
 		},
-		// The 500 Status embeds the generated token name and its live
-		// resourceVersion in the top-level message and in details.causes.
+		// The Status embeds the generated token name: in the top-level
+		// message and details.causes (the 500 of Rancher 2.14 and 2.15),
+		// or in details.name (the 409 of Rancher 2.16).
 		Normalize: append(tokenIdentity(),
 			NormalizeRule{Path: "message", Replace: "<message>"},
 			NormalizeRule{Path: "details.causes.message", Replace: "<message>"},
+			NormalizeRule{Path: "details.name", Replace: "<name>"},
 		),
-		FacadeDivergence: "the facade answers 409 Conflict with no body, as Rancher v2.16 answers 409 (rancher/rancher#57111); Rancher 2.14 and 2.15, including this oracle, answer 500 InternalError with a Status",
+		FacadeDivergence: "the facade responds with 409 Conflict and no body; Rancher v2.16, which is this oracle, responds with 409 Conflict and a Status (rancher/rancher#57111); Rancher 2.14 and 2.15 respond with 500 InternalError and a Status",
 		Teardown:         []Step{revokeLeftover},
 	}
 

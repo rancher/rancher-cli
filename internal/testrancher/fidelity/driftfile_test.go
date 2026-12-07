@@ -2,9 +2,11 @@ package fidelity
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,17 +22,9 @@ var knownFileName = regexp.MustCompile(`^v([1-9][0-9]*\.(0|[1-9][0-9]*))\.json$`
 // the format, the minor against the file name, and each entry against the
 // goldens under oracleDir and downstreamDir.
 func checkKnownFile(name string, raw []byte, probes []Probe, oracleDir, downstreamDir string) error {
-	m := knownFileName.FindStringSubmatch(name)
-	if m == nil {
-		return errors.New("the file name is not v<major>.<minor>.json")
-	}
-	k, err := ParseKnownFile(raw)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	if k.Minor != m[1] {
-		errs = append(errs, errors.New("minor "+k.Minor+" does not match the file name "+name))
+	k, errs := parseNamedKnownFile(name, raw)
+	if k == nil {
+		return errors.Join(errs...)
 	}
 	if err := k.CheckGoldens(probes, oracleDir, downstreamDir); err != nil {
 		errs = append(errs, err)
@@ -38,25 +32,68 @@ func checkKnownFile(name string, raw []byte, probes []Probe, oracleDir, downstre
 	return errors.Join(errs...)
 }
 
+// checkInstallFile applies the format rules, the minor against the file name
+// and the probe name of each entry to one install file's bytes. Its want
+// values are what the goldens had when they were recorded under the container
+// boot of the community pin. The goldens are now recorded under the helm boot
+// and want is not compared with them. The file stays as the record of the
+// differences a helm boot showed against a container boot of the same image.
+func checkInstallFile(name string, raw []byte, probes []Probe) error {
+	k, errs := parseNamedKnownFile(name, raw)
+	if k == nil {
+		return errors.Join(errs...)
+	}
+	for i, e := range k.Entries {
+		if !slices.ContainsFunc(probes, func(p Probe) bool { return p.Name == e.Probe }) {
+			errs = append(errs, fmt.Errorf("entry %d (%s %s): no probe with that name", i, e.Probe, e.Pointer))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// parseNamedKnownFile applies the format rules and the minor against the file
+// name. The file is nil when the name or the format is wrong.
+func parseNamedKnownFile(name string, raw []byte) (*KnownFile, []error) {
+	m := knownFileName.FindStringSubmatch(name)
+	if m == nil {
+		return nil, []error{errors.New("the file name is not v<major>.<minor>.json")}
+	}
+	k, err := ParseKnownFile(raw)
+	if err != nil {
+		return nil, []error{err}
+	}
+	var errs []error
+	if k.Minor != m[1] {
+		errs = append(errs, errors.New("minor "+k.Minor+" does not match the file name "+name))
+	}
+	return &k, errs
+}
+
 // TestKnownDifferencesFiles asserts that every tracked known-differences
-// file, of an upcoming minor and of the helm-check, passes every rule: strict
-// decode, the minor against its name, every probe in All(), want equal to the
-// current golden's value, and the format. The helm-check's file for v2.15
-// exists.
+// file of an upcoming minor passes every rule: strict decode, the minor
+// against its name, every probe in All(), want equal to the current golden's
+// value, and the format. Every install file passes the rules checkInstallFile
+// applies, which do not check want, and the install file for v2.15 exists.
 func TestKnownDifferencesFiles(t *testing.T) {
 	testdata := filepath.Join("testdata")
 	files, err := filepath.Glob(filepath.Join(testdata, "upcoming", "*.json"))
 	require.NoError(t, err)
-	install, err := filepath.Glob(filepath.Join(testdata, "install", "*.json"))
-	require.NoError(t, err)
-	require.Contains(t, install, filepath.Join(testdata, "install", "v2.15.json"))
-	files = append(files, install...)
 	for _, path := range files {
-		t.Run(filepath.Base(filepath.Dir(path))+"-"+filepath.Base(path), func(t *testing.T) {
+		t.Run("upcoming-"+filepath.Base(path), func(t *testing.T) {
 			raw, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.NoError(t, checkKnownFile(filepath.Base(path), raw, All(),
 				filepath.Join(testdata, "oracle"), filepath.Join(testdata, "downstream")))
+		})
+	}
+	install, err := filepath.Glob(filepath.Join(testdata, "install", "*.json"))
+	require.NoError(t, err)
+	require.Contains(t, install, filepath.Join(testdata, "install", "v2.15.json"))
+	for _, path := range install {
+		t.Run("install-"+filepath.Base(path), func(t *testing.T) {
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.NoError(t, checkInstallFile(filepath.Base(path), raw, All()))
 		})
 	}
 }

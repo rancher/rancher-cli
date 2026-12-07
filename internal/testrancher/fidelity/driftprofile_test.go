@@ -10,11 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCompareSetsTheCauseByProfile asserts the cause of a new difference
-// by profile: in a helm-check run a downstream probe on another k3s than the
-// goldens' is kubernetes and every other new difference is install; in an
-// upcoming run, and in a run with no profile, the causes are rancher and, for
-// a downstream probe on another k3s, undetermined.
+// TestCompareSetsTheCauseByProfile asserts the cause of a new difference in an
+// upcoming run and in a run with no profile: rancher, or undetermined for a
+// downstream probe run on another k3s than the goldens'.
 func TestCompareSetsTheCauseByProfile(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -23,10 +21,6 @@ func TestCompareSetsTheCauseByProfile(t *testing.T) {
 		downstream string
 		want       string
 	}{
-		{"helm-check, not a downstream probe", ProfileHelmCheck, "fam/a", "k3s:golden", CauseInstall},
-		{"helm-check, not a downstream probe on another k3s", ProfileHelmCheck, "fam/a", "k3s:other", CauseInstall},
-		{"helm-check, downstream probe on the goldens' k3s", ProfileHelmCheck, "fam/down", "k3s:golden", CauseInstall},
-		{"helm-check, downstream probe on another k3s", ProfileHelmCheck, "fam/down", "k3s:other", CauseKubernetes},
 		{"upcoming, not a downstream probe", ProfileUpcoming, "fam/a", "k3s:golden", CauseRancher},
 		{"upcoming, downstream probe on the goldens' k3s", ProfileUpcoming, "fam/down", "k3s:golden", CauseRancher},
 		{"upcoming, downstream probe on another k3s", ProfileUpcoming, "fam/down", "k3s:other", CauseUndetermined},
@@ -45,12 +39,13 @@ func TestCompareSetsTheCauseByProfile(t *testing.T) {
 	}
 }
 
-// TestInstallKnownFileCoversTheHelmCheckRun asserts that the tracked
-// helm-check file for v2.15 lists the two differences the helm-check run finds
-// in the request port: a run with exactly those two differences has no new
-// difference and is clean, and both entries are known with no ruling. A run
-// that finds the same pointers with another port has both as new.
-func TestInstallKnownFileCoversTheHelmCheckRun(t *testing.T) {
+// TestInstallKnownFileListsTheRequestPortDifferences asserts that the tracked
+// install file for v2.15 lists the two differences in the request port that a
+// helm boot of v2.15 showed against the goldens recorded under the container
+// boot: a run with exactly those two differences has no new difference and is
+// clean, and both entries are known with no ruling. A run that finds the same
+// pointers with another port has both as new.
+func TestInstallKnownFileListsTheRequestPortDifferences(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "install", "v2.15.json"))
 	require.NoError(t, err)
 	known, err := ParseKnownFile(raw)
@@ -58,7 +53,6 @@ func TestInstallKnownFileCoversTheHelmCheckRun(t *testing.T) {
 	run := func(got string) testRun {
 		r := cleanRun()
 		r.header.Minor = "2.15"
-		r.header.Profile = ProfileHelmCheck
 		r.probes = append(r.probes,
 			ProbeRun{Suite: SuiteOracle, Probe: "access/impersonate-user-dropped-on-local", Differences: []Difference{
 				diff("access/impersonate-user-dropped-on-local", "/whoami-with-header/body/status/userInfo/extra/requesthost/0", `"127.0.0.1:8443"`, got),
@@ -88,15 +82,15 @@ func TestInstallKnownFileCoversTheHelmCheckRun(t *testing.T) {
 
 // TestDriftConfigProfile asserts that the profile variable is read apart from
 // the six drift variables: empty means no profile (the upcoming one), upcoming
-// and helm-check are read, any other value is an error in drift mode, and with
-// drift off the variable is not read.
+// is read, any other value is an error in drift mode, and with drift off the
+// variable is not read.
 func TestDriftConfigProfile(t *testing.T) {
 	with := func(value string) func(string) string {
 		vars := allDriftVars()
 		vars[EnvDriftProfile] = value
 		return env(vars)
 	}
-	for _, profile := range []string{"", ProfileUpcoming, ProfileHelmCheck} {
+	for _, profile := range []string{"", ProfileUpcoming} {
 		t.Run("profile "+profile, func(t *testing.T) {
 			cfg, on, err := DriftConfigFromEnv(with(profile), false)
 			require.NoError(t, err)
@@ -104,11 +98,13 @@ func TestDriftConfigProfile(t *testing.T) {
 			assert.Equal(t, profile, cfg.Profile)
 		})
 	}
-	t.Run("another value is an error", func(t *testing.T) {
-		_, on, err := DriftConfigFromEnv(with("nightly"), false)
-		require.ErrorContains(t, err, "E2E_FIDELITY_DRIFT_PROFILE=nightly is not upcoming or helm-check")
-		assert.False(t, on)
-	})
+	for _, value := range []string{"nightly", "helm-check"} {
+		t.Run("the value "+value+" is an error", func(t *testing.T) {
+			_, on, err := DriftConfigFromEnv(with(value), false)
+			require.ErrorContains(t, err, "E2E_FIDELITY_DRIFT_PROFILE="+value+" is not upcoming")
+			assert.False(t, on)
+		})
+	}
 	t.Run("drift off does not read it", func(t *testing.T) {
 		cfg, on, err := DriftConfigFromEnv(env(map[string]string{EnvDriftProfile: "nightly", envFidelityMinor: "2.16"}), false)
 		require.NoError(t, err)
@@ -126,8 +122,7 @@ func TestDriftConfigProfile(t *testing.T) {
 
 // TestFinishDriftRunReportsTheProfile asserts that the report names the
 // profile of the config before Compare runs, upcoming when the config names
-// none, and that a helm-check run's new difference is install in the written
-// report.
+// none, and that the written report carries it.
 func TestFinishDriftRunReportsTheProfile(t *testing.T) {
 	t.Run("no profile reports upcoming", func(t *testing.T) {
 		r, _ := FinishDriftRun(finishInputs(t))
@@ -139,15 +134,14 @@ func TestFinishDriftRunReportsTheProfile(t *testing.T) {
 		r, _ := FinishDriftRun(in)
 		assert.Equal(t, ProfileUpcoming, r.Profile)
 	})
-	t.Run("helm-check, with the difference it found", func(t *testing.T) {
+	t.Run("the written report names the profile", func(t *testing.T) {
 		in := finishInputs(t)
-		in.Config.Profile = ProfileHelmCheck
+		in.Config.Profile = ProfileUpcoming
 		in.Collector.Probe(SuiteOracle, "fam/b", false, []Difference{diff("fam/b", "/read/status", "200", "403")}, nil)
 		r, code := FinishDriftRun(in)
-		assert.Equal(t, ProfileHelmCheck, r.Profile)
 		assert.Equal(t, 1, code)
 		require.Len(t, r.New, 1)
-		assert.Equal(t, CauseInstall, r.New[0].Entry.Cause)
+		assert.Equal(t, CauseRancher, r.New[0].Entry.Cause)
 
 		path := filepath.Join(t.TempDir(), "report.json")
 		require.NoError(t, WriteReport(path, r))
@@ -155,6 +149,6 @@ func TestFinishDriftRunReportsTheProfile(t *testing.T) {
 		require.NoError(t, err)
 		var decoded map[string]any
 		require.NoError(t, json.Unmarshal(raw, &decoded))
-		assert.Equal(t, ProfileHelmCheck, decoded["profile"])
+		assert.Equal(t, ProfileUpcoming, decoded["profile"])
 	})
 }

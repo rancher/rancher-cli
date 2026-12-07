@@ -785,7 +785,7 @@ func TestParallelGuardScanSeesTheSource(t *testing.T) {
 	assert.NotEmpty(t, scan.starts)
 
 	for _, canary := range []string{
-		"TestHelmCheckBoot",
+		"TestHelmBoot",
 		"TestWriteStateRecordsTheBoot",
 		"TestOracleMinorLoginRetries",
 		"TestKeptDownstreamWait",

@@ -356,7 +356,7 @@ type scenario struct {
 	pinRewrites map[string]string
 	// copyRoot is the repository root of the script copy slotScript writes.
 	copyRoot string
-	// helm is set by newHelmCheckScenario and carries what the helm rows use.
+	// helm is set by installHelmDocker and carries what the helm rows use.
 	helm *helmFixture
 	// runawayExpected is set by a case that expects the sleep stub to end the
 	// script at its cap and asserts the marker file itself. run then skips its
@@ -619,6 +619,8 @@ func TestOracleMinorRefusesBeforeDocker(t *testing.T) {
 	cases := []tc{
 		{"head set", map[string]string{"E2E_FIDELITY_HEAD": "1"}, "E2E_FIDELITY_HEAD is no longer read; set E2E_FIDELITY_MINOR=<major>.<minor> (for example 2.16)"},
 		{"head set with a minor", map[string]string{"E2E_FIDELITY_HEAD": "1", "E2E_FIDELITY_MINOR": "2.16"}, "E2E_FIDELITY_HEAD is no longer read"},
+		{"helm check set", map[string]string{"E2E_FIDELITY_HELM_CHECK": "1"}, "E2E_FIDELITY_HELM_CHECK is no longer read; unset it (the community pin always boots with helm)"},
+		{"helm check set with keep and drift", map[string]string{"E2E_FIDELITY_HELM_CHECK": "1", "E2E_FIDELITY_KEEP": "1", "E2E_FIDELITY_DRIFT": "1"}, "E2E_FIDELITY_HELM_CHECK is no longer read"},
 		{"prime with a minor", map[string]string{"E2E_FIDELITY_PRIME": "1", "E2E_FIDELITY_MINOR": "2.16"}, "E2E_FIDELITY_PRIME and E2E_FIDELITY_MINOR select different oracles; set one"},
 		{"minor with a v prefix", map[string]string{"E2E_FIDELITY_MINOR": "v2.16"}, "E2E_FIDELITY_MINOR=v2.16 is not <major>.<minor>; for example 2.16"},
 		{"minor without a dot", map[string]string{"E2E_FIDELITY_MINOR": "2"}, "E2E_FIDELITY_MINOR=2 is not <major>.<minor>"},
@@ -655,7 +657,8 @@ func TestOracleMinorRefusesBeforeDocker(t *testing.T) {
 		s.env = map[string]string{"E2E_FIDELITY_PRINT_IMAGES": "0"}
 		res := s.run()
 		assert.NotContains(t, res.stderr, "E2E_FIDELITY_PRINT_IMAGES is set without E2E_FIDELITY_MINOR")
-		assert.Equal(t, 97, res.code, "the run goes on to the community profile and stops at the docker stub")
+		assert.Equal(t, 1, res.code, "the run goes on to the community profile's helm boot and stops at its slot check")
+		assert.Contains(t, res.stderr, "error: could not read the containers' published ports from docker", "the docker stub refuses the slot check's read")
 	})
 }
 
@@ -1011,7 +1014,7 @@ func (s *scenario) armConfigDigest(repo, tag string) string {
 // kept pair on the developer's host cannot fail it. It also rewrites the pin
 // lines named in pinRewrites. Each rewrite asserts it replaced exactly one
 // line, and no non-comment line of the copy names the port of the community
-// or helm-check slot.
+// slot.
 func (s *scenario) slotScript() int {
 	s.t.Helper()
 	port := reserveFreePort(s.t)
@@ -1025,7 +1028,7 @@ func (s *scenario) slotScriptOn(port int) {
 	raw, err := os.ReadFile(realScriptPath(s.t))
 	require.NoError(s.t, err)
 	text := string(raw)
-	rows := []string{`HOST_PORT="8443"`, `HOST_PORT="8447"`}
+	rows := []string{`HOST_PORT="8443"`}
 	if s.minor != "" {
 		row := map[string]string{"2.16": `HOST_PORT="8445"`, "2.17": `HOST_PORT="8446"`}[s.minor]
 		require.NotEmpty(s.t, row, "no slot row known for %s", s.minor)
@@ -1040,7 +1043,7 @@ func (s *scenario) slotScriptOn(port int) {
 		require.Len(s.t, line.FindAllStringIndex(text, -1), 1, "the %s line changed shape; update the replacement", name)
 		text = line.ReplaceAllLiteralString(text, name+`="`+value+`"`)
 	}
-	literal := regexp.MustCompile(`\b844[37]\b`)
+	literal := regexp.MustCompile(`\b8443\b`)
 	for i, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
@@ -1708,7 +1711,7 @@ func TestEverySlotWaitsForTheFleetAgentSourceScan(t *testing.T) {
 	lines := scriptLines(t)
 	const wait = "wait_for_fleet_agent"
 	const activeLine = `[ "${state}" = "active" ] && { wait_for_downstream_proxy && ` + wait + `; return; }`
-	selectors := []string{"MINOR", "HELM_CHECK", "SMOKE_PROFILE", "E2E_FIDELITY_PRIME", "BOOT", "DRIFT"}
+	selectors := []string{"MINOR", "SMOKE_PROFILE", "E2E_FIDELITY_PRIME", "BOOT", "DRIFT"}
 
 	owner, calls, activeLines := "", 0, 0
 	for _, line := range lines {

@@ -2,18 +2,18 @@
   "module": "github.com/rancher/rancher/pkg/apis",
   "oracles": {
     "community": {
-      "image": "rancher/rancher:v2.15.3@sha256:3f3a50c6e49c1cf5b4673bef236e0f260f36055de4d073438e38c441dc97aa9b",
+      "image": "rancher/rancher-server:v2.16.0@sha256:ae86dc8a452b95e96cf4c9eddac995d81d4a744212b08740074f9622340dd628",
       "label": "org.opencontainers.image.revision",
-      "commit": "99ab89e90bf1d048f3f7acf7f05b132bf5a23a8e",
-      "pseudoVersion": "v0.0.0-20261029130418-99ab89e90bf1",
-      "clientPseudoVersion": "v0.0.0-20261029130418-99ab89e90bf1"
+      "commit": "f8f1c1deec3b62634a6f68255858cfa7dc7f86c2",
+      "pseudoVersion": "v0.0.0-20261130142006-f8f1c1deec3b",
+      "clientPseudoVersion": "v0.0.0-20261130142006-f8f1c1deec3b"
     },
     "prime": {
-      "image": "registry.rancher.com/rancher/rancher:v2.14.8@sha256:f84ff4b0d23d3068e9fc48bc26e13986d84cd319cc69b9717a7f9998e829b249",
+      "image": "registry.rancher.com/rancher/rancher:v2.15.4@sha256:267f00014f4fa2f8db03ff305243fa4b0550daaf66cb6057b930294518a3c710",
       "label": "org.opencontainers.image.oss.revision",
-      "commit": "5739c205f8655b2b4ebc61361410a1b20f1f4aab",
-      "pseudoVersion": "v0.0.0-20261124223004-5739c205f865",
-      "clientPseudoVersion": "v0.0.0-20261124223004-5739c205f865"
+      "commit": "ce34ff101b71dce516e898cabc819d3fad87f4da",
+      "pseudoVersion": "v0.0.0-20261124222923-ce34ff101b71",
+      "clientPseudoVersion": "v0.0.0-20261124222923-ce34ff101b71"
     }
   },
   "resources": [
@@ -34,7 +34,12 @@
           "prime"
         ],
         "includeDefaultEntry": [
-          "community"
+          "community",
+          "prime"
+        ],
+        "preferRancherProxy": [
+          "community",
+          "prime"
         ],
         "ttl": [
           "community",
@@ -241,7 +246,8 @@
           "prime"
         ],
         "webhookDeploymentCustomization": [
-          "community"
+          "community",
+          "prime"
         ]
       }
     }
@@ -279,10 +285,12 @@
           "prime"
         ],
         "serverSide": [
-          "community"
+          "community",
+          "prime"
         ],
         "skipSchemaValidation": [
-          "community"
+          "community",
+          "prime"
         ],
         "timeout": [
           "community",
@@ -367,10 +375,12 @@
           "prime"
         ],
         "serverSide": [
-          "community"
+          "community",
+          "prime"
         ],
         "skipSchemaValidation": [
-          "community"
+          "community",
+          "prime"
         ],
         "takeOwnership": [
           "community",
@@ -507,6 +517,13 @@
       ]
     },
     {
+      "struct": "GenericSAMLConfig",
+      "constant": "genericSAMLConfig",
+      "editions": [
+        "community"
+      ]
+    },
+    {
       "struct": "GithubAppConfig",
       "constant": "githubAppConfig",
       "editions": [
@@ -614,6 +631,13 @@
   "authConfigPasswordFields": [
     {
       "struct": "ADFSConfig",
+      "path": "openLdapConfig.serviceAccountPassword",
+      "editions": [
+        "community"
+      ]
+    },
+    {
+      "struct": "ADFSConfig",
       "path": "spKey",
       "editions": [
         "community",
@@ -674,6 +698,13 @@
       "editions": [
         "community",
         "prime"
+      ]
+    },
+    {
+      "struct": "GenericSAMLConfig",
+      "path": "spKey",
+      "editions": [
+        "community"
       ]
     },
     {
@@ -832,6 +863,13 @@
     },
     {
       "type": "adfsConfig",
+      "path": "openLdapConfig.serviceAccountPassword",
+      "editions": [
+        "community"
+      ]
+    },
+    {
+      "type": "adfsConfig",
       "path": "spKey",
       "editions": [
         "community",
@@ -884,6 +922,13 @@
       "editions": [
         "community",
         "prime"
+      ]
+    },
+    {
+      "type": "genericSAMLConfig",
+      "path": "spKey",
+      "editions": [
+        "community"
       ]
     },
     {

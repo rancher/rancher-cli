@@ -362,6 +362,7 @@ var createFieldCoverageTable = map[string]createFieldCoverage{
 			"currentContext":      byFlag("current-context"),
 			"description":         byFlag("description"),
 			"includeDefaultEntry": byFlag("include-default-entry"),
+			"preferRancherProxy":  omitted("Rancher fills it from the kubeconfig-prefer-rancher-proxy setting when it is not sent; no flag sets it yet"),
 			"ttl":                 byFlag("ttl"),
 		},
 		command: func(r *fieldRecorder, _ fieldCoverageInput) runtime.Command { return extres.NewCreateKubeconfig(r) },
@@ -1038,9 +1039,7 @@ var authConfigExcludedStructs = map[string]string{
 // internal/engine/kinds/testdata/authconfig-fixtures.json that the golden has
 // no auth config struct for, because only Rancher main has them, each with the
 // reason. Remove an entry when the golden gains the type.
-var authConfigMainOnlyFixtures = map[string]string{
-	"genericSAMLConfig": "Rancher main has the generic SAML auth provider; the Rancher versions of the golden do not",
-}
+var authConfigMainOnlyFixtures = map[string]string{}
 
 func authConfigFixtureTypes(t *testing.T) map[string]bool {
 	t.Helper()
@@ -1176,6 +1175,12 @@ func TestRancherAPIFieldsAuthConfigFixturesAreKnown(t *testing.T) {
 	require.NotEmpty(t, fixtureTypes)
 	assert.Empty(t, checkAuthConfigFixtureTypes(g, fixtureTypes, authConfigMainOnlyFixtures))
 
+	// The rows below need a fixture type that no auth config struct of the
+	// golden has, whatever the pinned Rancher versions are. They add a type
+	// Rancher does not define to the real fixture types.
+	const fakeType = "notARancherAuthConfig"
+	withFake := maps.Clone(fixtureTypes)
+	withFake[fakeType] = true
 	for _, tc := range []struct {
 		name         string
 		fixtureTypes map[string]bool
@@ -1183,9 +1188,9 @@ func TestRancherAPIFieldsAuthConfigFixturesAreKnown(t *testing.T) {
 		want         string
 	}{
 		{"a mistyped fixture type", map[string]bool{"githubConfg": true}, nil, "the golden has no auth config struct for the fixture type githubConfg"},
-		{"the entry for a type the golden lacks is removed", fixtureTypes, map[string]string{}, "the golden has no auth config struct for the fixture type genericSAMLConfig"},
-		{"an entry with no reason", fixtureTypes, map[string]string{"genericSAMLConfig": ""}, "the entry genericSAMLConfig of authConfigMainOnlyFixtures has no reason"},
-		{"an entry for a type the golden has now", fixtureTypes, map[string]string{"genericSAMLConfig": "a reason", "githubConfig": "a reason"}, "the golden has an auth config struct for githubConfig now"},
+		{"the entry for a type the golden lacks is removed", withFake, map[string]string{}, "the golden has no auth config struct for the fixture type " + fakeType},
+		{"an entry with no reason", withFake, map[string]string{fakeType: ""}, "the entry " + fakeType + " of authConfigMainOnlyFixtures has no reason"},
+		{"an entry for a type the golden has now", withFake, map[string]string{fakeType: "a reason", "githubConfig": "a reason"}, "the golden has an auth config struct for githubConfig now"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

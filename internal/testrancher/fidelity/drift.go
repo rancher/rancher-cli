@@ -228,8 +228,7 @@ const (
 
 // Causes of a known difference. Install is the cause of a difference that
 // comes from running the Rancher chart in a cluster instead of the single
-// container image; a helm-check run gives it to every new difference that the
-// downstream k3s version does not explain.
+// container image.
 const (
 	CauseRancher      = "rancher"
 	CauseKubernetes   = "kubernetes"
@@ -237,14 +236,9 @@ const (
 	CauseUndetermined = "undetermined"
 )
 
-// Profiles of a drift run: an upcoming minor compared with the community
-// goldens, or the helm-check, which boots the community pin's image with the
-// Rancher chart and compares it with the goldens recorded from the same
-// image.
-const (
-	ProfileUpcoming  = "upcoming"
-	ProfileHelmCheck = "helm-check"
-)
+// ProfileUpcoming is the profile of a drift run: an upcoming minor compared
+// with the community goldens.
+const ProfileUpcoming = "upcoming"
 
 var (
 	knownRulings = []string{RulingFakeFollows, RulingCLIChange, RulingExpectedAtGA, RulingNewerPatch, RulingRancherDefect}
@@ -538,8 +532,7 @@ type DriftConfig struct {
 	GoldenK3sImage  string
 	DownstreamImage string
 	OracleImage     string
-	// Profile is ProfileUpcoming, ProfileHelmCheck or empty, which means
-	// ProfileUpcoming.
+	// Profile is ProfileUpcoming or empty, which means ProfileUpcoming.
 	Profile string
 }
 
@@ -555,8 +548,7 @@ func (c DriftConfig) reportProfile() string {
 // mode is off. All set means on. Some but not all, or any set while goldens
 // are being recorded (update), is an error, and so is a missing
 // E2E_FIDELITY_MINOR. The profile variable is read only in drift mode: empty
-// means the upcoming profile, and a value other than upcoming or helm-check
-// is an error.
+// means the upcoming profile, and a value other than upcoming is an error.
 func DriftConfigFromEnv(getenv func(string) string, update bool) (DriftConfig, bool, error) {
 	var missing []string
 	for _, name := range driftVariables {
@@ -578,8 +570,8 @@ func DriftConfigFromEnv(getenv func(string) string, update bool) (DriftConfig, b
 		return DriftConfig{}, false, errors.New("drift mode needs E2E_FIDELITY_MINOR")
 	}
 	profile := getenv(EnvDriftProfile)
-	if profile != "" && profile != ProfileUpcoming && profile != ProfileHelmCheck {
-		return DriftConfig{}, false, fmt.Errorf("%s=%s is not %s or %s", EnvDriftProfile, profile, ProfileUpcoming, ProfileHelmCheck)
+	if profile != "" && profile != ProfileUpcoming {
+		return DriftConfig{}, false, fmt.Errorf("%s=%s is not %s", EnvDriftProfile, profile, ProfileUpcoming)
 	}
 	return DriftConfig{
 		Minor:           minor,
@@ -862,18 +854,11 @@ func Compare(known KnownFile, header Report, probes []ProbeRun, cliTests []CLITe
 				matched[idx] = true
 				continue
 			}
-			// A difference in a downstream probe whose downstream k3s differs
-			// from the goldens' comes from the k3s version: kubernetes in a
-			// helm-check run, undetermined in an upcoming run. Any other new
-			// difference is install in a helm-check run and rancher in an
-			// upcoming run.
+			// A difference in a downstream probe whose downstream k3s differs from the
+			// goldens' downstream k3s may come from the k3s version or from Rancher: its
+			// cause is undetermined. Any other new difference has the cause rancher.
 			cause := CauseRancher
-			switch {
-			case r.Profile == ProfileHelmCheck && pr.Downstream && r.DownstreamImage != r.GoldenK3sImage:
-				cause = CauseKubernetes
-			case r.Profile == ProfileHelmCheck:
-				cause = CauseInstall
-			case pr.Downstream && r.DownstreamImage != r.GoldenK3sImage:
+			if pr.Downstream && r.DownstreamImage != r.GoldenK3sImage {
 				cause = CauseUndetermined
 			}
 			r.New = append(r.New, NewDifference{

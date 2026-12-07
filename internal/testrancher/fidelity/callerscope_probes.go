@@ -112,7 +112,7 @@ func callerScopeProbes() []Probe {
 	}
 	for _, spec := range []string{"spec", "status.appliedSpec", "status.failedSpec"} {
 		for _, key := range []string{"displayName", "description", "fleetWorkspaceName", "internal",
-			"desiredAgentImage", "desiredAuthImage", "agentImageOverride", "agentEnvVars", "dockerRootDir",
+			"desiredAgentImage", "desiredAuthImage", "desiredAssetsImage", "agentImageOverride", "agentEnvVars", "dockerRootDir",
 			"defaultClusterRoleForProjectMembers", "defaultPodSecurityAdmissionConfigurationTemplateName",
 			"enableNetworkPolicy", "windowsPreferedCluster", "clusterSecrets.*",
 			"clusterAgentDeploymentCustomization", "fleetAgentDeploymentCustomization", "webhookDeploymentCustomization",
@@ -121,7 +121,7 @@ func callerScopeProbes() []Probe {
 			clusterShapeRules = append(clusterShapeRules, NormalizeRule{Path: spec + "." + key, Replace: "<value>"})
 		}
 	}
-	for _, key := range []string{"driver", "provider", "agentImage", "authImage", "appliedAgentEnvVars",
+	for _, key := range []string{"driver", "provider", "agentImage", "authImage", "assetsImage", "appliedAgentEnvVars",
 		"agentFeatures.*", "componentStatuses", "apiEndpoint", "serviceAccountTokenSecret", "caCert",
 		"capacity.*", "allocatable.*", "requested", "limits", "version.*",
 		"appliedEnableNetworkPolicy", "capabilities.*", "nodeVersion", "nodeCount", "linuxWorkerCount",

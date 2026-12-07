@@ -67,6 +67,8 @@ func TestDriftRefusesBeforeDocker(t *testing.T) {
 			"error: E2E_FIDELITY_DRIFT_REPORT=" + os.TempDir() + " is not a file path in an existing writable directory"},
 		{"report with a trailing slash", map[string]string{"E2E_FIDELITY_DRIFT": "1", "E2E_FIDELITY_MINOR": "2.16", "E2E_FIDELITY_DRIFT_REPORT": "/nonexistent-dir/"},
 			"is not a file path in an existing writable directory"},
+		{"a drift profile set by the caller", map[string]string{"E2E_FIDELITY_DRIFT": "1", "E2E_FIDELITY_MINOR": "2.16", "E2E_FIDELITY_DRIFT_PROFILE": "upcoming"},
+			"error: E2E_FIDELITY_DRIFT_PROFILE is set by scripts/e2e-fidelity; unset it"},
 	}
 	for _, name := range driftRefusedNames {
 		want := "error: " + name + " is set without E2E_FIDELITY_DRIFT=1; unset it"
@@ -112,7 +114,8 @@ func TestDriftRefusesBeforeDocker(t *testing.T) {
 		s.env = map[string]string{"E2E_FIDELITY_DRIFT": "0"}
 		res := s.run()
 		assert.NotContains(t, res.stderr, "E2E_FIDELITY_DRIFT")
-		assert.Equal(t, 97, res.code, "the run goes on to the community profile and stops at the docker stub")
+		assert.Equal(t, 1, res.code, "the run goes on to the community profile's helm boot and stops at its slot check")
+		assert.Contains(t, res.stderr, "error: could not read the containers' published ports from docker", "the docker stub refuses the slot check's read")
 	})
 	t.Run("E2E_FIDELITY_DRIFT=0 with a minor is not refused", func(t *testing.T) {
 		t.Parallel()
@@ -464,17 +467,6 @@ func TestDriftResult(t *testing.T) {
 			"the summary line is the last and only line, with disjoint counts")
 		assert.Contains(t, stderr, "DRIFT_REPORTED=1")
 		assert.False(t, dumped(calls), "no diagnostics dump for a reported result")
-	})
-
-	t.Run("a helm-check report names its profile on the summary line", func(t *testing.T) {
-		t.Parallel()
-		path := stubReport(t, func(r *Report) {
-			notClean(r)
-			r.Profile = ProfileHelmCheck
-		})
-		stdout, _, code, _ := run(t, 1, path)
-		assert.Equal(t, 3, code)
-		assert.Equal(t, "drift v2.16 (helm-check): new 2 (wait ran out 1), known 3, known no ruling 4, no longer seen 5, entries not checked 6, probes not checked 10, errored 7, failed CLI tests 8, suites with no probe 9; report "+path+"\n", stdout)
 	})
 
 	t.Run("a report with differences exits 3 whatever go test's status", func(t *testing.T) {

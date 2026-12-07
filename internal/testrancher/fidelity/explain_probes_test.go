@@ -647,3 +647,82 @@ func TestExplainBindingRequestsAreUnchanged(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(t, want, got)
 }
+
+// installSettingServer responds to the install-uuid setting with the status
+// and body, and to every other path with 404.
+func installSettingServer(status int, body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != installUUIDPath {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+// TestCaptureInstallIDStoresTheValueOrTheDefault asserts that the step stores
+// the setting's value under the install capture, and its default when the
+// value is empty or absent.
+func TestCaptureInstallIDStoresTheValueOrTheDefault(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		body string
+		want string
+	}{
+		"value set, default differs": {`{"value":"value-id","default":"default-id"}`, "value-id"},
+		"value set, no default":      {`{"value":"value-id"}`, "value-id"},
+		"value empty, default set":   {`{"value":"","default":"default-id"}`, "default-id"},
+		"no value, default set":      {`{"default":"default-id"}`, "default-id"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := installSettingServer(http.StatusOK, tc.body)
+			defer srv.Close()
+			captured := map[string]string{"downstream": testDownstream}
+			require.NoError(t, captureInstallID().Do(t.Context(), adminTarget(srv), captured))
+			assert.Equal(t, map[string]string{"downstream": testDownstream, installCapture: tc.want}, captured)
+		})
+	}
+}
+
+// TestCaptureInstallIDFailsOnAnUnreadableSetting asserts that a failed
+// request, a response other than 200 and a setting with neither a value nor a
+// default each fail the step with its own message and store nothing.
+func TestCaptureInstallIDFailsOnAnUnreadableSetting(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		srv  func(t *testing.T) *httptest.Server
+		want string
+	}{
+		"server unreachable": {closedServer, "reading the install-uuid setting: "},
+		"status 403": {func(*testing.T) *httptest.Server {
+			return installSettingServer(http.StatusForbidden, `{"message":"forbidden"}`)
+		}, "reading the install-uuid setting: status 403"},
+		"status 404": {func(*testing.T) *httptest.Server {
+			return installSettingServer(http.StatusNotFound, `{"message":"missing"}`)
+		}, "reading the install-uuid setting: status 404"},
+		"value and default empty": {func(*testing.T) *httptest.Server {
+			return installSettingServer(http.StatusOK, `{"value":"","default":""}`)
+		}, "the install-uuid setting has no value and no default"},
+		"neither field": {func(*testing.T) *httptest.Server {
+			return installSettingServer(http.StatusOK, `{}`)
+		}, "the install-uuid setting has no value and no default"},
+		"fields that are not strings": {func(*testing.T) *httptest.Server {
+			return installSettingServer(http.StatusOK, `{"value":5,"default":true}`)
+		}, "the install-uuid setting has no value and no default"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := tc.srv(t)
+			defer srv.Close()
+			captured := map[string]string{"downstream": testDownstream}
+			err := captureInstallID().Do(t.Context(), adminTarget(srv), captured)
+			require.ErrorContains(t, err, tc.want)
+			assert.Equal(t, map[string]string{"downstream": testDownstream}, captured, "a failed read stores nothing")
+		})
+	}
+}

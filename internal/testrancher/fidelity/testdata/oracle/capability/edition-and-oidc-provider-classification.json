@@ -1,14 +1,14 @@
 {
-  "oracleImage": "rancher/rancher:v2.15.3@sha256:3f3a50c6e49c1cf5b4673bef236e0f260f36055de4d073438e38c441dc97aa9b",
+  "oracleImage": "rancher/rancher-server:v2.16.0@sha256:ae86dc8a452b95e96cf4c9eddac995d81d4a744212b08740074f9622340dd628",
   "observations": [
     {
       "name": "edition",
       "status": 200,
       "contentType": "text/plain",
       "body": {
-        "GitCommit": "99ab89e90bf1d048f3f7acf7f05b132bf5a23a8e",
+        "GitCommit": "f8f1c1deec3b62634a6f68255858cfa7dc7f86c2",
         "RancherPrime": "false",
-        "Version": "v2.15.3"
+        "Version": "v2.16.0"
       }
     },
     {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -240,4 +241,29 @@ func safeConcatName(parts ...string) string {
 		return full[:57] + "-" + digest[:5]
 	}
 	return full[:56] + "-" + digest[:6]
+}
+
+// installCapture names the capture that stores the server's install id.
+const installCapture = "install"
+
+// captureInstallID reads the server's install-uuid setting as admin and
+// stores its value under installCapture. The install id differs per Rancher
+// install; a recorded value equal to it is written as the placeholder
+// {install}.
+func captureInstallID() Step {
+	return Step{Name: "install id", Do: func(ctx context.Context, tgt Target, captured map[string]string) error {
+		setting, status, err := adminJSON(ctx, tgt, http.MethodGet, installUUIDPath, "")
+		if err != nil {
+			return fmt.Errorf("reading the install-uuid setting: %w", err)
+		}
+		if status != http.StatusOK {
+			return fmt.Errorf("reading the install-uuid setting: status %d", status)
+		}
+		value := installUUIDValue(setting)
+		if value == "" {
+			return errors.New("the install-uuid setting has no value and no default")
+		}
+		captured[installCapture] = value
+		return nil
+	}}
 }

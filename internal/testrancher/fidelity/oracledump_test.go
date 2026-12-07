@@ -692,6 +692,7 @@ var inspectLines = []string{
 	`if [ "$(docker inspect --format '{{.State.Status}}' "${CONTAINER}" 2>/dev/null)" != "running" ]; then`,
 	`echo "error: the node container stopped (exit code $(docker inspect --format '{{.State.ExitCode}}' "${CONTAINER}" 2>/dev/null)); its last log lines:" >&2`,
 	`state="$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "${CONTAINER}" 2>/dev/null)" || return 0`,
+	`if [ "${1:-}" = "replacing" ] && { docker inspect --format '{{.Id}}' "${CONTAINER}" >/dev/null 2>&1 || docker inspect --format '{{.Id}}' "${K3S_CONTAINER}" >/dev/null 2>&1; }; then`,
 }
 
 var (
