@@ -128,7 +128,7 @@ func (f Facts) usableInstallID(now time.Time) (string, MissingReason) {
 // FactsFileName is the name of the facts file of a server: the first 32 hex
 // characters of the SHA-256 of its canonical URL, then .json. The name
 // holds nothing but the hash; it is the same on every path that reaches
-// the server and never carries a server entry's name.
+// the server and never carries a profile's name.
 func FactsFileName(canonicalURL string) string {
 	sum := sha256.Sum256([]byte(canonicalURL))
 	return hex.EncodeToString(sum[:])[:32] + ".json"

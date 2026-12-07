@@ -52,7 +52,7 @@ func TestOwnerRefusalForAUserEntryJoinsTheRegenerateChoiceAfterTheLogin(t *testi
 	for _, entry := range []string{"prod", "exec-login-r.ex"} {
 		ce := u.entryOwnerRefused(cfg, entry, "u-other", entry != "prod", true)
 		got := clierr.ExpandRemedies(ce.Message, "")
-		assert.Regexp(t, `; or regenerate the kubeconfig from a profile that has the login of 'u-abc12' with: rancher --profile <entry> kubeconfig --cluster 'c-1'`, got, entry)
+		assert.Regexp(t, `; or regenerate the kubeconfig from a profile that has the login of 'u-abc12' with: rancher --profile <name> kubeconfig --cluster 'c-1'`, got, entry)
 		assert.NotContains(t, got, ", or regenerate", entry)
 	}
 	user := u.entryOwnerRefused(cfg, "prod", "u-other", false, true)
@@ -67,8 +67,8 @@ func TestKubeconfigRemedyNamesAPlaceholderForAnEmptyCluster(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "rancher --profile 'prod' kubeconfig --cluster 'c-1'", clierr.RemedyOpenersToWord(kubeconfigRemedy("prod", "c-1").String()))
 	assert.Equal(t, "rancher --profile 'prod' kubeconfig --cluster '-c'", clierr.RemedyOpenersToWord(kubeconfigRemedy("prod", "-c").String()))
-	assert.Equal(t, "rancher --profile <entry> kubeconfig --cluster <id>", clierr.RemedyOpenersToWord(kubeconfigRemedy("", "").String()))
-	assert.Equal(t, "rancher --profile <name> kubeconfig --cluster 'c-1'", clierr.RemedyOpenersToWord(kubeconfigRemedyForNewEntry("c-1").String()))
+	assert.Equal(t, "rancher --profile <name> kubeconfig --cluster <id>", clierr.RemedyOpenersToWord(kubeconfigRemedy("", "").String()))
+	assert.Equal(t, "rancher --profile <new-name> kubeconfig --cluster 'c-1'", clierr.RemedyOpenersToWord(kubeconfigRemedyForNewEntry("c-1").String()))
 	assert.Equal(t, "rancher create kubeconfig --clusters <id> --apply --yes", clierr.ExpandRemedies(CreateKubeconfigRemedy("").String(), ""))
 	assert.Equal(t, "rancher create kubeconfig --clusters 'c-1' --apply --yes", clierr.ExpandRemedies(CreateKubeconfigRemedy("c-1").String(), ""))
 }
@@ -97,8 +97,8 @@ func TestNoTerminalLoginNamesTheCAFlagInsideTheCommand(t *testing.T) {
 	assert.Equal(t, "rancher auth login 'prod' --url 'https://r.example.com' --token-stdin", clierr.ExpandRemedies(own.command.String(), ""))
 
 	unnamed := NoTerminalLogin(cfg, "", "c-1", url, "", config.CASource{}, false)
-	assert.Equal(t, "<name> stands for a name of your choice", unnamed.Facts())
-	assert.Equal(t, "<name> stands for a name of your choice; pipe an API token to: "+unnamed.command.String(), unnamed.Instruction("pipe an API token"))
+	assert.Equal(t, "<new-name> stands for a name of your choice", unnamed.Facts())
+	assert.Equal(t, "<new-name> stands for a name of your choice; pipe an API token to: "+unnamed.command.String(), unnamed.Instruction("pipe an API token"))
 }
 
 // TestLoginRemedyKeepsTheDashedNameAfterTheDoubleDash asserts the sign-in
@@ -119,7 +119,7 @@ func TestTheRegenerateStepIsTheKubeconfigWithTheProfile(t *testing.T) {
 	t.Parallel()
 	got := RegenerateSteps(func(words clierr.CommandWord) clierr.Command { return clierr.FileCommandIn("/d", words) }, "prod", "c-1")
 	assert.Equal(t, "rancher --config '/d' --profile 'prod' kubeconfig --cluster 'c-1'", got.String())
-	assert.Equal(t, "rancher --profile <entry> kubeconfig --cluster <id>", RegenerateSteps(clierr.FileCommand, "", "").String())
+	assert.Equal(t, "rancher --profile <name> kubeconfig --cluster <id>", RegenerateSteps(clierr.FileCommand, "", "").String())
 }
 
 // TestRevocationWarningNamesTheOwnerTheSequenceLogsInAs asserts the warning

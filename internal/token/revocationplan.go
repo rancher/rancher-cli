@@ -793,7 +793,7 @@ func (d *Deletion) revokeTLSRemedy(it *revocationItem) tlstrust.Remedy {
 			"a Rancher administrator who deletes the token sets it to the server's CA in their own environment"
 	case it.ref != nil && it.ref.Kind == TokenKindV3:
 		r.CA = clierr.Text("; a Rancher administrator who deletes the token needs that CA saved for their own profile at this server; "+config.CAFileMeaning,
-			clierr.Lead("; run: "), clierr.NewCommand(config.SetServerCAWords).Placeholder("<profile>").FlagText(config.CAFileFlag))
+			clierr.Lead("; run: "), clierr.NewCommand(config.SetServerCAWords).Placeholder("<name>").FlagText(config.CAFileFlag))
 	case fromVariable:
 		r.CA = "; the CA came from " + config.EnvCACert + " - set it to the server's CA before the recovery steps"
 	default:

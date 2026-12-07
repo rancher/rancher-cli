@@ -62,7 +62,7 @@ func TestKubeconfigWritesTheUserOfItsProfile(t *testing.T) {
 			notice: func(dir string) string {
 				return "kubectl's exec plugin will refuse this kubeconfig: profile 'prod-c-1' has the login of Rancher user 'u-prod-c-1', and this exec block names user 'u-prod' with --user-id; " +
 					"pipe an API token of 'u-prod' to: rancher --config '" + dir + "' auth login 'prod-c-1' --token-stdin; " +
-					"or regenerate the kubeconfig from a profile that has the login of 'u-prod' with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
+					"or regenerate the kubeconfig from a profile that has the login of 'u-prod' with: rancher --config '" + dir + "' --profile <name> kubeconfig --cluster 'c-1'"
 			}},
 		{name: "a run with no profile, the plugin login of the token's user answers",
 			setup: recordsSetup{envURL: recordsURL, envToken: true, cfg: pluginOnly, loggedIn: []string{"exec-login-r"}, identity: "u-exec-login-r"},
@@ -179,8 +179,8 @@ func TestKubeconfigRefusesANameAuthGetTokenRefuses(t *testing.T) {
 			assert.Equal(t, clierr.CodeValidation, ce.Code)
 			host := tc.url[len("https://"):]
 			assert.Equal(t, "the kubeconfig's --name '"+host+"-c-1' would start with '"+tc.prefix+"', which auth get-token refuses; "+
-				"<name> stands for a name of your choice; "+tc.caClause+"to log in under a profile of another name, pipe an API token to: rancher --config '"+dir+"' auth login <name> --url '"+tc.url+"'"+tc.caFlag+" --token-stdin; "+
-				"then write this kubeconfig again with: rancher --config '"+dir+"' --profile <name> kubeconfig --cluster 'c-1'",
+				"<new-name> stands for a name of your choice; "+tc.caClause+"to log in under a profile of another name, pipe an API token to: rancher --config '"+dir+"' auth login <new-name> --url '"+tc.url+"'"+tc.caFlag+" --token-stdin; "+
+				"then write this kubeconfig again with: rancher --config '"+dir+"' --profile <new-name> kubeconfig --cluster 'c-1'",
 				runtime.IO{RemedyDir: dir}.ExpandText(ce.Message))
 		})
 	}

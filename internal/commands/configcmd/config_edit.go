@@ -293,17 +293,17 @@ func credentialStoreOffense(before, after string) string {
 	case after == "":
 		return "credentialStore removed (no command removes a declaration; a different --config starts a fresh directory)"
 	case before == "":
-		return clierr.Text("credentialStore set; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any",
+		return clierr.Text("credentialStore set; <new-name> stands for a name of your choice; log out the other profiles and kubectl logins first when there are any",
 			clierr.Lead("; use: "), loginWithStore(after))
 	default:
-		return clierr.Text("credentialStore changed; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any",
+		return clierr.Text("credentialStore changed; <new-name> stands for a name of your choice; log out the other profiles and kubectl logins first when there are any",
 			clierr.Lead("; use: "), loginWithStore(after))
 	}
 }
 
 // loginWithStore is the login that names the credential store after.
 func loginWithStore(after string) clierr.Command {
-	return clierr.NewCommand("auth login").Placeholder("<name>").FlagValue("--credential-store", after)
+	return clierr.NewCommand("auth login").Placeholder("<new-name>").FlagValue("--credential-store", after)
 }
 
 // editedVersionOffense is the refusal of an edited buffer whose YAML

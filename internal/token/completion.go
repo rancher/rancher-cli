@@ -29,7 +29,7 @@ func (legacyTokenCmd) LiveSource() completion.Source { return tokencomplete.Auth
 
 // CompletionTarget is the server and CA the legacy token command would
 // connect with for the line being completed: --server, which it requires,
-// never the current server entry, and --cacerts. It gives none when the line
+// never the default profile, and --cacerts. It gives none when the line
 // has --skip-verify: completion offers nothing there.
 func (legacyTokenCmd) CompletionTarget(cfg *config.Config, req completion.Request) (server, caPEM string, ok bool) {
 	if tailBool(req.Tail, legacyTokenCmd{}.Describe().Flags, "skip-verify") {

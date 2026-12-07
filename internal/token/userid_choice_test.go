@@ -333,9 +333,9 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; "+
 			"run kubectl once in a terminal and sign in as 'user-carol'; the token it keeps lasts until it expires; "+
-			"<name> stands for a name of your choice; or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
-			"rancher auth login <name> --url '"+x.serverID()+"' --token-stdin; "+
-			"or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster <id>", msg)
+			"<new-name> stands for a name of your choice; or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
+			"rancher auth login <new-name> --url '"+x.serverID()+"' --token-stdin; "+
+			"or write the kubeconfig again from a profile that has a login with: rancher --profile <name> kubeconfig --cluster <id>", msg)
 	})
 }
 

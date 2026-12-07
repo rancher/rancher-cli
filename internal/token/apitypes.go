@@ -26,11 +26,11 @@ type Token struct {
 	// serialized.
 	fresh *freshToken
 	// binding is what a cache record for this credential is written with:
-	// the config entry it belongs to and that entry's cache binding id,
-	// both read in the same config load that produced the credential. It
-	// travels with the token rather than being looked up at the cache
-	// write, where a second load could pair this credential with the id of
-	// a login that replaced it since. Never serialized.
+	// the profile or kubectl login it belongs to and its cache binding id, both
+	// read in the same config load that produced the credential. It travels
+	// with the token rather than being looked up at the cache write, where a
+	// second load could pair this credential with the id of a login that
+	// replaced it since. Never serialized.
 	binding config.CacheBinding
 	// loginToken is the login token the call that built this Token holds:
 	// the stored login, or the login the call created. The install id

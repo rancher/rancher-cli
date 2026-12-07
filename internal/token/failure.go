@@ -423,9 +423,9 @@ func leavesNothing(d clierr.LoginFailureDetails) bool {
 	return d.CredentialRecovery == nil && d.ConfigRecovery == nil
 }
 
-// recoveryText joins the recovery for every token this operation may have
-// left behind with the local credential's and the config entry's own
-// recovery text.
+// recoveryText joins the recovery for every token this operation may have left
+// behind with the local credential's recovery text and the own recovery text of
+// the profile or kubectl login.
 func recoveryText(d clierr.LoginFailureDetails, server string, persisted bool, again loginAgain) string {
 	var parts []string
 	for _, f := range fatesOf(d) {
@@ -492,15 +492,15 @@ func credentialHoldText(cr *clierr.CredentialRecovery, server string) string {
 	return fmt.Sprintf("the %s entry for %s has this login's token", cr.Backend, server)
 }
 
-// configRecoveryText names the entry that could not be restored; the
-// command that removes it rides ConfigRecovery itself. An empty command means
-// it was left out because the entry name cannot be printed, which the text
-// says.
+// configRecoveryText names the profile or kubectl login that could not be
+// restored; the command that removes it rides ConfigRecovery itself. An empty
+// command means it was left out because the name cannot be printed, which the
+// text says.
 func configRecoveryText(cr *clierr.ConfigRecovery) string {
 	if cr == nil {
 		return ""
 	}
-	text := fmt.Sprintf("the config entry %s could not be restored to its prior state", cr.Entry)
+	text := fmt.Sprintf("the %s could not be restored to its prior state", config.EntryLabel(cr.Entry))
 	if cr.Command == "" {
 		return clierr.WithLeftOutNote(text)
 	}

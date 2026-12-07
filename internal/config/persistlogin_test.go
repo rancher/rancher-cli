@@ -323,7 +323,7 @@ func TestPersistRollsBackOnEveryErrorCarryingCommit(t *testing.T) {
 
 // TestPersistKeepsACreatedEntryWhenTheCallerCannotClearTheStore is the one
 // exception to removal on create: a possiblyCommitted create keeps the
-// entry so `auth logout <entry>` has something to address, and the caller
+// entry so `auth logout <name>` has something to address, and the caller
 // reports credentialRecovery. The caller revokes the credential on every
 // failure, so the kept entry must not name a token: it is written back
 // with URL, trust, and provenance only, as a logout handle.

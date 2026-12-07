@@ -33,9 +33,9 @@ import (
 const bindingStampFileName = "cachebinding-stamp"
 
 // randomIDLen is the length in hex characters of the two random values
-// this file generates: the directory's binding stamp and a server entry's
-// cache binding id. 128 bits each, so neither is guessable and two draws
-// never collide in practice.
+// this file generates: the directory's binding stamp and the
+// cache binding id of a profile or kubectl login. 128 bits each, so neither is
+// guessable and two draws never collide in practice.
 const randomIDLen = 32
 
 // BindingStampPath is the directory's binding stamp file.
@@ -45,9 +45,9 @@ func BindingStampPath(dir string) string { return filepath.Join(dir, bindingStam
 // lower-case hex.
 func newBindingStamp() (string, error) { return randomHex(randomIDLen / 2) }
 
-// newCacheBindingID generates a server entry's cache binding id: 128
-// random bits in lower-case hex. A random value rather than a per-entry
-// counter, which would restart when `auth delete-profile` removes the
+// newCacheBindingID generates the cache binding id of a profile or kubectl
+// login: 128 random bits in lower-case hex. A random value rather than a
+// per-entry counter, which would restart when `auth delete-profile` removes the
 // profile and a later login recreates it.
 func newCacheBindingID() (string, error) { return randomHex(randomIDLen / 2) }
 
@@ -313,7 +313,7 @@ func (b CacheBinding) forUser(userID, authConfig string) CacheBinding {
 // answering for it, the plugin-created login, or an interactive sign-in.
 // It is bound to entry, to the token-reuse setting, and, while the setting
 // is on, exactly to the server's plugin login entries; not to the other
-// entries for the server, nor to the current server, which that lookup
+// profiles at the server, nor to the default profile, which that lookup
 // never reads. For a user entry the plugin login entries are those that
 // record the user of the call (--user-id) or, with none, the user the entry
 // records, and, with authConfig, either that auth config or none; with
@@ -429,9 +429,9 @@ func CacheBindingForOwner(dir string, cfg *Config, server, userID, authConfig st
 // with no config load: for a non-empty entry, a record made from that
 // entry's own credential by a call that identified it, with the given id;
 // for an empty one, a record of a call that identifies no entry, made
-// while the directory had no entry for the server, no current server and
-// the setting off. Production code builds its bindings from a config
-// load.
+// while the directory had no profile or kubectl login for the server, no
+// default profile and the setting off. Production code builds its bindings from
+// a config load.
 func CacheBindingForTest(dir, entry, bindingID string) CacheBinding {
 	if entry == "" {
 		return CacheBinding{dir: dir, kind: recordServer, listed: true, currentBound: true, reuseBound: true, built: true}
@@ -590,11 +590,11 @@ func (e *CacheStoreChangedError) Is(target error) bool { return target == ErrCac
 // carry the entry's current id. A resolution that fails refuses too. A
 // binding no constructor built has nothing to compare, and the write
 // itself refuses it. A binding bound to no entry has nothing to compare
-// either: its record is served only while the directory has no entry for
-// the server, so no credential of an entry can be stale in it. Nor does
-// one whose store was never read - a lazy store no credential call has
-// resolved - since no copy was read to be stale. A store whose
-// resolution failed, and a named source that is empty, refuse.
+// either: its record is served only while the directory has no profile or
+// kubectl login for the server, and no credential of a profile or kubectl login
+// can be stale in it. Nor does one whose store was never read - a lazy store no
+// credential call has resolved - since no copy was read to be stale. A store
+// whose resolution failed, and a named source that is empty, refuse.
 func (b CacheBinding) CheckStore() error {
 	if !b.built || (b.entry.name == "" && len(b.list) == 0) {
 		return nil
@@ -655,8 +655,7 @@ func (b CacheBinding) Paused() bool { return b.PausedEntry() != "" }
 // hold the entry - one not bound to a list - gives the zero binding, since
 // its record would not be bound to the entry its credential came from, and
 // so does a list the call's lookup now refuses: a login that added a
-// second plugin login entry for the server of a call that identifies a
-// user entry.
+// second kubectl login for the server of a call that identifies a user entry.
 func (b CacheBinding) withWritten(written *Config, name string, paused bool) CacheBinding {
 	s, ok := written.LookupEntry(name)
 	if !b.built || !ok || !b.listed {

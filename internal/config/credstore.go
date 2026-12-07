@@ -66,9 +66,9 @@ var keyringObserverFn func(op string)
 // tests; it is a no-op in production (keyringObserverFn is nil by default).
 func SetKeyringObserverForTest(fn func(op string)) { keyringObserverFn = fn }
 
-// ServerRef identifies a server entry at the credential-store boundary: the
-// config-entry name (the storage key for file/keychain backends) plus the
-// server URL (required by the exec helper protocol, which is keyed on
+// ServerRef identifies a profile or kubectl login at the credential-store
+// boundary: the config-entry name (the storage key for file/keychain backends)
+// plus the server URL (required by the exec helper protocol, which is keyed on
 // canonical URL + name). Callers always have both in scope.
 type ServerRef struct {
 	Name string
@@ -505,7 +505,7 @@ func (f *fileStore) SetToken(ref ServerRef, token string) error {
 
 // SetTokenWithOutcome is SetToken reporting what the write did. A read or
 // decode failure refuses the write outright: without the parsed map the
-// write would drop every other server's entry, so the file is left as it
+// write would drop every other stored token, so the file is left as it
 // was and the prior token is unknown. The caller's prior classification is
 // ignored: this store's prior is the entry in the file it just read, and
 // the file is the only place it can restore.

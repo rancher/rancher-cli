@@ -105,5 +105,5 @@ func TestKubeconfigReservedNameRefusalLeavesOutTheStepsForAClusterThatCannotBePr
 		})
 	}
 	message := clierr.ExpandRemedies(ReservedNameRefusalForTest(name, "c-1", recordsURL), "")
-	assert.Contains(t, message, "pipe an API token to: rancher auth login <name> --url 'https://r.example.com' --token-stdin; then write this kubeconfig again with: rancher --profile <name> kubeconfig --cluster 'c-1'")
+	assert.Contains(t, message, "pipe an API token to: rancher auth login <new-name> --url 'https://r.example.com' --token-stdin; then write this kubeconfig again with: rancher --profile <new-name> kubeconfig --cluster 'c-1'")
 }

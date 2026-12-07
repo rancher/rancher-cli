@@ -30,7 +30,7 @@ type logoutCmd struct {
 // NewLogout builds `auth logout` (local): delete the stored login token
 // for a server and the exec-credential cache records its login made, then
 // revoke on the server the tokens among them the CLI created and can prove
-// it created (token.DeleteAndRecord). Keeps the server config entries;
+// it created (token.DeleteAndRecord). Keeps the profiles and kubectl logins;
 // `auth delete-token` remains for clearing cache entries outside a logout.
 func NewLogout(dir string) runtime.Command {
 	return NewLogoutFor(dir, config.Selection{})

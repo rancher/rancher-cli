@@ -2,7 +2,7 @@
 # that CA into the config's server entry (login.go), which is what a later
 # `auth get-token --server ...` call borrows (token.go's own resolveConn)
 # when RANCHER_CLI_CACERT is unset, as it is for that call below. The call
-# names the entry with --name <entry>-<cluster>: only a call that names its
+# names the entry with --name <profile>-<cluster>: only a call that names its
 # entry or its user is answered by a stored login.
 # `auth delete-token --all` clears only the exec-credential cache, never the
 # stored login credential - that asymmetry is what makes the cold token create

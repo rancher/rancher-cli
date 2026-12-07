@@ -281,7 +281,7 @@ func (in serverInput) positional() string {
 	return in.leaf.args[0]
 }
 
-// entryURL returns the URL of the server entry called name, or "".
+// entryURL returns the URL of the profile called name, or "".
 func (in serverInput) entryURL(name string) string {
 	if in.cfg == nil {
 		return ""
@@ -290,7 +290,7 @@ func (in serverInput) entryURL(name string) string {
 }
 
 // currentURL returns the URL of the entry the run uses when no entry is
-// named: the profile of the selection, else the current server entry; or "".
+// named: the profile of the selection, else the default profile; or "".
 func (in serverInput) currentURL() string {
 	if in.cfg == nil {
 		return ""

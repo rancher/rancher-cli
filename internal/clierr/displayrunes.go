@@ -27,7 +27,7 @@ import (
 // NotPrintable covers it with these runes.
 //
 // The callers' rule: output.Printable removes these runes from displayed
-// text, a new server entry name may not hold them, a user id the CLI did
+// text, a new profile name may not hold them, a user id the CLI did
 // not validate goes into error, hint, warning and recovery text through
 // IDText, which shows the id with these runes and any invalid byte as
 // escapes, and each value in the details lines of an error is shown the same

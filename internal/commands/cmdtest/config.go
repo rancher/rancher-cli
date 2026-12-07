@@ -20,7 +20,7 @@ import (
 )
 
 // CAPem1 and CAPem2 are two distinct, syntactically shaped CA PEM values
-// for tests that compare or swap a server entry's CA.
+// for tests that compare or swap a profile's CA.
 const (
 	CAPem1 = "-----BEGIN CERTIFICATE-----\nMIIB...one\n-----END CERTIFICATE-----\n"
 	CAPem2 = "-----BEGIN CERTIFICATE-----\nMIIB...two\n-----END CERTIFICATE-----\n"

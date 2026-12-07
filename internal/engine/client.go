@@ -527,10 +527,10 @@ type ServerEditionProvider interface {
 }
 
 // StoredLoginNamer is implemented by a ClusterClientFactory that knows which
-// stored login its requests use: the name of the server entry whose stored
+// stored login its requests use: the name of the profile whose stored
 // token is the bearer. The name is empty when the bearer comes from
-// RANCHER_CLI_TOKEN or RANCHER_CLI_URL names a server other than the current
-// entry's, since no stored login is then in use.
+// RANCHER_CLI_TOKEN or RANCHER_CLI_URL names a server other than the
+// profile's, since no stored login is then in use.
 type StoredLoginNamer interface {
 	StoredLoginName() (string, error)
 }

@@ -102,8 +102,8 @@ func (c listProfilesCmd) Execute(_ context.Context, _ runtime.Input, _ runtime.P
 func renderProfileList(l profileList, now time.Time) clierr.Filtered {
 	var b clierr.Builder
 	if len(l.Profiles) == 0 {
-		b.WriteString(clierr.Text("no profiles; <name> stands for a name of your choice and <url> for the address of your Rancher server",
-			clierr.Lead("; log in with: "), clierr.NewCommand(config.LoginWords).Placeholder("<name>").FlagText(" --url <url>")) + "\n")
+		b.WriteString(clierr.Text("no profiles; <new-name> stands for a name of your choice and <url> for the address of your Rancher server",
+			clierr.Lead("; log in with: "), clierr.NewCommand(config.LoginWords).Placeholder("<new-name>").FlagText(" --url <url>")) + "\n")
 	} else {
 		writeProfileTable(&b, l.Profiles, true, l.DefaultProfile, now)
 	}

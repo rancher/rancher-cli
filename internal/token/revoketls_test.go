@@ -201,7 +201,7 @@ func tlsRevokeRows() []tlsRevokeRow {
 				x := stubV3Fixture(t, newV3Stub(t, 0, 0))
 				return x, x.req(DeleteForLogout, "prod"), stubV3Name
 			},
-			caEntry:    "; a Rancher administrator who deletes the token needs that CA saved for their own profile at this server; " + config.CAFileMeaning + "; run: " + clierr.ExpandRemedies(clierr.NewCommand(config.SetServerCAWords).Placeholder("<profile>").FlagText(config.CAFileFlag).String(), "") + unknownAuthorityTail,
+			caEntry:    "; a Rancher administrator who deletes the token needs that CA saved for their own profile at this server; " + config.CAFileMeaning + "; run: " + clierr.ExpandRemedies(clierr.NewCommand(config.SetServerCAWords).Placeholder("<name>").FlagText(config.CAFileFlag).String(), "") + unknownAuthorityTail,
 			caVariable: "; the CA came from RANCHER_CLI_CACERT in this command's environment - a Rancher administrator who deletes the token sets it to the server's CA in their own environment" + unknownAuthorityTail,
 		},
 	}

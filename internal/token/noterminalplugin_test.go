@@ -57,10 +57,9 @@ func errorMessage(t *testing.T, stderr string) string {
 // call without a terminal gets when its --name stands for one of the exec
 // plugin's own login entries, which auth login refuses: with token reuse
 // off (nothing of that entry is read) and on (that entry holds no login),
-// the message names a login of a new entry, that entry made current and
-// the kubeconfig written again, and following the three commands as
-// printed, a token piped and no terminal, makes the regenerated exec
-// entry's call succeed.
+// the message names a login of a new profile and the kubeconfig written again,
+// and following the two commands as printed, a token piped and no terminal,
+// makes the call of the regenerated exec block succeed.
 func TestNoTerminalRemedyForAPluginLoginEntryNameWorks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the words are split by a POSIX shell, the one the remedies are quoted for")
@@ -123,15 +122,15 @@ func TestNoTerminalRemedyForAPluginLoginEntryNameWorks(t *testing.T) {
 			}
 			require.NotEmpty(t, login, msg)
 			require.NotEmpty(t, kubeconfig, "the kubeconfig is written again from it: %s", msg)
-			assert.Contains(t, kubeconfig, " --profile <name> kubeconfig ", "the remedy names the new entry with --profile for that one run")
+			assert.Contains(t, kubeconfig, " --profile <new-name> kubeconfig ", "the remedy names the new entry with --profile for that one run")
 			assert.NotContains(t, msg, "auth login '"+config.ExecLoginPrefix)
 
 			for _, c := range []string{login} {
-				words := shellWords(t, strings.ReplaceAll(c, "<name>", "mine"))
+				words := shellWords(t, strings.ReplaceAll(c, "<new-name>", "mine"))
 				_, stderr, err := runCLI(t, seed+"\n", words[1:]...)
 				require.NoError(t, err, "%s: %s", c, stderr)
 			}
-			out, stderr, err := runCLI(t, "", shellWords(t, strings.ReplaceAll(kubeconfig, "<name>", "mine"))[1:]...)
+			out, stderr, err := runCLI(t, "", shellWords(t, strings.ReplaceAll(kubeconfig, "<new-name>", "mine"))[1:]...)
 			require.NoError(t, err, stderr)
 			kc, err := clientcmd.Load([]byte(out))
 			require.NoError(t, err)

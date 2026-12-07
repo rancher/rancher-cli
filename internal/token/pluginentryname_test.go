@@ -125,7 +125,7 @@ func TestPluginLoginEntryNameLengthIsBounded(t *testing.T) {
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeValidation, ce.Code)
 			assert.Equal(t, "the kubectl login for this server would have a name of 455 characters, and the credential store accepts at most 454; "+
-				"<name> stands for a name of your choice; to log in under a shorter name, pipe an API token of 'user-carol' to: rancher auth login <name> --url '"+x.serverID()+"' --token-stdin", msg)
+				"<new-name> stands for a name of your choice; to log in under a shorter name, pipe an API token of 'user-carol' to: rancher auth login <new-name> --url '"+x.serverID()+"' --token-stdin", msg)
 			assert.NotContains(t, notices.String(), "Enter username", "nothing is signed in")
 			login, _ := x.stored(name)
 			assert.Empty(t, login, "nothing is stored")
@@ -178,7 +178,7 @@ func TestPluginLoginRefusesAHostThatPrintsAsAnotherNameBeforeAnySignIn(t *testin
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	assert.Equal(t, "the server URL's host holds U+200B, which is removed when a name is printed; the exec plugin cannot create a kubectl login for it; "+
-		"<url> stands for the server's address; <name> stands for a name of your choice; to log in under a name of your own, pipe an API token to: rancher auth login <name> --url '<url>' --token-stdin", msg)
+		"<url> stands for the server's address; <new-name> stands for a name of your choice; to log in under a name of your own, pipe an API token to: rancher auth login <new-name> --url '<url>' --token-stdin", msg)
 	assert.Equal(t, msg, output.Printable(msg), "the text holds nothing a printer removes")
 	assert.NotContains(t, msg, host)
 	assert.NotContains(t, msg, "ab.invalid")
@@ -200,7 +200,7 @@ func TestPluginLoginRefusesAHostThatIsNotValidUTF8(t *testing.T) {
 	ce, msg := refusal(t, err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
 	assert.Equal(t, "the server URL's host is not valid UTF-8; the exec plugin cannot create a kubectl login for it; "+
-		"<url> stands for the server's address; <name> stands for a name of your choice; to log in under a name of your own, pipe an API token to: rancher auth login <name> --url '<url>' --token-stdin", msg)
+		"<url> stands for the server's address; <new-name> stands for a name of your choice; to log in under a name of your own, pipe an API token to: rancher auth login <new-name> --url '<url>' --token-stdin", msg)
 	assert.NotContains(t, msg, "\xff")
 	assert.Zero(t, tr.calls.Load(), "no request is made")
 }
@@ -291,8 +291,8 @@ func TestPluginLoginRefusesTheSuffixedNameWhenAnotherServerHoldsTheDerivedOne(t 
 func TestPluginLoginHostRefusalPutsTheInlineCAClauseAfterTheUrlClause(t *testing.T) {
 	const pem = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"
 	const head = "the server URL's host holds U+200B, which is removed when a name is printed; the exec plugin cannot create a kubectl login for it; " +
-		"<url> stands for the server's address; <name> stands for a name of your choice; "
-	const tail = " and --cacert needs a file; " + config.CAFileMeaning + "; to log in under a name of your own, pipe an API token to: rancher auth login <name> --url '<url>' --cacert <file> --token-stdin"
+		"<url> stands for the server's address; <new-name> stands for a name of your choice; "
+	const tail = " and --cacert needs a file; " + config.CAFileMeaning + "; to log in under a name of your own, pipe an API token to: rancher auth login <new-name> --url '<url>' --cacert <file> --token-stdin"
 	for name, tc := range map[string]struct {
 		from config.CASource
 		want string

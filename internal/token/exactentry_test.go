@@ -631,7 +631,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			entries:   []rowEntry{prod, {name: "prod-eu", url: otherServerURL, user: "bob"}},
 			flagName:  "prod-eu-c-test",
 			wantCode:  clierr.CodeConflict,
-			wantMsg:   []string{"to use 'prod-eu', regenerate the kubeconfig from it: if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'", "regenerate it from a profile or kubectl login at that server with: " + clierr.RancherOwnProfile + " --profile <entry> kubeconfig --cluster 'c-test'"},
+			wantMsg:   []string{"to use 'prod-eu', regenerate the kubeconfig from it: if it has no login, run: " + clierr.RancherOwnProfile + " auth login 'prod-eu'", "regenerate it from a profile or kubectl login at that server with: " + clierr.RancherOwnProfile + " --profile <name> kubeconfig --cluster 'c-test'"},
 			noNetwork: true,
 			mutation:  "offer only the route through an entry at the call's URL",
 		},

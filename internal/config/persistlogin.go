@@ -223,8 +223,8 @@ func writeStep(step string, cfg *Config) error {
 // own write fails - a warning it reports, or a state it names.
 func WriteStep(step string, cfg *Config) error { return writeStep(step, cfg) }
 
-// PersistLoginCredential persists a login credential and its server entry
-// under the config lock, metadata first, then the credential commit, then
+// PersistLoginCredential persists a login credential and its profile or plugin
+// login under the config lock, metadata first, then the credential commit, then
 // the outcome handling: on a nil-error commit nothing more is written (a
 // pending trust write excepted); on an error-carrying commit the entry is
 // removed (create) or restored to its snapshot (update), and a failed
@@ -1094,7 +1094,7 @@ func rollbackFailed(out *PersistLoginOutcome, name string, snap *Server, werr, p
 		// that cannot be printed leaves the command empty.
 		Command: recoveryCommand(name).Field(),
 	}
-	return fmt.Errorf("%w (restoring the config entry also failed: %v)", primary, werr)
+	return fmt.Errorf("%w (restoring %s also failed: %v)", primary, EntryLabel(name), werr)
 }
 
 // recoveryCommand is the command that removes entry name after a failed

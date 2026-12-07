@@ -468,7 +468,7 @@ func fromHelperStateError(typed bool, policy string) error {
 	if !typed {
 		return clierr.New(clierr.CodeValidation, clierr.Text(
 			"--from-helper needs the profile name as the argument: it records the user of the credential the helper has under that name",
-			clierr.Lead("; run: "), clierr.NewCommand(config.LoginWords).Placeholder("<name>").FlagText(" --url <url>").Flag("--from-helper")))
+			clierr.Lead("; run: "), clierr.NewCommand(config.LoginWords).Placeholder("<new-name>").FlagText(" --url <url>").Flag("--from-helper")))
 	}
 	if _, ok := config.HelperExecutable(policy); !ok {
 		return clierr.New(clierr.CodeValidation, fmt.Sprintf(

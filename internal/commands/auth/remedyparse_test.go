@@ -32,7 +32,7 @@ type parsedCommand struct {
 func parseRemedyCommand(t *testing.T, dir, command string) parsedCommand {
 	t.Helper()
 	text := clierr.ExpandRemedies(command, " --config "+clierr.ShellQuote(dir))
-	text = strings.NewReplacer("<file>", "/etc/ca.pem", "<name>", "x", "<url>", "https://r.example.com", "<cluster-id>", "c-1").Replace(text)
+	text = strings.NewReplacer("<file>", "/etc/ca.pem", "<name>", "x", "<new-name>", "x", "<url>", "https://r.example.com", "<cluster-id>", "c-1").Replace(text)
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", `printf '%s\n' `+text)
 	cmd.Env = testfs.EnvWithoutGit()
 	out, err := cmd.Output()

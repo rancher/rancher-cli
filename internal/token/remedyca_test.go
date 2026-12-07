@@ -21,13 +21,13 @@ import (
 	"github.com/rancher/rancher-cli/internal/token"
 )
 
-// loginCommandOf is the auth login a remedy text names, with <name> filled
+// loginCommandOf is the auth login a remedy text names, with <new-name> filled
 // as name and <file> as file, split into words as a shell would.
 func loginCommandOf(t *testing.T, text, dir, name, file string) []string {
 	t.Helper()
 	for _, c := range remedyCommands(rt.IO{RemedyDir: dir}.ExpandText(text)) {
 		if strings.Contains(c, " auth login ") {
-			return shellWords(t, strings.ReplaceAll(strings.ReplaceAll(c, "<name>", name), "<file>", file))
+			return shellWords(t, strings.ReplaceAll(strings.ReplaceAll(c, "<new-name>", name), "<file>", file))
 		}
 	}
 	t.Fatalf("no auth login in %q", text)

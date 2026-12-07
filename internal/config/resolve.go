@@ -246,7 +246,8 @@ const (
 	CASourceFlag
 	// CASourceVariable is RANCHER_CLI_CACERT.
 	CASourceVariable
-	// CASourceEntry is the CA saved on a server entry in config.yaml.
+	// CASourceEntry is the CA saved on a profile or kubectl login in
+	// config.yaml.
 	CASourceEntry
 	// CASourceLoginFlag is the --cacert of auth login, which the remedy of
 	// a failed login repeats.
@@ -254,7 +255,7 @@ const (
 )
 
 // CASource is where a connection's CA came from: the kind, and for a
-// server entry its name.
+// profile or kubectl login its name.
 type CASource struct {
 	Kind  CASourceKind
 	Entry string
@@ -265,8 +266,8 @@ type Effective struct {
 	ServerName string
 	URL        string
 	CA         string
-	// CASource is where CA came from: RANCHER_CLI_CACERT, the current
-	// server entry, the profiles at the server RANCHER_CLI_URL names (a run
+	// CASource is where CA came from: RANCHER_CLI_CACERT, the default
+	// profile, the profiles at the server RANCHER_CLI_URL names (a run
 	// that names no profile), or none - also none when a RANCHER_CLI_URL
 	// that names another server cleared the entry's CA and no profile is at
 	// that server.
@@ -282,7 +283,7 @@ type Effective struct {
 	// token), or when the entry has no such command.
 	LoginRemedy clierr.Command
 	// URLErr is the refusal of URL (credhelper.CheckServerURL), naming the
-	// variable or the server entry it came from; nil for a usable URL. The
+	// variable or the profile it came from; nil for a usable URL. The
 	// connection is resolved as usual beside it; Effective returns it as its
 	// error and a caller of EffectiveConnection checks it before it uses URL.
 	URLErr error
@@ -302,7 +303,7 @@ type Effective struct {
 	// DanglingDefault is the name the default has when it names no entry,
 	// for the NO_DEFAULT_PROFILE message; empty otherwise.
 	DanglingDefault string
-	// noTokenFrom is the config whose current server's entry has no stored
+	// noTokenFrom is the config whose default profile has no stored
 	// credential, kept for UnfinishedChange and NoStoredToken; nil
 	// otherwise. The change record is read only when a caller builds the
 	// "not logged in" error, never here: the exec plugin takes this branch
@@ -319,7 +320,7 @@ type Effective struct {
 func (e Effective) NoStoredToken() bool { return e.noTokenFrom != nil }
 
 // UnfinishedChange is what the "not logged in" error says about an
-// unfinished store change when the current server's entry has no stored
+// unfinished store change when the default profile has no stored
 // credential, and nothing otherwise. Call it only where that error is
 // built: it reads the change record when config.yaml names one.
 func (e Effective) UnfinishedChange() UnfinishedChange {
@@ -364,8 +365,8 @@ func (c *Config) EffectiveConnection() Effective {
 }
 
 // EffectiveConnectionFor is EffectiveConnection for a run with a selection:
-// the entry it names takes the place of the default. A name that no server entry has
-// leaves the server empty; Effective reports the error.
+// the profile it names takes the place of the default. A name that no profile
+// has leaves the server empty; Effective reports the error.
 func (c *Config) EffectiveConnectionFor(sel Selection) Effective {
 	eff, _, _, _ := c.connection(sel)
 	return eff
@@ -444,7 +445,7 @@ func (c *Config) connection(sel Selection) (eff Effective, name string, s Server
 }
 
 // tlsRemedyFor words a certificate failure for an ordinary command that
-// connects with eff: the CA is saved on the current server entry or comes
+// connects with eff: the CA is saved on the default profile or comes
 // from RANCHER_CLI_URL's server alone, and RANCHER_CLI_CACERT may have
 // supplied it. With no URL nothing connects, so the wording stays zero.
 func tlsRemedyFor(eff Effective) tlstrust.Remedy {

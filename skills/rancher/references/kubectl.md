@@ -10,11 +10,11 @@ the file works for this user on this machine only, and moving the directory
 means writing its kubeconfigs again. Every command the plugin and `rancher
 kubeconfig` print as a remedy that reads a config directory names that
 directory with `--config` (`rancher schema` reads none). When the cluster has the Authorized Cluster Endpoint
-enabled, the file also carries direct contexts (`<entry>-fqdn`, or one
-`<entry>-<node>` per control-plane node) and makes one current; the proxy
-context `<entry>` is always present, so `--context <entry>` is the
+enabled, the file also carries direct contexts (`<profile>-fqdn`, or one
+`<profile>-<node>` per control-plane node) and makes one current; the proxy
+context `<profile>` is always present, so `--context <profile>` is the
 fallback when the direct endpoint is unreachable from where you run.
-The exec block's `--name <entry>-<cluster>` picks the profile or kubectl
+The exec block's `--name <profile>-<cluster>` picks the profile or kubectl
 login (a login the kubectl exec plugin keeps for itself, under `pluginLogins`) whose login is used; profiles and kubectl logins for one URL as
 different users stay apart. A login stored
 with `rancher auth login` answers the plugin only when the exec block names it,
@@ -25,9 +25,9 @@ one kubectl login for the URL it uses that kubectl login, whatever its user; wit
 token reuse on and none it signs in and saves one; otherwise it signs in and
 keeps only the cluster token - with several kubectl logins and a
 terminal, at every kubectl call. To use a stored login,
-add `--name <entry>-<cluster>` to the exec block (changes nothing else), or
+add `--name <profile>-<cluster>` to the exec block (changes nothing else), or
 regenerate the kubeconfig with
-`rancher --profile <entry> kubeconfig --cluster <id>` (`--profile` picks the
+`rancher --profile <name> kubeconfig --cluster <id>` (`--profile` picks the
 profile for that one run and changes nothing for other processes). The plugin
 never takes the server from a profile or kubectl login: `--server` or
 `RANCHER_CLI_URL` is required (`VALIDATION`).
@@ -79,7 +79,7 @@ neither `--name` nor `--user-id`, to add one of them), then names a token of tha
 user, made through the call's auth config, piped to `auth login`, then
 `rancher kubeconfig`. With no `--name` no remedy names `--config`. No refusal names `create kubeconfig`: for a kubeconfig that
 carries no token, a person with a working profile can run
-`rancher --profile <profile> create kubeconfig`. `--name` values starting with `user-id:` are
+`rancher --profile <name> create kubeconfig`. `--name` values starting with `user-id:` are
 reserved.
 Cached credentials: `rancher auth list-tokens` (a TOKEN column names each
 record's token; STATE says `not in use`, and JSON `inUse` is false with

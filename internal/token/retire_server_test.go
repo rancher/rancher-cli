@@ -43,7 +43,7 @@ func TestRetireSkipsARecordOfAnotherServer(t *testing.T) {
 	assert.Equal(t, other.Ref.Name, recs[0].Ref.Name)
 	assert.Nil(t, recs[0].LastAttempt)
 	require.Len(t, rep.Warnings, 1)
-	assert.Contains(t, rep.Warnings[0], "https://old.ex:9443, which this entry no longer names")
+	assert.Contains(t, rep.Warnings[0], "https://old.ex:9443, which this profile or kubectl login no longer names")
 	assert.Contains(t, rep.Warnings[0], "rancher auth login 'recover-old.ex-9443' --url 'https://old.ex:9443'")
 }
 
@@ -119,7 +119,7 @@ func TestRetireKeepsARecordOfAServerThatCannotBeUsed(t *testing.T) {
 	name := clierr.ShellQuote(other.Ref.Name)
 	require.NotEmpty(t, other.UserID)
 	owner := clierr.ShellQuote(other.UserID)
-	assert.Equal(t, "the superseded token "+other.Ref.String()+" was not retired: it is a token of <unusable URL>, which this entry no longer names; "+
+	assert.Equal(t, "the superseded token "+other.Ref.String()+" was not retired: it is a token of <unusable URL>, which this profile or kubectl login no longer names; "+
 		"the server recorded for token "+name+" cannot be used: it is not a valid URL; the token stays on the server that issued it; "+
 		"delete it there as user "+owner+" while signed in to that server: "+clierr.Rancher+" delete token "+name+" --apply --yes", rep.Warnings[0])
 	assert.NotContains(t, rep.Warnings[0], "auth login")

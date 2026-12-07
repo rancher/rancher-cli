@@ -87,7 +87,7 @@ func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, s
 			continue
 		case rec.Server != "" && config.CanonicalServerIdentity(rec.Server) != server:
 			rep.Kept = append(rep.Kept, rec)
-			rep.Warnings = append(rep.Warnings, keptWarning(rec, rec.Server, "it is a token of "+config.DisplayServerURL(rec.Server)+", which this entry no longer names"))
+			rep.Warnings = append(rep.Warnings, keptWarning(rec, rec.Server, "it is a token of "+config.DisplayServerURL(rec.Server)+", which this profile or kubectl login no longer names"))
 			continue
 		case rec.Ref.Kind == TokenKindV3:
 			rep.Kept = append(rep.Kept, rec)

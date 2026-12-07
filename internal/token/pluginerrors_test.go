@@ -478,7 +478,7 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 		{name: "an --auth-provider that is not the entry's recorded one", err: userCheck{authConfig: "corp-ldap", entry: "prod", entryAuthConfig: "local", clusterID: clusterID}.entryAuthConfigMismatch(cfg),
 			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "set --auth-provider 'local' in the exec block"},
 		{name: "a sign-in as another user, checked against the entry's recorded user", err: byEntry.pluginSignInRefused("u-other"),
-			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "set --name in the exec block to an entry of the user who signed in",
+			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "set --name in the exec block to a profile or kubectl login of the user who signed in",
 			says: []string{"records user '" + user + "'"}},
 		{name: "a sign-in as another user, checked against --user-id", err: userCheck{userID: user, clusterID: clusterID}.pluginSignInRefused("u-other"),
 			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "sign in as '" + user + "'"},

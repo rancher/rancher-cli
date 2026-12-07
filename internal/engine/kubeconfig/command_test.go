@@ -500,7 +500,7 @@ func (f stubFactory) ImpersonatedCluster(ctx context.Context, id string, _ engin
 }
 
 // TestKubeconfigDirectFQDNContextIsCurrent asserts the fqdn direct context:
-// one extra cluster and context named <entry>-fqdn with the endpoint's CA,
+// one extra cluster and context named <profile>-fqdn with the endpoint's CA,
 // current, sharing the one exec user entry, and provideClusterInfo set.
 func TestKubeconfigDirectFQDNContextIsCurrent(t *testing.T) {
 	t.Parallel()

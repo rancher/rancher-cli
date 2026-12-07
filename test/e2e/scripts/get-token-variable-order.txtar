@@ -32,7 +32,7 @@ stderr 'no terminal'
 
 # A flag beats the variable: a CA that does not fit fails the call even
 # though the variable would have fit. The --name identifies the entry by
-# its <entry>-<cluster> form. The call is not served from the cache slot
+# its <profile>-<cluster> form. The call is not served from the cache slot
 # the call above wrote.
 ! exec rancher auth get-token --server $TEST_RANCHER_URL --cluster c-test --name e2e-c-test --cacert wrong-ca.pem
 stderr 'TLS_TRUST'

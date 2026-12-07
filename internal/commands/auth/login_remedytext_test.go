@@ -151,7 +151,7 @@ func FixedCommandRemedies(t *testing.T) []FixedCommandRemedy {
 	_, err = resolveLoginTarget(&config.Config{Profiles: map[string]config.Server{}}, "", "", "")
 	add("nothing stored", asClierr(t, err).Message, ExpectedCommand{" auth login --url <url>", nil})
 	_, err = urlLoginTarget(&config.Config{Profiles: map[string]config.Server{}}, "", "https://[::1]:1", "")
-	add("a name cannot be derived", asClierr(t, err).Message, ExpectedCommand{" auth login <name> --url <url>", name})
+	add("a name cannot be derived", asClierr(t, err).Message, ExpectedCommand{" auth login <new-name> --url <url>", name})
 
 	logoutBoth := []ExpectedCommand{{" auth logout <name>", name}, {" auth logout --all", nil}}
 	_, err = (&logoutCmd{dir: dir}).Execute(t.Context(), cmdtest.Input{Flag: map[string]bool{"all": true}, Pos: []string{"prod"}}, ui.Discard())

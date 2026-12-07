@@ -257,10 +257,10 @@ type SupersededToken struct {
 	LastAttempt *RevokeOutcome `json:"lastAttempt,omitempty"`
 }
 
-// PriorEntry is the complete pre-write snapshot of a server entry, carried
-// so an operator can rebuild trust and URL by hand when the entry could
-// not be restored. CA is the exact stored value, byte for byte; the text
-// projection names only its shape.
+// PriorEntry is the complete pre-write snapshot of a profile or kubectl login
+// record, carried so an operator can rebuild trust and URL by hand when the
+// entry could not be restored. CA is the exact stored value, byte for byte; the
+// text projection names only its shape.
 type PriorEntry struct {
 	URL                 string            `json:"url"`
 	CA                  string            `json:"ca,omitempty"`

@@ -598,9 +598,9 @@ func TestConfigEditRejectsAnyCredentialStoreChange(t *testing.T) {
 		want                string
 	}{
 		{name: "set on an undeclared directory", after: "credentialStore: file\n",
-			want: "credentialStore set; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'file'"},
+			want: "credentialStore set; <new-name> stands for a name of your choice; log out the other profiles and kubectl logins first when there are any; use: " + clierr.RancherOwnProfile + " auth login <new-name> --credential-store 'file'"},
 		{name: "changed", before: "credentialStore: keychain\n", after: "credentialStore: exec:vault\n",
-			want: "credentialStore changed; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any; use: " + clierr.RancherOwnProfile + " auth login <name> --credential-store 'exec:vault'"},
+			want: "credentialStore changed; <new-name> stands for a name of your choice; log out the other profiles and kubectl logins first when there are any; use: " + clierr.RancherOwnProfile + " auth login <new-name> --credential-store 'exec:vault'"},
 		{name: "removed", before: "credentialStore: keychain\n",
 			want: "credentialStore removed (no command removes a declaration; a different --config starts a fresh directory)"},
 		{name: "left as it was, spelled another way", before: "credentialStore: file\n", after: "credentialStore: \"file\"\n"},

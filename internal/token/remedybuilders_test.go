@@ -445,15 +445,15 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 	const other = "https://other.example.com"
 	const pemCA = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"
 	newEntry := func(ca string) string {
-		login := "<name> stands for a name of your choice; pipe an API token to: rancher auth login <name> --url '" + other + "' --cacert '/etc/rancher/other-ca.pem' --token-stdin"
+		login := "<new-name> stands for a name of your choice; pipe an API token to: rancher auth login <new-name> --url '" + other + "' --cacert '/etc/rancher/other-ca.pem' --token-stdin"
 		if ca == pemCA {
 			// The kubectl login records the CA inline; the exec entry
 			// carries the call's server's CA, not this one.
-			login = "<name> stands for a name of your choice; kubectl login 'exec-login-o' carries the CA inline in config.yaml and --cacert needs a file; " + config.CAFileMeaning + "; " +
-				"pipe an API token to: rancher auth login <name> --url '" + other + "' --cacert <file> --token-stdin"
+			login = "<new-name> stands for a name of your choice; kubectl login 'exec-login-o' carries the CA inline in config.yaml and --cacert needs a file; " + config.CAFileMeaning + "; " +
+				"pipe an API token to: rancher auth login <new-name> --url '" + other + "' --cacert <file> --token-stdin"
 		}
 		return "create a profile there, since auth login does not accept the names of kubectl logins; " + login +
-			"; then rancher --profile <name> kubeconfig --cluster 'c-1'"
+			"; then rancher --profile <new-name> kubeconfig --cluster 'c-1'"
 	}
 	const switchNote = ""
 	for _, tc := range []struct {
@@ -468,7 +468,7 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 			", but this call runs for https://r.example.com and no profile or kubectl login is at that server; correct --name or --server in the exec block, or " + newEntry(pemCA) + switchNote},
 		{"an entry at the call's URL", true, "/etc/rancher/other-ca.pem", "the exec block names kubectl login 'exec-login-o', which is at " + other +
 			", but this call runs for https://r.example.com; correct --name or --server in the exec block; or to use 'exec-login-o', " + newEntry("/etc/rancher/other-ca.pem") +
-			"; to use https://r.example.com, regenerate it from a profile or kubectl login at that server with: rancher --profile <entry> kubeconfig --cluster 'c-1'" + switchNote},
+			"; to use https://r.example.com, regenerate it from a profile or kubectl login at that server with: rancher --profile <name> kubeconfig --cluster 'c-1'" + switchNote},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -486,6 +486,7 @@ func TestAPluginLoginEntryAtAnotherURLGetsANewEntryLogin(t *testing.T) {
 			require.True(t, ok, "got %v", err)
 			assert.Equal(t, clierr.CodeConflict, ce.Code)
 			assert.Equal(t, tc.want, clierr.ExpandRemedies(ce.Message, ""))
+			requireOnePlaceholderPerProfile(t, ce.Message)
 		})
 	}
 }

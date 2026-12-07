@@ -212,7 +212,7 @@ func TestRetireKeptV3RecordNamesTheAdministratorsDelete(t *testing.T) {
 		pasted    bool
 	}{
 		{"a pasted login", "it waits for a login the CLI creates, and this login's token was pasted", rec, true},
-		{"a record of another server", "it is a token of https://old.ex, which this entry no longer names",
+		{"a record of another server", "it is a token of https://old.ex, which this profile or kubectl login no longer names",
 			config.SupersededToken{Ref: ref, UserID: "user-a", ExpiresAt: rec.ExpiresAt, SupersededAt: rec.SupersededAt, Server: "https://old.ex"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

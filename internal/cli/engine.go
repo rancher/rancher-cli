@@ -121,7 +121,7 @@ func (f *clientFactory) withConfig(cfg *config.Config, afterResolve func(config.
 	return f
 }
 
-// withSelection makes the factory resolve the server entry the selection
+// withSelection makes the factory resolve the profile the selection
 // names, in place of the default.
 func (f *clientFactory) withSelection(sel config.Selection) *clientFactory {
 	f.selection = sel
@@ -419,10 +419,10 @@ func engineEdition(e provider.Edition) engine.Edition {
 	return engine.EditionUnknown
 }
 
-// StoredLoginName implements engine.StoredLoginNamer: the current server
-// entry's name when its stored token is the bearer, "" when
+// StoredLoginName implements engine.StoredLoginNamer: the name of the
+// profile the run uses when its stored token is the bearer, "" when
 // RANCHER_CLI_TOKEN supplies the bearer or RANCHER_CLI_URL names another
-// server (which clears the entry's name).
+// server (which clears the profile's name).
 func (f *clientFactory) StoredLoginName() (string, error) {
 	eff, err := f.resolve()
 	if err != nil {

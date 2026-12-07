@@ -13,6 +13,6 @@ import (
 // last.
 func TestEditRestrictionOffensesAreCompleteCommands(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "credentialStore set; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any; use: "+
-		clierr.RancherOwnProfile+" auth login <name> --credential-store 'file'", credentialStoreOffense("", "file"))
+	assert.Equal(t, "credentialStore set; <new-name> stands for a name of your choice; log out the other profiles and kubectl logins first when there are any; use: "+
+		clierr.RancherOwnProfile+" auth login <new-name> --credential-store 'file'", credentialStoreOffense("", "file"))
 }

@@ -18,7 +18,7 @@ const maxRedirects = 10
 // keeps the bearer, so following one across origins would hand
 // credentials to a server the pinned CA was never meant to vouch for. The
 // wording names only the two origins: the same policy guards Rancher and
-// identity-provider dials, so it must not point at a server entry.
+// identity-provider dials, so it must not point at a profile.
 //
 // Every refusal is a structured, non-retryable GENERIC error, including the
 // hop cap and an unusable redirect target: the error adapters preserve a

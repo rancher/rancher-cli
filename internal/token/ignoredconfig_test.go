@@ -324,8 +324,8 @@ func TestTheNoTerminalRefusalInADirectoryOfAnotherVersionNamesItsSteps(t *testin
 			{"a named exec block", interactiveLoginRequired("local", false), noTerminalCall{name: "prod-c-1", serverURL: url, clusterID: "c-1", userID: "u-abc12"},
 				clierr.CodeAuth, true, "to log in without a terminal, pipe an API token of Rancher user 'u-abc12' to: rancher auth login 'prod' --url '" + url + "' --token-stdin", ""},
 			{"the legacy form", interactiveLoginRequired("local", false), noTerminalCall{serverURL: url, clusterID: "c-1", shim: true},
-				clierr.CodeAuth, true, "to log in without a terminal, pipe an API token to: rancher auth login <name> --url '" + url + "' --token-stdin",
-				"; then write the kubeconfig with: rancher --profile <name> kubeconfig --cluster 'c-1'"},
+				clierr.CodeAuth, true, "to log in without a terminal, pipe an API token to: rancher auth login <new-name> --url '" + url + "' --token-stdin",
+				"; then write the kubeconfig with: rancher --profile <new-name> kubeconfig --cluster 'c-1'"},
 			{"an auth config this CLI cannot sign in with", unsupported, noTerminalCall{name: "prod-c-1", serverURL: url, clusterID: "c-1"},
 				clierr.CodeCapabilityUnsupported, false, "to log in with an API token, pipe it to: rancher auth login 'prod' --url '" + url + "' --token-stdin", ""},
 		} {
@@ -348,7 +348,7 @@ func TestTheNoTerminalRefusalInADirectoryOfAnotherVersionNamesItsSteps(t *testin
 				require.Contains(t, message, opening)
 				steps := message[strings.Index(message, opening):]
 				assert.NotContains(t, message, "a profile that has a login")
-				assert.NotContains(t, message, "<entry>")
+				assert.NotContains(t, message, "stands for the profile's name")
 				if strings.HasPrefix(body, "version: 3") {
 					assert.Contains(t, message, "a newer release of the CLI wrote it")
 					assert.Contains(t, message, "run the newer release that wrote it")
@@ -364,7 +364,7 @@ func TestTheNoTerminalRefusalInADirectoryOfAnotherVersionNamesItsSteps(t *testin
 				assert.Contains(t, message, tc.login)
 				if tc.kubeconfig != "" {
 					assert.True(t, strings.HasSuffix(message, tc.kubeconfig), message)
-					assert.Contains(t, message, "<name> stands for a name of your choice")
+					assert.Contains(t, message, "<new-name> stands for a name of your choice")
 				} else {
 					assert.NotContains(t, message, "rancher --profile")
 				}

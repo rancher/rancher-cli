@@ -49,7 +49,7 @@ func remedyCommands(text string) []string {
 
 // placeholderValues fill the placeholders a remedy names for a value the
 // operator chooses.
-var placeholderValues = strings.NewReplacer("<entry>", "x", "<name>", "x", "<id>", "c-1", "<cluster>", "c-1",
+var placeholderValues = strings.NewReplacer("<name>", "x", "<new-name>", "y", "<id>", "c-1", "<cluster>", "c-1",
 	"<cluster-id>", "c-1", "<url>", "https://r.example.com", "<file>", "/etc/rancher/ca.pem")
 
 // manifestCommand is what the schema manifest says about one command.
@@ -266,7 +266,7 @@ func TestRemediesNameADashedEntryAfterTheDoubleDash(t *testing.T) {
 			commands := remedyCommands(expanded)
 			require.Len(t, commands, len(want), expanded)
 			for i, command := range commands {
-				if !strings.Contains(command, "<name>") && want[i] != string(config.EditWords) {
+				if !strings.Contains(command, "<name>") && !strings.Contains(command, "<new-name>") && want[i] != string(config.EditWords) {
 					assert.True(t, strings.HasSuffix(command, " -- '-x'") || strings.Contains(command, " -- '-x' "), command)
 				}
 				ran, configDir, _ := parseWithTree(t, shellWords(t, placeholderValues.Replace(command)))

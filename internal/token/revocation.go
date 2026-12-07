@@ -114,8 +114,8 @@ type Deletion struct {
 	// LeftCache lists, under auth logout of a profile, the keys (as auth
 	// delete-token takes them) of the unexpired cache records at the profile's
 	// server that no entry's logout selects: the records with an empty list,
-	// which belong to no server entry, and the owner records whose owner no usable
-	// entry records.
+	// which belong to no profile or kubectl login, and the owner records whose
+	// owner no usable entry records.
 	LeftCache []string
 	// Notices are the delete's notices for the command's warnings.
 	Notices []string

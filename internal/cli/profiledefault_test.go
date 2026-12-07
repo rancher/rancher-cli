@@ -149,7 +149,7 @@ func TestEveryCommandThatActsWithAProfileFailsWithNoDefaultProfileOrNotLoggedIn(
 	}{
 		{"no entry", config.Config{}, clierr.CodeNotLoggedIn, []string{"auth login --url <url>"}, []string{"set-default-profile"}, 0},
 		{"one exec plugin login entry", cfgOf("", entries(config.ExecLoginPrefix+"x")), clierr.CodeNotLoggedIn, []string{"is a kubectl login, and auth login does not accept its name"}, []string{"set-default-profile"}, 0},
-		{"two plugin login entries", cfgOf("", entries(config.ExecLoginPrefix+"x", config.ExecLoginPrefix+"y")), clierr.CodeNotLoggedIn, []string{"only kubectl logins, and auth login does not accept their names", "auth login <name> --url <url>"}, []string{"set-default-profile"}, 0},
+		{"two kubectl logins", cfgOf("", entries(config.ExecLoginPrefix+"x", config.ExecLoginPrefix+"y")), clierr.CodeNotLoggedIn, []string{"only kubectl logins, and auth login does not accept their names", "auth login <new-name> --url <url>"}, []string{"set-default-profile"}, 0},
 		{"entries and no default", cfgOf("", entries("alpha", "beta")), clierr.CodeNoDefaultProfile, []string{"no default profile; the profiles are alpha, beta; name one with --profile <name>", "auth set-default-profile <name>", "auth login <name> --default"}, nil, 2},
 		{"a default that names no entry", cfgOf("ghost", entries("alpha", "beta")), clierr.CodeNoDefaultProfile, []string{"the default is 'ghost', and no profile has that name", "the profiles are alpha, beta"}, nil, 2},
 		{"twelve entries", cfgOf("", entries(many...)), clierr.CodeNoDefaultProfile, []string{"and 2 more"}, nil, 10},

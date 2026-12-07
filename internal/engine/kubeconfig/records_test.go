@@ -41,7 +41,7 @@ func (c countingStore) GetToken(ref config.ServerRef) (string, error) {
 }
 
 // recordsSetup is one directory for a kubeconfig run: its config, the
-// entries with a stored login, each recording its owner as u-<entry>
+// entries with a stored login, each recording its owner as u-<profile>
 // unless unowned and the auth config in authConfig when it is set, and the
 // session's variables.
 type recordsSetup struct {
@@ -250,7 +250,7 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 			want: func(dir string) string {
 				return "kubectl's exec plugin will refuse this kubeconfig: profile 'prod-c-1' has the login of Rancher user 'u-prod-c-1', and this exec block names user 'u-prod' with --user-id; " +
 					"pipe an API token of 'u-prod' to: rancher --config '" + dir + "' auth login 'prod-c-1' --token-stdin; " +
-					"or regenerate the kubeconfig from a profile that has the login of 'u-prod' with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
+					"or regenerate the kubeconfig from a profile that has the login of 'u-prod' with: rancher --config '" + dir + "' --profile <name> kubeconfig --cluster 'c-1'"
 			}},
 		{name: "an entry named <current>-<id> answered by the plugin's login entry", setup: recordsSetup{cfg: withReuse(prodCurrent(map[string]config.Server{"prod": prodOfUser, "prod-c-1": prodOfUser, "exec-login-r": plugin})), loggedIn: []string{"prod", "exec-login-r"}, unowned: true},
 			want: func(string) string {
@@ -273,7 +273,7 @@ func TestKubeconfigNoticesFollowTheExecPluginsLookup(t *testing.T) {
 				return "kubectl's exec plugin will refuse this kubeconfig: the exec block names profile 'prod-c-1', which is at https://other.example.com, but this call runs for " + recordsURL +
 					"; correct --name or --server in the exec block; or to use 'prod-c-1', regenerate the kubeconfig from it: if it has no login, run: rancher --config '" + dir + "' auth login 'prod-c-1'; " +
 					"then rancher --config '" + dir + "' --profile 'prod-c-1' kubeconfig --cluster 'c-1'; " +
-					"to use " + recordsURL + ", regenerate it from a profile or kubectl login at that server with: rancher --config '" + dir + "' --profile <entry> kubeconfig --cluster 'c-1'"
+					"to use " + recordsURL + ", regenerate it from a profile or kubectl login at that server with: rancher --config '" + dir + "' --profile <name> kubeconfig --cluster 'c-1'"
 			}},
 		{name: "two user entries with logins answer no call that names none", setup: recordsSetup{envURL: recordsURL, envToken: true,
 			cfg: config.Config{Profiles: map[string]config.Server{"a": {URL: recordsURL}, "b": {URL: recordsURL}}}, loggedIn: []string{"a", "b"}},

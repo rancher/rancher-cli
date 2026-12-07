@@ -12,7 +12,7 @@ import (
 // names another server.
 const RecoverySequenceAssumption = "assumes RANCHER_CLI_URL and RANCHER_CLI_TOKEN are unset; with RANCHER_CLI_TOKEN set, or RANCHER_CLI_URL naming another server, its --profile step is refused"
 
-// RecoveryEntryName is the server entry the recovery sequence logs in
+// RecoveryEntryName is the profile the recovery sequence logs in
 // under: recover-<host>, with -<port> appended when the URL names one, and
 // every colon replaced by a dash so the name never reads as a URL
 // fragment. It is a convention in the rendered text, not a reserved

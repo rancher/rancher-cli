@@ -37,7 +37,7 @@ func BaseURL(serverURL string) string {
 func RequireLogin(eff config.Effective) error {
 	if eff.URL == "" {
 		// Config-aware when the inventory is present: after a logout the
-		// server entries survive, and every command routed through this
+		// profiles survive, and every command routed through this
 		// factory should answer with the re-login shortcut, not the
 		// blank-machine wording (falls back to it when truly blank).
 		return config.ErrNoServerFor(eff.KnownProfiles, eff.KnownPluginLogins, eff.ServersWithCA, eff.DanglingDefault)

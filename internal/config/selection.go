@@ -139,12 +139,12 @@ func (c *Config) ErrUnknownProfile(sel Selection) *clierr.Error {
 	pluginHead := head + "; " + clierr.ShellQuote(pluginName) + " is a kubectl login, which auth status does not check"
 	pluginLead := clierr.Lead("; the stored credential of a kubectl login is cleared with: ")
 	if len(names) == 0 {
-		login := clierr.NewCommand(LoginWords).Placeholder("<name>").FlagText(" --url <url>")
+		login := clierr.NewCommand(LoginWords).Placeholder("<new-name>").FlagText(" --url <url>")
 		has := "the config directory has no profile yet"
 		if len(c.PluginLogins) > 0 {
 			has = "the config directory has only kubectl logins"
 		}
-		tail := "; " + has + "; <name> stands for a name of your choice and <url> for the address of your Rancher server"
+		tail := "; " + has + "; <new-name> stands for a name of your choice and <url> for the address of your Rancher server"
 		if plugin {
 			return clierr.New(clierr.CodeNotFound, clierr.Text(pluginHead, pluginLead, LogoutHintFor(pluginName), tail, clierr.Lead("; create one with: "), login))
 		}

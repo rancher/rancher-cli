@@ -127,7 +127,7 @@ func TestLookupStoredLoginOutcomes(t *testing.T) {
 
 // TestNoTerminalLoginNamesTheEntryTheKubeconfigIdentifies asserts which
 // entry the no-terminal login names: the identified entry; for a --name
-// of the form <entry>-<cluster> that identifies none, <entry>, so one
+// of the form <profile>-<cluster> that identifies none, <profile>, so one
 // login serves every cluster's kubeconfig; else the --name; and never a
 // name auth login refuses or one registered at another URL.
 func TestNoTerminalLoginNamesTheEntryTheKubeconfigIdentifies(t *testing.T) {
@@ -145,9 +145,9 @@ func TestNoTerminalLoginNamesTheEntryTheKubeconfigIdentifies(t *testing.T) {
 		{name: "the identified entry", callName: "prod-c-1", cfg: &config.Config{Profiles: map[string]config.Server{"prod-c-1": {URL: url}}}, want: "'prod-c-1'", named: true},
 		{name: "a --name of another form", callName: "mine", want: "'mine'", named: true},
 		{name: "the entry part registered elsewhere names the --name", callName: "prod-c-1", cfg: &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}, want: "'prod-c-1'", named: true},
-		{name: "the --name registered elsewhere", callName: "prod", cfg: &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}, want: "<name>"},
-		{name: "the legacy shim's slot", callName: config.LegacyCachePrefix + "alice", shim: true, want: "<name>"},
-		{name: "no --name", want: "<name>"},
+		{name: "the --name registered elsewhere", callName: "prod", cfg: &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}}, want: "<new-name>"},
+		{name: "the legacy shim's slot", callName: config.LegacyCachePrefix + "alice", shim: true, want: "<new-name>"},
+		{name: "no --name", want: "<new-name>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -158,7 +158,7 @@ func TestNoTerminalLoginNamesTheEntryTheKubeconfigIdentifies(t *testing.T) {
 				assert.Equal(t, got.command, got.Hint())
 			} else {
 				assert.Empty(t, got.Hint())
-				assert.Equal(t, "<name> stands for a name of your choice", got.Facts())
+				assert.Equal(t, "<new-name> stands for a name of your choice", got.Facts())
 			}
 		})
 	}
@@ -206,9 +206,9 @@ func TestGetTokenStoreConflictNamesTheRegenerateSteps(t *testing.T) {
 }
 
 // TestGetTokenStoreConflictStepsNameTheEntryPartOfTheName asserts the
-// conflict's regenerate steps name the <entry> of a --name of the form
-// <entry>-<cluster> when no entry by either name is registered: the entry
-// the kubeconfig was written from.
+// conflict's regenerate steps name the <profile> of a --name of the form
+// <profile>-<cluster> when neither name is a saved profile: the profile the
+// kubeconfig was written from.
 func TestGetTokenStoreConflictStepsNameTheEntryPartOfTheName(t *testing.T) {
 	keyring.MockInit()
 	t.Setenv(config.EnvToken, "")

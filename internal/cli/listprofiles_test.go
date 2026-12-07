@@ -369,8 +369,8 @@ func TestTheProfileListOfEachDirectoryState(t *testing.T) {
 		assert.Empty(t, env.Data.PluginLogins)
 		assert.Equal(t, "", env.Data.DefaultProfile)
 		text, _ := f.list(t, "")
-		assert.Contains(t, text, "no profiles; <name> stands for a name of your choice and <url> for the address of your Rancher server; log in with: rancher ")
-		assert.Contains(t, text, " auth login <name> --url <url>\n")
+		assert.Contains(t, text, "no profiles; <new-name> stands for a name of your choice and <url> for the address of your Rancher server; log in with: rancher ")
+		assert.Contains(t, text, " auth login <new-name> --url <url>\n")
 	})
 	t.Run("a null document", func(t *testing.T) {
 		f := newListFixture(t, "null\n")

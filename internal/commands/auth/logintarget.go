@@ -89,7 +89,7 @@ func resolveLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarg
 	return loginTarget{}, cerr
 }
 
-// entryLoginTarget is the target of a login to an entry already registered:
+// entryLoginTarget is the target of a login to a profile already saved:
 // its URL and saved CA, and RANCHER_CLI_CACERT where it applies to that URL.
 // An entry whose stored URL is unusable (it holds userinfo or an @ after the
 // host, or does not parse; only a hand-edited config.yaml can make one) is
@@ -129,7 +129,7 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 		if strings.Contains(name, ":") {
 			return loginTarget{}, clierr.New(clierr.CodeValidation,
 				clierr.Text("a profile name cannot be derived from an IPv6 address; pass an explicit name",
-					clierr.Lead(": "), clierr.NewCommand("auth login").Placeholder("<name>").FlagText(" --url <url>")))
+					clierr.Lead(": "), clierr.NewCommand("auth login").Placeholder("<new-name>").FlagText(" --url <url>")))
 		}
 		// With colons refused above, a derived name cannot land in the
 		// legacy: or user-id: namespace, but a host can begin with
@@ -184,9 +184,10 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 		}
 	}
 	// With no --cacert the login connects with RANCHER_CLI_CACERT where it
-	// applies to this URL. The variable is never saved, so the entry keeps
+	// applies to this URL. The variable is never saved, so the profile keeps
 	// caSelector, and a failure of that connection is the variable's, not
-	// the entry's: no trust prompt, and no "already registered" pointer.
+	// the profile's: no trust prompt, and no message that points to a plain
+	// login of the saved profile.
 	variable := ""
 	if cacert == "" {
 		variable = config.EnvCACertFor(canonical)

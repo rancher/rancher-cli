@@ -18,7 +18,7 @@ import (
 func TestEntryOnOtherServerErrorNamesTheRefusalOfAnUnusableURL(t *testing.T) {
 	t.Parallel()
 	const rawAt = "it holds an @ after the host, which usually means a password with a /, ? or # in it"
-	const route = "; to use https://r.example.com, regenerate it from a profile or kubectl login at that server with: rancher --profile <entry> kubeconfig --cluster 'c-1'"
+	const route = "; to use https://r.example.com, regenerate it from a profile or kubectl login at that server with: rancher --profile <name> kubeconfig --cluster 'c-1'"
 	for _, tc := range []struct {
 		name, entryName, url, reason string
 		here, plugin                 bool

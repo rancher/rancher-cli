@@ -3,7 +3,7 @@ package config
 import "strings"
 
 // Identification is what an exec entry's --name means in one config load:
-// the server entry it identifies, or none.
+// the profile or kubectl login it identifies, or none.
 type Identification struct {
 	// Entry is the identified entry, empty for none.
 	Entry string
@@ -13,14 +13,14 @@ type Identification struct {
 	OtherURL bool
 }
 
-// IdentifyEntry returns the server entry an exec entry's --name means in
-// cfg. The name is the entry itself, or the "<entry>-<cluster>" form
-// rancher kubeconfig writes with the same --cluster: an exact entry name
-// wins; else, with a cluster, the entry named by the name less
-// "-<cluster>". Each step yields at most one entry, and nothing else about
-// a name identifies an entry - a name that merely begins with another
-// entry's name means that entry no more than any other. Every entry in the
-// directory is looked at, not only those that answer for server.
+// IdentifyEntry returns the profile or kubectl login an exec block's --name
+// means in cfg. The name is the entry itself, or the "<profile>-<cluster>" form
+// rancher kubeconfig writes with the same --cluster: an exact entry name wins;
+// else, with a cluster, the entry named by the name less "-<cluster>". Each
+// step yields at most one entry, and nothing else about a name identifies an
+// entry - a name that merely begins with another entry's name means that entry
+// no more than any other. Every entry in the directory is looked at, not only
+// those that answer for server.
 //
 // The legacy `rancher token` shim never identifies an entry: its name is a
 // cache-slot label.

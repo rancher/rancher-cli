@@ -137,7 +137,7 @@ func stampMismatchError(dir, name, what string) *clierr.Error {
 	}
 	// A hint runs as written: the login of a kubectl login's read names a
 	// placeholder, which only the message carries.
-	return clierr.New(clierr.CodeConflict, clierr.Text(text, clierr.Lead(": "), clierr.NewCommand(LoginWords).Placeholder("<profile>"))).
+	return clierr.New(clierr.CodeConflict, clierr.Text(text+"; <new-name> stands for a name of your choice", clierr.Lead("; run: "), clierr.NewCommand(LoginWords).Placeholder("<new-name>"))).
 		WithCause(ErrBindingStampMismatch)
 }
 

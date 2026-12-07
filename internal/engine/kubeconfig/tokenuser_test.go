@@ -94,8 +94,8 @@ func TestKubeconfigWritesNothingWhenTheTokenUserCannotBeRead(t *testing.T) {
 			contains: `reading the Rancher user of the token: selfusers.ext.cattle.io is forbidden: User "u-ro" cannot create resource "selfusers"; ` +
 				"a kubeconfig names that user with --user-id, and no kubeconfig was written; " +
 				"use a token of a Rancher user who can read itself (the global roles user and user-base allow it), " +
-				"or, with RANCHER_CLI_URL and RANCHER_CLI_TOKEN unset, log in to a profile and write the kubeconfig from it; <name> stands for a name of your choice: " +
-				"rancher auth login <name> --url 'https://env.example.com'; then rancher --profile <name> kubeconfig --cluster 'c-1'"},
+				"or, with RANCHER_CLI_URL and RANCHER_CLI_TOKEN unset, log in to a profile and write the kubeconfig from it; <new-name> stands for a name of your choice: " +
+				"rancher auth login <new-name> --url 'https://env.example.com'; then rancher --profile <new-name> kubeconfig --cluster 'c-1'"},
 		{name: "an AUTH refusal of the read", readErr: denied, code: clierr.CodeAuth,
 			contains: "reading the Rancher user of the token: the server refused the token; a kubeconfig names that user with --user-id, and no kubeconfig was written"},
 		{name: "a read that fails with a plain error", readErr: plain, code: clierr.From(plain).Code,
@@ -130,7 +130,7 @@ func TestKubeconfigWritesNothingWhenTheTokenUserCannotBeRead(t *testing.T) {
 	reference, err := os.ReadFile(filepath.Join("..", "..", "..", "REFERENCE.md"))
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(strings.Fields(string(reference)), " "),
-		"or, with `RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` unset (a run with `--profile` is refused while `RANCHER_CLI_TOKEN` is set), `rancher auth login <name> --url <url>`, then `rancher --profile <name> kubeconfig` from that profile.",
+		"or, with `RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` unset (a run with `--profile` is refused while `RANCHER_CLI_TOKEN` is set), `rancher auth login <new-name> --url <url>`, then `rancher --profile <new-name> kubeconfig` from that profile.",
 		"REFERENCE.md names the profile's way with the variables unset, as the message does")
 }
 

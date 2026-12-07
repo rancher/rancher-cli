@@ -268,7 +268,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Equal(t, "profile 'prod' has the login of Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
 			"pipe an API token of 'user-alice' to: rancher auth login 'prod' --token-stdin; or regenerate the kubeconfig from a profile that has the login of 'user-alice' with: "+
-			"rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+			"rancher --profile <name> kubeconfig --cluster 'c-test'", msg)
 		assert.Equal(t, "rancher auth login 'prod' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 		assert.Empty(t, x.seen(), "no request is made with the other user's login")
 	})
@@ -281,7 +281,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		require.NoError(t, cfg.Write())
 		_, err = x.call("prod-c-test", "user-alice", "", nil)
 		_, msg := refusal(t, err)
-		assert.True(t, strings.HasSuffix(msg, "with: rancher --profile <entry> kubeconfig --cluster 'c-test'"), "the second route names the entry for one run: %s", msg)
+		assert.True(t, strings.HasSuffix(msg, "with: rancher --profile <name> kubeconfig --cluster 'c-test'"), "the second route names the entry for one run: %s", msg)
 	})
 	t.Run("a user entry of another user is no candidate of a call that names none", func(t *testing.T) {
 		x := newOwnerFixture(t, false, testrancher.Options{})
@@ -313,8 +313,8 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 			}
 			assert.Equal(t, config.EntryLabel(x.pluginEntry())+" "+state+", and this exec block names user 'user-alice' with --user-id; "+
 				"remove '"+x.pluginEntry()+"' with: "+pluginLoginRemovalText(x.pluginEntry())+"; "+
-				"<name> stands for a name of your choice; the next call signs in as 'user-alice' in a terminal; or it uses a login piped to: rancher auth login <name> --url '"+x.serverID()+"' --token-stdin; "+
-				"or regenerate the kubeconfig from a profile that has the login of 'user-alice' with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+				"<new-name> stands for a name of your choice; the next call signs in as 'user-alice' in a terminal; or it uses a login piped to: rancher auth login <new-name> --url '"+x.serverID()+"' --token-stdin; "+
+				"or regenerate the kubeconfig from a profile that has the login of 'user-alice' with: rancher --profile <name> kubeconfig --cluster 'c-test'", msg)
 			assert.Empty(t, ce.Hint, "removing an entry is no hint")
 			assert.Empty(t, x.seen(), "no request, and no sign-in")
 			after, afterEntry := x.stored(x.pluginEntry())
@@ -331,7 +331,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Equal(t, "profile 'prod' records Rancher user 'user-bob', and this exec block names user 'user-alice' with --user-id; "+
 			"set --user-id 'user-bob' in the exec block, or give --name of a profile or kubectl login that records 'user-alice'; "+
-			"or regenerate the kubeconfig with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+			"or regenerate the kubeconfig with: rancher --profile <name> kubeconfig --cluster 'c-test'", msg)
 		assert.Empty(t, x.seen(), "no request is made")
 	})
 	t.Run("a user entry with no login that records the call's user falls back to that user's plugin login", func(t *testing.T) {
@@ -389,7 +389,7 @@ func TestUserIDCreatedTokenOwnerIsChecked(t *testing.T) {
 	})
 	removal := func(x *ownerFixture, entry string) string {
 		return "remove '" + entry + "' with: " + pluginLoginRemovalText(entry) + "; " +
-			"<name> stands for a name of your choice; the next call signs in as 'user-alice' in a terminal; or it uses a login piped to: rancher auth login <name> --url '" + x.serverID() +
+			"<new-name> stands for a name of your choice; the next call signs in as 'user-alice' in a terminal; or it uses a login piped to: rancher auth login <new-name> --url '" + x.serverID() +
 			"' --token-stdin"
 	}
 	t.Run("the fallback's login of another user", func(t *testing.T) {
@@ -508,7 +508,7 @@ func TestUserIDNeverReadsOrWritesAnotherUsersPluginLoginEntry(t *testing.T) {
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in as 'user-carol'; "+
 			"or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
-			"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+			"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that has a login with: rancher --profile <name> kubeconfig --cluster 'c-test'", msg)
 		assert.Equal(t, "rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 	})
 }

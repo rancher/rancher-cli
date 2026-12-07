@@ -8,7 +8,7 @@ import (
 )
 
 // RegenerateSteps is the command that writes the kubeconfig for cluster
-// again from entry, the server entry it was written from, with --profile
+// again from entry, the profile it was written from, with --profile
 // naming the entry for that one run. start opens the command: clierr.NewCommand
 // for text an invocation prints, or a closure over clierr.FileCommandIn for
 // text kept in a file. An empty entry or cluster names the placeholder. The
@@ -16,7 +16,7 @@ import (
 func RegenerateSteps(start func(clierr.CommandWord) clierr.Command, entry, cluster string) clierr.Sequence {
 	kubeconfig := start("kubeconfig")
 	if entry == "" {
-		kubeconfig = kubeconfig.ProfilePlaceholder("<entry>")
+		kubeconfig = kubeconfig.ProfilePlaceholder("<name>")
 	} else {
 		kubeconfig = kubeconfig.Profile(entry)
 	}

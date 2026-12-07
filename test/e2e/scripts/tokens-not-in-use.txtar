@@ -3,7 +3,7 @@
 # next kubectl call moves the record to tokens-not-in-use.yaml and says so,
 # auth list-tokens lists it as not in use with its reason, and auth
 # delete-token with the key the notice names revokes its token. The calls
-# name the entry with --name <entry>-<cluster>, which a stored login answers.
+# name the entry with --name <profile>-<cluster>, which a stored login answers.
 stdin token.txt
 exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin --default
 

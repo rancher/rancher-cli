@@ -10,9 +10,9 @@ import (
 	"github.com/rancher/rancher-cli/internal/config"
 )
 
-// identifyEntry returns the server entry an exec block's --name means, or
-// "" when it means none, as config.IdentifyEntry decides it. An identified
-// entry registered at another URL is an error, never a reason to use the
+// identifyEntry returns the profile or kubectl login an exec block's --name
+// means, or "" when it means none, as config.IdentifyEntry decides it. An
+// identified entry saved at another URL is an error, never a reason to use the
 // URL's other entries. The shim (ignoreCurrentContext) never identifies an
 // entry.
 func identifyEntry(cfg *config.Config, server, wantName, clusterID string, ignoreCurrentContext bool) (string, error) {
@@ -47,7 +47,7 @@ type entryChoice struct {
 
 // configChangedError is the refusal when the two reads of config.yaml in one
 // call identify different entries: the file changed under the call, most
-// likely a login or a server entry written by another process. Nothing has
+// likely a login or a profile written by another process. Nothing has
 // been sent or created, so trying again is safe.
 func configChangedError(was, now string) *clierr.Error {
 	describe := func(name string) string {
@@ -66,9 +66,9 @@ func configChangedError(was, now string) *clierr.Error {
 // The sign-in that would follow is checked against that entry's recorded user,
 // and without the file it could not be: nothing has been sent or created, so
 // trying again is safe. identified says whether an earlier read of the file
-// matched name to a server entry; when none did, name is the value the exec
-// block passes, which may be no entry's name (a generated block passes the
-// entry's name and the cluster id joined).
+// matched name to a profile or kubectl login; when none did, name is the value
+// the exec block passes, which may be no entry's name (a generated block passes
+// the entry's name and the cluster id joined).
 func configUnreadableError(name string, identified bool, cause error) *clierr.Error {
 	subject := fmt.Sprintf("the exec block passes --name %s, and a sign-in cannot be checked against the user its profile or kubectl login records", clierr.ShellQuote(name))
 	if identified {
@@ -210,13 +210,13 @@ func pluginEntriesError(server string, names []string, cfg *config.Config, ident
 }
 
 // kubeconfigRemedy is the command that writes the kubeconfig for a cluster
-// from the server entry entry, which --profile names for that one run; an
-// empty entry gives the placeholder <entry> and an empty clusterID the
+// from the profile whose name is entry, which --profile names for that one run;
+// an empty entry gives the placeholder <name> and an empty clusterID the
 // placeholder <id>.
 func kubeconfigRemedy(entry, clusterID string) clierr.Command {
 	kubeconfig := clierr.NewCommand("kubeconfig")
 	if entry == "" {
-		kubeconfig = kubeconfig.ProfilePlaceholder("<entry>")
+		kubeconfig = kubeconfig.ProfilePlaceholder("<name>")
 	} else {
 		kubeconfig = kubeconfig.Profile(entry)
 	}
@@ -226,11 +226,13 @@ func kubeconfigRemedy(entry, clusterID string) clierr.Command {
 	return kubeconfig.FlagValue("--cluster", clusterID)
 }
 
-// kubeconfigRemedyForNewEntry is kubeconfigRemedy for an entry a login the
-// text gives creates under a name of the reader's choice: --profile <name>.
+// kubeconfigRemedyForNewEntry is kubeconfigRemedy for a profile the login in
+// the same text creates under a name of the reader's choice: --profile
+// <new-name>, the placeholder that login uses for it. <name> stays the
+// placeholder of a profile that already exists.
 func kubeconfigRemedyForNewEntry(clusterID string) clierr.Command {
 	kubeconfig := clierr.NewCommand("kubeconfig")
-	kubeconfig = kubeconfig.ProfilePlaceholder("<name>")
+	kubeconfig = kubeconfig.ProfilePlaceholder("<new-name>")
 	if clusterID == "" {
 		return kubeconfig.FlagText(" --cluster <id>")
 	}

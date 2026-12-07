@@ -96,7 +96,7 @@ type IO struct {
 
 	// RemedyProfile is the profile a run named with --profile or
 	// RANCHER_CLI_PROFILE, "" for a run that named none or named a name no
-	// server entry has. The renderers write --profile and its quoted name
+	// profile has. The renderers write --profile and its quoted name
 	// after the --config part of every remedy command that opens with
 	// clierr.Rancher; a remedy that opens with clierr.RancherOwnProfile gets
 	// none. The profile part is independent of RemedyDir: a run against the

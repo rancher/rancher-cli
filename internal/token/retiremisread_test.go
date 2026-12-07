@@ -27,7 +27,7 @@ func TestRetireKeepsARecordStoredForAnEntryThatHeldAnAtSignAfterTheHost(t *testi
 	assert.Empty(t, rep.Retired)
 	assert.Len(t, rep.Kept, 1)
 	require.Len(t, rep.Warnings, 1)
-	assert.Contains(t, rep.Warnings[0], "it is a token of <unusable URL>, which this entry no longer names")
+	assert.Contains(t, rep.Warnings[0], "it is a token of <unusable URL>, which this profile or kubectl login no longer names")
 	assert.Contains(t, rep.Warnings[0], "the server recorded for token "+"'"+old.Ref.Name+"' cannot be used: ")
 	for _, part := range []string{"admin", "1234", "pwzq7", "recover-", "auth login"} {
 		assert.NotContains(t, rep.Warnings[0], part)

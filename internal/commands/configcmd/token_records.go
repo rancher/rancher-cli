@@ -67,8 +67,8 @@ func recordReport(entry string, s config.Server, rec config.SupersededToken) map
 	return m
 }
 
-// entryReport projects one server entry's CLI-owned tokens: provenance,
-// the current token (or its logged-out state), and every record.
+// entryReport projects the CLI-owned tokens of one profile or kubectl login:
+// provenance, the current token (or its logged-out state), and every record.
 func entryReport(name string, s config.Server) map[string]any {
 	m := map[string]any{"name": name, "url": config.DisplayServerURL(s.URL)}
 	if s.Provenance != "" {

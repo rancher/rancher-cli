@@ -46,12 +46,12 @@ func TestUserIDNewEntryLoginsCarryTheCallsCA(t *testing.T) {
 		wantCA := func(t *testing.T, x *ownerFixture, msg string) {
 			t.Helper()
 			if tc.ca == caPath {
-				assert.Contains(t, msg, "rancher auth login <name> --url '"+x.serverID()+"' --cacert '"+caPath+"' --token-stdin")
+				assert.Contains(t, msg, "rancher auth login <new-name> --url '"+x.serverID()+"' --cacert '"+caPath+"' --token-stdin")
 				return
 			}
 			assert.Contains(t, msg, "this exec block carries the CA inline and --cacert needs a file; ")
 			assertCAFileMeaningOnce(t, msg, "--cacert", true)
-			assert.Contains(t, msg, "rancher auth login <name> --url '"+x.serverID()+"' --cacert <file> --token-stdin")
+			assert.Contains(t, msg, "rancher auth login <new-name> --url '"+x.serverID()+"' --cacert <file> --token-stdin")
 		}
 		t.Run("another owner's plugin login entry, "+tc.name, func(t *testing.T) {
 			x := newOwnerFixture(t, true, testrancher.Options{})
@@ -112,7 +112,7 @@ func TestUserIDPluginLaneWithoutATerminalNamesTheUser(t *testing.T) {
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
 	assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in as 'user-carol'; "+
 		"or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
-		"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+		"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that has a login with: rancher --profile <name> kubeconfig --cluster 'c-test'", msg)
 	_, plugin := x.stored(x.pluginEntry())
 	assert.Empty(t, plugin.URL, "nothing is written")
 }
@@ -272,12 +272,11 @@ func TestUserIDOwnerRefusalsCarryTheTokensFate(t *testing.T) {
 	})
 }
 
-// TestNoTerminalLoginForAPluginLoginEntryNameGoesOn asserts the login a
-// call without a terminal is given when its --name stands for one of the
-// exec plugin's own login entries: a new entry, made current - with the
-// way back to the current server when there is one - and the kubeconfig
-// for the call's cluster written again from it; no hint, since the remedy
-// is three commands.
+// TestNoTerminalLoginForAPluginLoginEntryNameGoesOn asserts the login a call
+// without a terminal is given when its --name stands for one of the exec
+// plugin's own kubectl logins: a login of a new profile and the kubeconfig for
+// the call's cluster written again from it; no hint, since the remedy is two
+// commands.
 func TestNoTerminalLoginForAPluginLoginEntryNameGoesOn(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
@@ -291,10 +290,10 @@ func TestNoTerminalLoginForAPluginLoginEntryNameGoesOn(t *testing.T) {
 	for _, tc := range []struct {
 		name, cluster, want string
 	}{
-		{"a cluster", "c-1", "rancher auth login <name> --url '" + url + "' --token-stdin; " +
-			"then rancher --profile <name> kubeconfig --cluster 'c-1'" + switchBack},
-		{"no cluster", "", "rancher auth login <name> --url '" + url + "' --token-stdin; " +
-			"then rancher --profile <name> kubeconfig --cluster <id>" + switchBack},
+		{"a cluster", "c-1", "rancher auth login <new-name> --url '" + url + "' --token-stdin; " +
+			"then rancher --profile <new-name> kubeconfig --cluster 'c-1'" + switchBack},
+		{"no cluster", "", "rancher auth login <new-name> --url '" + url + "' --token-stdin; " +
+			"then rancher --profile <new-name> kubeconfig --cluster <id>" + switchBack},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

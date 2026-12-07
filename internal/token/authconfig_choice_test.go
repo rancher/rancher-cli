@@ -257,7 +257,7 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.True(t, strings.HasPrefix(msg, "kubectl login 'exec-login-r.ex' has a login made through auth config 'openldap', "+
 			"and this exec block names --auth-provider 'corp-ldap'; remove 'exec-login-r.ex' with: "+pluginLoginRemovalText("exec-login-r.ex")+"; "+
-			"<name> stands for a name of your choice; the next call signs in as 'user-alice' through auth config 'corp-ldap' in a terminal; or it uses a login made through auth config 'corp-ldap' and piped to: rancher auth login <name> --url "), msg)
+			"<new-name> stands for a name of your choice; the next call signs in as 'user-alice' through auth config 'corp-ldap' in a terminal; or it uses a login made through auth config 'corp-ldap' and piped to: rancher auth login <new-name> --url "), msg)
 		assert.Empty(t, ce.Hint)
 		assert.Empty(t, x.seen())
 	})
@@ -498,6 +498,6 @@ func TestAnAuthConfigThatDiffersFromTheEntrysRecordedOneIsRefusedBeforeAnyReques
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
 	assert.Equal(t, "profile 'prod' records auth config 'corp-ldap', and this exec block names auth config 'openldap' with --auth-provider; "+
 		"set --auth-provider 'corp-ldap' in the exec block or leave it out, or give --name of a profile or kubectl login that records 'openldap'; "+
-		"or regenerate the kubeconfig with: rancher --profile <entry> kubeconfig --cluster 'c-test'", msg)
+		"or regenerate the kubeconfig with: rancher --profile <name> kubeconfig --cluster 'c-test'", msg)
 	assert.Empty(t, x.seen(), "no request is made")
 }

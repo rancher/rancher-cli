@@ -82,7 +82,7 @@ func main() {
 	}
 
 	// configwrite [-nolock] <dir> <server-name>: load config.yaml, announce
-	// "loaded" on stdout, wait for <dir>/release, add the named server entry,
+	// "loaded" on stdout, wait for <dir>/release, add the named profile,
 	// write, announce "done". The "loaded" line carries the names of the
 	// servers the load found, sorted and separated by one space: "loaded" alone
 	// for a config.yaml with no server, "loaded server-a" for one entry. With

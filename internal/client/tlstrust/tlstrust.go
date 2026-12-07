@@ -211,7 +211,7 @@ func Classify(err error, host string, now time.Time, r Remedy) *clierr.Error {
 
 // Message is the text of a certificate failure of kind d.Kind on host,
 // worded for r. A caller that knows a better remedy than the classifier
-// was given (a login whose CA comes from the server entry) rebuilds the
+// was given (a login whose CA comes from the profile) rebuilds the
 // message of an already classified error with it.
 func Message(d Details, host string, r Remedy) string {
 	switch d.Kind {

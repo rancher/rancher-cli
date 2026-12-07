@@ -62,17 +62,17 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 			{"a --name and a cluster, token reuse on", noTerminalCall{name: "prod-c-1", clusterID: "c-1", keepsLogin: true},
 				"rancher auth login 'prod' --url '" + serverURL + "' --token-stdin", "; run kubectl once in a terminal and sign in as '" + user + "'", ""},
 			{"no --name, token reuse off", noTerminalCall{clusterID: "c-1"},
-				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; run kubectl once in a terminal and sign in as '" + user + "'; the token it keeps lasts until it expires", "<name> stands for a name of your choice; "},
+				"rancher auth login <new-name> --url '" + serverURL + "' --token-stdin",
+				"; run kubectl once in a terminal and sign in as '" + user + "'; the token it keeps lasts until it expires", "<new-name> stands for a name of your choice; "},
 			{"no --name, token reuse on", noTerminalCall{clusterID: "c-1", keepsLogin: true},
-				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; run kubectl once in a terminal and sign in as '" + user + "'", "<name> stands for a name of your choice; "},
+				"rancher auth login <new-name> --url '" + serverURL + "' --token-stdin",
+				"; run kubectl once in a terminal and sign in as '" + user + "'", "<new-name> stands for a name of your choice; "},
 			{"no cluster, token reuse off", noTerminalCall{},
-				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; run kubectl once in a terminal and sign in as '" + user + "'; the token it keeps lasts until it expires", "<name> stands for a name of your choice; "},
+				"rancher auth login <new-name> --url '" + serverURL + "' --token-stdin",
+				"; run kubectl once in a terminal and sign in as '" + user + "'; the token it keeps lasts until it expires", "<new-name> stands for a name of your choice; "},
 			{"no cluster, token reuse on", noTerminalCall{keepsLogin: true},
-				"rancher auth login <name> --url '" + serverURL + "' --token-stdin",
-				"; run kubectl once in a terminal and sign in as '" + user + "'", "<name> stands for a name of your choice; "},
+				"rancher auth login <new-name> --url '" + serverURL + "' --token-stdin",
+				"; run kubectl once in a terminal and sign in as '" + user + "'", "<new-name> stands for a name of your choice; "},
 		} {
 			t.Run(h.name+", "+tc.name, func(t *testing.T) {
 				call := tc.call
@@ -86,7 +86,7 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 					cluster = "<id>"
 				}
 				want := h.head + "; " + strings.TrimPrefix(tc.clause, "; ") + h.choice + "; " + tc.facts + "or to log in without a terminal, pipe an API token of Rancher user '" + user + "' to: " + tc.login +
-					"; or write the kubeconfig again from a profile that has a login (<entry> stands for its name) with: rancher --profile <entry> kubeconfig --cluster " + cluster
+					"; or write the kubeconfig again from a profile that has a login with: rancher --profile <name> kubeconfig --cluster " + cluster
 				assert.Equal(t, want, clierr.ExpandRemedies(ce.Message, ""))
 				assert.NotContains(t, ce.Message, "create kubeconfig")
 				assert.NotContains(t, ce.Message, "sets no --name")

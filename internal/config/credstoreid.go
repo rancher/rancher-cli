@@ -110,12 +110,12 @@ func observeIdentity(op string) {
 	}
 }
 
-// identityRecord is one server entry's keychain identity, written ahead of
-// the credential it describes. It is the only thing that names the entry's
-// keychain account, so an absent record means nothing was ever stored for
-// the entry under this directory's identity, and a record that does not
-// parse is an error before any keychain access rather than a reason to
-// create a new one.
+// identityRecord is the keychain identity of one profile or kubectl login,
+// written ahead of the credential it describes. It is the only thing that names
+// the keychain account of that profile or kubectl login: an absent record means
+// nothing was ever stored for it under this directory's identity, and a record
+// that does not parse is an error before any keychain access rather than a
+// reason to create a new one.
 type identityRecord struct {
 	Version     FileVersion    `json:"version"`
 	Entry       string         `json:"entry"`

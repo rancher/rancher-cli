@@ -219,8 +219,8 @@ func ErrNoServerFor(profiles, pluginLogins map[string]string, withCA map[string]
 		return clierr.New(clierr.CodeNotLoggedIn, clierr.Text(msg, clierr.Lead("create a profile with: "), login)).
 			WithHintCommand(login)
 	}
-	newLogin := clierr.NewCommand(LoginWords).Placeholder("<name>").FlagText(" --url <url>")
-	return clierr.New(clierr.CodeNotLoggedIn, clierr.Text("not logged in - the config directory has no profile, only kubectl logins, and auth login does not accept their names; <name> stands for a name of your choice and <url> for the address of your Rancher server",
+	newLogin := clierr.NewCommand(LoginWords).Placeholder("<new-name>").FlagText(" --url <url>")
+	return clierr.New(clierr.CodeNotLoggedIn, clierr.Text("not logged in - the config directory has no profile, only kubectl logins, and auth login does not accept their names; <new-name> stands for a name of your choice and <url> for the address of your Rancher server",
 		clierr.Lead("; create a profile with: "), newLogin))
 }
 

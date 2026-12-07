@@ -266,7 +266,7 @@ func lookupNotice(l lookupCall, lk token.StoredLogin) clierr.Filtered {
 // namespace of the legacy token shim's cache slots or of the exec plugin's
 // --user-id cache slots, which an environment-only session's host can
 // begin with. The remedy is a login under an entry of another name, with
-// the session's CA, made current.
+// the session's CA, then the kubeconfig written again from it.
 func reservedName(name, clusterID, serverURL, ca string, from config.CASource) error {
 	prefix := ""
 	switch {
@@ -280,7 +280,7 @@ func reservedName(name, clusterID, serverURL, ca string, from config.CASource) e
 	login := token.NoTerminalLogin(nil, "", clusterID, serverURL, ca, from, false)
 	steps := clierr.NewSequence().
 		Then("", login.Login()).
-		Then(kubeconfigAgainLead, kubeconfigAgain(clusterID).ProfilePlaceholder("<name>"))
+		Then(kubeconfigAgainLead, kubeconfigAgain(clusterID).ProfilePlaceholder("<new-name>"))
 	return clierr.New(clierr.CodeValidation, clierr.Text("the kubeconfig's --name "+clierr.ShellQuote(name)+" would start with "+clierr.ShellQuote(prefix)+
 		", which auth get-token refuses; "+login.WithFacts("to log in under a profile of another name, pipe an API token"), clierr.Lead(" to: "), steps))
 }

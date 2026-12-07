@@ -84,11 +84,11 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 		// a file the message asks for, and is no hint.
 		inlineCA bool
 	}{
-		{name: "a bare install with no --name", login: clierr.RancherOwnProfile + " auth login <name> --url " + clierr.ShellQuote(url) + " --token-stdin"},
+		{name: "a bare install with no --name", login: clierr.RancherOwnProfile + " auth login <new-name> --url " + clierr.ShellQuote(url) + " --token-stdin"},
 		{name: "a bare install with --name", flags: map[string]string{"name": "prod-c-1"},
 			login: clierr.RancherOwnProfile + " auth login 'prod' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true},
 		{name: "a --name auth login would refuse", flags: map[string]string{"name": config.ExecLoginPrefix + "x"},
-			login: clierr.RancherOwnProfile + " auth login <name> --url " + clierr.ShellQuote(url) + " --token-stdin"},
+			login: clierr.RancherOwnProfile + " auth login <new-name> --url " + clierr.ShellQuote(url) + " --token-stdin"},
 		{name: "a --name the directory has at this server, logged out", flags: map[string]string{"name": "prod-c-1"},
 			login: clierr.RancherOwnProfile + " auth login 'prod-c-1' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true,
 			setup: func(t *testing.T, dir string) {
@@ -143,7 +143,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 				require.NoError(t, cfg.Write())
 			}},
 		{name: "no --name, with token reuse on", reuse: true,
-			login: clierr.RancherOwnProfile + " auth login <name> --url " + clierr.ShellQuote(url) + " --token-stdin",
+			login: clierr.RancherOwnProfile + " auth login <new-name> --url " + clierr.ShellQuote(url) + " --token-stdin",
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
 				cfg := &config.Config{CredentialStore: "file", TokenReuse: true}
@@ -161,7 +161,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			login: clierr.RancherOwnProfile + " auth login 'prod-c-1' --url " + clierr.ShellQuote(url) + " --token-stdin", hint: true,
 			setup: registeredHere(url, caPEM)},
 		{name: "a --cacert path, a reserved --name registered here", flags: map[string]string{"name": config.ExecLoginPrefix + "x", "cacert": caPath},
-			login: clierr.RancherOwnProfile + " auth login <name> --url " + clierr.ShellQuote(url) + " --cacert " + clierr.ShellQuote(caPath) + " --token-stdin",
+			login: clierr.RancherOwnProfile + " auth login <new-name> --url " + clierr.ShellQuote(url) + " --cacert " + clierr.ShellQuote(caPath) + " --token-stdin",
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
 				// The login the message names is a new entry, so it
@@ -229,7 +229,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			case tc.hint:
 				assert.Equal(t, tc.login, ce.Hint, "the login runs as written")
 			default:
-				require.ErrorContains(t, err, "<name> stands for a name of your choice")
+				require.ErrorContains(t, err, "<new-name> stands for a name of your choice")
 				assert.Empty(t, ce.Hint, "a command with a placeholder is not a hint")
 			}
 			switch {
@@ -287,7 +287,7 @@ func TestTheLegacyShimNamesTheRemediesWithoutATerminal(t *testing.T) {
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			require.ErrorContains(t, err, "<name> stands for a name of your choice; or to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <name> --url "+clierr.ShellQuote(config.CanonicalServerIdentity(srv.URL))+" --token-stdin")
+			require.ErrorContains(t, err, "<new-name> stands for a name of your choice; or to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <new-name> --url "+clierr.ShellQuote(config.CanonicalServerIdentity(srv.URL))+" --token-stdin")
 			require.ErrorContains(t, err, "run kubectl once in a terminal and sign in; the token it keeps lasts until it expires")
 			assert.Empty(t, ce.Hint, "the shim's slot is no name auth login accepts")
 		})
@@ -386,6 +386,6 @@ func TestNoTerminalRemedyDoesNotSuggestANameRegisteredElsewhere(t *testing.T) {
 		noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: "https://r.ex"})
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
-	require.ErrorContains(t, err, clierr.RancherOwnProfile+" auth login <name> --url 'https://r.ex' --token-stdin")
+	require.ErrorContains(t, err, clierr.RancherOwnProfile+" auth login <new-name> --url 'https://r.ex' --token-stdin")
 	assert.Empty(t, ce.Hint, "a login that would be refused is no hint")
 }

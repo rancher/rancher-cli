@@ -29,7 +29,7 @@ import (
 type userCheck struct {
 	userID, authConfig, clusterID, serverID, caSource string
 	// caFrom is where caSource came from: --cacert, RANCHER_CLI_CACERT or a
-	// server entry, whose name the remedy gives for an inline CA.
+	// profile, whose name the remedy gives for an inline CA.
 	caFrom config.CASource
 	// entry is the entry the call's --name identified, entryUser the user it
 	// records and entryAuthConfig the auth config it records. All are empty
@@ -104,7 +104,7 @@ func (u userCheck) wantAuthConfig() string {
 
 // authConfigSource says, after the auth config a refusal names as the one
 // expected, where the call got it from: the exec block's --auth-provider, or
-// the server entry its --name identifies.
+// the profile or kubectl login its --name identifies.
 func (u userCheck) authConfigSource() string {
 	if u.authConfig == "" && u.entryAuthConfig != "" {
 		return ", the auth config that " + config.EntryLabel(u.entry) + " records and this exec block names with --name"
@@ -181,10 +181,10 @@ func (u userCheck) entryAuthConfigRefused(cfg *config.Config, entry, recorded st
 	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce(subject+state+", and this exec block names --auth-provider "+clierr.ShellQuote(u.authConfig)+"; "+text)).WithHintCommand(hint), errAfterLogin)
 }
 
-// loginOfNewEntry is the way to a login when no user entry is the call's to
-// log in: a new entry for the server, with the CA the call resolved, made
-// current, then the kubeconfig regenerated from it. It is three commands,
-// so it has no hint. The caller adds the note about the entry it selects.
+// loginOfNewEntry is the way to a login when no profile is one the call can log
+// in to: a new profile for the server, with the CA the call resolved, then the
+// kubeconfig regenerated from it. It is two commands and has no hint. The
+// caller adds the note about the profile it selects.
 func (u userCheck) loginOfNewEntry(cfg *config.Config) string {
 	login := NoTerminalLogin(cfg, "", u.clusterID, u.serverID, u.caSource, u.caFrom, false)
 	steps := clierr.NewSequence().
@@ -452,7 +452,7 @@ func (u userCheck) userNamedBy(want string) string {
 // own arguments come first.
 func (u userCheck) signInAs(want string) string {
 	if u.userID == "" && u.entryUser != "" {
-		return "set --name in the exec block to an entry of the user who signed in, or sign in as " + clierr.ShellQuote(want)
+		return "set --name in the exec block to a profile or kubectl login of the user who signed in, or sign in as " + clierr.ShellQuote(want)
 	}
 	return "sign in as " + clierr.ShellQuote(want)
 }

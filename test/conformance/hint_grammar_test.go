@@ -652,7 +652,7 @@ func TestHintGrammarReadsBuilderChains(t *testing.T) {
 	for _, src := range []string{
 		// M8.1: a placeholder in flag text.
 		`clierr.NewCommand("get users").FlagText(" <id>")`,
-		`clierr.NewCommand("config use-server").Placeholder("<entry>")`,
+		`clierr.NewCommand("config use-server").Placeholder("<name>")`,
 		`clierr.NewCommand("get users").FlagText(" or run: rancher get tokens")`,
 	} {
 		got := read(src)

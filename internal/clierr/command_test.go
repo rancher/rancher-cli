@@ -138,12 +138,12 @@ func TestFlagFragments(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "local", got)
 
-	for v, want := range map[string]string{"local": "--name <entry>-local", "a b": "--name <entry>-'a b'"} {
-		got, ok = FlagFragmentAfterWord("--name", "<entry>-", v)
+	for v, want := range map[string]string{"local": "--name <profile>-local", "a b": "--name <profile>-'a b'"} {
+		got, ok = FlagFragmentAfterWord("--name", "<profile>-", v)
 		assert.True(t, ok, v)
 		assert.Equal(t, want, got)
 	}
-	_, ok = FlagFragmentAfterWord("--name", "<entry>-", `a\`)
+	_, ok = FlagFragmentAfterWord("--name", "<profile>-", `a\`)
 	assert.False(t, ok)
 
 	field := CommandWord("region")
@@ -170,7 +170,7 @@ func TestCommandPlain(t *testing.T) {
 	assert.Equal(t, "rancher kubeconfig", FileCommandIn("", "kubeconfig").String())
 	assert.Equal(t, "rancher get 'users' --cluster 'local'", plain(NewCommand("get").Arg("users").FlagValue("--cluster", "local").String()))
 	assert.Equal(t, "rancher kubeconfig --cluster <id>", plain(NewCommand("kubeconfig").FlagText(" --cluster <id>").String()))
-	assert.Equal(t, "rancher config update-server <entry>", plain(NewCommand("config update-server").Placeholder("<entry>").String()))
+	assert.Equal(t, "rancher config update-server <name>", plain(NewCommand("config update-server").Placeholder("<name>").String()))
 	opt := CommandOption(func(c Command) Command { return c.Flag("--yes") })
 	assert.Equal(t, "rancher get users --yes", plain(NewCommand("get users").With(opt).String()))
 	assert.Equal(t, "rancher get pods", plain(NewCommand("get").Word("pods").String()))

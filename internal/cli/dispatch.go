@@ -532,8 +532,8 @@ func enumCandidates(site CompletionSite, d runtime.Descriptor) []string {
 }
 
 // profileValueCandidates is what --profile <TAB> offers: the names of the
-// server entries of the config the run loaded, without the exec plugin's own
-// login entries, sorted. It makes no request and reads no credential.
+// profiles of the config the run loaded, without the exec plugin's own
+// logins, sorted. It makes no request and reads no credential.
 func profileValueCandidates(site CompletionSite) []string {
 	cfg := storedConfigSnapshot()
 	if cfg == nil {

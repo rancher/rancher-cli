@@ -87,7 +87,7 @@ type noTerminalCall struct {
 //     block;
 //   - a token piped to auth login (NoTerminalLogin): the entry the call
 //     means, the server and the CA the call resolved - none for an entry
-//     already registered here, whose own CA auth login uses. With no
+//     already saved here, whose own CA auth login uses. With no
 //     --name, or one auth login refuses, the message asks for a name; with
 //     an inline CA, for the CA's file. Either way no hint is given, since a
 //     hint is a command that runs as written;
@@ -275,7 +275,7 @@ func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, 
 			if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
 				clusterID = ""
 			}
-			msg = clierr.Text(msg+"; or write the kubeconfig again from a profile that has a login (<entry> stands for its name)",
+			msg = clierr.Text(msg+"; or write the kubeconfig again from a profile that has a login",
 				clierr.Lead(" with: "), kubeconfigRemedy("", clusterID))
 		}
 	}
@@ -356,13 +356,13 @@ func AuthLoginRemedy(err error, cfg *config.Config, name, serverURL, caSelector 
 	return ce.WithMessage(ce.Message + "; " + remedy.Instruction).WithHint(remedy.Hint)
 }
 
-// entryOfName is the server entry an exec block's --name stands for, as
-// the plugin can tell: the entry it identifies; else, when it identifies
-// none here and none at another URL (which the plugin refuses before
-// anything else), the <entry> of a --name of the form <entry>-<cluster>,
-// which the plugin then identifies for every cluster's kubeconfig; else
-// the --name. cfg may be nil (config.yaml could not be read). The legacy
-// shim names no entry.
+// entryOfName is the profile or kubectl login an exec block's --name stands
+// for, as the plugin can tell: the entry it identifies; else, when it
+// identifies none here and none at another URL (which the plugin refuses before
+// anything else), the <profile> of a --name of the form <profile>-<cluster>,
+// which the plugin then identifies for every cluster's kubeconfig; else the
+// --name. cfg may be nil (config.yaml could not be read). The legacy shim names
+// no entry.
 func entryOfName(cfg *config.Config, server, name, clusterID string, shim bool) string {
 	unidentified := cfg == nil
 	if cfg != nil {
@@ -406,7 +406,7 @@ type LoginRemedy struct {
 	// entry auth login refuses, the step that makes the exec block use it: the
 	// kubeconfig written again from the new entry, which --profile names.
 	steps clierr.Sequence
-	// Named reports that the entry name is filled in; otherwise <name>
+	// Named reports that the entry name is filled in; otherwise <new-name>
 	// stands for one the operator chooses.
 	Named bool
 	// InlineCA reports that the call carries its CA inline, so auth login
@@ -414,7 +414,7 @@ type LoginRemedy struct {
 	// stands for.
 	InlineCA bool
 	// CASource is where an inline CA came from: RANCHER_CLI_CACERT, or the
-	// server entry whose config.yaml record carries it, for a login of
+	// profile whose config.yaml record carries it, for a login of
 	// another server than the exec block's; the --cacert of auth login, for
 	// its own remedy; otherwise the exec block carries it.
 	CASource config.CASource
@@ -423,7 +423,7 @@ type LoginRemedy struct {
 	regeneratesKubeconfig bool
 	// name, serverURL and caPath are what the command was built from; the
 	// sign-in command is built the same way: the entry name (empty for the
-	// placeholder <name>), the server URL and the path of the CA file the
+	// placeholder <new-name>), the server URL and the path of the CA file the
 	// command names (empty for none, or when the CA is inline).
 	name, serverURL, caPath string
 }
@@ -438,13 +438,13 @@ func (l LoginRemedy) Text() string {
 func (l LoginRemedy) Login() clierr.Command { return l.command }
 
 // Facts says what the operator has to know before the login command: that
-// <name> is a name of their choice, and, where an inline CA is carried, that
+// <new-name> is a name of their choice, and, where an inline CA is carried, that
 // --cacert needs a file and what <file> stands for. It is empty when the
 // command needs neither.
 func (l LoginRemedy) Facts() string {
 	var facts []string
 	if !l.Named {
-		facts = append(facts, "<name> stands for a name of your choice")
+		facts = append(facts, "<new-name> stands for a name of your choice")
 	}
 	if l.InlineCA {
 		facts = append(facts, config.InlineCAHolder(l.CASource)+" and --cacert needs a file", config.CAFileMeaning)
@@ -489,7 +489,7 @@ func (l LoginRemedy) signIn(authConfig string) clierr.Command {
 }
 
 // pipedLogin is the auth login that reads a token from stdin, for the entry
-// l.name (the placeholder <name> when empty) at l.serverURL, with the CA
+// l.name (the placeholder <new-name> when empty) at l.serverURL, with the CA
 // the login names.
 func (l LoginRemedy) pipedLogin() clierr.Command {
 	return l.loginCommand().Flag("--token-stdin")
@@ -499,7 +499,7 @@ func (l LoginRemedy) pipedLogin() clierr.Command {
 func (l LoginRemedy) loginCommand() clierr.Command {
 	c := clierr.NewCommand(config.LoginWords)
 	if l.name == "" {
-		c = c.Placeholder("<name>")
+		c = c.Placeholder("<new-name>")
 	} else {
 		c = c.Arg(l.name)
 	}
@@ -530,15 +530,14 @@ func (l LoginRemedy) Hint() clierr.Command {
 // and the CA the call resolved (a path or an inline PEM) with where it
 // came from, over cfg (nil when config.yaml could not be read). The entry is the one
 // the call's --name identifies, which may carry another name than the
-// --name; else, for a --name of the form <entry>-<cluster>, <entry>,
+// --name; else, for a --name of the form <profile>-<cluster>, <profile>,
 // which the plugin then identifies for every cluster's kubeconfig; else
-// the --name. A name auth login refuses, or one registered at another URL,
-// becomes <name>. An entry registered here uses its own CA, so no --cacert
-// is named for it. When the entry is one of the exec plugin's own login
-// entries, which auth login refuses, the new entry the login makes is not
-// the one the exec block names, so the remedy goes on to make it current
-// and write the kubeconfig again from it (such a name is never Named, so
-// the remedy is no hint).
+// the --name. A name auth login refuses, or one saved at another URL, becomes
+// <new-name>. A profile saved here uses its own CA, and no --cacert is named
+// for it. When the entry is one of the exec plugin's own login entries, which
+// auth login refuses, the new entry the login makes is not the one the exec
+// block names, so the remedy goes on to write the kubeconfig again from it
+// (such a name is never Named, so the remedy is no hint).
 func NoTerminalLogin(cfg *config.Config, name, clusterID, serverURL, caCert string, caFrom config.CASource, shim bool) LoginRemedy {
 	loginEntry := entryOfName(cfg, serverURL, name, clusterID, shim)
 	named := loginEntry != "" && config.ValidateEntryName(loginEntry) == nil

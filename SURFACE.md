@@ -173,7 +173,8 @@ Checked by: `TestEveryShortFlagMeansWhatKubectlMeans` (internal/cli/surfaceconve
 ## 11. The object is an argument; its cluster, namespace or project is a flag
 
 The object a command acts on or creates is an argument. The cluster, namespace, project or Fleet workspace that the
-object belongs to is a flag. A profile is the argument `<name>` on the `auth` commands that take it and `--profile <name>` on every other command, and a server's address is `--url`. An argument's placeholder is the kind of value (`<name>`, `<id>`, `<id|name>`), never the concept
+object belongs to is a flag. A profile is the argument `<name>` on the `auth` commands that take it and `--profile <name>` on every other command, and a server's address is `--url`.
+In a message that tells the reader to create a profile, the name to choose is `<new-name>`. An argument's placeholder is the kind of value (`<name>`, `<id>`, `<id|name>`), never the concept
 (`<cluster>`). The test fails on an argument named `cluster`, `namespace`, `project` or `server`, and on a flag named
 `--name`.
 
@@ -182,6 +183,10 @@ Kept on purpose: the `cluster` commands (the cluster is their object), `project 
 and the exec plugin's `auth get-token --name`.
 
 Checked by: `TestEveryPositionalIsTheObject` (internal/cli/surfaceconventions_test.go)
+
+Checked by: `TestPlaceholderClashFindsOneNameForTwoProfiles` (internal/token/placeholderclash_test.go)
+
+Checked by: `TestNoEntryPlaceholderAnywhere` (test/conformance/entryplaceholder_test.go)
 
 Not checked yet: the placeholders of arguments; their test is added with the `placeholder` field.
 

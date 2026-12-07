@@ -13,7 +13,7 @@ import (
 
 // TestUserIDCompletionOffersTheRecordedOwners asserts auth get-token
 // --user-id completes to the owner the entry the typed --name identifies
-// records, by its name or the <entry>-<cluster> form, and for a call with
+// records, by its name or the <profile>-<cluster> form, and for a call with
 // no --name or one that identifies no entry to the distinct owners the
 // entries for the typed --server (the current server's URL without one)
 // record, sorted, those that begin with the word; and to nothing for an

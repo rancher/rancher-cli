@@ -1746,12 +1746,12 @@ func generateKey() (string, error) {
 // resolveConn fills server/CA/cluster from flags, falling back to
 // RANCHER_CLI_URL for the server. The CA is the first of: --cacert (--cacerts
 // for the shim); RANCHER_CLI_CACERT, unless RANCHER_CLI_URL names another
-// server or the call skips verification; the CA of the configured server
-// entry the call identifies or, among the entries whose URL matches, the
-// first by name (see caForServer). A CA saved for one server is never used
-// for another. When ignoreCurrentContext is true (the legacy shim) an empty
-// --cluster stays unscoped and an absent --server is refused - driven purely
-// by the flags.
+// server or the call skips verification; the CA of the configured profile or
+// kubectl login the call identifies or, among the profiles and kubectl logins
+// whose URL matches, the first by name (see caForServer). A CA saved for one
+// server is never used for another. When ignoreCurrentContext is true (the
+// legacy shim) an empty --cluster stays unscoped and an absent --server is
+// refused - driven purely by the flags.
 // resolveConn accepts the three flag values that drive connection resolution
 // as plain strings rather than a runtime.Input, so callers (runWithParams)
 // can pass runParams fields directly without an adapter wrapper.
@@ -2273,7 +2273,7 @@ const pluginClusterListMax = 10
 // cluster v. Its NOT_FOUND error and its RBAC error for a refused (HTTP 403)
 // get of the cluster by its id list the clusters the user can read and name no
 // command: the plugin's remedy commands add only --config, no global flag
-// selects a server entry, and after a failed sign-in the config directory has
+// selects a profile, and after a failed sign-in the config directory has
 // no login. With no cluster to list the suffix is empty and
 // steve.ResolveCluster writes the RBAC message for a user who can read none.
 func pluginClusterText(v string, list []steve.Cluster) engine.MatchText {
@@ -2351,8 +2351,8 @@ const legacyTokenTTL = 15 * time.Minute
 // read, so the call stops with configUnreadableError. Any other non-nil error
 // is a real failure (network/TLS/5xx, or an unresolvable --cluster) that
 // the caller must surface directly.
-// wantName is the exec entry's --name; identifyEntry decides which server
-// entry, if any, it means, and everything below reads that entry alone.
+// wantName is the exec block's --name; identifyEntry decides which profile or
+// kubectl login, if any, it means, and everything below reads only that one.
 // ignoreCurrentContext is the shim's flag-driven mode - see
 // runParams.legacyShim.
 // The second result is the token-reuse setting as this call read it, so the

@@ -64,7 +64,7 @@ func fragmentWord(name string) string {
 }
 
 func fragmentAfterWord(name string) string {
-	f, _ := clierr.FlagFragmentAfterWord("--name", "<entry>-", name)
+	f, _ := clierr.FlagFragmentAfterWord("--name", "<profile>-", name)
 	return strconv.Quote(f)
 }
 

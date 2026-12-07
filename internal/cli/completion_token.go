@@ -45,7 +45,7 @@ func resolveCompletionConnection() completionConnection {
 	var conn completionConnection
 
 	// Base from config file: the profile the line names, else the current
-	// server. A line the run would refuse (a name that no server entry has, the token
+	// server. A line the run would refuse (a name that no profile has, the token
 	// variable or another server's URL beside it) completes nothing that needs
 	// a server.
 	sel, ok := completionSelection()

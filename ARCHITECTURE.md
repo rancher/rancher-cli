@@ -837,7 +837,7 @@ Strict precedence:
 `RANCHER_CLI_CREDENTIAL_STORE` when both are set) > `credentialStore` in
 `config.yaml` (the directory's own declaration, written by its first
 login after that login's credential commits) > `credstore-pin` file > what the
-directory's entries have stored (`UnpinnedStoreOf`).
+directory's profiles and kubectl logins have stored (`UnpinnedStoreOf`).
 `RANCHER_CLI_CREDENTIAL_STORE` supplies the declaration for a directory that has none;
 a variable naming a store the directory does not declare is a VALIDATION error out of
 `EffectivePolicyWithSource`, so every consumer of the effective policy gets the same
@@ -847,7 +847,7 @@ it would not have acted on; `config status`, `config set-completion` and `auth s
 under `RANCHER_CLI_TOKEN` report it instead; completion offers nothing.
 
 The declaration is written only AFTER the credential commits, and a rollback restores the
-one the login loaded. The pre-credential entry write must leave it alone: `auth get-token`
+one the login loaded. The config write before the credential must leave it alone: `auth get-token`
 and `Effective` read `config.yaml` without the config lock, and a declaration visible
 before the credential exists sends them to a store that does not hold it yet.
 
@@ -864,24 +864,24 @@ never probes and never pins. With no pin, every reader of
 disclosure of the exec plugin's sign-in (which creates a kubectl login - a login the kubectl exec plugin
 keeps for itself, under `pluginLogins` - only when token reuse is on), logout, completion, `config status`, `auth status`,
 `config set-completion` - asks one function, `UnpinnedStoreOf`, which answers from the
-entries in `config.yaml` alone: identity records mean the keychain (a record exists only
+profiles and kubectl logins in `config.yaml` alone: identity records mean the keychain (a record exists only
 for a keychain credential), file tokens and no record mean the file store, nothing means
 nothing to read, and both is a VALIDATION error, since picking either copy could serve the
 wrong user. It costs one look at the names in `credstore-id/` and one read of
 `credentials.yaml` (version 2: a profile's token under `profiles`, a kubectl login's under
 `pluginLogins`; a file of another version is refused with `CONFIG_VERSION`), on an unpinned
-directory only. A credential stored under a name no entry
-has is ignored, and a command that creates the entry - the exec plugin's sign-in when
+directory only. A credential stored under a name no profile or kubectl login
+has is ignored, and a command that creates the profile or kubectl login - the exec plugin's sign-in when
 it creates a kubectl login, and `auth login --url` for a new name - removes it first (`RemoveOrphanCredentials`),
-under the lock and before the entry write, with a notice: from the keychain, the file store, and every helper
-the directory's helper records name for that entry name, whichever helper the command
+under the lock and before the config write, with a notice: from the keychain, the file store, and every helper
+the directory's helper records name for that profile or kubectl login, whichever helper the command
 uses and whether or not the directory declares a store (a helper is asked directly, and a
 reader's store variable can name any helper, so its orphan would be served). A recorded
 helper that cannot erase refuses the command with nothing more written. A login that leaves the store readers
 find on an unpinned directory pins that store first, so no reader meets its new credential
 beside the old one with no pin to choose. Re-probe happens **only at `auth login`** and is
 **upgrade-only**: a `file` (or absent) pin may re-pin to `keychain` if the keychain is now
-usable and no other entry's credential is in the file store; a `keychain` pin is never
+usable and no other profile or kubectl login has a credential in the file store; a `keychain` pin is never
 re-probed, so a transiently locked keychain can never silently downgrade to plaintext. A
 keychain `auto` chose that the process cannot use is a **hard error** whose remedy is
 the keychain itself or a different `--config`, never a silent fallback. `auth status`
@@ -889,17 +889,17 @@ surfaces `credentialStore: {policy, pinned, inUse, error, conflict}`.
 
 **Exec-credential cache binding.** Every cache record carries a format version (2), the
 directory that created it, its kind (which of the four rules below wrote it, so a hit
-requires exactly what that rule binds it to), the entry its call's `--name` identified (or
+requires exactly what that rule binds it to), the profile or kubectl login its call's `--name` identified (or
 none), the call's `--user-id` (which the record's key carries too, so a record serves only
 the user whose key it is under), the call's `--auth-provider` with `--user-id` (the key carries it too,
 as `user-id:<user id>:<auth config>/...`, so a record serves only a call with that auth config), and
-what the exec plugin's lookup for that call read, each entry with its
-`cacheBindingId` (a random per-entry value in `config.yaml`), all read in the same config
-load as the credential and carried to the write. A record made from the identified entry's
-own credential (or signed in after the server rejected it) is bound to that entry alone,
+what the exec plugin's lookup for that call read, each profile or kubectl login with its
+`cacheBindingId` (a random value for each profile and kubectl login in `config.yaml`), all read in the same config
+load as the credential and carried to the write. A record made from the identified profile's or kubectl login's
+own credential (or signed in after the server rejected it) is bound to it alone,
 and, for a kubectl login, to the token-reuse setting; any other record of a call that
-identifies an entry - the kubectl login answering for it, the exec plugin's sign-in when it
-creates a kubectl login, any other interactive sign-in - is bound to that entry, to the setting and, while
+identifies a profile or kubectl login - the kubectl login answering for it, the exec plugin's sign-in when it
+creates a kubectl login, any other interactive sign-in - is bound to it, to the setting and, while
 it is on, exactly to the URL's kubectl logins - and none is written or served while the URL
 has more than one, which that lookup refuses for an identified profile; the record of a
 call that identifies none is bound exactly to the URL's kubectl logins (none while
@@ -908,41 +908,41 @@ field is empty (the legacy `token` shim's records leave it unset). A record with
 non-empty field, or whose list names a profile, is a miss. For a call with `--user-id`
 the kubectl logins of the identified call's list are those that record the user, and
 the record of a call that identifies none is the owner record: bound exactly to the
-entries for the URL that record the user and to the setting. With an auth config both lists
-hold the entries that recorded it and the ones that recorded none, never one that recorded
+profiles and kubectl logins for the URL that record the user and to the setting. With an auth config both lists
+hold the profiles and kubectl logins that recorded it and the ones that recorded none, never one that recorded
 another, each listed with the auth config it recorded, which a hit compares beside the name and
-the id: an entry that has recorded an auth config since ends the record
-(`config.recordInputs` carries it, so that write moves the binding stamp too). The entries that
-answer as the identified entry's fallback are counted by one function, `answeringGroup`,
-for the plugin's lookup, a hit and the binding's refusal. "Exactly" means no entry
+the id: a profile or kubectl login that has recorded an auth config since ends the record
+(`config.recordInputs` carries it, so that write moves the binding stamp too). The profiles and kubectl logins that
+answer as the fallback of the identified profile or kubectl login are counted by one function, `answeringGroup`,
+for the plugin's lookup, a hit and the binding's refusal. "Exactly" means no profile or kubectl login
 may be added to or removed from the list, and, for the owner record, none may begin or
-stop recording the user; another user's entries change nothing. A call without `--user-id`
+stop recording the user; another user's profiles and kubectl logins change nothing. A call without `--user-id`
 reads no owner. For the exec plugin's sign-in when it creates a kubectl login, the ids come from its lookup's
-load under the per-server lock of the exec plugin's sign-in, except the entry it wrote, whose id is the one its last
+load under the per-server lock of the exec plugin's sign-in, except the one it wrote, whose id is the one its last
 write wrote. A call whose `--name` identifies a kubectl login, when the exec plugin
 stores its sign-in in another kubectl login, gets the record of any other
-identified call: bound to the entry it names, the setting and the URL's kubectl logins. A hit needs the version to
+identified call: bound to the profile or kubectl login it names, the setting and the URL's kubectl logins. A hit needs the version to
 be current, the directory to match, the identification (`config.IdentifyEntry`) run again
-over the reader's own load to give the same entry and no refusal, and every binding to
-hold; a record of a server with no entry is the empty list, which is the state of a
-directory with no `config.yaml`. Every change of an entry's credential - a login, `auth logout`, `logout --all`,
+over the reader's own load to give the same profile or kubectl login and no refusal, and every binding to
+hold; a record of a server with no profile or kubectl login is the empty list, which is the state of a
+directory with no `config.yaml`. Every change of the credential of a profile or kubectl login - a login, `auth logout`, `logout --all`,
 `auth delete-profile` - starts with one config write
-that advances the id and sets the entry's `cacheWritesPaused` (`locked`, or `noLock` for a
-change made with `RANCHER_CLI_CONFIG_NO_LOCK`) before any of the entry's credential is
+that advances the id and sets its `cacheWritesPaused` (`locked`, or `noLock` for a
+change made with `RANCHER_CLI_CONFIG_NO_LOCK`) before any of its credential is
 written or deleted, so records of the previous credential are misses at once and none is
-written while the change runs: a cache write refuses a binding whose load showed any entry
-it is bound to paused, and names that entry. Every record the
+written while the change runs: a cache write refuses a binding whose load showed any profile or kubectl login
+it is bound to paused, and names it. Every record the
 exec plugin writes after a store read also passes a store check - the store a reader
 resolves from the record's own config load, with the pin or the unpinned decision read at
 the check, has to be the store the credential was read from - so a process whose store was
 fixed before a change writes nothing after it. The change's last write clears the pause,
 under the config lock and only while the store change record reads cleanly and has no pin
 step left that would move readers; a pause made without the lock is cleared only by its
-own change. No write puts an earlier id back, a rollback included, and every entry a
+own change. No write puts an earlier id back, a rollback included, and every profile or kubectl login a
 command creates starts with an id of its own. A pause nobody cleared - a process that died
 inside a change, a failure path that made no further write - is cleared by the exec
 plugin's next cache miss that can take the config lock at once (it tries, never waits, and
-never under `RANCHER_CLI_CONFIG_NO_LOCK`); `config status` lists every paused entry with
+never under `RANCHER_CLI_CONFIG_NO_LOCK`); `config status` lists every paused profile or kubectl login with
 the reason. The directory a record names is the absolute, cleaned path, so a copied config
 directory serves none of the records the source wrote.
 
@@ -954,8 +954,8 @@ validated against. Disagreement is not a verdict: a reader whose stamp does not 
 with the config it loaded holds two halves from different moments, so it re-anchors on the
 current stamp, loads once more and judges again. That costs exactly one extra load, and
 only then a miss. A config write advances the stamp when it changes which profiles and
-kubectl logins exist, an entry's URL, an entry's `cacheBindingId`, an entry's recorded owner
-or auth config, or the token-reuse setting (not the default profile: no record is bound to
+kubectl logins exist, the URL, the `cacheBindingId`, the recorded owner
+or auth config of one of them, or the token-reuse setting (not the default profile: no record is bound to
 it) - evaluated by comparing the inputs being written against the ones
 loaded, not by a list of writers - and writes the
 `cachebinding-stamp` file before `config.yaml`. A crash between the two leaves them permanently
@@ -986,7 +986,7 @@ good ones. This withdraws the shim fast path's
 old promise that a broken `config.yaml` could not block a warm hit: the record's owner is
 named in that file.
 
-**Per-entry keychain identity.** A keychain account is
+**Keychain identity of a profile or kubectl login.** A keychain account is
 `profile:<keychainAccountId>:<profile>` for a profile and
 `plugin-login:<keychainAccountId>:<kubectl login>` for a kubectl login, and the id lives in
 `<dir>/credstore-id/<sha256 of profile:<name> or plugin-login:<name>>`, whose `entry`
@@ -998,7 +998,7 @@ no kind prefix. A record carries the account id,
 the keyed fingerprint of the credential stored under it
 (`HMAC-SHA256(key = id, message = token)`), and, while a write is in flight, the identity
 to revert to. Two config directories that never shared a file therefore address different
-accounts for the same server name; two copies of one directory share an account per entry
+accounts for the same server name; two copies of one directory share an account for each profile and kubectl login
 until they diverge.
 
 The directory is opened without following symlinks (`os.Lstat`, then `os.Root`, which
@@ -1015,15 +1015,15 @@ the fingerprint still matches. A fingerprint that does not match is `CREDENTIAL_
 retryable), an absent slot is "not logged in", and a keychain that cannot be reached is an
 error carrying the pin hint. There is no read-through to `credentials.yaml` under any of
 them: a token there is not this directory's keychain credential, and a headless machine
-uses a directory that declares `file`. Anything the identity layer says about an entry -
+uses a directory that declares `file`. Anything the identity layer says about a profile or kubectl login -
 those two codes, and equally a record or a `credstore-id/` directory this directory can no
 longer read - ends the candidate search in `storedTokenForServer` rather than falling
-through to a sibling entry that shares the URL, which would authenticate as that entry's
+through to a sibling profile or kubectl login that shares the URL, which would authenticate as its
 user; callers test `config.IsCredentialIdentityError`, which reads the sentinel every such
 error carries as its cause, because the code they carry is shared with unrelated failures.
-A store that could not be reached says nothing about who any entry is, but it leaves open
-whether that entry holds a credential: a call that names no entry returns the failure when
-the entry sits at or above the rank of the one that answers, and only a failure below a clear
+A store that could not be reached says nothing about who any profile or kubectl login is, but it leaves open
+whether that profile or kubectl login holds a credential: a call that names none returns the failure when
+it sits at or above the rank of the one that answers, and only a failure below a clear
 winner is passed over. The plugin's lane decision makes one exception, for
 `LOGIN_INCOMPLETE` alone, which lets parallel kubectl calls queue on the per-server lock of the exec plugin's sign-in; behind
 that lock every identity error is terminal again.
@@ -1032,7 +1032,7 @@ A login writes its identity ahead of the credential:
 `config.PersistLoginCredential` settles any unsettled record, reads the account once and
 from that one read decides both the divergence verdict and the prior state, writes the
 record as pending with the identity to revert to, writes the credential, and settles the
-record from the outcome the keychain reported. A fresh entry and a diverged one both take
+record from the outcome the keychain reported. A fresh profile or kubectl login and a diverged one both take
 a new account, so the credential another directory owns is never a prior and its account
 is never written. `CredStore.SetTokenWithOutcome` takes that classification as an argument
 (`config.PriorCredential`: the account, the prior source, and the value to restore) rather
@@ -1040,7 +1040,7 @@ than reading a prior itself, so the account the login recorded is the account th
 targets. A compensation undoes both halves, credential and record.
 
 **Logout delete.** `config.DeleteLoginToken` runs its keychain step when the directory
-has an identity record for the entry - without one nothing was ever stored there under
+has an identity record for the profile or kubectl login - without one nothing was ever stored there under
 this directory's identity - and compares before it deletes: an account another directory
 now owns is left alone with a notice, a failed delete leaves the record, and the record
 goes only after the credential does. A keychain that cannot be reached fails the logout
@@ -1048,7 +1048,7 @@ for a directory that declares the keychain and warns while keeping the record fo
 does not. It never touches `credentials.yaml` on behalf of the keychain; it still deletes
 from every backend it does reach, aggregating per-backend errors with `errors.Join` and
 reporting which backends were deleted. `logout --all` enumerates the directory's identity
-records as well as its profiles and kubectl logins, so an entry removed from `config.yaml` by hand
+records as well as its profiles and kubectl logins, so a profile or kubectl login removed from `config.yaml` by hand
 is still logged out.
 
 `auth logout`, `auth logout --all`, `auth delete-token` and `auth delete-profile` run one
@@ -1061,19 +1061,19 @@ record of it:
    and recorded; a pasted login is never read.
 2. One token-cache lock hold reads every cache record and covers one config write: the
    cache binding advance and its pause, a superseded record (with its `server`) for every
-   token a revoke may need, and, for a logout, the entry's `tokenRef` cleared and
+   token a revoke may need, and, for a logout, each target's `tokenRef` cleared and
    `loggedOutAt` stamped.
 3. The login tokens are deleted from every backend.
 4. A second cache-lock hold deletes each planned record that still holds the token the first
    hold read; a record the exec plugin rewrote meanwhile stays.
 5. A login delete that failed restores, for each target whose login was not deleted, its
    `tokenRef`, `loggedOutAt` and the superseded record written for its login, and the
-   logout skips its last write: the restored entries keep the cache pause for the exec
+   logout skips its last write: the restored profiles and kubectl logins keep the cache pause for the exec
    plugin's next miss. Otherwise the last config write resumes the pause
    (`auth delete-profile` does so in its final span).
 6. The revokes run outside every lock, one at a time, under one 10 s budget, each sent to
-   the server a current entry names with that entry's CA and trust: its saved CA, or
-   `RANCHER_CLI_CACERT` for an entry `auth login` saved without a CA because the variable
+   the server a current profile or kubectl login names with its CA and trust: its saved CA, or
+   `RANCHER_CLI_CACERT` for a profile `auth login` saved without a CA because the variable
    supplied it (`caFromEnvironment`). A settle span follows,
    under the config lock again: it reloads the config and removes each superseded record
    whose token is confirmed gone or whose own bearer was refused, and stamps the others with
@@ -1085,14 +1085,14 @@ record of it:
 Every delete follows the write that records its token, so a process killed between steps
 loses a report, never a record.
 
-A cache write that would replace a record naming an entry whose URL cannot be used moves
+A cache write that would replace a record naming a profile or kubectl login whose URL cannot be used moves
 that record to a kept key, `kept-token:<server>/<kind>/<name>` (a numeric suffix keeps two
 tokens apart). A kept key is one no lookup builds, so no read deletes it, and `auth
 list-tokens` and every delete plan read it.
 
 The cache scope narrowed with this: `auth logout <name>` deletes only the records its login
-made (`Config.InDeleteScope`: records naming that entry and records of removed entries),
-not every record at the same host: a record another entry still reads stays. `--all` still
+made (`Config.InDeleteScope`: records naming that profile or kubectl login and records of removed ones),
+not every record at the same host: a record another profile or kubectl login still reads stays. `--all` still
 deletes the whole cache, which is the only path that reaches an orphaned record - a legacy bare record with no `Server`, or one cached against a server
 since removed from `config.yaml`. `auth delete-token` deletes the records its argument
 selects.
@@ -1101,7 +1101,7 @@ selects.
 prove it created.** The revoke entry points are called only from the files that may delete a
 token; `TestTokenRevokesOnlyFromTheFilesThatMayDeleteTokens`
 (`test/conformance/revokecallers_test.go`) scans the repository for any other caller. Proof
-is the entry's provenance, a `tokenRef` the CLI recorded when it created the token, and,
+is the provenance of the profile or kubectl login, a `tokenRef` the CLI recorded when it created the token, and,
 for a revoke with a stored login, the owner both records name. A token with no such proof
 is reported as `unproven` and never sent.
 
@@ -1119,13 +1119,13 @@ commands, `auth list-tokens`, `config status` and `delete-token` completion read
 files; `fileStore.writeCacheFiles` is the one writer of both files. A **flags-first fast path** serves a warm hit from
 `--name`/`--server`/`--cluster` and the invocation's config load, with no config read of
 its own; full connection resolution runs only on a miss. `config.IdentifyEntry` turns
-`--name` into one profile or kubectl login - the exact name, else `<entry>` for `<entry>-<cluster>` -
+`--name` into one profile or kubectl login - the exact name, else `<profile>` for `<profile>-<cluster>` -
 and the credential lookup, the cache record's binding and every cache hit use its answer;
 the CA is the first of `--cacert`, `RANCHER_CLI_CACERT` and the saved CA of the identified or
-matching entry (flag, then environment, then saved state; the variable is not applied when
-`RANCHER_CLI_URL` names another server), and config.yaml is read and the entry identified
-whichever of them supplies it; the lookup reads only that entry, with the kubectl login as the one
-fallback while token reuse is on; a call that identifies no entry ranks the entries for its
+matching profile or kubectl login (flag, then environment, then saved state; the variable is not applied when
+`RANCHER_CLI_URL` names another server), and config.yaml is read and the profile or kubectl login identified
+whichever of them supplies it; the lookup reads only that one, with the kubectl login as the one
+fallback while token reuse is on; a call that identifies none ranks the profiles and kubectl logins for its
 URL and fails when more than one at the winning rank has a credential. That lookup is one function,
 `token.LookupStoredLogin`, returning one typed outcome; `rancher kubeconfig` calls it too. `delete-token <name>` resolves the bare name
 against every record and **deletes all matches**, and is **idempotent** (zero matches →
@@ -1201,7 +1201,7 @@ respective files via `flock` (released by the OS on process exit):
   and every read takes no lock (see `pin.go`).
 - `<dir>/credhelper-provenance.lock` - guards the helper-records file; taken by
   `withHelperRecordsLock`.
-- `<dir>/credstore-id.lock` - guards the per-entry keychain identity records; taken by
+- `<dir>/credstore-id.lock` - guards the keychain identity records (one for each profile and kubectl login); taken by
   `withIdentityLock` for a record write only (login, compensation, the delete paths), never
   for a read. It is innermost: it is taken while the config lock is held, because logins
   and logouts run under that one, and code holding it acquires no other lock.
@@ -1243,10 +1243,10 @@ to, the store a reader resolves to before it and the one a reader
 resolves to after it are resolved once, in `loginBackendsOf`, and every
 condition in the login order comes from that one answer. A login changes
 the store of its own credential only: it is refused before the sign-in,
-and again under the lock, while another entry holds a credential in the
+and again under the lock, while another profile or kubectl login holds a credential in the
 store being left, or has one left in the store readers move to
-(`CheckTransitionSources`; for a helper on either side, every other entry counts),
-and an `auto` upgrade from the file store stays there while another entry
+(`CheckTransitionSources`; for a helper on either side, every other profile and kubectl login counts),
+and an `auto` upgrade from the file store stays there while another profile or kubectl login
 is in it or has a keychain identity record. Before the commit the login writes the record of
 what the change has to do - its own old copy's delete and the pin, last -
 which stays inert until the first config write after the commit names it;
@@ -1300,7 +1300,7 @@ names none, one `SelfSubjectReview` the plugin posts over the same
 `httpx` client through `/k8s/clusters/<cluster>`, or `/k8s/clusters/local` for a
 call with no `--cluster` (`requestOwner`); the user
 id is part of the cache key (`config.CacheKeyFor`). A call with `--user-id`
-needs no `--name` or `--cluster`: the lookup chooses among the entries that record
+needs no `--name` or `--cluster`: the lookup chooses among the profiles and kubectl logins that record
 the user (`ownerCredential`), the exec plugin's sign-in, when it creates a kubectl login, writes it
 named for the server, the user and the auth config (`config.ExecLoginEntryNameFor`) and
 never over a kubectl login that records another user or auth config, and the token is created
@@ -1317,16 +1317,16 @@ A call with `--user-id` and `--auth-provider` also checks the auth config of eve
 token: the principal of an ext create response (`spec.userPrincipal.name`, which begins
 with the auth config, `authConfigOfPrincipal`; a v3 response names none) must name it,
 and a sign-in accepts only an enabled auth config of exactly that name
-(`loginInput.exactAuthConfig`). An entry that recorded none is a candidate after the ones that
+(`loginInput.exactAuthConfig`). A profile or kubectl login that recorded none is a candidate after the ones that
 recorded the call's auth config, and the first token created from it for a call that names
 an auth config records the auth config the create reported (`CacheBinding.RecordAuthConfig`):
 one write that sets that one field, under the config lock tried once and never waited for
-(and never under `RANCHER_CLI_CONFIG_NO_LOCK`), and only when the entry's cache binding id
+(and never under `RANCHER_CLI_CONFIG_NO_LOCK`), and only when its cache binding id
 is still the one the call's load showed, that load did not show its cache writes paused, and
-the entry still records an owner and no auth config. A skipped or failed write changes nothing
+it still records an owner and no auth config. A skipped or failed write changes nothing
 the call hands kubectl, and a later miss writes it. A create that names another auth config
 is recorded the same way and then refused, so a later call without a `--name` goes on to the
-next candidate and one that names the entry is refused before any request.
+next candidate and one that names it is refused before any request.
 On a cache miss, `get-token` resolves a `--cluster` display name to its id
 the way every `--cluster` command does: `steve.ResolveCluster` over the
 steve clusters collection the credential's user can read (a getter that
@@ -1427,7 +1427,7 @@ The login name is only shown: it never selects or checks a profile or a user.
 set-server-ca`.** The CLI keeps no record of a server apart from its profiles: each
 profile has its URL, CA, user, auth config and the record of its credential, and the CA
 of a server is found by its URL across the profiles; URLs that differ only in letter case
-or in an explicit default port name the same server. `auth set-server-ca <profile>`
+or in an explicit default port name the same server. `auth set-server-ca <name>`
 writes the CA for every profile at that URL, and so does a login that creates a profile
 (`auth login --url` with `--cacert`, or with a CA accepted at the prompt for a server no
 profile uses yet), through one function, `Config.SetEntryTrust`. A login to an existing
@@ -1454,30 +1454,30 @@ revokes the token it created and names `--from-helper`.
 login` only when the exec block's `--name` identifies that profile or its
 `--user-id` names the login's user. The default profile is never an input, and the
 server comes from `--server` or `RANCHER_CLI_URL`. A call for a cluster that has no
-`--user-id` and no `--name` that identifies an entry is answered by the server's
+`--user-id` and no `--name` that identifies a profile or kubectl login is answered by the server's
 single kubectl login while token reuse
 is on. With token reuse on and no kubectl login, it
 signs in and saves one. With several kubectl logins, or with token reuse off, it signs
-in and keeps only the cluster token. A sign-in under a named entry is checked against
-the user the entry records, and against the auth config it records, when it records
+in and keeps only the cluster token. A sign-in under a named profile or kubectl login is checked against
+the user it records, and against the auth config it records, when it records
 one. A sign-in as another user is refused and the tokens it created are revoked. A
 login or a change of the default profile in another shell must never change which
 user kubectl signs in as. The cost: Rancher's default exec block signs in per cluster
 at each expiry, and a stored login reaches kubectl through a kubeconfig that `rancher
 kubeconfig` writes.
 
-**A cache record lists exactly the entries its lookup chose from, and a logout of a
+**A cache record lists exactly the profiles and kubectl logins its lookup chose from, and a logout of a
 profile or kubectl login leaves the tokens that belong to no profile or kubectl login.** A record of the
 exec-credential cache carries no default profile, and a record written under earlier
 rules misses once: the call creates a new token. An owner record is the record of a
-call with `--user-id` whose `--name` identifies no entry; it lists the entries at the
+call with `--user-id` whose `--name` identifies none; it lists the profiles and kubectl logins at the
 server that record that user. A record whose list is empty belongs to no profile or
-kubectl login, unless it is an owner record whose user a usable entry records now. `auth
+kubectl login, unless it is an owner record whose user a usable profile or kubectl login records now. `auth
 logout <name>` leaves a record that belongs to no profile or kubectl login and lists its key in
 `leftCache` with the `rancher auth delete-token` command that deletes it, while `auth
 logout --all` and `auth delete-token` revoke its token, with its own bearer, through
-an entry at the record's server. An owner record whose user a usable entry records is
-revoked through that entry.
+a profile or kubectl login at the record's server. An owner record whose user a usable profile or kubectl login records is
+revoked through it.
 
 **Every refusal of the exec plugin says first what to do in kubectl or the kubeconfig,
 when such a fix exists and the refusal is not reachable only after `rancher auth
@@ -1950,12 +1950,12 @@ the accepted values. A test refuses any other code that composes a node command,
 and a test asserts the exact text of every composed command.
 
 **A server URL with an @ after the host is refused, and a cache record is served
-only through an entry whose URL can be used.** Such a URL is most likely a user
+only through a profile or kubectl login whose URL can be used.** Such a URL is most likely a user
 name and a password with a `/`, `?` or `#` in it, and Go reads the text up to
 that character as the host: accepting it would send a login to a host the
 operator never named. It is refused the way a URL with a user name and password
-is, and an entry that still holds one is shown as `<unusable URL>`, never as the
-host read from it. A cache record is bound to the entries of its server whose
+is, and a profile or kubectl login that still holds one is shown as `<unusable URL>`, never as the
+host read from it. A cache record is bound to the profiles and kubectl logins of its server whose
 URL can be used.
 
 **Rancher decides whether the current password is needed, and the CLI sends it

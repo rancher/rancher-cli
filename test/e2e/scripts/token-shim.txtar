@@ -37,7 +37,7 @@ jsonquery stdout kind ExecCredential
 ! stderr .
 
 # Poison config.yaml and verify the warm hit now FAILS. A cache record
-# names the config entry it belongs to and that entry's cache binding id,
+# names the profile or kubectl login it belongs to and its cache binding id,
 # both of which live in config.yaml: a file the shim cannot read leaves it
 # unable to tell whether the record is still this directory's, and after a
 # re-login as another user it is the previous user's cluster credential.

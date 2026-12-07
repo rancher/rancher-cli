@@ -315,7 +315,7 @@ func TestARecordedUsersSignInIsCheckedInBothLanes(t *testing.T) {
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
 			assert.Contains(t, msg, "profile 'prod', which this exec block names with --name, records user 'user-alice'")
-			assert.True(t, strings.HasSuffix(msg, "set --name in the exec block to an entry of the user who signed in, or sign in as 'user-alice'"), msg)
+			assert.True(t, strings.HasSuffix(msg, "set --name in the exec block to a profile or kubectl login of the user who signed in, or sign in as 'user-alice'"), msg)
 			assert.False(t, x.cached("prod-c-test", ""), "nothing is cached")
 			assert.Equal(t, []string{"prod"}, x.entryNames(), "no plugin login is saved")
 			x.assertEveryCreatedTokenIsRevoked()

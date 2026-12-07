@@ -20,16 +20,16 @@ const (
 	// profileSilent: the commands that read no config directory; no check and
 	// no warning.
 	profileSilent
-	// profileChecked: the run acts with a profile; a name that no server
-	// entry has is an error before the command runs.
+	// profileChecked: the run acts with a profile; a name that no profile
+	// has is an error before the command runs.
 	profileChecked
 	// profileSelfChecked: the command takes the selection itself and reports
-	// a name that no server entry has in its own way (auth login creates it with
+	// a name that no profile has in its own way (auth login creates it with
 	// --url; auth logout, auth status, auth set-default-profile, auth
 	// set-server-ca and auth delete-profile read the entry).
 	profileSelfChecked
 	// profileWarned: the command opens the directory but uses no profile; a
-	// name that no server entry has adds one warning and the run goes on.
+	// name that no profile has adds one warning and the run goes on.
 	profileWarned
 )
 
@@ -47,7 +47,7 @@ var profileSilentCommands = map[string]string{
 // their own code to the reason.
 var profileSelfCheckedCommands = map[string]string{
 	"auth login":               "creates the profile it is given when --url is typed",
-	"auth logout":              "names the entry to log out of by argument, --all or the selection",
+	"auth logout":              "names the profile or kubectl login to log out of by argument, --all or the selection",
 	"auth status":              "takes the profile as its optional argument, else the selection, and reports an unknown name as the error of a profile",
 	"auth set-default-profile": "takes the profile to set as its argument or --clear; a typed --profile must equal the argument and the environment variable is ignored",
 	"auth set-server-ca":       "takes the profile as its argument; a typed --profile must equal the argument and the environment variable is ignored",

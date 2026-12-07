@@ -238,8 +238,8 @@ func TestTheExecPluginRefusesAnUnsupportedAuthConfigInEveryForm(t *testing.T) {
 	for _, reuse := range []bool{false, true} {
 		x := newOwnerFixture(t, reuse, testrancher.Options{ExtraProviders: []string{"githubProvider"}})
 		login := clierr.RancherOwnProfile + " auth login 'n' --url '" + x.serverID() + "' --token-stdin"
-		unnamed := "; <name> stands for a name of your choice; to log in with an API token, pipe it to: " +
-			clierr.RancherOwnProfile + " auth login <name> --url '" + x.serverID() + "' --token-stdin"
+		unnamed := "; <new-name> stands for a name of your choice; to log in with an API token, pipe it to: " +
+			clierr.RancherOwnProfile + " auth login <new-name> --url '" + x.serverID() + "' --token-stdin"
 		for _, noInput := range []bool{false, true} {
 			for _, tc := range []struct {
 				name string
@@ -291,7 +291,7 @@ func TestTheExecPluginRefusesAnUnsupportedAuthConfigInEveryForm(t *testing.T) {
 		assert.Equal(t, 11, ce.ExitCode())
 		assert.Empty(t, ce.Hint, "the shim's slot is no name auth login accepts")
 		assert.True(t, strings.HasSuffix(ce.Message,
-			"; <name> stands for a name of your choice; to log in with an API token, pipe it to: "+clierr.RancherOwnProfile+" auth login <name> --url '"+config.CanonicalServerIdentity(srv.URL)+"' --token-stdin"), ce.Message)
+			"; <new-name> stands for a name of your choice; to log in with an API token, pipe it to: "+clierr.RancherOwnProfile+" auth login <new-name> --url '"+config.CanonicalServerIdentity(srv.URL)+"' --token-stdin"), ce.Message)
 	})
 }
 

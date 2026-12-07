@@ -243,7 +243,9 @@ a config write that failed between writing the two files, a
 with no `bindingStamp`. The token is then refused with a `CONFLICT` that is
 not retryable. Until a login, every command that resolves a profile's stored
 credential in that directory, and the exec plugin, is refused the same way.
-The message names `rancher auth login <profile>`, which rewrites both
+The message names `rancher auth login <name>` with the profile's own name,
+or `rancher auth login <new-name>` when the read was a kubectl login's, where
+`<new-name>` stands for a name of your choice. Either login rewrites both
 files. `auth logout` and `auth delete-profile` read the keychain and the
 file store without that check and still run; a credential helper's read for
 them is refused the same way. A directory with neither a
@@ -1880,8 +1882,8 @@ own dry-run delete, not the one an earlier `--dry-run` run showed.
 `rancher kubeconfig` prints one context through the Rancher proxy and, when the
 cluster has the Authorized Cluster Endpoint enabled and the
 multi-cluster-management feature is on, the Authorized Cluster Endpoint contexts
-Rancher's own kubeconfig carries: `<entry>-fqdn` when the endpoint names an fqdn
-(its `caCerts` as the CA), else one `<entry>-<node>` per control-plane node at
+Rancher's own kubeconfig carries: `<profile>-fqdn` when the endpoint names an fqdn
+(its `caCerts` as the CA), else one `<profile>-<node>` per control-plane node at
 `https://<address>:6443` with the cluster's CA; every context uses the one user
 whose `exec` block runs the plugin. The fqdn context, else the first Ready node,
 is current; with no Ready node the proxy stays current. When the Authorized
@@ -1923,7 +1925,7 @@ PATH, or a path, made absolute from the working directory (a leading `~` or `~/`
 is the home directory; `~user` is refused). `installHint`, which kubectl prints
 when it cannot run the command, gives the install URL for the default command.
 For another command it gives the steps that write the kubeconfig again from the
-profile it was written from (`rancher --config <dir> --profile <entry> kubeconfig
+profile it was written from (`rancher --config <dir> --profile <name> kubeconfig
 --cluster <id>`). A file written in a
 session that used only environment variables, which has no profile, tells you
 which variables to set (`RANCHER_CLI_URL`, `RANCHER_CLI_CACERT` when the file
@@ -5161,8 +5163,8 @@ shim's remedies carry no `--config`: its kubeconfigs record no directory.
 
 A stored `auth login` credential answers the plugin only when the exec block
 names it. `--name` picks the profile or kubectl login whose credential is
-used: the one with exactly that name, else the one named `<entry>` when
-`--name` is `<entry>-<cluster>` with the call's own `--cluster` (the form
+used: the one with exactly that name, else the one named `<profile>` when
+`--name` is `<profile>-<cluster>` with the call's own `--cluster` (the form
 `rancher kubeconfig` writes). Only its credential is used - another profile
 or kubectl login for the same URL never stands in. With token reuse on, when
 it has no credential, the kubectl login (`exec-login-*`) for the server that
@@ -5192,9 +5194,9 @@ kubectl call
 profile or kubectl login the token is cached until a login or logout changes
 the kubectl logins the call read). The legacy `rancher token` shim picks no
 profile or kubectl login by name and is
-answered the same way; its token is cached in the slot of its `--user`. To use a stored login, add `--name <entry>-<cluster>`
+answered the same way; its token is cached in the slot of its `--user`. To use a stored login, add `--name <profile>-<cluster>`
 or `--user-id` to the exec block, or regenerate the kubeconfig with `rancher
---profile <entry> kubeconfig --cluster <id>`. A kubeconfig that Rancher wrote
+--profile <name> kubeconfig --cluster <id>`. A kubeconfig that Rancher wrote
 in its legacy form (`rancher token`, with no `--name` and no `--user-id`)
 signs in by itself, once per cluster at each expiry, or uses the one
 kubectl login; an unattended job that relied on a login piped to `auth login
@@ -5243,8 +5245,8 @@ role without it, for example) is refused with `RBAC` (exit `6`), and the
 message names the two ways to a kubeconfig: a token of a user who can read
 itself, or, with `RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` unset (a run with
 `--profile` is refused while `RANCHER_CLI_TOKEN` is set), `rancher auth login
-<name> --url <url>`, then `rancher --profile <name> kubeconfig` from that
-profile. With `--user-id`, the
+<new-name> --url <url>`, then `rancher --profile <new-name> kubeconfig` from
+that profile. With `--user-id`, the
 plugin hands kubectl only tokens Rancher reports as that user's. Rancher's exec
 blocks of that form also carry `--auth-provider <auth config>` beside it, and
 `rancher kubeconfig` writes that after `--user-id` when the profile records an
@@ -5260,7 +5262,7 @@ config as noted:
   none, the profiles and kubectl logins for the server that record that
   user, profiles before kubectl logins (read only with token reuse on), then
   by name; the default profile is no part of the order (to choose another
-  profile or kubectl login, add `--name <entry>-<cluster>` to the exec
+  profile or kubectl login, add `--name <profile>-<cluster>` to the exec
   block). The first with a login is used and the rest are not read; a failed
   read of one before it is the error. A profile or kubectl login that records
   no owner or another user is never chosen. With an auth config, the ones
@@ -5278,14 +5280,14 @@ config as noted:
   login of that profile with `--token-stdin`, or, for a kubectl login, its
   removal, after
   which the next call signs in as the call's user in a terminal, or uses a
-  login piped to `auth login <name> --url <url> --token-stdin`. With a cluster
+  login piped to `auth login <new-name> --url <url> --token-stdin`. With a cluster
   the error also names regenerating the kubeconfig from a profile that has
   the user's login;
 - the profile or kubectl login the `--name` identifies, when it has a
   login that records another auth config, is refused before any request
   (`AUTH`), naming a sign-in through
-  the call's auth config with `auth login <name> --auth-provider <auth
-  config>` and a token piped to `auth login <name> --token-stdin` that was
+  the call's auth config with `auth login <new-name> --auth-provider <auth
+  config>` and a token piped to `auth login <new-name> --token-stdin` that was
   made through it; for a kubectl login, which has a login or last had one
   through another auth config, the removal as above. The owner is checked
   first, and a profile or kubectl login that records none or the call's goes
@@ -5346,8 +5348,8 @@ no terminal follow:
 - a token of that user, made through the call's auth config when it names one,
   piped to `auth login`;
 - for an exec block whose `--name` stands for a kubectl login, which `auth
-  login` refuses, the login of a new profile, that profile made current and
-  the kubeconfig written again;
+  login` refuses, the login of a new profile and the kubeconfig written again
+  from it;
 - the kubeconfig written again from a profile that has a login.
 
 Every error of `auth get-token` and `token` follows one rule. A refusal
@@ -5360,7 +5362,7 @@ or `--server`) - says what it is. A refusal reachable only after `auth login`
 stored a login may name `rancher` commands first. The plugin never names `rancher create
 kubeconfig`: it cannot tell which profile of the directory holds a working
 login. For a kubeconfig that carries no token, a person with a working profile
-at that server can run `rancher --profile <profile> create kubeconfig`. A call with
+at that server can run `rancher --profile <name> create kubeconfig`. A call with
 `--user-id` and no `--name` names no `--config` in any remedy: the file is
 Rancher's, and the environment that ran kubectl chose the directory; with a
 `--name` every remedy does.

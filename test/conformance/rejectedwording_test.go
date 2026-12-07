@@ -420,7 +420,7 @@ var rejectedWording = []wordingRow{
 	{[]string{"scriptblock", "scriptblocks"}, "script block"},
 	{[]string{"selector-scoped"}, "the pods its selector matches"},
 	{[]string{"server dry run"}, "server-side dry-run"},
-	{[]string{"server entry", "server entries"}, "profile, or kubectl login for a name that starts with exec-login-"},
+	{[]string{"server entry", "server entries", "server's entry", "server's entries", "server config entry", "server config entries", "server's config entry", "server's config entries"}, "profile, or kubectl login for a name that starts with exec-login-"},
 	{[]string{"shown exactly once"}, "shown once"},
 	{[]string{"single-node docker install"}, "Rancher running as a single Docker container"},
 	{[]string{"spliced", "splices"}, "replaced"},

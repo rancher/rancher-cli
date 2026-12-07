@@ -285,8 +285,8 @@ func deleteKeychainCredential(ctx context.Context, dir string, ref ServerRef, de
 	return deleted, notices, nil
 }
 
-// IdentityEntries lists the server entries this directory holds a keychain
-// identity record for. `logout --all` uses it to reach an entry whose
+// IdentityEntries lists the profiles and kubectl logins this directory holds a
+// keychain identity record for. `logout --all` uses it to reach an entry whose
 // config record was removed by hand: the credential is still addressable
 // through the identity record, and nothing else names it.
 func IdentityEntries(dir string) ([]string, error) {

@@ -69,7 +69,7 @@ func AssertSerializedWithLoadUnderLock(t *testing.T, dir string, first func(), m
 	<-secondDone
 }
 
-// WriteSentinelServer appends a server entry named "sentinel" to the
+// WriteSentinelServer appends a profile named "sentinel" to the
 // config file in dir using os.WriteFile of pre-marshaled bytes - never
 // through WithLock (deadlock) or cfg.Write (same risk while a lock hook
 // is parked).

@@ -68,8 +68,8 @@ func (kubeconfigCmd) Describe() runtime.Descriptor {
 		Usage: "Print an exec-credential kubeconfig for a cluster, with its direct endpoint contexts when the cluster has them",
 		Desc: "Prints a kubeconfig whose user entry runs the rancher exec-credential plugin. One context reaches the cluster " +
 			"through the Rancher proxy. When the cluster has the Authorized Cluster Endpoint enabled and the multi-cluster-management " +
-			"feature is on, the file also carries the direct contexts Rancher's own kubeconfig carries: <entry>-fqdn when the endpoint " +
-			"names an fqdn, else one <entry>-<node> per control-plane node, and the direct context is current. When those contexts " +
+			"feature is on, the file also carries the direct contexts Rancher's own kubeconfig carries: <profile>-fqdn when the endpoint " +
+			"names an fqdn, else one <profile>-<node> per control-plane node, and the direct context is current. When those contexts " +
 			"cannot be derived (the endpoint's feature is off, the nodes cannot be read, no control-plane node has an address), the " +
 			"proxy-only file is printed and one notice on stderr says why. The user entry's env records this config directory, absolute, " +
 			"and RANCHER_CLI_CREDENTIAL_STORE (empty when the directory declares its store, else the value set now): the file works " +
@@ -123,7 +123,7 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 		return runtime.Result{}, err
 	}
 	if eff.URL == "" {
-		// Config-aware: after a logout the server entries survive; name
+		// Config-aware: after a logout the profiles survive; name
 		// the re-login shortcut instead of implying a blank machine.
 		return runtime.Result{}, cfg.ErrNotLoggedIn()
 	}
@@ -321,10 +321,10 @@ func (c *kubeconfigCmd) tokenUser(ctx context.Context, eff config.Effective, clu
 		msg := "reading the Rancher user of the token: " + ce.Message + "; a kubeconfig names that user with --user-id, and no kubeconfig was written"
 		if ce.Code == clierr.CodeRBAC {
 			steps := clierr.NewSequence().
-				Then("", clierr.NewCommand(config.LoginWords).Placeholder("<name>").FlagValue("--url", config.CanonicalServerIdentity(eff.URL))).
-				Then("then ", kubeconfigAgain(cluster).ProfilePlaceholder("<name>"))
+				Then("", clierr.NewCommand(config.LoginWords).Placeholder("<new-name>").FlagValue("--url", config.CanonicalServerIdentity(eff.URL))).
+				Then("then ", kubeconfigAgain(cluster).ProfilePlaceholder("<new-name>"))
 			msg = clierr.Text(msg+"; use a token of a Rancher user who can read itself (the global roles user and user-base allow it), "+
-				"or, with "+config.EnvURL+" and "+config.EnvToken+" unset, log in to a profile and write the kubeconfig from it; <name> stands for a name of your choice",
+				"or, with "+config.EnvURL+" and "+config.EnvToken+" unset, log in to a profile and write the kubeconfig from it; <new-name> stands for a name of your choice",
 				clierr.Lead(": "), steps)
 		}
 		return "", clierr.Wrap(ce, msg)

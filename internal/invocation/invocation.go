@@ -69,7 +69,7 @@ const (
 // a checked token, and the rest are booleans.
 //
 // The value is self-reported by the caller's environment. It never selects
-// a credential, a server entry or a code path, and a server must not
+// a credential, a profile or a code path, and a server must not
 // authorize on it.
 type Context struct {
 	// Version is the CLI version passed to Detect, or "unknown" when it is

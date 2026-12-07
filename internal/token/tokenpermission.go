@@ -19,12 +19,13 @@ func noTokenPermissionText(userID string, ext bool) string {
 }
 
 // noTokenPermissionTextOf is noTokenPermissionText for an id that may be
-// recorded on a server entry. The grant command takes the id only when it is
-// a Rancher user id; any other id (a recorded or server-named value the CLI
-// did not check) is shown through clierr.IDText and the command keeps
-// <user-id>, so a command never names a user other than the one meant. entry
-// is the server entry whose recorded owner config status reports exactly as
-// recorded, "" when it reports none; the text then points at that field.
+// recorded on a profile or kubectl login. The grant command takes the id only
+// when it is a Rancher user id; any other id (a recorded or server-named value
+// the CLI did not check) is shown through clierr.IDText and the command keeps
+// <user-id>, so a command never names a user other than the one meant. entry is
+// the profile or kubectl login whose recorded owner config status reports
+// exactly as recorded, "" when it reports none; the text then points at that
+// field.
 func noTokenPermissionTextOf(userID, entry string, ext bool) string {
 	lead := tokenPermissionLead(ext)
 	if userID != "" && ValidUserID(userID) {

@@ -24,7 +24,7 @@ func TestTheNoTerminalErrorSaysToLogInWithoutATerminalAfterItsFacts(t *testing.T
 	const url = "https://r.example.com"
 	pem := selfSignedCAPEM(t)
 	const lead = "to log in without a terminal, pipe an API token to: "
-	const placeholder = "<name> stands for a name of your choice"
+	const placeholder = "<new-name> stands for a name of your choice"
 	inlineFacts := func(holder string) string {
 		return holder + " and --cacert needs a file; " + config.CAFileMeaning
 	}

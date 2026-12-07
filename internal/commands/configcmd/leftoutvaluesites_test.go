@@ -82,7 +82,7 @@ func TestConfigEditRefusalOfACredentialStoreKeepsItsFactsWhenTheNameCannotBePrin
 	for caseName, value := range unprintableTokenNames {
 		t.Run(caseName, func(t *testing.T) {
 			t.Parallel()
-			const facts = "; <name> is the profile to log in; log out the other profiles and kubectl logins first when there are any"
+			const facts = "; <new-name> stands for a name of your choice; log out the other profiles and kubectl logins first when there are any"
 			set := refusedEditMessage(t, editBaseline(t, &config.Config{}), &config.Config{CredentialStore: value})
 			assert.Equal(t, "config edit cannot change: credentialStore set"+facts+"; "+clierr.LeftOutNote, set)
 

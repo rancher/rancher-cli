@@ -14,7 +14,8 @@ import (
 // TestRecoveryTextsCarryTheNoteForACommandThatWasLeftOut asserts that when the
 // entry name of a failed login cannot be printed in a command, the recovery
 // command of the local credential is empty, and the recovery text of the
-// credential and of the config entry says the command is left out, once.
+// credential and of the profile or kubectl login says the command is left out,
+// once.
 func TestRecoveryTextsCarryTheNoteForACommandThatWasLeftOut(t *testing.T) {
 	t.Parallel()
 	for name, entry := range map[string]string{
@@ -37,5 +38,5 @@ func TestRecoveryTextsCarryTheNoteForACommandThatWasLeftOut(t *testing.T) {
 		})
 	}
 	printable := configRecoveryText(&clierr.ConfigRecovery{Entry: "prod", Command: "c"})
-	assert.Equal(t, "the config entry prod could not be restored to its prior state; remove it with: c", printable)
+	assert.Equal(t, "the profile 'prod' could not be restored to its prior state; remove it with: c", printable)
 }

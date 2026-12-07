@@ -9,7 +9,7 @@ import (
 
 // CommandWord is constant command text: command words ("delete token"), a
 // flag spelling ("--cluster"), flag text with placeholders
-// (" --cacert <file>"), a placeholder ("<entry>") or the lead-in of a step
+// (" --cacert <file>"), a placeholder ("<name>") or the lead-in of a step
 // ("then "). An untyped string constant converts to it implicitly; a string
 // variable does not compile. A conformance test refuses every other way to
 // make one from a runtime value, so every CommandWord is built from constants
@@ -127,7 +127,7 @@ func (c Command) Arg(values ...string) Command {
 	return c
 }
 
-// Placeholder adds a positional placeholder such as "<entry>".
+// Placeholder adds a positional placeholder such as "<name>".
 func (c Command) Placeholder(p CommandWord) Command {
 	c.values = slices.Concat(c.values, []cmdValue{{text: string(p)}})
 	return c
@@ -187,7 +187,7 @@ func (c Command) Profile(name string) Command {
 }
 
 // ProfilePlaceholder is Profile for a profile the text does not know:
-// "rancher --profile <entry> <words>", written unquoted like Placeholder. A
+// "rancher --profile <name> <words>", written unquoted like Placeholder. A
 // revoke's list command, which stands in for a left-out revoke, runs with the
 // same profile.
 func (c Command) ProfilePlaceholder(p CommandWord) Command {
@@ -661,7 +661,7 @@ func FlagFragmentWord(spelling CommandWord, value string) (string, bool) {
 }
 
 // FlagFragmentAfterWord is "<spelling> <prefix><ShellWord(value)>"
-// ("--name <entry>-local", "--name <entry>-'a b'").
+// ("--name <profile>-local", "--name <profile>-'a b'").
 func FlagFragmentAfterWord(spelling, prefix CommandWord, value string) (string, bool) {
 	w, ok := ShellWord(value)
 	if !ok {

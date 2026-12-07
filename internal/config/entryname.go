@@ -39,7 +39,7 @@ func EntryNameProblem(name string) (NameProblem, bool) {
 	return NameProblem{}, false
 }
 
-// CheckNewEntryName refuses a name for a server entry that does not exist yet
+// CheckNewEntryName refuses a name for a profile that does not exist yet
 // when the name prints as another name (see EntryNameProblem): a command that
 // names the entry would then name another one. It does not look at the
 // entries: the caller decides the name is new, because an entry already

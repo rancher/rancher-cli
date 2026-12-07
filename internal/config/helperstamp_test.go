@@ -465,6 +465,23 @@ func assertStampMismatch(t *testing.T, ce *clierr.Error, dir, name string) {
 	assert.Equal(t, "rancher auth login '"+name+"'", clierr.ExpandRemedies(ce.Hint, ""))
 }
 
+// TestStampMismatchOfAKubectlLoginSaysWhatTheNewNameStandsFor asserts the
+// refusal of a kubectl login's read, whose remedy is the login of a profile
+// under a name of the caller's choice, says what <new-name> stands for and has
+// no hint command, which would run with the placeholder as written.
+func TestStampMismatchOfAKubectlLoginSaysWhatTheNewNameStandsFor(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, ce := range []*clierr.Error{
+		bindingStampMismatchError(dir, ExecLoginPrefix+"r.ex"),
+		storedStampMismatchError(dir, ExecLoginPrefix+"r.ex"),
+	} {
+		msg := clierr.ExpandRemedies(ce.Message, "")
+		assert.Contains(t, msg, "log in again to write both; <new-name> stands for a name of your choice; run: rancher auth login <new-name>")
+		assert.Empty(t, ce.Hint)
+	}
+}
+
 // removeBindingStampLine rewrites config.yaml without its bindingStamp line,
 // as a file written by hand or copied without the stamp file.
 func removeBindingStampLine(t *testing.T, dir string) {

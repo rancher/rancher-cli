@@ -54,11 +54,11 @@ func TestASeveralMatchWithoutATerminalNamesTheConfigsToThePlugin(t *testing.T) {
 				assert.Equal(t, tc.code, ce.Code)
 				assert.Equal(t, tc.candidates, candidateIDsOrNil(ce.Candidates))
 				if tc.code == clierr.CodeAmbiguousSelection {
-					assert.True(t, strings.HasPrefix(strings.Replace(ce.Message, "<name> stands for a name of your choice; ", "", 1), tc.head), "message %q", ce.Message)
+					assert.True(t, strings.HasPrefix(strings.Replace(ce.Message, "<new-name> stands for a name of your choice; ", "", 1), tc.head), "message %q", ce.Message)
 					require.ErrorContains(t, err, tc.choice)
 					return
 				}
-				assert.True(t, strings.HasPrefix(strings.Replace(ce.Message, "<name> stands for a name of your choice; ", "", 1), tc.head), "message %q", ce.Message)
+				assert.True(t, strings.HasPrefix(strings.Replace(ce.Message, "<new-name> stands for a name of your choice; ", "", 1), tc.head), "message %q", ce.Message)
 				assert.NotContains(t, ce.Message, "--auth-provider")
 			})
 		}
