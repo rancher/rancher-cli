@@ -107,7 +107,7 @@ func (f Filtered) TrimRight(cutset string) Filtered {
 func (f Filtered) Marked() string { return f.s }
 
 // WithoutMark is the text without RemovalMark, for an output that is not the
-// printed text: the json projection of config status, the input of a
+// printed text: the keys of the json of config status, the input of a
 // StyledText builder. A test in test/conformance allows a call only in the
 // functions it lists.
 func (f Filtered) WithoutMark() string { return WithoutRemovalMark(f.s) }

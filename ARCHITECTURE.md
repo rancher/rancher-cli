@@ -1887,12 +1887,16 @@ and to convert it to a string. Code that cuts one at a length is a compile error
 at the line that cuts. Its methods, `clierr.JoinFiltered`, `clierr.Sprintf` and
 `clierr.Builder` join, format, measure and trim it. It becomes a string through
 `Marked`, for the text of a result or a notice, and through `WithoutMark`, in the
-few functions the scan lists, for output that is not printed text (the JSON
-projection of config status, the input of a `StyledText` builder). A source scan
-in test/conformance checks what the compiler cannot see: a conversion of a
-filtered value to an interface, a read of a result's text other than a whole
-copy, the declarations of internal/clierr/filtered.go (each listed with its unit
-test), and that `ui.Prompter.Notice` is the only method that writes a notice.
+few functions the scan lists, for output that is not printed text (the keys of
+the JSON of config status, which are fixed names written in the code, and the
+input of a `StyledText` builder). A `clierr.Filtered` cannot be encoded as JSON
+or text: its `MarshalJSON` and `MarshalText` return an error. The data of a
+result, which `-o json` and `-o yaml` write, never has a filtered value. A
+source scan in test/conformance checks what the compiler cannot see: a
+conversion of a filtered value to an interface, a read of a result's text other
+than a whole copy, the declarations of internal/clierr/filtered.go (each listed
+with its unit test), and that `ui.Prompter.Notice` is the only method that
+writes a notice.
 
 **Result texts and notices say when a filter removed a character.**
 `output.FilterValue` and `runtime.FilterRemedies` still remove the characters a

@@ -4249,11 +4249,10 @@ server, `# warning: this output had characters a terminal cannot show; -o json
 shows the exact values` for a command that works only on this machine, and
 `# warning: this output had characters a terminal cannot show; they were left
 out or replaced` for a command that writes to the server or shows its result
-once. For `config status`, `-o json` carries the same values with those
-characters removed. A notice on stderr that had a character removed or replaced
-is followed by the line `characters a terminal cannot show were left out or
-replaced`. `-o json` and `-o yaml` print no such line, and neither do `auth
-logout`, `auth delete-token`, `auth delete-profile` and `auth set-server-ca`.
+once. A notice on stderr that had a character removed or replaced is followed
+by the line `characters a terminal cannot show were left out or replaced`.
+`-o json` and `-o yaml` print no such line, and neither do `auth logout`, `auth
+delete-token`, `auth delete-profile` and `auth set-server-ca`.
 Verbatim by design, and untrusted content when echoed: `json`, `yaml` and
 `template=` (the bytes are
 the data), `logs` (container output whose newlines are its structure), and the

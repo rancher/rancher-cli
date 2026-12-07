@@ -168,8 +168,8 @@ var ftFormatRow = ftCountRow{134, "clierr.Sprintf and Builder.Printf write a Fil
 // field are rows of ftKindFieldRead.
 var ftFieldRows = map[string][2]ftCountRow{
 	"internal/commands/configcmd.field.val": {
-		{6, "renderFields writes a Filtered value whole into the text and projectFields puts WithoutMark into the json projection"},
-		{6, "a []field value is a section whose keys are Filtered: renderFields and projectFields render it with the same cases"},
+		{6, "renderFields writes a Filtered value whole into the text; projectFields refuses it, because the json carries the exact values"},
+		{6, "a []field value is a section whose keys are Filtered: renderFields and projectFields both recurse into it"},
 	},
 }
 
@@ -1336,7 +1336,7 @@ var ftProductionRows = map[string]map[string]ftCountRow{
 		"internal/runtime.TextLinesOf":                      {1, "the styled form of every TextLines result: printableText prints a StyledText only when the plain text has nothing to remove"},
 	},
 	ftKindWithoutMark: {
-		"internal/commands/configcmd.projectFields": {2, "the json projection of config status (a key and a value of Data, which json, yaml and templates print); it writes no text"},
+		"internal/commands/configcmd.projectFields": {1, "the json projection of config status (a key of Data, which json, yaml and templates print; the keys are fixed names written in the code and no value goes through WithoutMark); it writes no text"},
 		"internal/runtime.StyleEveryLineBoldOf":     {1, "the input of a StyledText builder: printableText prints a StyledText only when the plain text has nothing to remove"},
 		"internal/runtime.accentLines":              {1, "the input of the StyledText builder of AccentLine: printableText prints a StyledText only when the plain text has nothing to remove"},
 	},
@@ -1353,7 +1353,7 @@ var ftProductionRows = map[string]map[string]ftCountRow{
 	},
 	ftKindFieldRead: {
 		"internal/commands/configcmd.renderFields":  {1, "the text of config status: a case for each kind of value, a Filtered written whole"},
-		"internal/commands/configcmd.projectFields": {1, "the json projection of config status: the same cases, a Filtered as WithoutMark"},
+		"internal/commands/configcmd.projectFields": {1, "the json projection of config status: a section as a map, every other value as it is, and a panic for a Filtered, which -o json and -o yaml must not carry"},
 	},
 	ftKindStyledRead: {
 		"internal/runtime.printableText": {1, "the renderer of a result text: prints the StyledText only when the plain text has nothing to remove"},

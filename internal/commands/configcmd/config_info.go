@@ -322,8 +322,7 @@ type field struct {
 }
 
 // renderFields writes fields as text at indent. projectFields gives the
-// JSON projection of the same fields, with the same cases: -o json and the
-// text view cannot drift for any level.
+// JSON projection of the same fields.
 func renderFields(fields []field, indent string, text *clierr.Builder) {
 	for _, f := range fields {
 		switch v := f.val.(type) {
@@ -343,8 +342,11 @@ func renderFields(fields []field, indent string, text *clierr.Builder) {
 	}
 }
 
-// projectFields is the JSON projection of fields: each key and each
-// filtered value as a string, a nested section as a map. It writes no text.
+// projectFields is the JSON projection of fields: each value as it is and a
+// nested section as a map. The keys of the fields config status gives it are
+// fixed names written in the code. It writes no text. -o json and -o yaml carry
+// exact values, and a clierr.Filtered is a value a character filter has
+// changed. A field that has one is a programming error and panics.
 func projectFields(fields []field) map[string]any {
 	data := make(map[string]any, len(fields))
 	for _, f := range fields {
@@ -353,7 +355,7 @@ func projectFields(fields []field) map[string]any {
 		case []field:
 			data[key] = projectFields(v)
 		case clierr.Filtered:
-			data[key] = v.WithoutMark()
+			panic("configcmd: the field " + key + " has a filtered value, which -o json and -o yaml must not carry")
 		default:
 			data[key] = v
 		}
