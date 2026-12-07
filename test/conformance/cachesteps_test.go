@@ -112,7 +112,7 @@ var cacheUsesAllowlist = map[string]string{
 // cache step and updates the pin here.
 var cacheUsesPins = map[string]string{
 	"actions/checkout":                "3d3c42e5aac5ba805825da76410c181273ba90b1",
-	"actions/setup-go":                "b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
+	"actions/setup-go":                "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
 	"actions/cache":                   "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
 	"actions/cache/restore":           "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
 	"actions/cache/save":              "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
@@ -120,8 +120,8 @@ var cacheUsesPins = map[string]string{
 	"actions/attest-build-provenance": "4d101475d8b20a2381f78447822ac1eab6504dd8",
 	"actions/attest":                  "1e69f48acb82d1966a394da916b4c1698aa569d6",
 	"actions/download-artifact":       "9000827ccba6bdab643e8b6fd33ac0654aef8333",
-	"zizmorcore/zizmor-action":        "45d7276c9ca790aabd705e31ca99c6185c3e76dd",
-	"rancher/renovate-config/.github/workflows/renovate-vault.yml": "ef4064a46018501f0695353e698d049c6d6f4277",
+	"zizmorcore/zizmor-action":        "1b4550e929643b8b26a62303c6bd64814271a4f1",
+	"rancher/renovate-config/.github/workflows/renovate-vault.yml": "b879b12f6f43fe13399e64c023042ca890b72afe",
 }
 
 // allowlistPinProblems returns the entries of the allowlist that are not a
@@ -1190,7 +1190,7 @@ func TestSetupGoKeyFormatMatchesTheSetupGoVersion(t *testing.T) {
 
 const (
 	fxCheckoutSHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
-	fxSetupGoSHA  = "b7ad1dad31e06c5925ef5d2fc7ad053ef454303e"
+	fxSetupGoSHA  = "d8cbb8045d7f43706b9177cceb36c1f91a6644d5"
 	fxCacheSHA    = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 
 	fxCheckout = "      - uses: actions/checkout@" + fxCheckoutSHA + "\n        with:\n          persist-credentials: false\n"
@@ -1541,7 +1541,7 @@ func TestCacheStepRules(t *testing.T) {
 		{name: "a step between two saves", files: ciOnly(fxE2E(true, fxSave("e2e", false), fxRun("echo done"), fxSave("e2e", true))),
 			wants: []string{"no step may come after the first cache save step"}},
 		{name: "setup-go at another commit", files: map[string]string{
-			fuzzWF: fxWorkflow("", fxJob("fuzz", fxCheckout, strings.Replace(fxPlainSetupGo, "b7ad1dad", "b7ad1dae", 1), fxRun("go test ./..."))),
+			fuzzWF: fxWorkflow("", fxJob("fuzz", fxCheckout, strings.Replace(fxPlainSetupGo, "d8cbb804", "d8cbb805", 1), fxRun("go test ./..."))),
 		}, wants: []string{"uses setup-go at"}},
 		{name: "the second save tests the first output", files: ciOnly(fxE2E(true, fxSave("e2e", false),
 			fxSaveIf("actions/cache/save", expectedSaveIf("e2e", "go-cache", "cache-hit"), goCacheOutputExpr("go-cache", "setup-go-key"), ""))),
@@ -1696,7 +1696,7 @@ func TestCacheStepRules(t *testing.T) {
 	assert.NotEmpty(t, ciE2EKeyProblems(fxFiles(t, ciOnly(fxStandardJob("test", "test")))), "ci.yaml with no e2e job")
 
 	message := setupGoKeyProblems(fxFiles(t, map[string]string{
-		fuzzWF: fxWorkflow("", fxJob("fuzz", fxCheckout, strings.Replace(fxPlainSetupGo, "b7ad1dad", "b7ad1dae", 1), fxRun("go test ./..."))),
+		fuzzWF: fxWorkflow("", fxJob("fuzz", fxCheckout, strings.Replace(fxPlainSetupGo, "d8cbb804", "d8cbb805", 1), fxRun("go test ./..."))),
 	}))
 	require.NotEmpty(t, message)
 	assert.Contains(t, message[0], goCacheActionFile, "the message names the file to edit")

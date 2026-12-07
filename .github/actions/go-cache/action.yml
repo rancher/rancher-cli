@@ -83,7 +83,7 @@ runs:
           go-${{ inputs.restore-from || inputs.name }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.goversion }}-
           setup-go-${{ runner.os }}-
 
-    # The key below is the one actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+    # The key below is the one actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
     # builds: its source file src/cache-restore.ts, line primaryKey. The
     # operating system and the architecture come from the runner, the hash
     # is that of go.mod, and setup-go adds ImageOS to the key on Linux only,
