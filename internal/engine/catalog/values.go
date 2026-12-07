@@ -106,7 +106,7 @@ func ReadValues(src engine.FileSource, paths []string, stdinTerminal bool) (Valu
 		}
 		b, err := src.Read(p)
 		if err != nil {
-			return Values{}, clierr.New(clierr.CodeValidation, clierr.UnreadableFileText("the "+clierr.Ordinal(i+1)+" --"+flagValues, p == "-", err))
+			return Values{}, clierr.New(clierr.CodeValidation, clierr.UnreadableFileText(clierr.FlagArgument(flagValues, i+1), p == "-", err))
 		}
 		m, err := decodeValuesFile(p, b)
 		if err != nil {

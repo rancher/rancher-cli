@@ -52,3 +52,22 @@ func TestOrdinal(t *testing.T) {
 		assert.Equal(t, want, Ordinal(n), "n=%d", n)
 	}
 }
+
+// TestFlagArgument asserts the text that names the nth argument of a repeated
+// flag: the ordinal, then the flag with its dashes.
+func TestFlagArgument(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		flag string
+		n    int
+		want string
+	}{
+		{"from-file", 1, "the 1st --from-file"},
+		{"set", 2, "the 2nd --set"},
+		{"values", 3, "the 3rd --values"},
+		{"from-file", 11, "the 11th --from-file"},
+		{"from-file", 22, "the 22nd --from-file"},
+	} {
+		assert.Equal(t, tc.want, FlagArgument(tc.flag, tc.n))
+	}
+}

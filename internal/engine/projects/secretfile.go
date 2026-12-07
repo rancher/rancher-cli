@@ -31,6 +31,10 @@ type fileWord struct {
 	position  int
 }
 
+// argument names the argument by its position among the occurrences of its
+// flag, never by what the user typed: it may be a pasted secret.
+func (w fileWord) argument() string { return clierr.FlagArgument(flagFromFile, w.position) }
+
 // maxSecretValueSize is the most bytes the CLI reads for one value: a Secret
 // holds at most 1 MiB in all, and the server refuses a larger object.
 const maxSecretValueSize = 1 << 20
@@ -60,21 +64,21 @@ func splitFileWord(w secret.Value, position int) (fileWord, error) {
 	switch {
 	case strings.Count(word, "=") > 1:
 		return fileWord{}, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-			"--from-file argument #%d has more than one \"=\"; a key and a path cannot contain \"=\" (repeat --from-file for each value)", position))
+			"%s has more than one \"=\"; a key and a path cannot contain \"=\" (repeat --from-file for each value)", clierr.FlagArgument(flagFromFile, position)))
 	case !hasKey:
 		key, filePath = path.Base(filepath.ToSlash(word)), word
 	case key == "":
-		return fileWord{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("--from-file argument #%d has an empty key", position))
+		return fileWord{}, clierr.New(clierr.CodeValidation, clierr.FlagArgument(flagFromFile, position)+" has an empty key")
 	}
 	switch {
 	case filePath == "":
-		return fileWord{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("--from-file argument #%d has an empty path", position))
+		return fileWord{}, clierr.New(clierr.CodeValidation, clierr.FlagArgument(flagFromFile, position)+" has an empty path")
 	case filePath == stdinPath && !hasKey:
-		return fileWord{}, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-			"--from-file argument #%d reads stdin and needs a key; give <key>=-", position))
+		return fileWord{}, clierr.New(clierr.CodeValidation,
+			clierr.FlagArgument(flagFromFile, position)+" reads stdin and needs a key; give <key>=-")
 	case len(validation.IsConfigMapKey(key)) > 0:
-		return fileWord{}, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-			"--from-file argument #%d has a key that a Secret cannot hold; a key is up to 253 letters, digits, \"-\", \"_\" or \".\", is not \".\" and does not start with \"..\"; give <key>=<path> to name it", position))
+		return fileWord{}, clierr.New(clierr.CodeValidation,
+			clierr.FlagArgument(flagFromFile, position)+" has a key that a Secret cannot hold; a key is up to 253 letters, digits, \"-\", \"_\" or \".\", is not \".\" and does not start with \"..\"; give <key>=<path> to name it")
 	}
 	return fileWord{key: key, path: filePath, position: position}, nil
 }
@@ -94,12 +98,12 @@ func fileWords(in runtime.Input, literal map[string]any) ([]fileWord, error) {
 		for _, first := range words {
 			if first.key == word.key {
 				return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-					"--from-file arguments #%d and #%d give the same key; give each key once", first.position, word.position))
+					"%s and %s give the same key; give each key once", first.argument(), word.argument()))
 			}
 		}
 		if _, seen := literal[word.key]; seen {
 			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-				"--from-file argument #%d and --from-literal give the same key; give each key once", word.position))
+				"%s and --from-literal give the same key; give each key once", word.argument()))
 		}
 		if word.path == stdinPath {
 			stdinReads++
@@ -140,7 +144,7 @@ func (c createSecretCmd) readFiles(words []fileWord) (map[string]any, []string, 
 		}
 		if fromStdin && stdinRead {
 			return nil, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-				"--from-file argument #%d reads stdin, which an earlier argument already read; stdin can be read once", w.position))
+				"%s reads stdin, which an earlier --from-file already read; stdin can be read once", w.argument()))
 		}
 		stdinRead = stdinRead || fromStdin
 		encoded, size, mark := encodeValue(value, fromStdin)
@@ -149,10 +153,10 @@ func (c createSecretCmd) readFiles(words []fileWord) (map[string]any, []string, 
 			return nil, nil, readRefusal(w, fromStdin, engine.ErrFileTooLarge)
 		case size == 0 && fromStdin:
 			return nil, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-				"the value read from stdin for --from-file argument #%d is empty; pipe a non-empty value on stdin", w.position))
+				"the value read from stdin for %s is empty; pipe a non-empty value on stdin", w.argument()))
 		case mark == utf8Mark && !fromStdin:
 			warnings = append(warnings, fmt.Sprintf(
-				"the file of --from-file argument #%d starts with a UTF-8 byte order mark, which is stored as part of the value", w.position))
+				"the file of %s starts with a UTF-8 byte order mark, which is stored as part of the value", w.argument()))
 		case mark == utf16Mark:
 			warnings = append(warnings, fmt.Sprintf(
 				"%s starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included", origin(w, fromStdin)))
@@ -166,9 +170,9 @@ func (c createSecretCmd) readFiles(words []fileWord) (map[string]any, []string, 
 // by the position of the argument.
 func origin(w fileWord, fromStdin bool) string {
 	if fromStdin {
-		return fmt.Sprintf("the value read from stdin for --from-file argument #%d", w.position)
+		return "the value read from stdin for " + w.argument()
 	}
-	return fmt.Sprintf("the file of --from-file argument #%d", w.position)
+	return "the file of " + w.argument()
 }
 
 // readRefusal is the refusal of a file or stdin that cannot be read. It names
@@ -180,11 +184,11 @@ func origin(w fileWord, fromStdin bool) string {
 func readRefusal(w fileWord, fromStdin bool, err error) error {
 	switch {
 	case errors.Is(err, engine.ErrFileIsTerminal):
-		return clierr.New(clierr.CodeValidation, fmt.Sprintf("the file of --from-file argument #%d is a terminal; give a file, or pipe the value on stdin with <key>=-", w.position))
+		return clierr.New(clierr.CodeValidation, "the file of "+w.argument()+" is a terminal; give a file, or pipe the value on stdin with <key>=-")
 	case errors.Is(err, engine.ErrFileTooLarge):
 		return clierr.New(clierr.CodeValidation, origin(w, fromStdin)+" is larger than 1 MiB, the size limit of a Secret")
 	}
-	return clierr.New(clierr.CodeValidation, clierr.UnreadableFileText(fmt.Sprintf("--from-file argument #%d", w.position), fromStdin, err))
+	return clierr.New(clierr.CodeValidation, clierr.UnreadableFileText(w.argument(), fromStdin, err))
 }
 
 // byteOrderMark is the kind of byte order mark the bytes of a value start with.

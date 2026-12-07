@@ -41,3 +41,12 @@ func Ordinal(n int) string {
 	}
 	return strconv.Itoa(n) + suffix
 }
+
+// FlagArgument names the nth argument of a repeated flag, counted from 1, as
+// "the 2nd --from-file". Every refusal or warning that names an argument of a
+// repeated flag by its position on the command line writes it this way, never
+// by what the user typed: it may be a pasted secret. flag is the name of the
+// flag without its dashes.
+func FlagArgument(flag string, n int) string {
+	return "the " + Ordinal(n) + " --" + flag
+}

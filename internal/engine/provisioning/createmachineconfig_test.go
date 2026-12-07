@@ -214,9 +214,9 @@ func TestCreateMachineConfigSetMalformed(t *testing.T) {
 		sl      []string
 		message string
 	}{
-		{"no equals", []string{secret}, "--set argument #1 must be <field>=<value>, e.g. --set region=nyc3"},
-		{"no equals second occurrence", []string{"region=us-east-1", secret}, "--set argument #2 must be <field>=<value>, e.g. --set region=nyc3"},
-		{"empty key", []string{"=" + secret}, "--set argument #1 has an empty field name, e.g. --set region=nyc3"},
+		{"no equals", []string{secret}, "the 1st --set must be <field>=<value>, e.g. --set region=nyc3"},
+		{"no equals second occurrence", []string{"region=us-east-1", secret}, "the 2nd --set must be <field>=<value>, e.g. --set region=nyc3"},
+		{"empty key", []string{"=" + secret}, "the 1st --set has an empty field name, e.g. --set region=nyc3"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

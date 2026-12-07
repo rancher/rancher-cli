@@ -187,21 +187,21 @@ func TestCreateSecretFromFileRefusalsComeBeforeAnyRequestOrRead(t *testing.T) {
 		in      fileIn
 		message string
 	}{
-		"an empty key":                    {namespacedFileIn("", "="+fileCanary), "--from-file argument #1 has an empty key"},
-		"an empty path":                   {namespacedFileIn("", fileCanary+"="), "--from-file argument #1 has an empty path"},
-		"more than one equals":            {namespacedFileIn("", "a=b=c"+fileCanary), "--from-file argument #1 has more than one \"=\"; a key and a path cannot contain \"=\""},
-		"a bare dash":                     {namespacedFileIn("", "-"), "--from-file argument #1 reads stdin and needs a key; give <key>=-"},
-		"an empty word":                   {namespacedFileIn("", ""), "--from-file argument #1 has an empty path"},
-		"the second argument is bad":      {namespacedFileIn("", "a=b", "="+fileCanary), "--from-file argument #2 has an empty key"},
-		"a key given twice":               {namespacedFileIn("", "k=a", "k=b"), "--from-file arguments #1 and #2 give the same key; give each key once"},
-		"a key given twice, not next to":  {namespacedFileIn("", "k=a", "x=b", "k=c"), "--from-file arguments #1 and #3 give the same key; give each key once"},
-		"a key that is the canary":        {namespacedFileIn("", fileCanary+" x=f"), "--from-file argument #1 has a key that a Secret cannot hold"},
-		"a key that starts with two dots": {namespacedFileIn("", "..a=f"), "--from-file argument #1 has a key that a Secret cannot hold"},
-		"a key a Secret cannot hold":      {namespacedFileIn("", "a b="+fileCanary), "--from-file argument #1 has a key that a Secret cannot hold"},
-		"a key that is two dots":          {namespacedFileIn("", "..=f"), "--from-file argument #1 has a key that a Secret cannot hold"},
-		"a path alone with a bad name":    {namespacedFileIn("", "dir/my file.txt"), "--from-file argument #1 has a key that a Secret cannot hold"},
-		"a key given by a path twice":     {namespacedFileIn("", "x/f", "y/f"), "--from-file arguments #1 and #2 give the same key; give each key once"},
-		"a key that a literal has":        {namespacedFileIn("k=v", "k=a"), "--from-file argument #1 and --from-literal give the same key; give each key once"},
+		"an empty key":                    {namespacedFileIn("", "="+fileCanary), "the 1st --from-file has an empty key"},
+		"an empty path":                   {namespacedFileIn("", fileCanary+"="), "the 1st --from-file has an empty path"},
+		"more than one equals":            {namespacedFileIn("", "a=b=c"+fileCanary), "the 1st --from-file has more than one \"=\"; a key and a path cannot contain \"=\""},
+		"a bare dash":                     {namespacedFileIn("", "-"), "the 1st --from-file reads stdin and needs a key; give <key>=-"},
+		"an empty word":                   {namespacedFileIn("", ""), "the 1st --from-file has an empty path"},
+		"the second argument is bad":      {namespacedFileIn("", "a=b", "="+fileCanary), "the 2nd --from-file has an empty key"},
+		"a key given twice":               {namespacedFileIn("", "k=a", "k=b"), "the 1st --from-file and the 2nd --from-file give the same key; give each key once"},
+		"a key given twice, not next to":  {namespacedFileIn("", "k=a", "x=b", "k=c"), "the 1st --from-file and the 3rd --from-file give the same key; give each key once"},
+		"a key that is the canary":        {namespacedFileIn("", fileCanary+" x=f"), "the 1st --from-file has a key that a Secret cannot hold"},
+		"a key that starts with two dots": {namespacedFileIn("", "..a=f"), "the 1st --from-file has a key that a Secret cannot hold"},
+		"a key a Secret cannot hold":      {namespacedFileIn("", "a b="+fileCanary), "the 1st --from-file has a key that a Secret cannot hold"},
+		"a key that is two dots":          {namespacedFileIn("", "..=f"), "the 1st --from-file has a key that a Secret cannot hold"},
+		"a path alone with a bad name":    {namespacedFileIn("", "dir/my file.txt"), "the 1st --from-file has a key that a Secret cannot hold"},
+		"a key given by a path twice":     {namespacedFileIn("", "x/f", "y/f"), "the 1st --from-file and the 2nd --from-file give the same key; give each key once"},
+		"a key that a literal has":        {namespacedFileIn("k=v", "k=a"), "the 1st --from-file and --from-literal give the same key; give each key once"},
 		"stdin twice":                     {namespacedFileIn("", "a=-", "b=-"), "--from-file is given a path of - more than once; stdin can be read once"},
 		"stdin from a terminal":           {fileIn{memberIn: namespacedFileIn("", "a=-").memberIn, words: []string{"a=-"}, terminal: true}, "--from-file reads stdin, which is a terminal; pipe the value on stdin or give a file"},
 		"a literal the command refuses":   {namespacedFileIn("pw="+fileCanary+",", "a=b"), "malformed --from-literal value"},
@@ -235,15 +235,15 @@ func TestCreateSecretFromFileReadRefusals(t *testing.T) {
 		files   map[string][]byte
 		message string
 	}{
-		"a missing file":                          {namespacedFileIn("", "k=nope.txt"), nil, "--from-file argument #1 cannot be read: no such file or directory"},
-		"a missing file by path only":             {namespacedFileIn("", "nope.txt"), nil, "--from-file argument #1 cannot be read: no such file or directory"},
-		"a missing path that is the canary":       {namespacedFileIn("", fileCanary), nil, "--from-file argument #1 cannot be read: no such file or directory"},
-		"a missing keyed path that is the canary": {namespacedFileIn("", "k="+fileCanary), nil, "--from-file argument #1 cannot be read: no such file or directory"},
-		"the second argument cannot be read":      {namespacedFileIn("", "a=b.txt", "c="+fileCanary), map[string][]byte{"b.txt": []byte("x")}, "--from-file argument #2 cannot be read: no such file or directory"},
-		"stdin that holds nothing":                {namespacedFileIn("", "k=-"), map[string][]byte{"-": nil}, "the value read from stdin for --from-file argument #1 is empty; pipe a non-empty value on stdin"},
-		"stdin that holds only marks":             {namespacedFileIn("", "a=b.txt", "k=-"), map[string][]byte{"b.txt": []byte("x"), "-": []byte("\ufeff\ufeff")}, "the value read from stdin for --from-file argument #2 is empty; pipe a non-empty value on stdin"},
-		"a file over the size of a Secret":        {namespacedFileIn("", "k=big.bin"), map[string][]byte{"big.bin": make([]byte, maxSecretValueSize+1)}, "the file of --from-file argument #1 is larger than 1 MiB, the size limit of a Secret"},
-		"stdin over the size of a Secret":         {namespacedFileIn("", "k=-"), map[string][]byte{"-": make([]byte, maxSecretValueSize+1)}, "the value read from stdin for --from-file argument #1 is larger than 1 MiB, the size limit of a Secret"},
+		"a missing file":                          {namespacedFileIn("", "k=nope.txt"), nil, "the 1st --from-file cannot be read: no such file or directory"},
+		"a missing file by path only":             {namespacedFileIn("", "nope.txt"), nil, "the 1st --from-file cannot be read: no such file or directory"},
+		"a missing path that is the canary":       {namespacedFileIn("", fileCanary), nil, "the 1st --from-file cannot be read: no such file or directory"},
+		"a missing keyed path that is the canary": {namespacedFileIn("", "k="+fileCanary), nil, "the 1st --from-file cannot be read: no such file or directory"},
+		"the second argument cannot be read":      {namespacedFileIn("", "a=b.txt", "c="+fileCanary), map[string][]byte{"b.txt": []byte("x")}, "the 2nd --from-file cannot be read: no such file or directory"},
+		"stdin that holds nothing":                {namespacedFileIn("", "k=-"), map[string][]byte{"-": nil}, "the value read from stdin for the 1st --from-file is empty; pipe a non-empty value on stdin"},
+		"stdin that holds only marks":             {namespacedFileIn("", "a=b.txt", "k=-"), map[string][]byte{"b.txt": []byte("x"), "-": []byte("\ufeff\ufeff")}, "the value read from stdin for the 2nd --from-file is empty; pipe a non-empty value on stdin"},
+		"a file over the size of a Secret":        {namespacedFileIn("", "k=big.bin"), map[string][]byte{"big.bin": make([]byte, maxSecretValueSize+1)}, "the file of the 1st --from-file is larger than 1 MiB, the size limit of a Secret"},
+		"stdin over the size of a Secret":         {namespacedFileIn("", "k=-"), map[string][]byte{"-": make([]byte, maxSecretValueSize+1)}, "the value read from stdin for the 1st --from-file is larger than 1 MiB, the size limit of a Secret"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -272,15 +272,15 @@ func TestCreateSecretFromFileValueFileRefusals(t *testing.T) {
 		in      fileIn
 		message string
 	}{
-		"a file that is a terminal":                {namespacedFileIn("", "a=ok.txt", "k=/dev/tty"), "the file of --from-file argument #2 is a terminal; give a file, or pipe the value on stdin with <key>=-"},
-		"a file that is a terminal, path only":     {namespacedFileIn("", "/dev/tty"), "the file of --from-file argument #1 is a terminal; give a file, or pipe the value on stdin with <key>=-"},
-		"a file over the limit":                    {namespacedFileIn("", "k=big.bin"), "the file of --from-file argument #1 is larger than 1 MiB, the size limit of a Secret"},
-		"a path of stdin after stdin":              {namespacedFileIn("", "a=-", "b=/dev/stdin"), "--from-file argument #2 reads stdin, which an earlier argument already read; stdin can be read once"},
-		"stdin after a path of stdin":              {namespacedFileIn("", "a=/dev/stdin", "b=-"), "--from-file argument #2 reads stdin, which an earlier argument already read; stdin can be read once"},
-		"a path of stdin twice":                    {namespacedFileIn("", "a=/dev/stdin", "b=/dev/stdin"), "--from-file argument #2 reads stdin, which an earlier argument already read; stdin can be read once"},
-		"a path of stdin that is the canary":       {namespacedFileIn("", "a=-", "b="+fileCanary), "--from-file argument #2 reads stdin, which an earlier argument already read; stdin can be read once"},
-		"a path of stdin over the limit":           {namespacedFileIn("", "k=/dev/big"), "the value read from stdin for --from-file argument #1 is larger than 1 MiB, the size limit of a Secret"},
-		"the second of two files that are too big": {namespacedFileIn("", "a=ok.txt", "b=big.bin"), "the file of --from-file argument #2 is larger than 1 MiB, the size limit of a Secret"},
+		"a file that is a terminal":                {namespacedFileIn("", "a=ok.txt", "k=/dev/tty"), "the file of the 2nd --from-file is a terminal; give a file, or pipe the value on stdin with <key>=-"},
+		"a file that is a terminal, path only":     {namespacedFileIn("", "/dev/tty"), "the file of the 1st --from-file is a terminal; give a file, or pipe the value on stdin with <key>=-"},
+		"a file over the limit":                    {namespacedFileIn("", "k=big.bin"), "the file of the 1st --from-file is larger than 1 MiB, the size limit of a Secret"},
+		"a path of stdin after stdin":              {namespacedFileIn("", "a=-", "b=/dev/stdin"), "the 2nd --from-file reads stdin, which an earlier --from-file already read; stdin can be read once"},
+		"stdin after a path of stdin":              {namespacedFileIn("", "a=/dev/stdin", "b=-"), "the 2nd --from-file reads stdin, which an earlier --from-file already read; stdin can be read once"},
+		"a path of stdin twice":                    {namespacedFileIn("", "a=/dev/stdin", "b=/dev/stdin"), "the 2nd --from-file reads stdin, which an earlier --from-file already read; stdin can be read once"},
+		"a path of stdin that is the canary":       {namespacedFileIn("", "a=-", "b="+fileCanary), "the 2nd --from-file reads stdin, which an earlier --from-file already read; stdin can be read once"},
+		"a path of stdin over the limit":           {namespacedFileIn("", "k=/dev/big"), "the value read from stdin for the 1st --from-file is larger than 1 MiB, the size limit of a Secret"},
+		"the second of two files that are too big": {namespacedFileIn("", "a=ok.txt", "b=big.bin"), "the file of the 2nd --from-file is larger than 1 MiB, the size limit of a Secret"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -324,7 +324,7 @@ func TestCreateSecretFromFileReadsAPathOfStdinAsStdin(t *testing.T) {
 
 	empty := valueSource{mapSource: &mapSource{files: map[string][]byte{"/dev/stdin": []byte("\ufeff")}}, stdin: map[string]bool{"/dev/stdin": true}}
 	_, _, err = planMember(t, t.Context(), NewCreateSecret(stubFactory{c: &memberClient{}}, empty), namespacedFileIn("", "a=/dev/stdin"))
-	require.ErrorContains(t, err, "the value read from stdin for --from-file argument #1 is empty")
+	require.ErrorContains(t, err, "the value read from stdin for the 1st --from-file is empty")
 }
 
 // unresolvedClusters is a cluster factory that cannot resolve the typed
@@ -466,7 +466,7 @@ func TestSplitFileWord(t *testing.T) {
 				assert.Equal(t, fileWord{key: "tls.crt", path: word, position: 1}, got)
 				return
 			}
-			require.ErrorContains(t, err, "--from-file argument #1 has a key that a Secret cannot hold")
+			require.ErrorContains(t, err, "the 1st --from-file has a key that a Secret cannot hold")
 			assert.NotContains(t, err.Error(), "certs")
 		})
 	}
@@ -498,9 +498,9 @@ func TestCreateSecretFromFileWarnsOfAByteOrderMark(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{
-		"the file of --from-file argument #2 starts with a UTF-8 byte order mark, which is stored as part of the value",
-		"the file of --from-file argument #3 starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included",
-		"the file of --from-file argument #4 starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included",
+		"the file of the 2nd --from-file starts with a UTF-8 byte order mark, which is stored as part of the value",
+		"the file of the 3rd --from-file starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included",
+		"the file of the 4th --from-file starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included",
 	}, eff.Warnings)
 	data, _, _ := unstructured.NestedStringMap(client.created.Object, "data")
 	assert.Equal(t, encoded("\ufeffvalue"), data["b"], "the mark of a file is stored")
@@ -526,7 +526,7 @@ func TestCreateSecretFromFileWarnsOfAUTF16MarkOnStdin(t *testing.T) {
 			eff, _, err := planMember(t, t.Context(), cmd, namespacedFileIn("", "a=plain.txt", fileCanary+"=-"))
 			require.NoError(t, err)
 
-			assert.Equal(t, []string{"the value read from stdin for --from-file argument #2 starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included"}, eff.Warnings)
+			assert.Equal(t, []string{"the value read from stdin for the 2nd --from-file starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included"}, eff.Warnings)
 			data, _, _ := unstructured.NestedStringMap(client.created.Object, "data")
 			assert.Equal(t, encoded(stdin), data[fileCanary], "the UTF-16 mark of stdin is stored")
 		})
@@ -545,7 +545,7 @@ func TestCreateSecretFromFileProjectScopedWarnsOfAByteOrderMark(t *testing.T) {
 	eff, _, err := planMember(t, webProjectCtx(t), cmd, in)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"the file of --from-file argument #2 starts with a UTF-8 byte order mark, which is stored as part of the value",
-		"the file of --from-file argument #3 starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included",
+		"the file of the 2nd --from-file starts with a UTF-8 byte order mark, which is stored as part of the value",
+		"the file of the 3rd --from-file starts with a UTF-16 byte order mark; the value is stored as UTF-16 bytes, mark included",
 	}, eff.Warnings)
 }

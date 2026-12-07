@@ -1551,7 +1551,9 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
   refuses a second one, as kubectl does. A refusal names the argument by its
   position and never repeats it, and a file that cannot be read is named by
   its position and the reason the operating system gives (the reason differs by
-  platform), never by its path: the argument may be a pasted secret. What a
+  platform), never by its path: the argument may be a pasted secret. The
+  position is counted from 1, in the order the `--from-file` flags were
+  typed; for example, `the 2nd --from-file cannot be read: <reason>`. What a
   file holds is in no refusal the CLI writes; a refusal of the server is shown
   as the server wrote it, and the server can quote a character of a value it
   finds invalid (a `kubernetes.io/dockerconfigjson` Secret whose file is not

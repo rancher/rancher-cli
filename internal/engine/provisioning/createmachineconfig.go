@@ -151,11 +151,11 @@ func (createMachineConfigCmd) build(in runtime.Input) (*unstructured.Unstructure
 		key, raw, ok := strings.Cut(entry, "=")
 		if !ok {
 			return nil, kinds.Kind{}, clierr.New(clierr.CodeValidation,
-				fmt.Sprintf("--set argument #%d must be <field>=<value>, e.g. --set region=nyc3", i+1))
+				clierr.FlagArgument(flagSet, i+1)+" must be <field>=<value>, e.g. --set region=nyc3")
 		}
 		if key == "" {
 			return nil, kinds.Kind{}, clierr.New(clierr.CodeValidation,
-				fmt.Sprintf("--set argument #%d has an empty field name, e.g. --set region=nyc3", i+1))
+				clierr.FlagArgument(flagSet, i+1)+" has an empty field name, e.g. --set region=nyc3")
 		}
 		if key == "apiVersion" || key == "kind" || key == "metadata" || key == "status" {
 			return nil, kinds.Kind{}, clierr.New(clierr.CodeValidation,

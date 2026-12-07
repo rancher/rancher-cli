@@ -197,7 +197,7 @@ type fieldWord struct {
 // flag, never by what the user typed: a pasted secret that has "=" splits into
 // a field part and a value part.
 func (w fieldWord) argument() string {
-	return fmt.Sprintf("the %s --%s", clierr.Ordinal(w.position), w.flag)
+	return clierr.FlagArgument(w.flag, w.position)
 }
 
 // named writes the text for the field part of the argument: the name in the
@@ -219,11 +219,11 @@ func splitFieldWords(flag string, words []secret.Value) ([]fieldWord, error) {
 		field, value, ok := w.Cut("=")
 		switch {
 		case !ok:
-			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s must be <field>=<%s>", clierr.Ordinal(i+1), flag, valuePart))
+			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("%s must be <field>=<%s>", clierr.FlagArgument(flag, i+1), valuePart))
 		case field.IsZero():
-			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s has an empty field name", clierr.Ordinal(i+1), flag))
+			return nil, clierr.New(clierr.CodeValidation, clierr.FlagArgument(flag, i+1)+" has an empty field name")
 		case value.IsZero():
-			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("the %s --%s has an empty %s", clierr.Ordinal(i+1), flag, valuePart))
+			return nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("%s has an empty %s", clierr.FlagArgument(flag, i+1), valuePart))
 		}
 		out = append(out, fieldWord{flag: flag, field: field, value: value, position: i + 1})
 	}
@@ -372,8 +372,7 @@ func readFieldFlags(in runtime.Input) (sets, files []fieldWord, err error) {
 		for _, first := range words[:i] {
 			if first.field.Equal(w.field) {
 				return nil, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-					"the %s --%s and the %s --%s give the same field; give each field once",
-					clierr.Ordinal(first.position), first.flag, clierr.Ordinal(w.position), w.flag))
+					"%s and %s give the same field; give each field once", first.argument(), w.argument()))
 			}
 		}
 	}

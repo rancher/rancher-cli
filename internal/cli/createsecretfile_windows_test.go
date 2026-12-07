@@ -35,7 +35,7 @@ func TestCreateSecretFromFileOpenedWithoutSharing(t *testing.T) {
 	require.NotZero(t, code, stderr)
 	ce := renderedError(t, "json", stderr)
 	assert.Equal(t, "VALIDATION", string(ce.Code))
-	assert.Contains(t, ce.Message, "--from-file argument #1 cannot be read")
+	assert.Contains(t, ce.Message, "the 1st --from-file cannot be read")
 	assertNoPathInRefusal(t, path, stdout, stderr)
 	assert.Empty(t, seen.writes)
 }

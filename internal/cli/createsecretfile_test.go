@@ -123,9 +123,9 @@ func TestCreateSecretFromFileRefusesAFileItCannotRead(t *testing.T) {
 				require.NotZero(t, code, stderr)
 				ce := renderedError(t, "json", stderr)
 				assert.Equal(t, "VALIDATION", string(ce.Code))
-				want := "--from-file argument #1 cannot be read"
+				want := "the 1st --from-file cannot be read"
 				if form == "with a path only" && !testfs.OnWindows() && strings.Contains(path, `\`) {
-					want = "--from-file argument #1 has a key that a Secret cannot hold"
+					want = "the 1st --from-file has a key that a Secret cannot hold"
 				}
 				assert.Contains(t, ce.Message, want)
 				assertNoPathInRefusal(t, path, stdout, stderr)
@@ -155,7 +155,7 @@ func TestCreateSecretFromFileRefusesAFileOverTheSizeOfASecret(t *testing.T) {
 	require.NotZero(t, code, stderr)
 	ce := renderedError(t, "json", stderr)
 	assert.Equal(t, "VALIDATION", string(ce.Code))
-	assert.Equal(t, "the file of --from-file argument #1 is larger than 1 MiB, the size limit of a Secret", ce.Message)
+	assert.Equal(t, "the file of the 1st --from-file is larger than 1 MiB, the size limit of a Secret", ce.Message)
 	assertNoPathInRefusal(t, over, stdout, stderr)
 	assert.Empty(t, seen.writes, "a refused file sends no request")
 
@@ -177,7 +177,7 @@ func TestCreateSecretFromFileDoesNotReadAnEndlessFile(t *testing.T) {
 		"--from-file", "k=/dev/zero", "--dry-run"}, "")
 	require.NotZero(t, code, stderr)
 	ce := renderedError(t, "json", stderr)
-	assert.Equal(t, "the file of --from-file argument #1 is larger than 1 MiB, the size limit of a Secret", ce.Message)
+	assert.Equal(t, "the file of the 1st --from-file is larger than 1 MiB, the size limit of a Secret", ce.Message)
 	assertNoPathInRefusal(t, "/dev/zero", stdout, stderr)
 	assert.Empty(t, seen.writes)
 }
@@ -205,7 +205,7 @@ func TestCreateSecretFromFileReadsARedirectedFileOnce(t *testing.T) {
 		"--from-file", "a=-", "--from-file", "b=" + descriptor, "--dry-run"}, stdin)
 	require.NotZero(t, code, "stdout: %s stderr: %s", stdout, stderr)
 	ce := renderedError(t, "json", stderr)
-	assert.Equal(t, "--from-file argument #2 reads stdin, which an earlier argument already read; stdin can be read once", ce.Message)
+	assert.Equal(t, "the 2nd --from-file reads stdin, which an earlier --from-file already read; stdin can be read once", ce.Message)
 	assertNoPathInRefusal(t, descriptor, stdout, stderr)
 	assert.Empty(t, seen.writes)
 }
@@ -247,7 +247,7 @@ func TestCreateSecretFromFileRefusesARedirectedFileNamedByItsPathAndStdin(t *tes
 				"--from-file", words[0], "--from-file", words[1], "--dry-run"}, stdin)
 			require.NotZero(t, code, "stdout: %s stderr: %s", stdout, stderr)
 			ce := renderedError(t, "json", stderr)
-			assert.Equal(t, "--from-file argument #2 reads stdin, which an earlier argument already read; stdin can be read once", ce.Message)
+			assert.Equal(t, "the 2nd --from-file reads stdin, which an earlier --from-file already read; stdin can be read once", ce.Message)
 			assertNoPathInRefusal(t, path, stdout, stderr)
 			assert.Empty(t, seen.writes)
 		})
