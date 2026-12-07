@@ -445,7 +445,7 @@ func TestClustersTerminalAnswerWinsOverABlockedSibling(t *testing.T) {
 }
 
 func TestClustersBudgetExpiryDuringDiscoveryIsTerminal(t *testing.T) {
-	// NOT parallel: shrinks the package-level fan-out budget.
+	// NOT parallel: shrinks the package-level time limit.
 	old := fanOutBudget
 	fanOutBudget = 50 * time.Millisecond
 	t.Cleanup(func() { fanOutBudget = old })
@@ -455,12 +455,12 @@ func TestClustersBudgetExpiryDuringDiscoveryIsTerminal(t *testing.T) {
 	cmd.roots = rootsOver(fakeRootClient{srv}, cmd.local)
 	_, err := cmd.Execute(t.Context(), clustersInput("", ""), nil)
 	require.Error(t, err)
-	require.ErrorContains(t, err, "fan-out budget")
+	require.ErrorContains(t, err, "the time limit of 50ms ran out")
 	require.ErrorContains(t, err, "cluster discovery")
 }
 
 // TestClustersTimeoutFlagIsTheBudget asserts --timeout replaces the default
-// budget for the call and the terminal error names the value given.
+// time limit for the call and the terminal error names the value given.
 func TestClustersTimeoutFlagIsTheBudget(t *testing.T) {
 	t.Parallel()
 	cmd, _ := callerFixture(t)
@@ -468,7 +468,7 @@ func TestClustersTimeoutFlagIsTheBudget(t *testing.T) {
 	t.Cleanup(srv.Close)
 	cmd.roots = rootsOver(fakeRootClient{srv}, cmd.local)
 	_, err := cmd.Execute(t.Context(), fakeInput{strs: map[string]string{flagTimeout: "50ms"}}, nil)
-	require.ErrorContains(t, err, "fan-out budget of 50ms exhausted during cluster discovery")
+	require.ErrorContains(t, err, "the time limit of 50ms ran out during cluster discovery; the reviews had not started; raise --timeout")
 }
 
 // TestClustersTimeoutFlagInvalidIsValidation asserts a malformed --timeout
@@ -486,7 +486,7 @@ func TestClustersTimeoutFlagInvalidIsValidation(t *testing.T) {
 
 // TestClustersBudgetExpiryDuringProbesNamesTheStageAndProgress asserts the
 // cluster probe runner's exhaustion message has the package's one shape:
-// the budget, the stage, and how far the probes got (the management
+// the time limit, the stage, and how far the probes got (the management
 // cluster's identity review counts as the one evaluated of three).
 func TestClustersBudgetExpiryDuringProbesNamesTheStageAndProgress(t *testing.T) {
 	t.Parallel()
@@ -495,7 +495,7 @@ func TestClustersBudgetExpiryDuringProbesNamesTheStageAndProgress(t *testing.T) 
 		c.Before = blockUntilDone
 	}
 	_, err := cmd.Execute(t.Context(), fakeInput{strs: map[string]string{flagTimeout: "50ms"}}, nil)
-	require.ErrorContains(t, err, "fan-out budget of 50ms exhausted during the cluster probes; evaluated 1 of 3 clusters")
+	require.ErrorContains(t, err, "the time limit of 50ms ran out during the cluster reviews; evaluated 1 of 3 clusters; raise --timeout")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.False(t, ce.Retryable)

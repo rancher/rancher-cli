@@ -707,7 +707,7 @@ func TestWhoCanRefusals(t *testing.T) {
 	ce, ok = errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeRBAC, ce.Code)
-	require.Len(t, f.caller.Reviews, 1, "no SubjectAccessReview after the caller's identity review")
+	require.Len(t, f.caller.Reviews, 1, "no SubjectAccessReview after your identity review")
 
 	f = whoCanFactory()
 	_, err = NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a", "as": "alice"}, "get", "pods"), nil)
@@ -770,12 +770,12 @@ func TestWhoCanIncompleteDiscoveryWarns(t *testing.T) {
 
 // TestWhoCanBudgetCoversProjectRead asserts --timeout is already running
 // when the project is read: a lookup that waits for its context ends as
-// the staged budget error, before any candidate is read or question asked.
+// the staged time limit error, before any candidate is read or question asked.
 func TestWhoCanBudgetCoversProjectRead(t *testing.T) {
 	t.Parallel()
 	f := whoCanFactory()
 	_, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(blockingProjectContext(t), canInput(map[string]string{"project": "Team", flagTimeout: "20ms"}, "get", "pods"), nil)
-	require.ErrorContains(t, err, "fan-out budget of 20ms exhausted during project resolution")
+	require.ErrorContains(t, err, "the time limit of 20ms ran out during project resolution; the reviews had not started; raise --timeout, or ask in fewer namespaces with -n")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.False(t, ce.Retryable)
@@ -877,7 +877,7 @@ func (m rbacModel) allows(user string, groups []string, namespace string) bool {
 	return false
 }
 
-// answer is the fake client's Answer: the caller's identity review, then
+// answer is the fake client's Answer: your identity review, then
 // each SubjectAccessReview by the model.
 func (m rbacModel) answer(req engine.ReviewRequest) (engine.ReviewResponse, error) {
 	if req.Kind != engine.ReviewSubjectAccess {
@@ -1391,13 +1391,21 @@ func endLimitAt(t *testing.T) func(cause error) {
 	t.Helper()
 	old := fanOutDeadline
 	var end context.CancelCauseFunc
-	fanOutDeadline = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+	var asked string
+	fanOutDeadline = func(ctx context.Context, _ time.Duration, less string) (context.Context, context.CancelFunc) {
 		ctx, cancel := context.WithCancelCause(ctx)
-		end = cancel
+		end, asked = cancel, less
 		return ctx, func() { cancel(nil) }
 	}
 	t.Cleanup(func() { fanOutDeadline = old })
-	return func(cause error) { end(cause) }
+	// A time limit cause carries what the command asked to say about
+	// asking less, as the production deadline does.
+	return func(cause error) {
+		if limit, ok := cause.(*budgetExhausted); ok {
+			cause = &budgetExhausted{budget: limit.budget, less: asked}
+		}
+		end(cause)
+	}
 }
 
 // TestWhoCanAllNamespacesEndsOnAFailureThatStopsTheReviews asserts that
@@ -1432,9 +1440,9 @@ func TestWhoCanAllNamespacesEndsOnAFailureThatStopsTheReviews(t *testing.T) {
 		{name: "the authorizer refuses a cluster-wide review", before: 1, refusal: true, err: "you lack create subjectaccessreviews"},
 		{name: "the authorizer refuses a namespace review", before: 1 + clusterWideReviews, refusal: true, err: "you lack create subjectaccessreviews"},
 		{name: "the time limit runs out during the cluster-wide reviews", before: 1, cause: &budgetExhausted{budget: time.Minute},
-			err: "fan-out budget of 1m0s exhausted during the reviews; evaluated 0 of 6; " + timeLimitAdvice},
+			err: "the time limit of 1m0s ran out during the reviews; evaluated 0 of 6; " + timeLimitAdvice},
 		{name: "the time limit runs out during the namespace reviews", before: 1 + clusterWideReviews, cause: &budgetExhausted{budget: time.Minute},
-			err: "fan-out budget of 1m0s exhausted during the reviews; evaluated 6 of 9; " + timeLimitAdvice},
+			err: "the time limit of 1m0s ran out during the reviews; evaluated 6 of 9; " + timeLimitAdvice},
 		{name: "the command is stopped during the cluster-wide reviews", before: 1, cause: context.Canceled, err: "cancelled; evaluated 0 of 6"},
 		{name: "the command is stopped during the namespace reviews", before: 1 + clusterWideReviews, cause: context.Canceled, err: "cancelled; evaluated 6 of 9"},
 		{name: "cluster access is lost during the namespace reviews",
@@ -1446,7 +1454,7 @@ func TestWhoCanAllNamespacesEndsOnAFailureThatStopsTheReviews(t *testing.T) {
 		{name: "a cluster-wide review that failed is not counted when the time limit runs out during the namespace reviews",
 			before: 1 + clusterWideReviews, cause: &budgetExhausted{budget: time.Minute},
 			script: []scripted{denied, denied, unavailable, denied, denied, denied},
-			err:    "fan-out budget of 1m0s exhausted during the reviews; evaluated 5 of 9; " + timeLimitAdvice},
+			err:    "the time limit of 1m0s ran out during the reviews; evaluated 5 of 9; " + timeLimitAdvice},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serialFanOut(t)
@@ -1482,15 +1490,16 @@ func TestWhoCanAllNamespacesEndsOnAFailureThatStopsTheReviews(t *testing.T) {
 		})
 	}
 
-	// The advice of the time limit in each scope: --project is not named to
-	// a run that has it, and -n and the cluster-wide question get none.
+	// The advice of the time limit in each scope: every scope names
+	// --timeout; --project is not named to a run that has it, and -n and the
+	// cluster-wide question have nothing narrower to ask.
 	for _, tc := range []struct {
 		name    string
 		strs    map[string]string
 		project bool
 		advice  string
 	}{
-		{name: "--project", strs: map[string]string{"project": "p-cvrp4"}, project: true, advice: "; raise --timeout, or ask in fewer namespaces with -n"},
+		{name: "--project", strs: map[string]string{"project": "p-cvrp4"}, project: true, advice: ", or ask in fewer namespaces with -n"},
 		{name: "-n", strs: map[string]string{"namespace": "team-a"}},
 		{name: "the cluster-wide question", strs: map[string]string{}},
 	} {
@@ -1505,12 +1514,8 @@ func TestWhoCanAllNamespacesEndsOnAFailureThatStopsTheReviews(t *testing.T) {
 				ctx = projectContext(t, f.caller, "p-cvrp4", "Team")
 			}
 			_, err := NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(ctx, canInput(tc.strs, "get", "pods"), nil)
-			require.ErrorContains(t, err, "fan-out budget of 1m0s exhausted during the reviews; evaluated 0 of ")
-			if tc.advice == "" {
-				assert.NotContains(t, err.Error(), "raise --timeout")
-				return
-			}
-			assert.True(t, strings.HasSuffix(err.Error(), tc.advice), err.Error())
+			require.ErrorContains(t, err, "the time limit of 1m0s ran out during the reviews; evaluated 0 of ")
+			assert.True(t, strings.HasSuffix(err.Error(), "; raise --timeout"+tc.advice), err.Error())
 		})
 	}
 

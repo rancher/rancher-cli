@@ -62,7 +62,7 @@ func (c *clustersCmd) Describe() runtime.Descriptor {
 		Name:  "access clusters",
 		Usage: "List the clusters Rancher lets a subject into, and the bindings that grant it",
 		Desc: "Lists the management clusters you can see and, for each, whether Rancher's proxy admits you (or an impersonated --as user) to the cluster's API: " +
-			"reachable, refused, or unknown when the probe failed. Beside it, the ClusterRoleTemplateBindings, ProjectRoleTemplateBindings and " +
+			"reachable, refused, or unknown when the review failed. Beside it, the ClusterRoleTemplateBindings, ProjectRoleTemplateBindings and " +
 			"GlobalRoleBindings on the management cluster that name the subject, its principals, or a group Rancher has cached for it. " +
 			"Reachability is the proxy's answer before any Kubernetes rule is consulted; what the identity may do inside a cluster is `rancher access list`'s question. " +
 			"Exit 0 when every cluster answered, 13 when any is unknown.",
@@ -183,12 +183,12 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	ctx, cancel := fanOutContext(ctx, budget)
+	ctx, cancel := fanOutContext(ctx, budget, "")
 	defer cancel()
 
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the management cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the local cluster", reviewsNotStarted)
 	}
 	// The caller's own identity on the management cluster. It is
 	// also the local row's answer in caller mode.
@@ -200,7 +200,7 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		if ce := tlsTrustCause(r.err); ce != nil {
 			return runtime.Result{}, ce
 		}
-		return runtime.Result{}, budgetError(ctx, r.err, "the caller's identity review")
+		return runtime.Result{}, budgetError(ctx, r.err, "your identity review", clustersNotStarted)
 	}
 
 	root, err := c.roots.Root()
@@ -209,7 +209,7 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	}
 	clusters, err := listClusters(ctx, root)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "cluster discovery")
+		return runtime.Result{}, budgetError(ctx, err, "cluster discovery", reviewsNotStarted)
 	}
 
 	// Identity: the caller, or a named user resolved once (identity only;
@@ -221,7 +221,7 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	if as.Raw != "" {
 		u, err := findRancherUser(ctx, local, as.Raw, "")
 		if err != nil {
-			return runtime.Result{}, budgetError(ctx, err, "subject resolution")
+			return runtime.Result{}, budgetError(ctx, err, "subject resolution", reviewsNotStarted)
 		}
 		resolved := u.subject()
 		pin = provenanceInput{Subject: resolved, PrincipalIDs: u.PrincipalIDs, Resolved: true}
@@ -241,7 +241,7 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		return runtime.Result{}, err
 	}
 
-	prov, err := readProvenance(ctx, local, steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local), pin)
+	prov, err := readProvenance(ctx, local, steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local), pin, reviewsAllAnswered)
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -284,9 +284,9 @@ func (c *clustersCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 func (c *clustersCmd) probe(parent context.Context, clusters []discoveredCluster, subject AccessSubject, identity Identity, caller callerIdentity) ([]clusterRow, error) {
 	// The probes run under their own cancellable context: the first
 	// terminal outcome cancels every sibling, so a review that would
-	// otherwise hang until the budget expires cannot turn a definitive
+	// otherwise hang until the time limit runs out cannot turn a definitive
 	// answer (a refused impersonation, a proxy answering as someone else)
-	// into a budget failure.
+	// into a time limit failure.
 	ctx, cancelProbes := context.WithCancel(parent)
 	defer cancelProbes()
 	rows := make([]clusterRow, len(clusters))
@@ -345,7 +345,7 @@ func (c *clustersCmd) probe(parent context.Context, clusters []discoveredCluster
 			if err != nil {
 				mu.Lock()
 				if terminal == nil {
-					terminal = budgetError(parent, err, "the client for cluster "+id)
+					terminal = budgetError(parent, err, "the connection to cluster "+id, clusterProgress(evaluated, total))
 					cancelProbes()
 				}
 				mu.Unlock()
@@ -361,9 +361,9 @@ func (c *clustersCmd) probe(parent context.Context, clusters []discoveredCluster
 			if out.terminal != nil {
 				terminal = out.terminal
 				if r.kind != outcomeAnswer {
-					// A probe the budget cut short is the budget's
+					// A probe the time limit cut short is the time limit's
 					// message, not the transport's.
-					terminal = budgetErrorWithProgress(parent, out.terminal, "the cluster probes", fmt.Sprintf("evaluated %d of %d clusters", evaluated, total))
+					terminal = budgetError(parent, out.terminal, "the cluster reviews", clusterProgress(evaluated, total))
 				}
 				cancelProbes()
 				return
@@ -375,13 +375,12 @@ func (c *clustersCmd) probe(parent context.Context, clusters []discoveredCluster
 	wg.Wait()
 	// A recorded terminal answer is the run's answer, whatever cancelled
 	// the siblings afterwards; only a run without one reports the caller's
-	// cancellation or the budget.
+	// cancellation or the time limit.
 	if terminal != nil {
 		return nil, terminal
 	}
 	if err := parent.Err(); err != nil {
-		progress := fmt.Sprintf("evaluated %d of %d clusters", evaluated, total)
-		return nil, budgetErrorWithProgress(parent, clierr.New(clierr.CodeGeneric, "cancelled; "+progress), "the cluster probes", progress)
+		return nil, budgetError(parent, clierr.New(clierr.CodeGeneric, "cancelled; "+clusterProgress(evaluated, total)), "the cluster reviews", clusterProgress(evaluated, total))
 	}
 	return rows, nil
 }

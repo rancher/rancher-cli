@@ -155,7 +155,7 @@ func newCanOver(f *fakeFactory, local *fakeClient) runtime.Command {
 
 // readProvenanceOver is readProvenance reading UserAttributes from fc.
 func readProvenanceOver(ctx context.Context, fc *fakeClient, in provenanceInput) (provenance, error) {
-	return readProvenance(ctx, fc, attrsFor(fc), in)
+	return readProvenance(ctx, fc, attrsFor(fc), in, reviewsNotStarted)
 }
 
 // planIdentityOver is planIdentity reading UserAttributes from local.

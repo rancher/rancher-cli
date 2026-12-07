@@ -65,11 +65,11 @@ func TestRunFanOutMidRunClusterAccessLossIsTerminal(t *testing.T) {
 	require.ErrorContains(t, terminal, "cluster access changed during the run")
 }
 
-// TestRunFanOutBudgetIsTerminal asserts an exhausted overall budget is an
+// TestRunFanOutTimeLimitIsTerminal asserts a time limit that ran out is an
 // error carrying the evaluated count, never a rollup.
-func TestRunFanOutBudgetIsTerminal(t *testing.T) {
+func TestRunFanOutTimeLimitIsTerminal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := fanOutContext(t.Context(), fanOutBudget)
+		ctx, cancel := fanOutContext(t.Context(), fanOutBudget, "")
 		defer cancel()
 		start := time.Now()
 		_, terminal := runFanOut(ctx, []string{"a", "b", "c"}, func(ctx context.Context, k string) (string, reviewResult) {
@@ -83,8 +83,8 @@ func TestRunFanOutBudgetIsTerminal(t *testing.T) {
 		require.NotNil(t, terminal)
 		assert.Equal(t, outcomeTerminal, terminal.Kind)
 		assert.Equal(t, 0, terminal.Status)
-		assert.Equal(t, fanOutBudget, time.Since(start), "the production budget elapsed on the fake clock")
-		require.ErrorContains(t, terminal, fmt.Sprintf("fan-out budget of %s exhausted during the reviews; evaluated 0 of 3", fanOutBudget))
+		assert.Equal(t, fanOutBudget, time.Since(start), "the default time limit elapsed on the fake clock")
+		require.ErrorContains(t, terminal, fmt.Sprintf("the time limit of %s ran out during the reviews; evaluated 0 of 3; raise --timeout", fanOutBudget))
 	})
 }
 
@@ -138,21 +138,21 @@ func TestRunFanOutNoMemberStartsAfterCancellation(t *testing.T) {
 	assert.False(t, started["c"], "a queued member never starts after the cancellation")
 }
 
-// TestBudgetErrorNamesTheBudgetOnlyWhenItCancelled asserts the mapping.
-func TestBudgetErrorNamesTheBudgetOnlyWhenItCancelled(t *testing.T) {
+// TestBudgetErrorNamesTheTimeLimitOnlyWhenItCancelled asserts the mapping.
+func TestBudgetErrorNamesTheTimeLimitOnlyWhenItCancelled(t *testing.T) {
 	old := fanOutBudget
 	fanOutBudget = time.Millisecond
 	t.Cleanup(func() { fanOutBudget = old })
-	ctx, cancel := fanOutContext(t.Context(), fanOutBudget)
+	ctx, cancel := fanOutContext(t.Context(), fanOutBudget, "")
 	defer cancel()
 	<-ctx.Done()
-	err := budgetError(ctx, ctx.Err(), "namespace discovery")
-	require.ErrorContains(t, err, "fan-out budget of 1ms exhausted during namespace discovery")
+	err := budgetError(ctx, ctx.Err(), "namespace discovery", reviewsNotStarted)
+	require.ErrorContains(t, err, "the time limit of 1ms ran out during namespace discovery; the reviews had not started; raise --timeout")
 	plain := clierr.New(clierr.CodeRBAC, "forbidden")
-	assert.Same(t, plain, budgetError(t.Context(), plain, "namespace discovery"))
+	assert.Same(t, plain, budgetError(t.Context(), plain, "namespace discovery", reviewsNotStarted))
 }
 
-// TestParseTimeout asserts --timeout is the call's budget: empty is the
+// TestParseTimeout asserts --timeout is the call's time limit: empty is the
 // default, a positive duration is taken as written, anything else is a
 // VALIDATION error naming the flag.
 func TestParseTimeout(t *testing.T) {
@@ -176,38 +176,40 @@ func TestParseTimeout(t *testing.T) {
 	}
 }
 
-// TestFanOutContextNamesTheBudgetThatRanOut asserts the cause carried by
-// an expired budget context reports the budget the call was given, not
-// the default.
-func TestFanOutContextNamesTheBudgetThatRanOut(t *testing.T) {
+// TestFanOutContextNamesTheTimeLimitThatRanOut asserts the cause carried
+// by an expired time limit context reports the limit the call was given,
+// not the default, and the advice to ask in fewer namespaces when the
+// command has one.
+func TestFanOutContextNamesTheTimeLimitThatRanOut(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := fanOutContext(t.Context(), 10*time.Millisecond)
+	ctx, cancel := fanOutContext(t.Context(), 10*time.Millisecond, "ask in fewer namespaces with -n")
 	defer cancel()
 	<-ctx.Done()
-	budget, exhausted := exhaustedBudget(ctx)
+	limit, exhausted := exhaustedBudget(ctx)
 	assert.True(t, exhausted)
-	assert.Equal(t, 10*time.Millisecond, budget)
-	require.ErrorContains(t, budgetError(ctx, ctx.Err(), "a stage"), "fan-out budget of 10ms exhausted during a stage")
+	assert.Equal(t, 10*time.Millisecond, limit.budget)
+	require.ErrorContains(t, budgetError(ctx, ctx.Err(), "a stage", reviewsProgress(2, 5)),
+		"the time limit of 10ms ran out during a stage; evaluated 2 of 5; raise --timeout, or ask in fewer namespaces with -n")
 	plain, cancelPlain := context.WithCancel(t.Context())
 	cancelPlain()
 	_, exhausted = exhaustedBudget(plain)
-	assert.False(t, exhausted, "a plain cancellation is not a budget")
+	assert.False(t, exhausted, "a plain cancellation is not a time limit")
 }
 
-// TestChainIssueFromAnExhaustedBudgetHasTheOneShape asserts the explain
-// chain walker's budget issue reads like every other exhaustion in the
-// package: the budget and the stage, the object read named when there is
-// one.
-func TestChainIssueFromAnExhaustedBudgetHasTheOneShape(t *testing.T) {
+// TestChainIssueFromATimeLimitThatRanOutHasTheOneShape asserts the explain
+// chain walker's time limit issue reads like every other time limit error
+// in the package: the limit, the stage, the object read named when there is
+// one, and the review already answered.
+func TestChainIssueFromATimeLimitThatRanOutHasTheOneShape(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := fanOutContext(t.Context(), 10*time.Millisecond)
+	ctx, cancel := fanOutContext(t.Context(), 10*time.Millisecond, "")
 	defer cancel()
 	<-ctx.Done()
 	w := &chainWalker{ctx: ctx}
 	w.requestIssue(stageBindingRead, "ClusterRoleBindings", ctx.Err())
 	require.Len(t, w.issues, 1)
-	assert.Equal(t, "fan-out budget of 10ms exhausted during the chain read of ClusterRoleBindings", w.issues[0].Message)
+	assert.Equal(t, "the time limit of 10ms ran out during the chain read of ClusterRoleBindings; every review was answered; raise --timeout", w.issues[0].Message)
 	assert.Equal(t, stageBindingRead, w.issues[0].Stage)
 	assert.True(t, w.issues[0].Retryable)
-	assert.Equal(t, "fan-out budget of 10ms exhausted during the chain walk", w.issueOf(ctx.Err()).Message)
+	assert.Equal(t, "the time limit of 10ms ran out during the chain walk; every review was answered; raise --timeout", w.issueOf(ctx.Err()).Message)
 }

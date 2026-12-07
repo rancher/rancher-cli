@@ -95,32 +95,32 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	// One budget for the whole explanation: discovery, identity, the
+	// One time limit for the whole explanation: discovery, identity, the
 	// review, and every read of the chain.
 	budget, err := parseTimeout(in)
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	ctx, cancel := fanOutContext(ctx, budget)
+	ctx, cancel := fanOutContext(ctx, budget, "")
 	defer cancel()
 	clusterID, err := engine.ResolveDownstreamCluster(ctx, c.clients, in, true)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "cluster resolution")
+		return runtime.Result{}, budgetError(ctx, err, "cluster resolution", reviewsNotStarted)
 	}
 	callerClient, err := c.clients.Cluster(ctx, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the cluster", reviewsNotStarted)
 	}
 	caller, err := callerPreflight(ctx, callerClient, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the caller's identity review")
+		return runtime.Result{}, budgetError(ctx, err, "your identity review", questionNotStarted)
 	}
 	var ref *ResourceRef
 	var discoveryWarning string
 	if p.question.NonResourceURL == "" {
 		r, warn, err := ResolveResource(ctx, callerClient, p.resource, in.String(flagGroup))
 		if err != nil {
-			return runtime.Result{}, budgetError(ctx, err, "resource discovery")
+			return runtime.Result{}, budgetError(ctx, err, "resource discovery", reviewsNotStarted)
 		}
 		ref, discoveryWarning = &r, warn
 		p.question.Resource, p.question.Group, p.question.Version = r.Resource, r.Group, r.Version
@@ -134,7 +134,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	}
 	scope, err := resolveScope(ctx, callerClient, clusterID, p.scope, runtime.Project{})
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
+		return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 	}
 	clusterWide, err := askClusterWide(ref, scope, p)
 	if err != nil {
@@ -142,12 +142,12 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	}
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the management cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the local cluster", reviewsNotStarted)
 	}
 	attrs := steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local)
 	plan, err := planIdentity(ctx, c.clients, callerClient, local, attrs, clusterID, caller, p.as, false)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "subject resolution")
+		return runtime.Result{}, budgetError(ctx, err, "subject resolution", reviewsNotStarted)
 	}
 	out := explainResult{Subject: plan.Subject, Question: p.question, Scope: scope, Identity: plan.Identity, GroupsFrom: plan.GroupsFrom, GroupAliases: plan.GroupAliases,
 		Chain: chainComplete, ChainIssues: []chainIssue{}}
@@ -174,7 +174,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 		if r.kind == outcomeTerminal && r.resp.Status == 403 && plan.Identity == IdentitySAR {
 			return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID)
 		}
-		return runtime.Result{}, budgetError(ctx, r.err, "the review")
+		return runtime.Result{}, budgetError(ctx, r.err, "the review", reviewsProgress(0, 1))
 	}
 	outcome := classifyAccess(r.resp.Object)
 	if plan.groupsUnknown() && outcome.Decision == DecisionDenied {

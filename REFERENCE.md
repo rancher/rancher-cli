@@ -3917,13 +3917,21 @@ and the first line shows the id alone.
 Every `access` command runs under one time limit for the whole command:
 discovery, identity reads and every review share it, at most five
 reviews in flight at once. The default is 60 s; `--timeout <duration>`
-(for example `--timeout 5m`) sets it for that command. Running out of time
-is a terminal error naming the limit and the stage it ended in, and the
-clusters or namespaces that had already answered are not reported. A
-fleet-wide `access clusters` on a large installation needs a longer
-`--timeout`; `access projects` can also be narrowed to one cluster with
-`--cluster`, and `access can|list|who-can` to one namespace (`-n`) or
-project (`--project`).
+(for example `--timeout 5m`) sets it for that command. When the time limit
+runs out, the command ends with a terminal error, and the clusters or
+namespaces that had already answered are not reported. The error names the
+limit and the stage it ended in, says how many reviews were answered of how
+many (or that the reviews had not started, or that every review was
+answered), and names `--timeout`: `the time limit of 1m0s ran out during the
+reviews; evaluated 6 of 9; raise --timeout, or ask in fewer namespaces with
+-n or --project`. With `--project` on `access can`, `access list` and
+`access who-can`, or `--all-namespaces` on `access list` and
+`access who-can`, it also says how to ask in fewer namespaces: `-n` with
+`--project`, and `-n` or `--project` with `--all-namespaces`. A fleet-wide
+`access clusters` on a large installation needs a longer `--timeout`;
+`access projects` can also be narrowed to one cluster with `--cluster`, and
+`access can|list|who-can` to one namespace (`-n`) or project
+(`--project`).
 
 Resource names resolve against the cluster's discovery, asked for in
 aggregated form (two requests) and read group by group where a server
@@ -3941,9 +3949,9 @@ The core API group, which Kubernetes writes as the empty string
 
 `access who-can` answers the reverse question. It reads the subjects the
 cluster's RoleBindings and ClusterRoleBindings name (plus `system:masters`),
-posts one SubjectAccessReview per subject as you (with `--project` or
-`--all-namespaces`, also one per namespace where a RoleBinding names the
-subject, below), and lists who is allowed; denied subjects
+posts one SubjectAccessReview per subject with your permissions (with
+`--project` or `--all-namespaces`, also one per namespace where a
+RoleBinding names the subject, below), and lists who is allowed; denied subjects
 are listed with `--show-denied`, in the JSON as in the text. Without it
 `data.subjects` has no denied row, `data.deniedListed` is `false` and
 `data.rollup.denied` counts the denied rows (the rollup counts every row
@@ -4064,7 +4072,7 @@ answers every caller with exactly the clusters their access grants; the
 Kubernetes-style LIST through the proxy is refused to anyone who is not an
 administrator) and, for each, whether Rancher's proxy admits you, or an
 impersonated `--as` user, to the cluster's API: `reachable`, `refused`, or
-`unknown` when the probe itself failed. Reachability is the proxy's answer
+`unknown` when the review itself failed. Reachability is the proxy's answer
 before any Kubernetes rule is consulted; what the identity may do inside a
 cluster is `access list`'s question. The management cluster is always a
 row: in caller mode your own identity review answers for it; for another

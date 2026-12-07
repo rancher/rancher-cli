@@ -220,12 +220,12 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	ctx, cancel := fanOutContext(ctx, budget)
+	ctx, cancel := fanOutContext(ctx, budget, "")
 	defer cancel()
 
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the management cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the local cluster", reviewsNotStarted)
 	}
 	caller, r := whoami(ctx, local)
 	if r.kind != outcomeAnswer {
@@ -235,7 +235,7 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		if ce := tlsTrustCause(r.err); ce != nil {
 			return runtime.Result{}, ce
 		}
-		return runtime.Result{}, budgetError(ctx, r.err, "the caller's identity review")
+		return runtime.Result{}, budgetError(ctx, r.err, "your identity review", projectsNotStarted)
 	}
 
 	root, err := c.roots.Root()
@@ -244,11 +244,11 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	}
 	clusters, err := listClusters(ctx, root)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "cluster discovery")
+		return runtime.Result{}, budgetError(ctx, err, "cluster discovery", reviewsNotStarted)
 	}
 	projects, err := listProjects(ctx, root)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "project discovery")
+		return runtime.Result{}, budgetError(ctx, err, "project discovery", reviewsNotStarted)
 	}
 	if err := projectsWithinClusters(projects, clusters); err != nil {
 		return runtime.Result{}, err
@@ -274,7 +274,7 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 	if as.Raw != "" {
 		u, err := findRancherUser(ctx, local, as.Raw, clusterArg)
 		if err != nil {
-			return runtime.Result{}, budgetError(ctx, err, "subject resolution")
+			return runtime.Result{}, budgetError(ctx, err, "subject resolution", reviewsNotStarted)
 		}
 		resolved := u.subject()
 		pin = provenanceInput{Subject: resolved, PrincipalIDs: u.PrincipalIDs, Resolved: true}
@@ -329,7 +329,7 @@ func (c *projectsCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.P
 		}
 	}
 
-	prov, err := readProvenance(ctx, local, steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local), pin)
+	prov, err := readProvenance(ctx, local, steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local), pin, reviewsAllAnswered)
 	if err != nil {
 		return runtime.Result{}, err
 	}
@@ -360,7 +360,7 @@ func (c *projectsCmd) reviewCluster(ctx context.Context, root engine.RootClient,
 	namespaces, err := listNamespaces(ctx, root, row.Cluster)
 	if err != nil {
 		if ctx.Err() != nil {
-			return budgetError(ctx, err, "namespace discovery on cluster "+row.Cluster)
+			return budgetError(ctx, err, "namespace discovery on cluster "+row.Cluster, clusterNamespacesNotStarted)
 		}
 		// A 401 is the credential refused, whatever the path: terminal. A
 		// 403 and every other failure are private to this cluster's read.
@@ -407,7 +407,7 @@ func (c *projectsCmd) reviewCluster(ctx context.Context, root engine.RootClient,
 		client, err = c.clients.ImpersonatedCluster(ctx, row.Cluster, engine.Impersonation{User: subject.Name})
 	}
 	if err != nil {
-		return budgetError(ctx, err, "the client for cluster "+row.Cluster)
+		return budgetError(ctx, err, "the connection to cluster "+row.Cluster, clusterNamespacesNotStarted)
 	}
 	for j := range row.Projects {
 		pr := &row.Projects[j]
@@ -415,7 +415,8 @@ func (c *projectsCmd) reviewCluster(ctx context.Context, root engine.RootClient,
 		slices.Sort(names)
 		nsRows, failure := reviewNamespaces(ctx, client, names)
 		if failure != nil {
-			return budgetError(ctx, failure.Err, fmt.Sprintf("the namespace reviews of project %s/%s", row.Cluster, pr.Project))
+			return budgetError(ctx, failure.Err, fmt.Sprintf("the namespace reviews of project %s/%s", row.Cluster, pr.Project),
+				projectNamespacesProgress(failure.Evaluated, len(names)))
 		}
 		pr.Namespaces = nsRows
 		v := rollupVisibility(nsRows, false)

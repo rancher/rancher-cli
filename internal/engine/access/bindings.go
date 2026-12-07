@@ -39,6 +39,17 @@ const (
 	stageGlobalRole    = "globalrole"
 )
 
+// stageLabel names each read in the time limit error: the kind the read is
+// of, as Rancher writes it.
+var stageLabel = map[string]string{
+	stageUser:          "User",
+	stageUserAttribute: "UserAttribute",
+	stageCRTB:          bindingCRTB,
+	stagePRTB:          bindingPRTB,
+	stageGRB:           bindingGRB,
+	stageGlobalRole:    "GlobalRole",
+}
+
 var stageOrder = []string{stageUser, stageUserAttribute, stageCRTB, stagePRTB, stageGRB, stageGlobalRole}
 
 // Built-in GlobalRoles whose cluster access is not expressed as inherited
@@ -137,7 +148,7 @@ type provenanceInput struct {
 
 // terminalProvenanceError reports whether a provenance read failure ends
 // the run: an expired or revoked credential (401), the caller's
-// cancellation, or the fan-out budget. Everything else (a 403, a 404, a
+// cancellation, or the time limit. Everything else (a 403, a 404, a
 // server failure private to that read) is a provenance issue.
 func terminalProvenanceError(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
@@ -159,12 +170,12 @@ func subjectWithReadUser(s AccessSubject, u *unstructured.Unstructured) AccessSu
 // and matches the bindings to the subject. The returned error is only a
 // terminal one (see terminalProvenanceError); every other failure is an
 // issue inside the result.
-func readProvenance(ctx context.Context, local engine.ClusterClient, attrs *steve.UserAttributes, in provenanceInput) (provenance, error) {
+func readProvenance(ctx context.Context, local engine.ClusterClient, attrs *steve.UserAttributes, in provenanceInput, progress string) (provenance, error) {
 	out := provenance{Subject: in.Subject, PrincipalIDs: in.PrincipalIDs}
 	issues := map[string]Issue{}
 	fail := func(stage string, err error) error {
 		if terminalProvenanceError(ctx, err) {
-			return budgetError(ctx, err, "the "+stage+" read")
+			return budgetError(ctx, err, "the "+stageLabel[stage]+" read", progress)
 		}
 		ce := clierr.From(err)
 		issues[stage] = issueFrom(ce)

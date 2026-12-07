@@ -209,34 +209,34 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	// One budget for the whole call: target discovery, subject
+	// One time limit for the whole call: target discovery, subject
 	// resolution, reviews.
 	budget, err := parseTimeout(in)
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	ctx, cancel := fanOutContext(ctx, budget)
+	ctx, cancel := fanOutContext(ctx, budget, askLess(in))
 	defer cancel()
 	// Order: cluster client, caller preflight, discovery, scope,
 	// then the rest of the identity protocol.
 	clusterID, err := engine.ResolveDownstreamCluster(ctx, c.clients, in, true)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "cluster resolution")
+		return runtime.Result{}, budgetError(ctx, err, "cluster resolution", reviewsNotStarted)
 	}
 	callerClient, err := c.clients.Cluster(ctx, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the cluster", reviewsNotStarted)
 	}
 	caller, err := callerPreflight(ctx, callerClient, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the caller's identity review")
+		return runtime.Result{}, budgetError(ctx, err, "your identity review", questionNotStarted)
 	}
 	var ref *ResourceRef
 	var discoveryWarning string
 	if p.question.NonResourceURL == "" {
 		r, warn, err := ResolveResource(ctx, callerClient, p.resource, in.String(flagGroup))
 		if err != nil {
-			return runtime.Result{}, budgetError(ctx, err, "resource discovery")
+			return runtime.Result{}, budgetError(ctx, err, "resource discovery", reviewsNotStarted)
 		}
 		ref, discoveryWarning = &r, warn
 		p.question.Resource, p.question.Group, p.question.Version = r.Resource, r.Group, r.Version
@@ -251,11 +251,11 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 	}
 	project, err := typedProject(ctx, in, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "project resolution")
+		return runtime.Result{}, budgetError(ctx, err, "project resolution", reviewsNotStarted)
 	}
 	scope, err := resolveScope(ctx, callerClient, clusterID, p.scope, project)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
+		return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 	}
 	clusterWide, err := askClusterWide(ref, scope, p)
 	if err != nil {
@@ -263,12 +263,12 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 	}
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the management cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the local cluster", reviewsNotStarted)
 	}
 	attrs := steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local)
 	plan, err := planIdentity(ctx, c.clients, callerClient, local, attrs, clusterID, caller, p.as, false)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "subject resolution")
+		return runtime.Result{}, budgetError(ctx, err, "subject resolution", reviewsNotStarted)
 	}
 	out := canResult{Subject: plan.Subject, Question: p.question, Scope: scope, Identity: plan.Identity, GroupsFrom: plan.GroupsFrom, GroupAliases: plan.GroupAliases}
 	if scope.mode == scopeProject && len(scope.targets) == 0 {
@@ -314,12 +314,12 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 			if r.resp.Status == 403 && plan.Identity == IdentitySAR {
 				return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID)
 			}
-			return runtime.Result{}, budgetError(ctx, r.err, "the review")
+			return runtime.Result{}, budgetError(ctx, r.err, "the review", reviewsProgress(0, 1))
 		default:
 			// Degradation is fan-out only; a single review's request
-			// failure is the mapped error, except an exhausted budget,
+			// failure is the mapped error, except a time limit that ran out,
 			// which is named as such like every other stage.
-			return runtime.Result{}, budgetError(ctx, r.err, "the review")
+			return runtime.Result{}, budgetError(ctx, r.err, "the review", reviewsProgress(0, 1))
 		}
 		out.Decision, out.Reason, out.EvaluationError, out.Note = outcome.Decision, outcome.Reason, outcome.EvaluationError, outcome.Note
 		out.ResultSource = SourceAuthorizer
@@ -339,7 +339,7 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 		// Exactly the single-review rule: a SubjectAccessReview the
 		// authorizer refused (403 with a Status body) is the caller's
 		// missing right. Mid-run cluster-access loss (its own kind),
-		// budget, cancellation, and protocol errors pass through as they
+		// time limit, cancellation, and protocol errors pass through as they
 		// are.
 		if failure.Kind == outcomeTerminal && failure.Status == 403 && plan.Identity == IdentitySAR {
 			return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID)

@@ -469,10 +469,9 @@ type wordingPath struct {
 // wordingPathAllowlist: one entry per line, sorted by term, then path, then
 // section.
 var wordingPathAllowlist = []wordingPath{
-	{"as you", "REFERENCE.md", "Access management", 2, "text not yet reworded"},
+	{"as you", "REFERENCE.md", "Access management", 1, "text not yet reworded"},
 	{"as you", "internal/engine/access/explain.go", "", 1, "text not yet reworded"},
 	{"as you", "internal/engine/access/list.go", "", 1, "text not yet reworded"},
-	{"as you", "internal/engine/access/whocan.go", "", 1, "text not yet reworded"},
 	{"auth bootstrap", "skills/rancher/references/kubectl.md", "kubeconfigs and the kubectl exec plugin", 1, "text not yet reworded"},
 	{"bespoke", "internal/cli/capability_coverage.go", "", 4, "text not yet reworded"},
 	{"bin-dir", "install.ps1", "", 1, "the dry-run output key, kept because a test asserts it"},
@@ -482,9 +481,7 @@ var wordingPathAllowlist = []wordingPath{
 	{"budget", "REFERENCE.md", "Revoking the CLI's tokens", 2, "text not yet reworded"},
 	{"budget", "internal/commands/configcmd/config_info.go", "", 1, "text not yet reworded"},
 	{"budget", "internal/commands/configcmd/set_completion.go", "", 2, "text not yet reworded"},
-	{"budget", "internal/engine/access/fanout.go", "", 2, "text not yet reworded"},
 	{"budget", "internal/token/retire.go", "", 1, "text not yet reworded"},
-	{"budget", "skills/rancher/references/access.md", "Role grants and secrets", 1, "text not yet reworded"},
 	{"budget", "skills/rancher/references/auth.md", "Logins, credential stores and tokens", 1, "text not yet reworded"},
 	{"canonical owner identity", "internal/engine/inspect/shared.go", "", 1, "a panic text no user sees"},
 	{"configuration directory", "internal/config/lock.go", "", 1, "text not yet reworded"},

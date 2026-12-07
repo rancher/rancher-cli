@@ -45,7 +45,7 @@ func (c *whoCanCmd) Describe() runtime.Descriptor {
 		Name:  "access who-can",
 		Usage: "List the subjects the cluster's authorizer allows to perform a verb on a resource",
 		Desc: "Reads the subjects named in the cluster's RoleBindings and ClusterRoleBindings, adds system:masters, and posts one " +
-			"SubjectAccessReview per subject as you. Every row is the server's " +
+			"SubjectAccessReview per subject with your permissions. Every row is the server's " +
 			"decision. A subject whose groups Rancher does not know, such " +
 			"as a user the CLI could not read or whose cached groups it could not read, is unknown when denied, never denied, " +
 			"and an allowed answer stands. Such rows leave the exit code unchanged: exit 0 does not mean every row was " +
@@ -180,35 +180,35 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		return runtime.Result{}, clierr.New(clierr.CodeValidation, "who-can takes no --as: it asks about every subject the bindings name")
 	}
 	showDenied := in.Bool(flagShowDenied)
-	// One budget for the whole operation: candidate discovery, identity
+	// One time limit for the whole operation: candidate discovery, identity
 	// reads, group members, reviews.
 	budget, err := parseTimeout(in)
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	ctx, cancel := fanOutContext(ctx, budget)
+	ctx, cancel := fanOutContext(ctx, budget, askLess(in))
 	defer cancel()
 	clusterID, err := engine.ResolveDownstreamCluster(ctx, c.clients, in, true)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "cluster resolution")
+		return runtime.Result{}, budgetError(ctx, err, "cluster resolution", reviewsNotStarted)
 	}
 	callerClient, err := c.clients.Cluster(ctx, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the cluster", reviewsNotStarted)
 	}
 	// The identity protocol's first check, as in every access command: no
 	// subject is named, but a caller without cluster access is refused here
 	// for the one reason every command gives, so a refused binding LIST
 	// below always means the list right is missing.
 	if _, err := callerPreflight(ctx, callerClient, clusterID); err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the caller's identity review")
+		return runtime.Result{}, budgetError(ctx, err, "your identity review", questionNotStarted)
 	}
 	var ref *ResourceRef
 	var discoveryWarning string
 	if p.question.NonResourceURL == "" {
 		r, warn, err := ResolveResource(ctx, callerClient, p.resource, in.String(flagGroup))
 		if err != nil {
-			return runtime.Result{}, budgetError(ctx, err, "resource discovery")
+			return runtime.Result{}, budgetError(ctx, err, "resource discovery", reviewsNotStarted)
 		}
 		ref, discoveryWarning = &r, warn
 		p.question.Resource, p.question.Group, p.question.Version = r.Resource, r.Group, r.Version
@@ -222,7 +222,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	}
 	project, err := typedProject(ctx, in, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "project resolution")
+		return runtime.Result{}, budgetError(ctx, err, "project resolution", reviewsNotStarted)
 	}
 	// --all-namespaces sends no namespace LIST: the RoleBindings that name a
 	// subject give the namespaces it is asked in.
@@ -230,7 +230,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	if !p.scope.allNamespaces {
 		scope, err = resolveScope(ctx, callerClient, clusterID, p.scope, project)
 		if err != nil {
-			return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
+			return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 		}
 	}
 	clusterWide, err := askClusterWide(ref, scope, p)
@@ -251,17 +251,17 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	}
 	cands, warnings, err := listCandidates(ctx, callerClient, scope)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "candidate discovery")
+		return runtime.Result{}, budgetError(ctx, err, "candidate discovery", reviewsNotStarted)
 	}
 	if discoveryWarning != "" {
 		warnings = append([]string{discoveryWarning}, warnings...)
 	}
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the management cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the local cluster", reviewsNotStarted)
 	}
 	attrs := steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local)
-	// One identity per distinct candidate, under the same limit and budget
+	// One identity per distinct candidate, under the same time limit
 	// as the reviews. A read failure private to one candidate is that
 	// candidate's issue; the rows about it are unknown and post no review.
 	identities, failure := runFanOut(ctx, indexKeys(len(cands)), func(ctx context.Context, key string) (candidateIdentity, reviewResult) {
@@ -272,7 +272,9 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		return id, reviewResult{kind: outcomeAnswer}
 	})
 	if failure != nil {
-		return runtime.Result{}, failure.Err
+		// A time limit that ends the identity reads ends no review: its
+		// count would be of reads, not of reviews.
+		return runtime.Result{}, budgetError(ctx, failure.Err, "the identity reads", reviewsNotStarted)
 	}
 	// A refused read of users or of cached groups is the same for every
 	// candidate it touches: one warning for each of the two, never one per
@@ -339,9 +341,8 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	// error and no row is returned. When the time limit, a stopped command
 	// or lost access to the cluster ends the reviews, the progress counts
 	// both fan-outs: answered is the number of reviews answered before
-	// this fan-out, and total the reviews of both. With --project or
-	// --all-namespaces the time limit error also says how to ask for less;
-	// it does not name --project when the run already has it.
+	// this fan-out, and total the reviews of both. The time limit error
+	// also says how to ask in fewer namespaces (see askLess).
 	fanOutError := func(failure *fanOutFailure, answered, total int) error {
 		if failure.Kind == outcomeTerminal && failure.Status == 403 {
 			return whoCanSARRefusal(clusterID)
@@ -352,15 +353,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 		if !failure.Ended {
 			return failure.Err
 		}
-		msg := endedMessage(ctx, answered+failure.Evaluated, total)
-		if _, exhausted := exhaustedBudget(ctx); exhausted && multi {
-			advice := "; raise --timeout, or ask in fewer namespaces with -n or --project"
-			if scope.mode == scopeProject {
-				advice = "; raise --timeout, or ask in fewer namespaces with -n"
-			}
-			msg += advice
-		}
-		return clierr.New(clierr.CodeGeneric, msg)
+		return clierr.New(clierr.CodeGeneric, endedMessage(ctx, answered+failure.Evaluated, total))
 	}
 	// One review per candidate: in the namespace of -n, else with the empty
 	// namespace, the cluster-wide question, which --project and

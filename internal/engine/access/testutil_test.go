@@ -31,7 +31,7 @@ type fakeClient struct {
 	mu        sync.Mutex
 	script    []scripted
 	Answer    func(engine.ReviewRequest) (engine.ReviewResponse, error)
-	Before    func(ctx context.Context) error // optional; runs first in every call (tests block here to spend a budget)
+	Before    func(ctx context.Context) error // optional; runs first in every call (tests block here to spend the time limit)
 	Reviews   []engine.ReviewRequest
 	Resources []engine.APIResource
 	// ResourcesErr is returned with Resources: an *engine.DiscoveryIncomplete
@@ -287,8 +287,9 @@ func unreadProjectContext(t *testing.T) context.Context {
 
 // blockingProjectContext is t.Context() carrying a project lookup that
 // blocks until the context it is called with ends, standing in for a slow
-// lookup so a test can spend a budget in it. A context that does not end
-// within two seconds fails the test: the lookup ran outside any budget.
+// lookup so a test can spend the time limit in it. A context that does not
+// end within two seconds fails the test: the lookup ran outside any time
+// limit.
 func blockingProjectContext(t *testing.T) context.Context {
 	t.Helper()
 	return runtime.WithProjectLookup(t.Context(), func(ctx context.Context) (runtime.Project, error) {

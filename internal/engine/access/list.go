@@ -121,28 +121,28 @@ func (c *listCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Promp
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	ctx, cancel := fanOutContext(ctx, budget)
+	ctx, cancel := fanOutContext(ctx, budget, askLess(in))
 	defer cancel()
 	// Before scope: the caller's own access to the cluster.
 	clusterID, err := engine.ResolveDownstreamCluster(ctx, c.clients, in, true)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "cluster resolution")
+		return runtime.Result{}, budgetError(ctx, err, "cluster resolution", reviewsNotStarted)
 	}
 	callerClient, err := c.clients.Cluster(ctx, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the cluster", reviewsNotStarted)
 	}
 	caller, err := callerPreflight(ctx, callerClient, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the caller's identity review")
+		return runtime.Result{}, budgetError(ctx, err, "your identity review", questionNotStarted)
 	}
 	project, err := typedProject(ctx, in, clusterID)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "project resolution")
+		return runtime.Result{}, budgetError(ctx, err, "project resolution", reviewsNotStarted)
 	}
 	scope, err := resolveScope(ctx, callerClient, clusterID, flags, project)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "namespace discovery")
+		return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 	}
 	if implicitDefault {
 		// The implicit default namespace is a target, not wire scope: the
@@ -151,12 +151,12 @@ func (c *listCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Promp
 	}
 	local, err := localClient(ctx, c.clients, c.local)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "the management cluster client")
+		return runtime.Result{}, budgetError(ctx, err, "the connection to the local cluster", reviewsNotStarted)
 	}
 	attrs := steve.NewUserAttributes(steve.RootFactoryGetter(c.roots), local)
 	plan, err := planIdentity(ctx, c.clients, callerClient, local, attrs, clusterID, caller, as, true)
 	if err != nil {
-		return runtime.Result{}, budgetError(ctx, err, "subject resolution")
+		return runtime.Result{}, budgetError(ctx, err, "subject resolution", reviewsNotStarted)
 	}
 	out := listResult{Subject: plan.Subject, Scope: scope, Identity: plan.Identity, Namespaces: []listNamespace{}}
 	if scope.mode == scopeProject && len(scope.targets) == 0 {

@@ -352,16 +352,16 @@ func TestCanEmptyProjectWithProxyDeniedSubjectIsUnknown(t *testing.T) {
 }
 
 // blockUntilDone is a fakeClient.Before hook that waits for the context,
-// standing in for a slow server so a test can spend the fan-out budget
-// in one stage.
+// standing in for a slow server so a test can spend the time limit in one
+// stage.
 func blockUntilDone(ctx context.Context) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
 
-// TestCanBudgetCoversTargetDiscovery asserts the fan-out budget is
-// already running while the project's namespaces are listed: a slow LIST
-// spends it and no review is posted.
+// TestCanBudgetCoversTargetDiscovery asserts the time limit is already
+// running while the project's namespaces are listed: a slow LIST spends it
+// and no review is posted.
 func TestCanBudgetCoversTargetDiscovery(t *testing.T) {
 	old := fanOutBudget
 	fanOutBudget = 20 * time.Millisecond
@@ -376,12 +376,12 @@ func TestCanBudgetCoversTargetDiscovery(t *testing.T) {
 		return blockUntilDone(ctx)
 	}
 	_, err := NewCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(projectContext(t, f.caller, "p-cvrp4", "Team"), canInput(map[string]string{"project": "p-cvrp4"}, "get", "pods"), nil)
-	require.ErrorContains(t, err, "fan-out budget of 20ms exhausted during")
+	require.ErrorContains(t, err, "the time limit of 20ms ran out during namespace discovery; the reviews had not started; raise --timeout, or ask in fewer namespaces with -n")
 	assert.Len(t, f.caller.Reviews, 1, "the preflight ran; no question was asked")
 }
 
 // TestCanBudgetCoversSubjectResolution asserts a slow management-cluster
-// read (the subject's User or UserAttribute) spends the same budget.
+// read (the subject's User or UserAttribute) spends the same time limit.
 func TestCanBudgetCoversSubjectResolution(t *testing.T) {
 	old := fanOutBudget
 	fanOutBudget = 20 * time.Millisecond
@@ -390,18 +390,18 @@ func TestCanBudgetCoversSubjectResolution(t *testing.T) {
 	local := localWith("u-abc12")
 	local.Before = blockUntilDone
 	_, err := NewCan(f, attrRootsFor(local), local).(runtime.ReadCommand).Execute(projectContext(t, f.caller, "p-cvrp4", "Team"), canInput(map[string]string{"project": "p-cvrp4", "as": "u-abc12"}, "get", "pods"), nil)
-	require.ErrorContains(t, err, "fan-out budget of 20ms exhausted during subject resolution")
+	require.ErrorContains(t, err, "the time limit of 20ms ran out during subject resolution; the reviews had not started; raise --timeout, or ask in fewer namespaces with -n")
 	assert.Empty(t, f.Impersonated, "nothing was impersonated")
 }
 
 // TestCanBudgetCoversProjectRead asserts --timeout is already running
 // when the project is read: a lookup that waits for its context ends as
-// the staged budget error, and no question is asked.
+// the staged time limit error, and no question is asked.
 func TestCanBudgetCoversProjectRead(t *testing.T) {
 	t.Parallel()
 	f := canFactory("user-vwq4j")
 	_, err := NewCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(blockingProjectContext(t), canInput(map[string]string{"project": "Team", flagTimeout: "20ms"}, "get", "pods"), nil)
-	require.ErrorContains(t, err, "fan-out budget of 20ms exhausted during project resolution")
+	require.ErrorContains(t, err, "the time limit of 20ms ran out during project resolution; the reviews had not started; raise --timeout, or ask in fewer namespaces with -n")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.False(t, ce.Retryable)
@@ -568,7 +568,7 @@ func TestCanIncompleteDiscoveryWarns(t *testing.T) {
 // blockAfterFirstCall is a fakeClient.Before hook that lets the first call
 // (the caller's whoami) through and holds every later one until the
 // context ends; a context that never ends is reported as an error, so a
-// call outside any budget fails the test instead of hanging it.
+// call outside any time limit fails the test instead of hanging it.
 func blockAfterFirstCall() func(ctx context.Context) error {
 	var calls atomic.Int32
 	return func(ctx context.Context) error {
@@ -584,15 +584,15 @@ func blockAfterFirstCall() func(ctx context.Context) error {
 	}
 }
 
-// TestCanTimeoutBoundsTheSingleReview asserts --timeout is the budget of a
+// TestCanTimeoutBoundsTheSingleReview asserts --timeout is the time limit of a
 // plain can as well (no --project, no fan-out): the one review runs under
-// it and its exhaustion is the staged, non-retryable budget error.
+// it and its exhaustion is the staged, non-retryable time limit error.
 func TestCanTimeoutBoundsTheSingleReview(t *testing.T) {
 	t.Parallel()
 	f := canFactory("user-vwq4j")
 	f.caller.Before = blockAfterFirstCall()
 	_, err := NewCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"non-resource-url": "/healthz", flagTimeout: "20ms"}, "get"), nil)
-	require.ErrorContains(t, err, "fan-out budget of 20ms exhausted during the review")
+	require.ErrorContains(t, err, "the time limit of 20ms ran out during the review; evaluated 0 of 1; raise --timeout")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.False(t, ce.Retryable, "an exhausted budget is not retried with the same budget")

@@ -70,11 +70,11 @@ global grants without membership. Visibility is not membership and
 membership is not permission; a `null` `data.memberOf` means the binding
 read failed, not "no memberships". A member asking about themselves gets
 visibility only. Every `access` command runs under one 60 s time limit for
-the whole command; on "fan-out budget ... exhausted" (a terminal error, nothing
-partial is reported) rerun with `--timeout <duration>` (for example
-`--timeout 5m`) or narrow the question: `access projects --cluster <c>`, or
-`-n <ns>` / `--project <p>` on `access can|list|who-can` (`access clusters`
-takes neither).
+the whole command; on "the time limit of ... ran out" (a terminal error that
+says how many reviews were answered; nothing partial is reported) rerun with
+`--timeout <duration>` (for example `--timeout 5m`) or narrow the question:
+`access projects --cluster <c>`, or `-n <ns>` / `--project <p>` on
+`access can|list|who-can` (`access clusters` takes neither).
 Never present a role list as permissions.
 
 Reading `access can` and `access who-can` answers:

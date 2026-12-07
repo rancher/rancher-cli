@@ -173,7 +173,7 @@ func TestCanVerifiedEmptyProjectWithUnavailableGroups(t *testing.T) {
 	assert.Empty(t, res.Warnings)
 	require.NotNil(t, out.GroupAliases)
 	assert.Equal(t, "unavailable", out.GroupAliases.Status)
-	assert.Len(t, f.caller.Reviews, 1, "only the caller's identity review")
+	assert.Len(t, f.caller.Reviews, 1, "only your identity review")
 }
 
 // TestCanImpersonatedPathIgnoresUnavailableGroups asserts the server owns
@@ -441,7 +441,7 @@ func TestReadProvenanceUserAttributeOutcomes(t *testing.T) {
 		attrs := steve.NewUserAttributes(func(context.Context, steve.Request) ([]byte, error) {
 			return nil, clierr.ResponseError("GET", 401, nil)
 		}, fc)
-		_, err := readProvenance(t.Context(), fc, attrs, in)
+		_, err := readProvenance(t.Context(), fc, attrs, in, reviewsNotStarted)
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)

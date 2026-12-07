@@ -86,14 +86,14 @@ var leakScenarios = map[string]func(t *testing.T){
 	"fan-out-budget": func(t *testing.T) {
 		t.Helper()
 		setFanOutLimit(t, 2)
-		ctx, cancel := fanOutContext(t.Context(), 50*time.Millisecond)
+		ctx, cancel := fanOutContext(t.Context(), 50*time.Millisecond, "")
 		defer cancel()
 		_, terminal := runFanOut(ctx, []string{"a", "b", "c"}, func(ctx context.Context, k string) (string, reviewResult) {
 			<-ctx.Done()
 			return k, reviewResult{kind: outcomeTerminal, err: clierr.New(clierr.CodeGeneric, ctx.Err().Error())}
 		})
 		require.NotNil(t, terminal)
-		require.ErrorContains(t, terminal, "fan-out budget")
+		require.ErrorContains(t, terminal, "the time limit of 50ms ran out")
 	},
 	"probe-caller": func(t *testing.T) {
 		t.Helper()
@@ -139,8 +139,8 @@ var leakScenarios = map[string]func(t *testing.T){
 	},
 	"probe-budget": func(t *testing.T) {
 		t.Helper()
-		// Every probe parks until the budget expires; the runner must
-		// collect all of them on the way to the budget error.
+		// Every probe parks until the time limit runs out; the runner must
+		// collect all of them on the way to the time limit error.
 		setFanOutLimit(t, 2)
 		release := make(chan struct{})
 		var inFlight, peak atomic.Int32
@@ -152,7 +152,7 @@ var leakScenarios = map[string]func(t *testing.T){
 		cmd, srv := leakClustersCmd(t, whoamiResp("u-alice"), clients, nil)
 		defer srv.Close()
 		_, err := cmd.Execute(t.Context(), fakeInput{strs: map[string]string{flagTimeout: "50ms"}}, nil)
-		require.ErrorContains(t, err, "fan-out budget")
+		require.ErrorContains(t, err, "the time limit of 50ms ran out")
 		require.Zero(t, inFlight.Load(), "every parked probe was cancelled")
 	},
 }
@@ -260,7 +260,7 @@ func requireLeakDetector(t *testing.T) {
 
 // TestFanOutNoGoroutineLeak asserts the fan-out worker pool leaves no
 // goroutine behind however a run ends: every member answered, a terminal
-// member cancelled the rest, or the budget expired.
+// member cancelled the rest, or the time limit ran out.
 func TestFanOutNoGoroutineLeak(t *testing.T) {
 	requireLeakDetector(t)
 	for _, name := range []string{"fan-out-answers", "fan-out-terminal", "fan-out-budget"} {
@@ -273,7 +273,7 @@ func TestFanOutNoGoroutineLeak(t *testing.T) {
 
 // TestClusterProbeRunnerNoGoroutineLeak asserts the cluster probe runner
 // leaves no goroutine behind however a run ends: every probe answered, a
-// terminal answer cancelled a parked sibling, or the budget expired with
+// terminal answer cancelled a parked sibling, or the time limit ran out with
 // every probe parked.
 func TestClusterProbeRunnerNoGoroutineLeak(t *testing.T) {
 	requireLeakDetector(t)

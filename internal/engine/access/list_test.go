@@ -321,16 +321,16 @@ func lineWith(t *testing.T, text, needle string) string {
 	return ""
 }
 
-// TestListTimeoutBoundsTheSingleNamespace asserts --timeout is the budget
+// TestListTimeoutBoundsTheSingleNamespace asserts --timeout is the time limit
 // of a plain list of one namespace as well (no --project, no -A): the
 // first read after the preflight, the namespace GET, runs under it and
-// its exhaustion is the staged, non-retryable budget error.
+// its exhaustion is the staged, non-retryable time limit error.
 func TestListTimeoutBoundsTheSingleNamespace(t *testing.T) {
 	t.Parallel()
 	f := listFactory("user-vwq4j")
 	f.caller.Before = blockAfterFirstCall()
 	_, err := NewList(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{flagTimeout: "20ms"}), nil)
-	require.ErrorContains(t, err, "fan-out budget of 20ms exhausted during namespace discovery")
+	require.ErrorContains(t, err, "the time limit of 20ms ran out during namespace discovery; the reviews had not started; raise --timeout")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.False(t, ce.Retryable)
@@ -339,12 +339,12 @@ func TestListTimeoutBoundsTheSingleNamespace(t *testing.T) {
 
 // TestListBudgetCoversProjectRead asserts --timeout is already running
 // when the project is read: a lookup that waits for its context ends as
-// the staged budget error, before any rules review.
+// the staged time limit error, before any rules review.
 func TestListBudgetCoversProjectRead(t *testing.T) {
 	t.Parallel()
 	f := listFactory("user-vwq4j")
 	_, err := NewList(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(blockingProjectContext(t), canInput(map[string]string{"project": "Team", flagTimeout: "20ms"}), nil)
-	require.ErrorContains(t, err, "fan-out budget of 20ms exhausted during project resolution")
+	require.ErrorContains(t, err, "the time limit of 20ms ran out during project resolution; the reviews had not started; raise --timeout, or ask in fewer namespaces with -n")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.False(t, ce.Retryable)
