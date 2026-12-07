@@ -24,9 +24,13 @@ const ProjectsType = "management.cattle.io.projects"
 // metadata.name, the form the project label and the backing namespace use.
 // System is true for the cluster's System project: the project whose
 // authz.management.cattle.io/system-project label is "true".
+// ResourceQuota and ContainerDefaultResourceLimit are true when the
+// project's spec sets the field of that name.
 type Project struct {
-	Cluster, ID, DisplayName string
-	System                   bool
+	Cluster, ID, DisplayName      string
+	System                        bool
+	ResourceQuota                 bool
+	ContainerDefaultResourceLimit bool
 }
 
 // systemProjectLabel marks the System project of a cluster.
@@ -39,9 +43,17 @@ type projectItem struct {
 		Labels map[string]string `json:"labels"`
 	} `json:"metadata"`
 	Spec struct {
-		ClusterName string `json:"clusterName"`
-		DisplayName string `json:"displayName"`
+		ClusterName                   string          `json:"clusterName"`
+		DisplayName                   string          `json:"displayName"`
+		ResourceQuota                 json.RawMessage `json:"resourceQuota"`
+		ContainerDefaultResourceLimit json.RawMessage `json:"containerDefaultResourceLimit"`
 	} `json:"spec"`
+}
+
+// specSets reports whether a spec field read as raw JSON is set: present
+// and not null.
+func specSets(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null"
 }
 
 // Projects reads the projects the caller can read on clusterID, or on
@@ -83,7 +95,8 @@ func projectDecoder(clusterID string) Decoder[Project] {
 		case item.Metadata.Name != "" && item.Metadata.Name != name:
 			return "", Project{}, protocolError(path, fmt.Sprintf("item %q has metadata.name %q, which differs from its id", item.ID, item.Metadata.Name))
 		}
-		return item.ID, Project{Cluster: cluster, ID: name, DisplayName: item.Spec.DisplayName, System: item.Metadata.Labels[systemProjectLabel] == "true"}, nil
+		return item.ID, Project{Cluster: cluster, ID: name, DisplayName: item.Spec.DisplayName, System: item.Metadata.Labels[systemProjectLabel] == "true",
+			ResourceQuota: specSets(item.Spec.ResourceQuota), ContainerDefaultResourceLimit: specSets(item.Spec.ContainerDefaultResourceLimit)}, nil
 	}
 }
 
@@ -154,10 +167,12 @@ func resolveProject(ctx context.Context, get Getter, local engine.ClusterClient,
 	}
 	ids := make([]string, 0, len(list))
 	display := make(map[string]string, len(list))
+	byIDs := make(map[string]Project, len(list))
 	cands := make([]clierr.Candidate, 0, len(list))
 	for _, p := range list {
 		ids = append(ids, p.ID)
 		display[p.ID] = p.DisplayName
+		byIDs[p.ID] = p
 		cands = append(cands, clierr.Candidate{ID: p.ID, Name: p.DisplayName})
 	}
 	c := clierr.ShellQuote(clusterID)
@@ -172,7 +187,7 @@ func resolveProject(ctx context.Context, get Getter, local engine.ClusterClient,
 	}
 	id, warning, err := engine.MatchOne(v, ids, func(id string) string { return display[id] }, cands, t)
 	if err == nil {
-		return Project{Cluster: clusterID, ID: id, DisplayName: display[id]}, warning, nil
+		return byIDs[id], warning, nil
 	}
 	ce, ok := errors.AsType[*clierr.Error](err)
 	if !ok || ce.Code != clierr.CodeNotFound {
@@ -184,7 +199,7 @@ func resolveProject(ctx context.Context, get Getter, local engine.ClusterClient,
 			return Project{}, "", mismatch
 		}
 		if slices.Contains(ids, qualifiedProject) {
-			return Project{Cluster: clusterID, ID: qualifiedProject, DisplayName: display[qualifiedProject]}, "", nil
+			return byIDs[qualifiedProject], "", nil
 		}
 		byID = qualifiedProject
 		if len(list) > 0 {
@@ -210,7 +225,9 @@ func resolveProject(ctx context.Context, get Getter, local engine.ClusterClient,
 		return Project{}, "", gerr
 	}
 	dn, _, _ := unstructured.NestedString(obj.Object, "spec", "displayName")
-	return Project{Cluster: clusterID, ID: byID, DisplayName: dn}, "", nil
+	quota, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "resourceQuota")
+	limit, _, _ := unstructured.NestedFieldNoCopy(obj.Object, "spec", "containerDefaultResourceLimit")
+	return Project{Cluster: clusterID, ID: byID, DisplayName: dn, ResourceQuota: quota != nil, ContainerDefaultResourceLimit: limit != nil}, "", nil
 }
 
 // ProjectNamespaces returns the names of projectID's namespaces on

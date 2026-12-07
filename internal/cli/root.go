@@ -22,6 +22,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/extres"
 	"github.com/rancher/rancher-cli/internal/engine/inspect"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	kindscomplete "github.com/rancher/rancher-cli/internal/engine/kinds/complete"
 	"github.com/rancher/rancher-cli/internal/engine/kubeconfig"
 	"github.com/rancher/rancher-cli/internal/engine/managementtoken"
 	"github.com/rancher/rancher-cli/internal/engine/nodes"
@@ -114,6 +115,9 @@ func buildEntries() []entry {
 			return provisioning.NewCreateCloudCredential(d.clients, d.cloudCreds, d.src)
 		}},
 		{group: "project", make: func(d runDeps) runtime.Command { return projects.NewAddNamespace(d.clients) }},
+		{group: "project", make: func(d runDeps) runtime.Command {
+			return projects.NewMoveNamespace(d.clients, kindscomplete.NamespacePositionalSource())
+		}},
 		{group: "project", make: func(d runDeps) runtime.Command { return projects.NewRemoveNamespace(d.clients) }},
 		{group: "oidc-client", make: func(d runDeps) runtime.Command { return oidcclient.NewAddSecret(d.clients) }},
 		{group: "oidc-client", make: func(d runDeps) runtime.Command { return oidcclient.NewRotateSecret(d.clients) }},
@@ -777,6 +781,7 @@ var derivedOpKinds = map[string]string{
 	"create kubeconfig":             "kubeconfig",
 	"create namespace":              "namespace",
 	"project add-namespace":         "namespace",
+	"project move-namespace":        "namespace",
 	"project remove-namespace":      "namespace",
 	"create secret":                 "secret",
 	"create cluster":                "provisioningcluster",
@@ -1060,7 +1065,7 @@ func buildWiredRegistry(version string) (wiredRegistry, error) {
 		// allowlisted (TestSchemaGroupKindCollisionsAreDeliberate): renaming
 		// the group would churn the TOC section layout and every agent
 		// prompt that references it.
-		"project":     "Manage a project's namespaces: add namespaces of the project's cluster to a Rancher project, or remove them from it.",
+		"project":     "Manage a project's namespaces: add namespaces of the project's cluster to a Rancher project, move them to another project, or remove them from their project.",
 		"oidc-client": "Manage OIDC client secrets for Rancher's embedded OIDC provider; `rancher create oidc-client` creates the client itself.",
 		// "cluster" is both a command group and a management KIND name -
 		// the same deliberate collision "project" already carries (see

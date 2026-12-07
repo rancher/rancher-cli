@@ -285,6 +285,7 @@ var outputShapeInventory = map[string]runtime.OutputShape{
 	"patch user":                        runtime.ShapeText,
 	"patch vmwarevsphereconfig":         runtime.ShapeText,
 	"project add-namespace":             runtime.ShapeText,
+	"project move-namespace":            runtime.ShapeText,
 	"project remove-namespace":          runtime.ShapeText,
 	"revoke":                            runtime.ShapeText,
 	"schema":                            runtime.ShapeText,

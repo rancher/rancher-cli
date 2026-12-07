@@ -1,6 +1,6 @@
 {
   "cliVersion": "golden",
-  "commandCount": 275,
+  "commandCount": 276,
   "commonViewHint": "rancher schema --common",
   "effectSchema": {
     "actions": [
@@ -144,8 +144,8 @@
       "name": "create"
     },
     {
-      "commandCount": 2,
-      "desc": "Manage a project's namespaces: add namespaces of the project's cluster to a Rancher project, or remove them from it.",
+      "commandCount": 3,
+      "desc": "Manage a project's namespaces: add namespaces of the project's cluster to a Rancher project, move them to another project, or remove them from their project.",
       "name": "project"
     },
     {

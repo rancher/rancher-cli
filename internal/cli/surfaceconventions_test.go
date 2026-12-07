@@ -395,7 +395,7 @@ var surfaceVerbs = surfaceVerbTable{
 		{commands: []string{
 			"cluster scale", "cluster upgrade", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot",
 			"cluster pause-autoscaling", "cluster resume-autoscaling",
-			"node drain", "node stop-drain",
+			"node drain", "node stop-drain", "project move-namespace",
 		}},
 		{prefixes: []string{"set-", "clear-"}},
 		{verbs: []string{"status"}},
@@ -509,7 +509,7 @@ var surfaceShortAllowlist = surfaceAllowlist{name: "surfaceShortAllowlist", coun
 	{"-c (--config)", "the short form of --config; kubectl's -c is --container"},
 }}
 
-var surfaceObjectAllowlist = surfaceAllowlist{name: "surfaceObjectAllowlist", count: 12, rows: []surfaceRow{
+var surfaceObjectAllowlist = surfaceAllowlist{name: "surfaceObjectAllowlist", count: 13, rows: []surfaceRow{
 	{"auth get-token --name", "a flag of the exec block of a kubeconfig, which Rancher writes and existing kubeconfig files have"},
 	{"cluster clear-autoscaling <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster pause-autoscaling <cluster>", "the cluster is the object of the cluster commands"},
@@ -521,6 +521,7 @@ var surfaceObjectAllowlist = surfaceAllowlist{name: "surfaceObjectAllowlist", co
 	{"cluster set-upgrade-strategy <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster upgrade <cluster>", "the cluster is the object of the cluster commands"},
 	{"project add-namespace <namespace>", "the namespace is the object of the command"},
+	{"project move-namespace <namespace>", "the namespace is the object of the command"},
 	{"project remove-namespace <namespace>", "the namespace is the object of the command"},
 }}
 

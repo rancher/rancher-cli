@@ -219,6 +219,7 @@ var evFilterRows = []evFilterRow{
 	{"internal/engine/oidcclient.createCmd.execute", evFilterValue, false, "", "the client id and name the server returned, named in prose"},
 	{"internal/engine/oidcclient.rotateSecretCmd.execute", evFilterValue, false, "", "the name of the regenerated secret, named in prose"},
 	{"internal/engine/projects.removeNamespaceCmd.Plan", evFilterValue, false, "", "the name of the project a namespace was removed from"},
+	{"internal/engine/projects.moveNamespaceCmd.Plan", evFilterValue, false, "", "the names of the project a namespace was moved from and of the project it was moved to"},
 	{"internal/engine/rbac.revokeCmd.Plan", evFilterValue, false, "", "the name and the role of each binding deleted, named in prose"},
 	{"internal/engine/resources.deleteTarget.state", evPrintable, false, "", "the finalizers, condition types and condition messages the server sent"},
 	{"internal/output.FilterValue", evPrintable, false, "", "the builder filter itself"},

@@ -39,6 +39,10 @@ type Project struct {
 	Cluster     string
 	ID          string
 	DisplayName string // spec.displayName, for a command that shows it
+	// ResourceQuota and ContainerDefaultResourceLimit are true when the
+	// project's spec sets the field of that name.
+	ResourceQuota                 bool
+	ContainerDefaultResourceLimit bool
 	// Namespaces reads the project's namespaces on Cluster. The resolver
 	// sets it, so the read follows the same rules as the lookup.
 	Namespaces func(ctx context.Context) (map[string]bool, error)

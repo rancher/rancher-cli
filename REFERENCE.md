@@ -1083,7 +1083,8 @@ offers the namespaces the Steve API lists with a few fields.
 selects. Only these commands accept `--project`: `get`, `delete` and `patch` for
 namespaced kinds on downstream clusters, for namespaces and for
 `projectroletemplatebinding`, `create resource`, `create namespace`,
-`create secret`, `project add-namespace`, `grant`, `revoke`, `usage`, and
+`create secret`, `project add-namespace`, `project move-namespace`, `grant`,
+`revoke`, `usage`, and
 `access can`/`list`/`who-can`; `rancher schema` shows `project` among the flags
 of each of them. Every other command refuses a typed `--project`
 with `VALIDATION` before it sends a request, whether the flag is typed before or
@@ -1091,6 +1092,38 @@ after the command name.
 
 `rancher project remove-namespace` also accepts a namespace that has the project
 label and no project annotation, and removes its project label.
+
+`rancher project move-namespace <namespace> --project <target> --cluster <c>`
+moves a namespace to another project in one update of the namespace's
+`field.cattle.io/projectId` project fields, the fields the Rancher UI's Move
+writes. Rancher then creates the role bindings of the target project's members
+in the namespace, deletes those of the old project's members, and replaces the
+copies of the old project's project-scoped secrets with the target project's. It
+can change or delete the namespace's ResourceQuota and change its LimitRange.
+Each is built from the target project's defaults (the default resource quota for
+namespaces and the default container resource limits), and a value in the
+namespace's `field.cattle.io/resourceQuota` or
+`field.cattle.io/containerDefaultResourceLimit` annotation, which can still
+contain the defaults of a project the namespace was in, takes precedence. The
+ResourceQuota keeps only the resources listed in the default resource quota for
+namespaces. When the target project's resource quota has no room left for a
+resource, a new ResourceQuota gets 0 for it and an existing one is not changed.
+Rancher deletes the ResourceQuota unless the target project sets a resource
+quota and a default resource quota for namespaces. The preview of a move from
+another project warns of the role bindings and the secrets. A preview warns of
+the ResourceQuota and LimitRange when the target project sets `resourceQuota` or
+`containerDefaultResourceLimit`, or the namespace has its own
+`field.cattle.io/resourceQuota` or
+`field.cattle.io/containerDefaultResourceLimit` annotation; it warns of nothing
+for a namespace already in the target project. You need `manage-namespaces` on
+the target project. A namespace in no project is added to the target project, as
+`project add-namespace` adds it; a namespace already in the target project is
+not changed, and the command exits 0. The command refuses a Fleet namespace:
+`fleet-local`, `fleet-default`, `cattle-fleet-clusters-system`, or a namespace
+with the label `fleet.cattle.io/managed` set to `"true"`. `project
+add-namespace` refuses a namespace in another project and hints the move's
+`--dry-run`. To take a namespace out of its project, use `project
+remove-namespace`.
 
 The project is looked up once per command with your permissions: among the
 projects Rancher lists for you on that cluster, by id or display name. An id
@@ -1681,7 +1714,7 @@ The commands that change a provisioning cluster (`cluster scale`, `cluster
 set-autoscaling`, `cluster clear-autoscaling`, `cluster pause-autoscaling`,
 `cluster resume-autoscaling`, `cluster save-etcd-snapshot`, `cluster
 restore-etcd-snapshot`, `cluster upgrade`, `cluster set-upgrade-strategy`), the `oidc-client` secret commands and `project
-add-namespace` and `project remove-namespace` read their object first in the
+add-namespace`, `project move-namespace` and `project remove-namespace` read their object first in the
 same way, and their hint starts `this command reads the <kind> first`. The hint
 of `cluster upgrade` and `cluster set-upgrade-strategy` names only `get`: for an
 imported cluster they write its management cluster, not the provisioning cluster
@@ -4215,7 +4248,7 @@ and message. A newline in one is the text `\n`: a value cannot add a line. The
 namespace lines of the `delete project` result are written the same way. In
 the text of `inspect cluster`, `inspect deployment`, `inspect project`,
 `inspect user`, `config status`, `config set-token-reuse`, `create token`,
-`project remove-namespace`, the OIDC client commands and `auth status`, in the
+`project move-namespace`, `project remove-namespace`, the OIDC client commands and `auth status`, in the
 revoke lines of `auth logout`, `auth delete-token` and `auth delete-profile`,
 and in the messages `auth login` and the kubectl plugin
 print, free text such as a display name, description, condition message or

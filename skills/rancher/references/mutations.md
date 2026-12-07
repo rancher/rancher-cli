@@ -89,7 +89,7 @@
   resume-autoscaling`, `cluster save-etcd-snapshot` and `cluster
   restore-etcd-snapshot` (they read the
   provisioning cluster), the three `oidc-client` secret commands (they read the
-  OIDC client) and `project add-namespace|remove-namespace` (they read the
+  OIDC client) and `project add-namespace|move-namespace|remove-namespace` (they read the
   namespace). `cluster upgrade` and `cluster set-upgrade-strategy` read the
   provisioning cluster and need `get` on it; for an imported cluster they also
   read and update its management cluster. `create secret --project` and the

@@ -63,6 +63,7 @@ var dedicatedReadsBeforeWrite = map[string]readBeforeWrite{
 	"oidc-client rotate-secret":    {word: "command", kind: "oidc-client", verb: "update"},
 	"oidc-client remove-secret":    {word: "command", kind: "oidc-client", verb: "update"},
 	"project add-namespace":        {word: "command", verb: "update"},
+	"project move-namespace":       {word: "command", verb: "update"},
 	"project remove-namespace":     {word: "command", verb: "update"},
 	// The project that --project names is read before the Secret is created.
 	"create secret (project)": {word: "command"},

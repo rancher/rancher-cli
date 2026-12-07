@@ -374,6 +374,7 @@ graph TD
     projects --> config
     projects --> selfuser
     projects --> secret
+    projects --> completion
 
     projectscomplete --> completion
     steve --> engine
@@ -1784,7 +1785,7 @@ token and Vault requests, and a source scan that allows a call of
 **A command that reads an object before it writes names the missing `get`.**
 `patch` and the dedicated commands that read the object they change (the
 commands that change a provisioning cluster, the `oidc-client` secret commands,
-`project add-namespace` and `project remove-namespace`, and the `patch
+`project add-namespace`, `project move-namespace` and `project remove-namespace`, and the `patch
 cloud-credential` and `delete cloud-credential` commands) keep the read: the
 preview is a diff against the object they read and the update is bound to its
 resourceVersion. When the Kubernetes authorizer refuses that get

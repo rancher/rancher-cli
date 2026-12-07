@@ -62,6 +62,7 @@ var dryRunDisplayIdentityGenericCommands = map[string]bool{
 	"oidc-client remove-secret":     true,
 	"oidc-client rotate-secret":     true,
 	"project add-namespace":         true,
+	"project move-namespace":        true,
 	"project remove-namespace":      true,
 }
 

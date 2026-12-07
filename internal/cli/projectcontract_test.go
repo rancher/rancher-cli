@@ -229,14 +229,14 @@ const (
 // generated get, patch or delete of a project scopable kind.
 var bespokeProjectCommands = []string{
 	"create resource", "create namespace", "create secret",
-	"project add-namespace", "grant", "revoke", "usage",
+	"project add-namespace", "project move-namespace", "grant", "revoke", "usage",
 	"access can", "access list", "access who-can",
 }
 
 // contractPositional and contractOptionalPositional fill the positionals a
 // declaring command needs to get past its own input checks to its project
 // read.
-var contractPositional = map[string]string{"access can": "get", "access who-can": "get", "project add-namespace": "default",
+var contractPositional = map[string]string{"access can": "get", "access who-can": "get", "project add-namespace": "default", "project move-namespace": "default",
 	"get namespace": "default", "delete namespace": "default", "patch namespace": "default"}
 
 var contractOptionalPositional = map[string]string{"access can": "pods", "access who-can": "pods"}
@@ -579,7 +579,7 @@ func TestProjectContract(t *testing.T) {
 			hints = append(hints, r.err.Hint)
 		})
 	}
-	assert.Equal(t, 83, declaring, "the commands that take --project")
+	assert.Equal(t, 84, declaring, "the commands that take --project")
 
 	t.Run("usage --by project", func(t *testing.T) {
 		r := h.run(t, "usage", "--cluster", "c-abc", "--by", "project", "--project", "web", "-o", "json")

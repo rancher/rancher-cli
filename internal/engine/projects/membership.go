@@ -65,10 +65,10 @@ func (c addNamespaceCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 
 	current, inProject := projectOn(before, cluster)
 	if inProject && current != projectID {
-		hint := removeNamespaceHint(nsName, cluster)
-		msg := fmt.Sprintf("namespace %q belongs to project %q; remove it from that project first", nsName, current)
+		hint := moveNamespaceHint(nsName, projectID, cluster)
+		msg := fmt.Sprintf("namespace %q belongs to project %q; move it to project %q in one write instead of adding it", nsName, current, projectID)
 		if hint.OK() {
-			msg += "; the hint previews the removal: add --apply after reading the preview"
+			msg += "; the hint previews the move: add --apply after reading the preview"
 		}
 		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, msg).WithHintCommand(hint)
 	}
@@ -121,6 +121,12 @@ func (removeNamespaceCmd) ProjectRefusalHint(in runtime.Input) clierr.Command {
 		return clierr.Command{}
 	}
 	return removeNamespaceHint(args[0], cluster)
+}
+
+// moveNamespaceHint is the preview of moving the namespace to projectID, the
+// id of the project the caller typed.
+func moveNamespaceHint(nsName, projectID, cluster string) clierr.Command {
+	return clierr.NewCommand("project move-namespace").Arg(nsName).FlagValue("--project", projectID).FlagValue("--cluster", cluster).Flag("--dry-run")
 }
 
 // removeNamespaceHint is the preview of removing the namespace from its project.

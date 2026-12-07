@@ -25,6 +25,7 @@ func (r projectResolver) ResolveProject(ctx context.Context, in runtime.Input, v
 	}
 	clusterID, projectID := sp.Cluster, sp.ID
 	return runtime.Project{Cluster: clusterID, ID: projectID, DisplayName: sp.DisplayName,
+		ResourceQuota: sp.ResourceQuota, ContainerDefaultResourceLimit: sp.ContainerDefaultResourceLimit,
 		Namespaces: func(ctx context.Context) (map[string]bool, error) {
 			downstream, err := r.f.Cluster(ctx, clusterID)
 			if err != nil {

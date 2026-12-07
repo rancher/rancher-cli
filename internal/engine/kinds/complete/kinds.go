@@ -70,6 +70,33 @@ func NamespaceSource() completion.Source { return KindSource("namespace") }
 // NodeSource is the shared --node source: the typed cluster's nodes.
 func NodeSource() completion.Source { return KindSource("node") }
 
+// NamespacePositionalSource is the source of a command whose first
+// positional is an existing namespace of the typed cluster and whose
+// --project names a project to act on, not a scope of the namespaces to
+// offer: the same list as the namespace kind's source, with or without a
+// typed --project. It claims no flag and no later positional.
+func NamespacePositionalSource() completion.Source {
+	k, known := kinds.ByKey("namespace")
+	claims := func(req completion.Request) bool {
+		return known && req.Flag == "" && req.Index == 0
+	}
+	return completion.Source{
+		Claim: func(req completion.Request) (completion.Requirements, bool) {
+			if !claims(req) {
+				return completion.Requirements{}, false
+			}
+			return requirements(k)
+		},
+		Complete: func(ctx context.Context, conn *completion.Connection, req completion.Request) completion.Result {
+			if !claims(req) {
+				return completion.Result{}
+			}
+			req.Project = ""
+			return listNames(ctx, conn, req, k)
+		},
+	}
+}
+
 // listNames lists k's objects for the site and answers their names. A
 // downstream kind under a typed --project answers nothing when the project
 // already scopes it; a namespaced kind needs --namespace typed (or the

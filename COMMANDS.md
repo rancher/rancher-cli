@@ -78,6 +78,7 @@ migrating target for the legacy `server switch` command; `--profile` or
 | Command | Purpose |
 |---|---|
 | `project add-namespace <ns>` | Add a namespace to a project - dry-run/apply |
+| `project move-namespace <ns>` | Move a namespace to another project in one write - dry-run/apply |
 | `project remove-namespace <ns>` | Remove a namespace from its project and remove its project label - dry-run/apply |
 | `grant <subject>` | Grant a role at project, cluster, or global scope - dry-run/apply --yes |
 | `revoke <subject>` | Revoke role binding(s) at a scope; omitting `--role` revokes every role there - destructive; dry-run/apply --yes |
@@ -227,6 +228,6 @@ Per-kind verb rules and kind notes:
 Generated per kind from the 73-kind table: `get <kind>` (73), `patch <kind>`
 (73), `delete <kind>` (43 - 42 deletable kinds, including the Rancher role binding
 kinds, `token`, `kubeconfig`, `management-token`, `user`, and `oidcclient`, plus a `provisioning-cluster` override) -
-189 generated commands, 275 total together with the fixed commands above. The authoritative, always-current list is
+189 generated commands, 276 total together with the fixed commands above. The authoritative, always-current list is
 `rancher schema --all -o json`.
 <!-- /conformance:surface-counts -->

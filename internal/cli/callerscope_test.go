@@ -113,6 +113,7 @@ var callerBespokeRows = map[string]callerRow{
 	"node drain":               {args: "node drain worker-1 --cluster prod --dry-run -o json", target: targetManagement, kindErr: &nodeSteveRefusal},
 	"node stop-drain":          {args: "node stop-drain worker-1 --cluster prod --dry-run -o json", target: targetManagement, kindErr: &nodeSteveRefusal},
 	"project add-namespace":    {args: "project add-namespace default --project web --cluster prod --dry-run -o json", target: targetDownstream},
+	"project move-namespace":   {args: "project move-namespace default --project web --cluster prod --dry-run -o json", target: targetDownstream},
 	"project remove-namespace": {args: "project remove-namespace default --cluster prod --dry-run -o json", target: targetDownstream},
 	"support-bundle":           {args: "support-bundle --clusters prod -o json", target: targetDownstream},
 	"usage":                    {args: "usage --cluster prod -o json", target: targetDownstream},
@@ -522,7 +523,7 @@ func callerRows(t *testing.T) map[string]callerRow {
 			rows[d.Name] = row
 		}
 	}
-	assert.Equal(t, 137, taking, "the commands that take a cluster or clusters flag")
+	assert.Equal(t, 138, taking, "the commands that take a cluster or clusters flag")
 	for name, row := range callerBespokeRows {
 		if _, ok := rows[name]; !ok {
 			rows[name] = row

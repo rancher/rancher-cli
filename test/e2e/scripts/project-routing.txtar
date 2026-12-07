@@ -114,6 +114,33 @@ jsonquery stdout data.spec.containerDefaultResourceLimit.limitsMemory 64Mi
 jsonquery stdout data.spec.containerDefaultResourceLimit.requestsCpu 50m
 jsonquery stdout data.spec.containerDefaultResourceLimit.requestsMemory 32Mi
 
+# move-namespace: add-namespace refuses a namespace in another project and
+# hints the preview of the move; the move changes the project in one write.
+# The target is a project of this scenario: other scenarios read the fixture
+# projects.
+exec rancher create project web-move --cluster testcluster --apply
+exec rancher project add-namespace proj-ns-second --project web --cluster testcluster --apply
+! exec rancher project add-namespace proj-ns-second --project web-move --cluster testcluster --apply -o json
+jsonquery stderr data.error.code VALIDATION
+jsonquery stderr data.error.hint 'rancher --config '''$WORK${/}rancher-config''' project move-namespace ''proj-ns-second'' --project ''web-move'' --cluster ''c-test'' --dry-run'
+exec rancher project move-namespace proj-ns-second --project web-move --cluster testcluster --dry-run
+stderr 'proj-ns-second moves from project web to project web-move: Rancher creates the role bindings'
+exec rancher project move-namespace proj-ns-second --project web-move --cluster testcluster --apply
+stdout 'namespace/proj-ns-second patched'
+stdout 'moved from project web to project web-move'
+exec rancher get namespaces --project web-move --cluster testcluster -o json
+jsonquery stdout 'data.#' 1
+jsonquery stdout data.0.metadata.name proj-ns-second
+exec rancher get namespaces --project web --cluster testcluster -o json
+jsonquery stdout 'data.#' 1
+jsonquery stdout data.0.metadata.name proj-ns-member
+
+# a move into the project the namespace is in changes nothing and exits 0.
+exec rancher project move-namespace proj-ns-second --project web-move --cluster testcluster --apply
+stdout 'namespace/proj-ns-second patched'
+stdout 'already in project web-move'
+! stdout 'moved from'
+
 -- cm-member.yaml --
 apiVersion: v1
 kind: ConfigMap

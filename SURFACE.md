@@ -178,9 +178,9 @@ In a message that tells the reader to create a profile, the name to choose is `<
 (`<cluster>`). The test fails on an argument named `cluster`, `namespace`, `project` or `server`, and on a flag named
 `--name`.
 
-Kept on purpose: the `cluster` commands (the cluster is their object), `project add-namespace` and
-`project remove-namespace` (the namespace is their object), `create project [id]` (optional: Rancher generates the id)
-and the exec plugin's `auth get-token --name`.
+Kept on purpose: the `cluster` commands (the cluster is their object), `project add-namespace`,
+`project move-namespace` and `project remove-namespace` (the namespace is their object), `create project [id]`
+(optional: Rancher generates the id) and the exec plugin's `auth get-token --name`.
 
 Checked by: `TestEveryPositionalIsTheObject` (internal/cli/surfaceconventions_test.go)
 

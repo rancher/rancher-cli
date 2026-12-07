@@ -10,6 +10,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/output"
+	"github.com/rancher/rancher-cli/internal/runtime"
 )
 
 // hostileTail holds an escape sequence introducer, the one-rune control
@@ -50,4 +51,22 @@ func TestRemoveNamespaceTextKeepsTheProjectOnItsLine(t *testing.T) {
 	require.NoError(t, err)
 	assertLineRule(t, res.Text, []string{"project"})
 	assert.Contains(t, res.Text, "removed from project <project>")
+}
+
+// TestMoveNamespaceTextKeepsTheOldProjectOnItsLine asserts the project
+// the namespace leaves, read from the namespace, prints on the result line
+// only after the writer filter.
+func TestMoveNamespaceTextKeepsTheOldProjectOnItsLine(t *testing.T) {
+	t.Parallel()
+	old := hostileValue("project")
+	ns := namespaceObj("team-a", old)
+	client := &membershipClient{namespaces: map[string]*unstructured.Unstructured{"team-a": ns}}
+	_, exec, err := planMove(t, client, runtime.Project{ID: "p-1"}, "team-a")
+	require.NoError(t, err)
+	require.NotNil(t, exec)
+
+	res, err := exec(t.Context())
+	require.NoError(t, err)
+	assertLineRule(t, res.Text, []string{"project"})
+	assert.Contains(t, res.Text, "moved from project <project>")
 }

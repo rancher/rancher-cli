@@ -6,6 +6,7 @@ USAGE:
 
 COMMANDS:
    add-namespace:     Add a namespace to a project
+   move-namespace:    Move a namespace to another project
    remove-namespace:  Remove a namespace from its project and remove its project label
 
 FLAGS:

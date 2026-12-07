@@ -40,7 +40,7 @@ conformance test (`internal/cli/migrating_test.go` +
 | `namespaces ls` | → `rancher get namespaces --cluster <c>` (`--project <p>` lists a project's project namespaces) |
 | `namespaces create` | → `rancher create namespace <name> --cluster <c> [--project <p>]` |
 | `namespaces delete` (alias `rm`) | → `rancher delete namespace <name> --cluster <c>` |
-| `namespaces move` | → `rancher project remove-namespace <ns> --cluster <c>` then `rancher project add-namespace <ns> --project <new> --cluster <c>` - an explicit two-step, never an implicit move |
+| `namespaces move` | → `rancher project move-namespace <ns> --project <new> --cluster <c>` - one update of the namespace; `project add-namespace` refuses a namespace in another project and hints the move's preview |
 | `nodes ls` | → `rancher get nodes --cluster <c>` |
 | `nodes delete` (alias `rm`) | DROPPED - the `node` kind is `Deletable: false`; use `kubectl delete node` via `rancher kubeconfig --cluster <id>` + kubectl, or the Rancher UI |
 | `projects ls` | → `rancher get projects` |

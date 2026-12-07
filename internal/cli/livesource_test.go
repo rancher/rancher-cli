@@ -166,7 +166,8 @@ func TestValidateLiveWiring(t *testing.T) {
 // through the user one, the two oidc-client secret
 // verbs through the oidcclient one, logs through the observe one, inspect
 // project's positional through the projects one, inspect cluster's
-// through the access one, app install's --repo, --chart and --version
+// through the access one, project move-namespace's positional through the
+// kinds one, app install's --repo, --chart and --version
 // and app upgrade's release, --repo, --chart and --version through the kinds
 // one, the three sign-in commands through the token
 // one, every other entry's probe implements nothing, and BuildRoot
@@ -189,7 +190,7 @@ func TestWiredCompletersAreDeclaredInCompletePackages(t *testing.T) {
 		"create cluster", "create user", "cluster scale", "cluster upgrade", "cluster set-autoscaling", "cluster clear-autoscaling", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot", "cluster set-upgrade-strategy",
 		"access can", "access who-can", "access explain",
 		"oidc-client rotate-secret", "oidc-client remove-secret",
-		"logs", "inspect project", "inspect cluster",
+		"logs", "inspect project", "inspect cluster", "project move-namespace",
 		"auth login", "auth get-token", "token",
 		"node drain", "node stop-drain", "extension add-repository", "extension install", "extension upgrade", "extension uninstall",
 		"create cloud-credential", "get cloud-credential", "patch cloud-credential", "delete cloud-credential",

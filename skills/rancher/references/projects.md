@@ -23,6 +23,18 @@
   label and no project annotation, and makes sure its project label is
   removed.
 
+- `project move-namespace <ns> --project <target> --cluster <c>` moves a
+  namespace from its project to the target in one write; `project add-namespace`
+  refuses a namespace in another project and hints this command's `--dry-run`.
+  Relay the preview warnings before applying: Rancher then replaces the role
+  bindings of the old project's members and the copies of the old project's
+  project-scoped secrets with the target project's, and can change the
+  namespace's ResourceQuota and LimitRange or delete the ResourceQuota. A
+  namespace in no project is added; one already in the target is not changed
+  (exit 0). The command refuses a Fleet namespace (`fleet-local`,
+  `fleet-default`, `cattle-fleet-clusters-system`, or a namespace with the label
+  `fleet.cattle.io/managed` set to `"true"`).
+
 `create project` and `create resource -f` with a Project manifest give a
 `creatorId annotation not set` warning when the CLI could not get your user
 ID from the SelfUser request. The project is still created, without the
@@ -39,7 +51,7 @@ fails.
   the cluster `--cluster` names; pass both. Only the commands whose `rancher
   schema` entry lists a `project` flag take it (generated `get`/`delete`/`patch`
   of Downstream namespaced kinds, namespaces and `projectroletemplatebinding`,
-  `create resource|namespace|secret`, `project add-namespace`, `grant`, `revoke`,
+  `create resource|namespace|secret`, `project add-namespace|move-namespace`, `grant`, `revoke`,
   `usage`, `access can|list|who-can`); every other command refuses it with
   `VALIDATION` before any request. A list filters to the project's namespaces, a
   named op or mutation must be in one. A `projectroletemplatebinding` is the

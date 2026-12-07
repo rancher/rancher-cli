@@ -788,9 +788,9 @@ func TestKindOverrideSubstitutesExactlyItsVerb(t *testing.T) {
 // TestSchemaManifestListsProjectWhereCommandsTakeIt asserts that a command
 // takes --project exactly when its manifest entry lists a project flag: a
 // generated get of a project scopable kind (pod) lists it as optional,
-// project add-namespace as required, and a fixed command (schema), project
-// remove-namespace and create secret's removed --project-scoped do not
-// appear.
+// project add-namespace and project move-namespace as required, and a fixed
+// command (schema), project remove-namespace and create secret's removed
+// --project-scoped do not appear.
 func TestSchemaManifestListsProjectWhereCommandsTakeIt(t *testing.T) {
 	m, err := buildManifest("v-test")
 	require.NoError(t, err)
@@ -817,6 +817,9 @@ func TestSchemaManifestListsProjectWhereCommandsTakeIt(t *testing.T) {
 	f, ok = project("project add-namespace")
 	require.True(t, ok)
 	assert.True(t, f.Required, "add-namespace needs its target project")
+	f, ok = project("project move-namespace")
+	require.True(t, ok)
+	assert.True(t, f.Required, "move-namespace needs its target project")
 	for _, cmd := range []string{"schema", "project remove-namespace", "get node"} {
 		_, ok := project(cmd)
 		assert.False(t, ok, "%s must not list the project flag", cmd)

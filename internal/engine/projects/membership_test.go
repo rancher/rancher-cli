@@ -131,8 +131,9 @@ func TestAddNamespaceToDifferentProjectIsValidation(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Contains(t, ce.Message, "p-2")
-	assert.Equal(t, clierr.Rancher+" project remove-namespace 'team-a' --cluster 'c-x' --dry-run", ce.Hint)
+	assert.Equal(t, `namespace "team-a" belongs to project "p-2"; move it to project "p-1" in one write instead of adding it; the hint previews the move: add --apply after reading the preview`, ce.Message)
+	assert.Equal(t, clierr.Rancher+" project move-namespace 'team-a' --project 'p-1' --cluster 'c-x' --dry-run", ce.Hint)
+	assert.Nil(t, client.updated, "nothing is previewed")
 }
 
 // TestAddNamespaceWithoutProjectOnTheContextIsACommandBug asserts that

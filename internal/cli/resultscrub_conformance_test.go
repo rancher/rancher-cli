@@ -1147,6 +1147,11 @@ func handWrittenScrubRows() []scrubRow {
 			extra: func(*plantSet) []string { return []string{"submittedKey1"} }},
 		{command: "project add-namespace", kind: "namespace", class: classEcho,
 			input: in([]string{"team-a"}, map[string]string{"cluster": scrubCluster, "project": "web"})},
+		{command: "project move-namespace", kind: "namespace", class: classEcho,
+			input: in([]string{"team-a"}, map[string]string{"cluster": scrubCluster, "project": "web"}),
+			setup: func(f *scrubFake, _ *plantSet) {
+				f.decorate = func(obj *unstructured.Unstructured) { projects.SetMembership(obj, scrubCluster, "p-2") }
+			}},
 		{command: "project remove-namespace", kind: "namespace", class: classEcho,
 			input: in([]string{"team-a"}, map[string]string{"cluster": scrubCluster}),
 			setup: func(f *scrubFake, _ *plantSet) {

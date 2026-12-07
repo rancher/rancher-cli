@@ -14439,6 +14439,47 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
+      "desc": "Moves a namespace to the project --project selects in one update of the namespace's `field.cattle.io/projectId` project fields, as the Rancher UI's Move writes them. Rancher then creates the role bindings of the target project's members in the namespace, deletes those of the old project's members, and replaces the copies of the old project's project-scoped secrets with the target project's. It can change or delete the namespace's ResourceQuota and change its LimitRange. Each is built from the target project's defaults (the default resource quota for namespaces and the default container resource limits), and a value in the namespace's `field.cattle.io/resourceQuota` or `field.cattle.io/containerDefaultResourceLimit` annotation, which can still contain the defaults of a project the namespace was in, takes precedence. The ResourceQuota keeps only the resources listed in the default resource quota for namespaces. When the target project's resource quota has no room left for a resource, a new ResourceQuota gets 0 for it and an existing one is not changed. Rancher deletes the ResourceQuota unless the target project sets a resource quota and a default resource quota for namespaces. You need `manage-namespaces` on the target project. A namespace in no project is added to the target project; a namespace already in it is not changed. To take a namespace out of its project, use `rancher project remove-namespace`.",
+      "destructive": "false",
+      "examples": [
+        "rancher project move-namespace team-a --project p-y --cluster c-x --apply"
+      ],
+      "flags": [
+        {
+          "desc": "target project `id|name`",
+          "name": "project",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "desc": "cluster `id|name` of the namespace",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply"
+      ],
+      "group": "project",
+      "name": "project move-namespace",
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Move a namespace to another project"
+    },
+    {
+      "args": [
+        {
+          "name": "namespace",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
       "destructive": "false",
       "examples": [
         "rancher project remove-namespace team-a --cluster c-x --apply"
@@ -15496,9 +15537,10 @@
     {
       "commands": [
         "project add-namespace",
+        "project move-namespace",
         "project remove-namespace"
       ],
-      "desc": "Manage a project's namespaces: add namespaces of the project's cluster to a Rancher project, or remove them from it.",
+      "desc": "Manage a project's namespaces: add namespaces of the project's cluster to a Rancher project, move them to another project, or remove them from their project.",
       "name": "project"
     },
     {
