@@ -5158,10 +5158,12 @@ kuberlr does). kubectl then exits 1 and names the plugin's exit code.
 The plugin opens the directory the `exec` block records (`RANCHER_CLI_CONFIG_DIR`
 in its `env`), and every command that reads a config directory it prints as a
 remedy - in an error, a warning or a notice, its own and the shared ones it
-relays - names that directory with `--config`, the default included, so it
-runs from a shell that names another (`rancher schema`, which reads none,
-stays as it is). `rancher kubeconfig` does the same. The legacy `rancher token`
-shim's remedies carry no `--config`: its kubeconfigs record no directory.
+relays - names that directory with `--config`, the default included, to run
+from a shell that names another. Two cases name none: a command that reads no
+directory, such as `rancher schema`, and a call with `--user-id` and no
+`--name`, whose kubeconfig is a file Rancher wrote and has no `env`.
+`rancher kubeconfig` and the legacy `rancher token` shim also name that
+directory with `--config` in every remedy, the default included.
 
 A stored `auth login` credential answers the plugin only when the exec block
 names it. `--name` picks the profile or kubectl login whose credential is

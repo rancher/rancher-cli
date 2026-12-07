@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -296,6 +298,120 @@ func TestEveryCommandNamesNoDefaultConfigDirectory(t *testing.T) {
 			return def
 		}
 		return ""
+	})
+}
+
+// TestTheCommandsRunFromAnExecBlockNameTheDefaultConfigDirectory asserts the
+// three commands that set RemedyConfigDir, run through the real command tree
+// against the platform default directory with no input naming another, print
+// every remedy command with --config and that directory: kubectl runs them
+// from the exec block of a kubeconfig, and the shell that pastes a remedy does
+// not have the `env` of that block. The one call that names none is auth
+// get-token with --user-id and no --name: the kubeconfig is a file Rancher
+// wrote, and its exec block has no `env`. The expected result of each row is
+// written here, never read from a descriptor, and every command that sets the
+// field has a row. Not parallel: it sets the environment.
+func TestTheCommandsRunFromAnExecBlockNameTheDefaultConfigDirectory(t *testing.T) {
+	t.Setenv(config.EnvURL, "")
+	t.Setenv(config.EnvToken, "")
+	t.Setenv(config.EnvCredentialStore, "")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/v1-public/authproviders") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"local","type":"localProvider"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	rows := []struct {
+		name    string
+		command string
+		config  *config.Config
+		argv    []string
+		code    string
+		want    string
+		named   bool
+	}{
+		{
+			name:    "auth get-token with --name for a profile at another URL",
+			command: "auth get-token",
+			config:  &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": {URL: "https://other.example.com"}}},
+			argv:    []string{"auth", "get-token", "--server", "https://r.example.com", "--cluster", "c-1", "--name", "prod"},
+			code:    "CONFLICT",
+			named:   true,
+		},
+		{
+			name:    "auth get-token with --user-id and no --name",
+			command: "auth get-token",
+			config:  &config.Config{},
+			argv:    []string{"auth", "get-token", "--server", srv.URL, "--cluster", "c-1", "--user-id", "u-abc12", "--auth-provider", "local"},
+			code:    "AUTH",
+			named:   false,
+		},
+		{
+			name:    "kubeconfig with no server",
+			command: "kubeconfig",
+			argv:    []string{"kubeconfig", "--cluster", "c-1"},
+			code:    "NOT_LOGGED_IN",
+			named:   true,
+		},
+		{
+			name:    "token for a profile whose URL cannot be used",
+			command: "token",
+			config:  &config.Config{Profiles: map[string]config.Server{"prod": {URL: "https://u:p@r.example.com"}}},
+			argv:    []string{"token", "--server", "https://r.example.com", "--user", "alice"},
+			code:    "CONFLICT",
+			want:    "auth delete-profile",
+			named:   true,
+		},
+	}
+
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			directoryRuleEnv(t)
+			def := platformDefaultDir(t)
+			isDefault, err := config.IsDefaultDir(def)
+			require.NoError(t, err)
+			require.True(t, isDefault, "the row runs against the platform default directory")
+			words := r.argv
+			if i := slices.IndexFunc(words, func(w string) bool { return strings.HasPrefix(w, "-") }); i >= 0 {
+				words = words[:i]
+			}
+			assert.Equal(t, r.command, strings.Join(words, " "), "the row runs the command it names")
+			if r.config != nil {
+				writeRemedyConfig(t, def, r.config)
+			}
+			got := runRemedyCLI(t, r.argv...)
+			assert.Contains(t, got, "error ("+r.code+")")
+			if r.want != "" {
+				assert.Contains(t, got, r.want)
+			}
+			if r.named {
+				assertEveryCommandNames(t, got, " --config "+clierr.ShellQuote(def))
+				return
+			}
+			assertEveryCommandNames(t, got, "")
+			assert.NotContains(t, got, "--config")
+		})
+	}
+
+	t.Run("every descriptor that sets RemedyConfigDir has a row", func(t *testing.T) {
+		wr, err := buildWiredRegistry("v-test")
+		require.NoError(t, err)
+		var set, rowed []string
+		for _, c := range wr.reg.Commands() {
+			if d := c.Describe(); d.RemedyConfigDir {
+				set = append(set, d.Name)
+			}
+		}
+		for _, r := range rows {
+			rowed = append(rowed, r.command)
+		}
+		assert.ElementsMatch(t, slices.Compact(slices.Sorted(slices.Values(rowed))), set,
+			"the commands that set RemedyConfigDir are the commands of the rows above: a command that sets it needs a row, and a row needs the field")
 	})
 }
 
