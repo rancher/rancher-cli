@@ -144,6 +144,7 @@ var remedyFieldSources = map[string]remedyFieldSource{
 	"internal/token RevocationReport":                       {"internal/token/revocationpayload_maptext_test.go", "revocationReportFields", "Remedy"},
 	"internal/token DeleteTokenFailure":                     {"internal/token/revocationpayload_maptext_test.go", "deleteTokenFailureFields", "Remedy"},
 	"internal/commands/auth LogoutAllPartialFailure":        {"internal/commands/auth/logout_maptext_test.go", "logoutPartialFields", "Remedy"},
+	"internal/commands/auth DeleteProfileFailure":           {"internal/commands/auth/deleteprofile_maptext_test.go", "deleteProfileFailureFields", "Remedy"},
 }
 
 // readRemedyFields reads the strings of the key of the composite literal

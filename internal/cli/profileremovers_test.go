@@ -27,7 +27,7 @@ var profileKeepers = map[string]string{
 	"auth set-server-ca":       "writes the CA of the profiles at one server",
 	"auth status":              "reads the directory",
 	"completion":               "prints a shell script",
-	"config edit":              "refuses an edit that removes a profile",
+	"config edit":              "refuses an edit that removes a profile or a kubectl login",
 	"config path":              "prints a path",
 	"config set-completion":    "writes the completion setting",
 	"config set-token-reuse":   "writes the token reuse setting",

@@ -29,7 +29,7 @@ func (setTokenReuseCmd) Describe() runtime.Descriptor {
 			"cluster-scoped tokens from it silently for every cluster of that server; with --user-id and no " +
 			"--cluster the token is one for Rancher itself. Off restores the per-cluster interactive login without deleting " +
 			"the stored credential; the output then lists every dormant kubectl login and the " +
-			"commands that remove it (`rancher auth logout <name>`, then the removal of `pluginLogins.<name>` with `rancher config edit`) " +
+			"command that removes it (`rancher auth delete-profile <name>`) " +
 			"together with any superseded tokens it still names. auth login credentials are never affected.",
 		CommandType: runtime.Local,
 		Args:        []runtime.ArgSpec{{Name: "state", Type: "string", Required: true, Enum: []string{"on", "off"}, Desc: "on or off"}},
@@ -89,10 +89,7 @@ func dormantPluginLogins(cfg *config.Config) ([]map[string]any, []clierr.Filtere
 		entry := entryReport(n, s)
 		out = append(out, entry)
 		lines = append(lines, clierr.Plain(fmt.Sprintf("kubectl login %s (%s) is dormant, not deleted", n, config.DisplayServerURL(s.URL))))
-		if s.CLIOwned() && s.LoggedOutAt == "" {
-			lines = append(lines, clierr.Plain(clierr.Text("  remove its credential", clierr.Lead(" with: "), clierr.NewCommand("auth logout").Arg(n))))
-		}
-		lines = append(lines, clierr.Plain(clierr.Text("  remove the kubectl login by hand under pluginLogins", clierr.Lead(" with: "), clierr.NewCommand(config.EditWords))))
+		lines = append(lines, clierr.Plain(clierr.Text("  remove it", clierr.Lead(" with: "), config.PluginLoginRemoval(n))))
 		lines = append(lines, recordLines(n, s, "  ")...)
 	}
 	return out, lines

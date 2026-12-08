@@ -325,6 +325,26 @@ func TestDetailsTextOfLogoutAllPartialFailure(t *testing.T) {
 	})
 }
 
+// TestDetailsTextOfDeleteProfileFailure asserts the default-format text of
+// the auth delete-profile payload with safe values: the tokens that may still
+// be live, then the cached kubectl credentials left.
+func TestDetailsTextOfDeleteProfileFailure(t *testing.T) {
+	t.Parallel()
+	assertDetailsText(t, []detailsTextCase{
+		{"everything", auth.DeleteProfileFailure{
+			Revoked: []token.RevokedToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t1"}, Source: "cache", Server: "https://s1"}},
+			NotRevoked: []token.NotRevokedToken{
+				{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t2"}, Source: "cache", Server: "https://s2", Reason: "failed", Retry: "manual"},
+			},
+			LeftCache: []string{"c1", "c2"},
+		}, "error (GENERIC): m\n" +
+			"  not revoked: ext/t2 on https://s2 (failed, retry manual)\n" +
+			"  cached kubectl credentials left: c1, c2\n"},
+		{"cache records left only", auth.DeleteProfileFailure{LeftCache: []string{"c3"}}, "error (GENERIC): m\n  cached kubectl credentials left: c3\n"},
+		{"nothing", auth.DeleteProfileFailure{}, "error (GENERIC): m\n"},
+	})
+}
+
 // TestDetailsTextOfBundleFailure asserts the default-format text of the
 // bundle failure payload with safe values.
 func TestDetailsTextOfBundleFailure(t *testing.T) {
@@ -691,6 +711,19 @@ var detailsRows = map[string]detailsRow{
 			notShownFor(detailsNotRevokedNotShown, "NotRevoked[]"),
 		),
 	},
+	"internal/commands/auth DeleteProfileFailure": {
+		typ:      reflect.TypeFor[auth.DeleteProfileFailure](),
+		variants: notRevokedVariants("NotRevoked"),
+		notShown: joinNotShown(
+			map[string]string{
+				"Revoked[].Ref.Kind": detailsNeverPrinted,
+				"Revoked[].Ref.Name": detailsNeverPrinted,
+				"Revoked[].Source":   detailsNeverPrinted,
+				"Revoked[].Server":   detailsNeverPrinted,
+			},
+			notShownFor(detailsNotRevokedNotShown, "NotRevoked[]"),
+		),
+	},
 	"internal/commands/auth UserMismatchDetails": {typ: reflect.TypeFor[auth.UserMismatchDetails](), variants: []detailsVariant{{name: "default"}}},
 	"internal/engine/observe BundleFailureDetails": {
 		typ:      reflect.TypeFor[observe.BundleFailureDetails](),
@@ -918,7 +951,7 @@ func TestEveryDetailsPayloadShowsItsValuesAsEscapes(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	require.Len(t, keys, 15, "the scan found the 15 payload types: %v", keys)
+	require.Len(t, keys, 16, "the scan found the 16 payload types: %v", keys)
 	for _, key := range keys {
 		assert.Contains(t, detailsRows, key, "%s has no row in detailsRows", key)
 	}
@@ -1298,7 +1331,7 @@ func TestNoDetailsBodyEscapesOrFiltersAValue(t *testing.T) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(loads)) {
 		findings, roots, labels := scanDetailsText(loads[name])
-		assert.Equal(t, 16, roots, "%s: the scan started from every TextDetails method of the production tree", name)
+		assert.Equal(t, 17, roots, "%s: the scan started from every TextDetails method of the production tree", name)
 		assert.Positive(t, labels, "%s: the scan read labels", name)
 		for _, f := range findings {
 			t.Errorf("%s: %s", name, f)

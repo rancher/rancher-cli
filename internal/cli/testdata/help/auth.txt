@@ -5,7 +5,7 @@ USAGE:
    rancher auth [command] [flags]
 
 COMMANDS:
-   delete-profile:       Delete a profile and its stored credentials
+   delete-profile:       Delete a profile or kubectl login and its stored credentials
    delete-token:         Delete cached exec-credential token(s)
    get-token:            Authenticate and print a kubeconfig ExecCredential
    list-profiles:        List every profile and kubectl login with its server, user and credential

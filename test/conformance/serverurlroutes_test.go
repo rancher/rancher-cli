@@ -179,6 +179,9 @@ var serverURLRouteAllowed = map[string]requestAllowance{
 	"internal/token/token.go:runWithParams":                        {1, "canonicalizes the checked server for the cache key; its error holds no part of the URL"},
 	"internal/token/token.go:serverNeededError":                    {1, "the name of the variable in the refusal of a call with no server; no URL is shown"},
 	"internal/token/userid.go:RecordedUserIDs":                     {2, "completion of --user-id: reads the variable and checks its URL; returns nothing for a refused URL"},
+
+	"internal/commands/auth/deleteprofile.go:remainingPluginLogins": {1, "the check of a kubectl login's URL at the removed entry's server, which leaves an entry the exec plugin never reads out of the list; rows auth delete-profile of a kubectl login"},
+	"internal/commands/auth/deleteprofile.go:onlyPluginLoginLine":   {1, "the check of the removed entry's own URL; no sentence shows a server that an unusable URL stands for; rows auth delete-profile of a kubectl login"},
 }
 
 // TestEveryServerURLRouteHasARowOrAnAllowlistEntry asserts every production

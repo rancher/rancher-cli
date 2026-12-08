@@ -356,15 +356,15 @@ func TestPersistKeepsACreatedEntryWhenTheCallerCannotClearTheStore(t *testing.T)
 // TestPersistRollbackFailureReportsConfigRecovery asserts a failed
 // rollback write leaves the entry as written, reports rollbackFailed, and
 // carries the entry, the exact prior snapshot, and the command that removes
-// the entry (auth delete-profile for a profile, config edit for a kubectl
-// login); a create carries no prior.
+// the entry (auth delete-profile, for a profile and for a kubectl login); a
+// create carries no prior.
 func TestPersistRollbackFailureReportsConfigRecovery(t *testing.T) {
 	for _, existing := range []*Server{derivedEntry(), nil} {
 		label, name := "update", "prod"
 		wantCommand := clierr.RancherOwnProfile + " " + string(DeleteProfileWords) + " " + clierr.ShellQuote(name)
 		if existing == nil {
 			label, name = "create", "exec-login-r.ex"
-			wantCommand = clierr.Rancher + " " + string(EditWords)
+			wantCommand = clierr.RancherOwnProfile + " " + string(DeleteProfileWords) + " " + clierr.ShellQuote(name)
 		}
 		t.Run(label, func(t *testing.T) {
 			dir, path := persistFixture(t, existing)

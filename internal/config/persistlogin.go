@@ -1097,13 +1097,9 @@ func rollbackFailed(out *PersistLoginOutcome, name string, snap *Server, werr, p
 	return fmt.Errorf("%w (restoring %s also failed: %v)", primary, EntryLabel(name), werr)
 }
 
-// recoveryCommand is the command that removes entry name after a failed
-// rollback: auth delete-profile for a profile, and config edit for a kubectl
-// login, which no command removes.
+// recoveryCommand is the command that removes entry name, a profile or a
+// kubectl login, after a failed rollback: auth delete-profile.
 func recoveryCommand(name string) clierr.Command {
-	if IsExecLoginEntryName(name) {
-		return clierr.NewCommand(EditWords)
-	}
 	return clierr.NewCommand(DeleteProfileWords).Arg(name)
 }
 

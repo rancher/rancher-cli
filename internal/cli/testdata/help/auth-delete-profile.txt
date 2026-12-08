@@ -1,5 +1,5 @@
 NAME:
-   rancher auth delete-profile - Delete a profile and its stored credentials
+   rancher auth delete-profile - Delete a profile or kubectl login and its stored credentials
 
 USAGE:
    rancher auth delete-profile [flags] <name>

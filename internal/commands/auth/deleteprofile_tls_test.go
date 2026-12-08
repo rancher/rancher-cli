@@ -34,9 +34,16 @@ import (
 // arrives, before its handshake fails.
 func newTLSDeleteProfileDir(t *testing.T, mismatch bool) *deleteProfileDir {
 	t.Helper()
+	return newTLSDeleteProfileDirFor(t, "prod", mismatch)
+}
+
+// newTLSDeleteProfileDirFor is newTLSDeleteProfileDir with the entry named
+// entry, as newDeleteProfileDirFor does.
+func newTLSDeleteProfileDirFor(t *testing.T, entry string, mismatch bool) *deleteProfileDir {
+	t.Helper()
 	keyring.MockInit()
 	t.Setenv(config.EnvCredentialStore, "")
-	r := &deleteProfileDir{dir: t.TempDir()}
+	r := &deleteProfileDir{dir: t.TempDir(), entry: entry}
 	r.f = testrancher.New(testrancher.Options{})
 	srv := httptest.NewUnstartedServer(r.f)
 	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
@@ -65,20 +72,25 @@ func newTLSDeleteProfileDir(t *testing.T, mismatch bool) *deleteProfileDir {
 		r.url = "https://localhost:" + u.Port()
 		ca = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
 	}
-	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{
-		"prod": {URL: r.url, CA: ca, Provenance: clierr.ProvenanceDerived, TokenRef: r.login.Ref, User: config.UserByID(r.login.UserID), CacheBindingID: "p1"},
-	}}
+	prov := clierr.ProvenanceDerived
+	cfg := &config.Config{CredentialStore: "file"}
+	if config.IsExecLoginEntryName(entry) {
+		prov = clierr.ProvenanceExecLogin
+	} else {
+		cfg.DefaultProfile = entry
+	}
+	cmdtest.SetEntry(cfg, entry, config.Server{URL: r.url, CA: ca, Provenance: prov, TokenRef: r.login.Ref, User: config.UserByID(r.login.UserID), CacheBindingID: "p1"})
 	cfg.SetPath(config.FilePath(r.dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(r.dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: r.url}, r.login.Token))
-	b := config.CacheBindingFor(config.CanonicalDir(r.dir), cfg, "prod").WithCreatedToken(r.cache.Ref, r.cache.UserID)
-	require.NoError(t, store.SetCachedCred("prod-c-1", r.cache.Token, time.Now().Add(time.Hour), "prod", config.CanonicalServerIdentity(r.url), "c-1", b))
+	require.NoError(t, store.SetToken(config.ServerRef{Name: entry, URL: r.url}, r.login.Token))
+	b := config.CacheBindingFor(config.CanonicalDir(r.dir), cfg, entry).WithCreatedToken(r.cache.Ref, r.cache.UserID)
+	require.NoError(t, store.SetCachedCred(entry+"-c-1", r.cache.Token, time.Now().Add(time.Hour), entry, config.CanonicalServerIdentity(r.url), "c-1", b))
 	return r
 }
 
 // certificateFailures indexes a report's not-revoked tokens by name.
-func certificateFailures(t *testing.T, rep token.RevocationReport) map[string]token.NotRevokedToken {
+func certificateFailures(t *testing.T, rep DeleteProfileFailure) map[string]token.NotRevokedToken {
 	t.Helper()
 	byName := map[string]token.NotRevokedToken{}
 	for _, n := range rep.NotRevoked {

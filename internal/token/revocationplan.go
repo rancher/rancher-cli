@@ -326,7 +326,7 @@ func (d *Deletion) plan(cfg *config.Config, before map[string]config.Server, rec
 			}
 			planned[same] = r.TokenRef != nil
 			d.items = append(d.items, d.planCacheRecord(cfg, r))
-		} else if d.req.Command == DeleteForLogout {
+		} else if d.req.Command == DeleteForLogout || d.req.Command == DeleteForDeleteProfile {
 			d.noteLeftRecord(cfg, before, r)
 		}
 	}
@@ -337,9 +337,10 @@ func (d *Deletion) plan(cfg *config.Config, before map[string]config.Server, rec
 	}
 }
 
-// noteLeftRecord adds the key of a cache record the logout leaves to
-// LeftCache when it is at a target's server, not expired, and belongs to no
-// entry: an empty list, or an owner record no usable entry records.
+// noteLeftRecord adds the key of a cache record a logout or a removal of a
+// profile or kubectl login leaves to LeftCache when it is at a target's
+// server, not expired, and belongs to no entry: an empty list, or an owner
+// record no usable entry records.
 func (d *Deletion) noteLeftRecord(cfg *config.Config, before map[string]config.Server, r config.CachedRecord) {
 	if r.Listed && len(r.Entries) > 0 || r.Identified != "" || !r.Expiry.IsZero() && expiredPastMargin(r.Expiry.UTC().Format(time.RFC3339), d.now) {
 		return

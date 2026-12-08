@@ -1,7 +1,6 @@
 package configcmd
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,9 +64,10 @@ func TestSetTokenReuseOffListsDormantPluginLogins(t *testing.T) {
 	seq := recs[0]["recovery"].([]string)
 	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-old' --apply --yes", clierr.RemedyOpenersToWord(seq[1]), "the delete names the recovery entry for its one run")
 	text := res.Text
-	logout := strings.Index(text, "rancher auth logout 'exec-login-r.ex'")
-	del := strings.Index(text, clierr.NewCommand(config.EditWords).String())
-	assert.True(t, logout > 0 && del > logout, "both removal commands, logout first: %s", text)
+	expanded := clierr.ExpandRemedies(text, "")
+	assert.Contains(t, expanded, "remove it with: rancher auth delete-profile 'exec-login-r.ex'", "the one command that removes the kubectl login")
+	assert.NotContains(t, expanded, "auth logout 'exec-login-r.ex'")
+	assert.NotContains(t, expanded, "config edit")
 	assert.Contains(t, text, "token-old")
 }
 

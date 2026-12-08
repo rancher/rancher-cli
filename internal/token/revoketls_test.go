@@ -895,8 +895,8 @@ func TestTheNextLoginWarningSaysToSaveTheCAFirstForAnUnknownAuthority(t *testing
 // warning of an entry the kubectl sign-in revokes, and the TLS remedy of its
 // failed revoke on an unknown authority: no clause saves the CA, as no
 // command saves the CA of a kubectl login; both name the removal of the
-// kubectl login (its logout, then config edit), after which the next kubectl
-// call signs in with the CA its kubeconfig names.
+// kubectl login (auth delete-profile), after which the next kubectl call
+// signs in with the CA its kubeconfig names.
 func TestTheNextLoginWarningOfAnExecLoginEntryNamesItsRemoval(t *testing.T) {
 	const name = "exec-login-r.example.com"
 	cfg := &config.Config{PluginLogins: map[string]config.Server{name: {URL: "https://r.example.com", User: config.UserByID("u-1"), Provenance: clierr.ProvenanceExecLogin}}}
@@ -911,8 +911,8 @@ func TestTheNextLoginWarningOfAnExecLoginEntryNamesItsRemoval(t *testing.T) {
 	for _, text := range []string{w, ca} {
 		assert.NotContains(t, text, "--cacert")
 		assert.NotContains(t, text, config.CAFileMeaning)
-		assert.Contains(t, text, "rancher auth logout '"+name+"'")
-		assert.Contains(t, text, "rancher config edit")
+		assert.Contains(t, text, "rancher auth delete-profile '"+name+"'")
+		assert.NotContains(t, text, "config edit")
 		assert.Contains(t, text, "the next kubectl call then signs in with the CA its kubeconfig names")
 	}
 }

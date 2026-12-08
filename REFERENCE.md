@@ -107,17 +107,15 @@ reachable for a keychain copy. A change into a credential helper is refused
 while the directory has any other profile or kubectl login, since the helper
 may answer for any of them with a credential it created: keep the directory
 where it is and use a different `--config` for the helper, or remove those
-profiles with `rancher auth delete-profile` and those kubectl logins with
-`rancher auth logout`, then `rancher config edit`.
+profiles and kubectl logins with `rancher auth delete-profile`.
 A store that cannot be read at that moment refuses too - a keychain that
 cannot be read fails as `CREDENTIAL_STORE_UNAVAILABLE` - and its remedy
 is to make it reachable or use a different `--config`, since a logout
 would have to reach the same store. A credential helper can answer for any
 profile or kubectl login, so leaving a helper is refused while the directory
 has any other profile or kubectl login: keep the directory on the helper and
-use a different `--config` for the new store, or remove those profiles with
-`rancher auth delete-profile` and those kubectl logins with `rancher auth
-logout`, then `rancher config edit`. A variable naming a store other than the one the
+use a different `--config` for the new store, or remove those profiles and
+kubectl logins with `rancher auth delete-profile`. A variable naming a store other than the one the
 credentials are in is a change asked for by name, like the flag.
 `--credential-store auto` never moves a keychain or helper directory into
 plaintext either: when the keychain cannot be used at that moment, the
@@ -409,13 +407,17 @@ server URL with different users. Kubectl logins are stored apart, under
   `--clear-cacert`) sets the CA of every profile at that profile's server
   URL in one write; stored credentials and cache records are kept. See
   [Which CA a command trusts](#which-ca-a-command-trusts).
-- `rancher auth delete-profile <name>` revokes the profile's CLI-created
-  tokens, deletes its stored credential and cache records, removes the
-  profile and clears the default profile when it named it. It refuses the
-  name of a kubectl login: log that out with `rancher auth logout <name>`,
-  then remove `pluginLogins.<name>` with `rancher config edit`. The logout
-  deletes the kubectl login's stored credential and cache records;
-  `config edit` refuses to remove it until the logout has run.
+- `rancher auth delete-profile <name>` takes a profile or a kubectl login. It
+  revokes the tokens the CLI created for it, deletes its stored credential and
+  cache records, removes it and clears the default profile when it was the
+  default. Its result has the name under `profile`, or under `pluginLogin` for a
+  kubectl login. `remainingPluginLogins` lists the kubectl logins left at the
+  server whose URL can be used, each with its `name` and `userId` (null when it
+  records none). `leftCache` lists the cached credentials at the server that
+  belong to no profile or kubectl login, as `auth logout` does. With token reuse
+  on, a kubectl call that picks no profile or kubectl login and gives no user
+  uses the only kubectl login left at the server; the text printed for the
+  removal of a kubectl login says so, and says when none is left.
 - The default profile (`defaultProfile`) is the profile a run uses when it
   names none. Only `rancher auth login --default` and `rancher auth
   set-default-profile` set it. The JSON result of `rancher auth login` has
@@ -535,11 +537,13 @@ the directory sees it, and it takes no lock.
   `auth set-server-ca` and `auth delete-profile` take a profile as their
   `<name>` argument (the name argument), or `--all` on `auth logout` and
   `--clear` on `auth set-default-profile`; either takes precedence over the
-  variable with no warning; a `--profile` that
-  differs from the argument, whether or not it names a profile, is a
-  VALIDATION error (`--profile 'x' conflicts with the name argument 'y';
-  remove one of them`), and so is `--profile` with `--all` or `--clear`. With
-  no argument `auth login`, `auth logout` and `auth status` act on the profile.
+  variable with no warning. `auth logout` and `auth delete-profile` also take
+  the name of a kubectl login, with the same rules for `--profile`. A
+  `--profile` that differs from the argument, whether or not it is the name of
+  a profile, is a VALIDATION error (`--profile 'x' conflicts with the name
+  argument 'y'; remove one of them`), and so is `--profile` with `--all` or
+  `--clear`. With no argument `auth login`, `auth logout` and `auth status` act
+  on the profile.
 - `auth status <name>` checks that profile: a name that no profile has is
   NOT_FOUND listing the profiles (the message says when the name is a
   kubectl login and gives the `auth logout <name>` command that clears its
@@ -677,9 +681,9 @@ the CA, the message says to remove `--cacerts` from the command, and to unset
 `RANCHER_CLI_CACERT` as well when that variable is set. When
 `RANCHER_CLI_CACERT` gave the CA, the message says that the variable overrides
 a CA saved on a profile while the variable is set. For a kubectl login
-without `signedInWithSkipVerify` the message also gives `rancher auth logout
-<name>`, then says to remove `pluginLogins.<name>` with `rancher config
-edit` and to run kubectl again to sign in with `--skip-verify`.
+without `signedInWithSkipVerify` the message also gives `rancher auth
+delete-profile <name>`, then says to run kubectl again to sign in with
+`--skip-verify`.
 
 ## Install internals
 
@@ -4399,8 +4403,8 @@ The object has three forms, which differ in the keys they have:
   - a `credentialStore` in `config.yaml` that
     `RANCHER_CLI_CREDENTIAL_STORE` contradicts.
 
-`auth logout` of a kubectl login gives the name-only form under
-`pluginLogin` in place of `profile`.
+`auth logout` and `auth delete-profile` of a kubectl login give the name-only
+form under `pluginLogin` in place of `profile`.
 
 There is no `profile` key when the run uses no profile:
 
@@ -4909,12 +4913,12 @@ Read-only mode set by config or the environment does not stop these revokes
 when every local delete succeeds, whatever response the server gives.
 Ctrl-C or a termination signal ends the command with `INTERRUPTED` (exit
 130) when it stops the local delete or leaves a token unreached. Both lists
-are in the error's details. `auth delete-profile` then keeps the profile;
-run the command again to remove it. When its login token was deleted, the
-tokens recorded on it are `manual`. A signal during the wait for the first
+are in the error's details. `auth delete-profile` then keeps the profile or
+kubectl login; run the command again to remove it. When its login token was
+deleted, the tokens recorded on it are `manual`. A signal during the wait for the first
 config lock stops the command before anything changes. A signal after the
 local delete, when no token is left unreached, does not stop the command:
-it ends normally, and `auth delete-profile` still removes the profile. If
+it ends normally, and `auth delete-profile` still removes it. If
 that last step fails (a `CONFLICT`, say), the error is reported as
 `INTERRUPTED`, with its message and details kept. A process killed after
 the local delete loses the report of the tokens it had neither revoked nor
@@ -5019,7 +5023,8 @@ them: the whole `rancher auth delete-token '<key>'` for one, the count with
 `rancher auth list-tokens` and `rancher auth delete-token <name>` for several.
 `leftCache` is empty under `--all`. It clears the `tokenRef` of the profile or kubectl login and stamps
 `loggedOutAt` on every target. When a logout fails, the error's details carry
-both lists.
+both lists. `auth delete-profile` lists the records it left in `leftCache` the
+same way, in its result and in the details of an error that stops it.
 
 `rancher auth delete-token` takes the config lock and refuses an unparseable
 `config.yaml` before it deletes anything. `data.deleted` lists the deleted
@@ -5028,10 +5033,11 @@ rewrote meanwhile; they stay, with a warning. `--all` prints `deleted N
 cached credentials`. Under `--all` a cache file that cannot be read is
 removed, and its tokens can be neither revoked nor recorded.
 
-`rancher auth delete-profile` removes the profile after the revokes only while
-it still has `loggedOutAt` set. A login in between makes it refuse
-with `CONFLICT` and keep the profile. `revoked` and `notRevoked` report each
-token; one left on the removed profile is `manual`, with its `recovery`.
+`rancher auth delete-profile` removes the profile or kubectl login after the
+revokes only while it still has `loggedOutAt` set. A login in between makes it
+refuse with `CONFLICT` and keep it. `revoked` and `notRevoked` report
+each token; one left on the removed profile or kubectl login is `manual`, with
+its `recovery`.
 
 `rancher auth list-tokens` has a `TOKEN` column: the kind and name from the
 record's `tokenRef`, or `-`. In JSON a record adds `tokenRef` (`{kind, name}`),
@@ -5510,8 +5516,7 @@ and nothing about what the stored token can do on the server.
 
 `rancher config set-token-reuse off` restores the per-cluster login and
 deletes nothing. Its output lists every dormant kubectl login and the
-commands that remove each: `rancher auth logout <name>`, then removing
-`pluginLogins.<name>` with `rancher config edit`.
+command that removes each: `rancher auth delete-profile <name>`.
 
 `rancher config status` reports `tokensNotInUse`: the records in
 `tokens-not-in-use.yaml`, where the exec plugin moves a cached kubectl

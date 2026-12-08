@@ -22,6 +22,8 @@ func TestRemoveEntriesTextNamesOneCommandPerEntry(t *testing.T) {
 	assert.Equal(t, "or remove them"+tail, removeEntriesText("or remove them", nil))
 	assert.Equal(t, "or remove it with: "+del+" 'qa'"+tail, removeEntriesText("or remove it", []string{"qa"}))
 	assert.Equal(t, "or remove it with: "+del+" -- '-x'"+tail, removeEntriesText("or remove it", []string{"-x"}))
+	assert.Equal(t, "or remove them with: "+del+" 'qa'; "+del+" '"+ExecLoginPrefix+"r.ex'"+tail,
+		removeEntriesText("or remove them", []string{"qa", ExecLoginPrefix + "r.ex"}), "a kubectl login is removed by the same command as a profile")
 	assert.Equal(t, "or remove them with: "+del+" -- '-x'; "+del+" 'qa'"+tail+"; "+clierr.LeftOutNote,
 		removeEntriesText("or remove them", []string{"-x", "it's", "qa"}), "the command of a name that cannot be printed is left out alone")
 }

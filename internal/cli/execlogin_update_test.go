@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"strings"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,14 +9,13 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
-	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 )
 
-// TestExecLoginDeleteProfileRemedyRunsAsWritten asserts, through the real
-// CLI, that the command a refused auth delete-profile of one of the exec
-// plugin's own login entries names runs as written and removes its login.
-func TestExecLoginDeleteProfileRemedyRunsAsWritten(t *testing.T) {
+// TestExecLoginDeleteProfileRemovesTheKubectlLogin asserts, through the real
+// CLI, that auth delete-profile of a kubectl login the exec plugin saved
+// removes its stored login and the entry.
+func TestExecLoginDeleteProfileRemovesTheKubectlLogin(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
 	name := config.ExecLoginEntryName("https://r.ex")
@@ -29,14 +28,17 @@ func TestExecLoginDeleteProfileRemedyRunsAsWritten(t *testing.T) {
 	t.Setenv(config.EnvConfigDir, dir)
 
 	exit, stdout, stderr := runRootJSON(t, "auth", "delete-profile", name)
-	require.Equal(t, 2, exit, "stdout: %s\nstderr: %s", stdout, stderr)
-	got := cmdtest.DecodeErrorEnvelope(t, []byte(strings.TrimSpace(stderr)))
-	assert.Equal(t, clierr.CodeValidation, got.Code)
-	logout := "rancher --config " + clierr.ShellQuote(dir) + " auth logout " + clierr.ShellQuote(name)
-	require.Contains(t, got.Message, logout)
-
-	exit, stdout, stderr = runRootJSON(t, "auth", "logout", name)
 	require.Equal(t, 0, exit, "stdout: %s\nstderr: %s", stdout, stderr)
+	var env struct {
+		PluginLogin map[string]any `json:"pluginLogin"`
+		Data        map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &env))
+	assert.Equal(t, name, env.PluginLogin["name"])
+	assert.Equal(t, name, env.Data["pluginLogin"])
 	_, terr := config.NewFileStore(dir).GetToken(ref)
-	assert.ErrorIs(t, terr, config.ErrNoToken, "the login is gone")
+	require.ErrorIs(t, terr, config.ErrNoToken, "the login is gone")
+	after, err := config.Load(config.FilePath(dir))
+	require.NoError(t, err)
+	assert.False(t, after.HasEntry(name), "the entry is gone")
 }

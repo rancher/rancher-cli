@@ -92,8 +92,7 @@ func TestSetTokenReuseLeavesOutTheDeleteOfATokenNameThatCannotBePrinted(t *testi
 			assert.NotContains(t, text, "delete token")
 			assert.Contains(t, text, "rancher get tokens")
 			assert.Contains(t, text, clierr.LeftOutNote)
-			assert.Contains(t, text, "rancher auth logout 'exec-login-r'", "the entry's own commands stay")
-			assert.Contains(t, text, clierr.ExpandRemedies(clierr.NewCommand(config.EditWords).String(), ""), "the entry's own commands stay")
+			assert.Contains(t, text, "rancher auth delete-profile 'exec-login-r'", "the entry's own commands stay")
 		})
 	}
 }

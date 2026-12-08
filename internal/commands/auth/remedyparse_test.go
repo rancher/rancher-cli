@@ -158,7 +158,6 @@ func TestFixedRemedyCommandsParse(t *testing.T) {
 			{clierr.NewCommand(config.TokenReuseOffWords).String(), []string{"off"}},
 			{clierr.NewCommand(config.LoginWords).String(), nil},
 			{clierr.NewCommand(config.DeleteProfileWords).Arg("x").String(), []string{"x"}},
-			{clierr.NewCommand(config.EditWords).String(), nil},
 			{clierr.NewCommand(config.SetServerCAWords).Arg("x").FlagText(config.CAFileFlag).String(), []string{"x"}},
 			{clierr.NewCommand("inspect cluster").Arg("c-1").String(), []string{"c-1"}},
 			{clierr.Rancher + " auth list-tokens", nil},

@@ -100,7 +100,7 @@ func TestDeleteProfileUnknownNameIsNotFoundWithCandidates(t *testing.T) {
 	var ce *clierr.Error
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, clierr.CodeNotFound, ce.Code)
-	require.ErrorContains(t, err, "no profile named 'nope'")
+	require.ErrorContains(t, err, "no profile or kubectl login named 'nope'")
 	ids := make([]string, 0, len(ce.Candidates))
 	for _, c := range ce.Candidates {
 		ids = append(ids, c.ID)
@@ -129,7 +129,10 @@ func TestDeleteProfileDeletesExecCredentialCache(t *testing.T) {
 		"  tokens on https://acme.ex:\n"+
 		"    not revoked: the pasted login token, which is not the CLI's to revoke\n"+
 		"  tokens on acme.ex:\n"+
-		"    not revoked cluster token with no name recorded (unproven)\n", res.Text)
+		"    not revoked cluster token with no name recorded (unproven)\n"+
+		"  left 1 exec-credential cache record for https://acme.ex that belongs to no profile or kubectl login (made when kubectl signed in on its own); delete it with: rancher auth delete-token '"+unbound+"'\n",
+		clierr.ExpandRemedies(res.Text, ""))
+	assert.Equal(t, []string{unbound}, data["leftCache"])
 
 	_, _, err = store.GetCachedCred(config.CacheKey("kubeuser", "acme.ex", "c-1"), cmdtest.CacheAnchor(t, dir))
 	require.ErrorIs(t, err, config.ErrNoToken)
@@ -174,12 +177,12 @@ func TestDeleteProfileFailedEraseBlocksRemoval(t *testing.T) {
 	assert.True(t, ok, "a failed delete leaves the profile config untouched")
 }
 
-// TestDeleteProfileCompleteArgsDelegatesToProfileNames asserts only the
-// wiring: sort order is a ConfigView-level fact, asserted once at
-// newConfigView in internal/cli. The kubectl logins are not offered.
-func TestDeleteProfileCompleteArgsDelegatesToProfileNames(t *testing.T) {
+// TestDeleteProfileCompleteArgsOffersEveryProfileAndKubectlLogin asserts only
+// that the command offers every name of the ConfigView; the sort order is
+// asserted once at newConfigView in internal/cli.
+func TestDeleteProfileCompleteArgsOffersEveryProfileAndKubectlLogin(t *testing.T) {
 	t.Parallel()
 	view := cmdtest.View{Servers: []string{"acme", "exec-login-r.ex"}}
 	got := deleteProfileCmd{}.CompleteArgs(t.Context(), view, nil)
-	assert.Equal(t, []string{"acme"}, got)
+	assert.Equal(t, []string{"acme", "exec-login-r.ex"}, got)
 }

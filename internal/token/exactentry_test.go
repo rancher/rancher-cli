@@ -379,7 +379,7 @@ func TestExecPluginEntryStateTable(t *testing.T) {
 			reuse:     true,
 			flagName:  "prod-eu-c-test",
 			wantCode:  clierr.CodeAmbiguousSelection,
-			wantMsg:   []string{"'exec-login-seed'", "'exec-login-seed-2'", clierr.RancherOwnProfile + " auth logout"},
+			wantMsg:   []string{"'exec-login-seed'", "'exec-login-seed-2'", clierr.RancherOwnProfile + " auth delete-profile"},
 			noNetwork: true,
 			mutation:  "use the first plugin login entry",
 		},

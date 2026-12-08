@@ -270,7 +270,7 @@ func TestAnIdentifiedEntryOfAnotherAuthConfigRefusesBeforeAnyRequest(t *testing.
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.True(t, strings.HasPrefix(msg, "kubectl login 'exec-login-r.ex' was last logged in through auth config 'openldap', "+
-			"and this exec block names --auth-provider 'corp-ldap'; remove 'exec-login-r.ex' with: rancher auth logout 'exec-login-r.ex'"), msg)
+			"and this exec block names --auth-provider 'corp-ldap'; remove 'exec-login-r.ex' with: rancher auth delete-profile 'exec-login-r.ex'"), msg)
 		assert.Empty(t, x.seen())
 	})
 	t.Run("a plugin login entry that holds none and recorded none is written over", func(t *testing.T) {

@@ -98,7 +98,7 @@ func (o ServerURLOrigin) Text(reason error) string {
 // RemovedText is the refusal text for the current URL of an entry that the
 // running command removes: nothing is left to repair.
 func (o ServerURLOrigin) RemovedText(reason error) string {
-	return o.RefusalWithoutRepair(reason) + "; this command removes the profile"
+	return o.RefusalWithoutRepair(reason) + "; this command removes the " + EntryKind(o.Entry)
 }
 
 // Refusal is Text as a validation error.

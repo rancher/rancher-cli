@@ -73,7 +73,7 @@ refusal of a profile or kubectl login whose login records another user or
 auth config names a login of the profile with `--token-stdin` (a sign-in
 through the auth config with `auth login <name> --auth-provider <auth
 config>` too, for another auth config), or, for a kubectl login, its removal
-with `auth logout`, then removing `pluginLogins.<name>` with `config edit`. Without a terminal the error
+with `auth delete-profile`. Without a terminal the error
 says first to run kubectl once in a terminal and sign in (for an exec block with
 neither `--name` nor `--user-id`, to add one of them), then names a token of that
 user, made through the call's auth config, piped to `auth login`, then
@@ -100,14 +100,15 @@ cache token and a v3 login are deleted through Rancher's logout endpoint with
 the token itself.
 `rancher auth logout`, `auth logout --all` and `auth delete-profile` revoke
 the tokens the CLI created and recorded the same way. `auth logout <name>`
-leaves the cluster tokens kubectl got by signing in on its own, which belong to
-no profile or kubectl login, and lists their keys in `leftCache`, with the `rancher auth
-delete-token` command for each. Their data carries
+and `auth delete-profile <name>` leave the cluster tokens kubectl got by signing
+in on its own, which belong to no profile or kubectl login, and list their keys in
+`leftCache`, with the `rancher auth delete-token` command for each. Their data carries
 `revoked` and `notRevoked`; the exit code is 0 whenever the local deletes
 succeed, so read `notRevoked`. A Ctrl-C or termination signal that stops
 the local delete, or leaves a token unreached, ends the command with
 `INTERRUPTED` (exit 130) and both lists in the error's details
-(`auth delete-profile` keeps the profile; run it again to remove it); a
+(`auth delete-profile` keeps the profile or kubectl login; run it again to
+remove it); a
 signal after the local delete that leaves no token unreached does not stop
 it. A failed login-token delete fails the command with both lists in the
 details, even when the login token was already gone from the store the CLI

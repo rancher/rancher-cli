@@ -92,7 +92,7 @@ func TestExecPluginRemediesParseAndPassTheGates(t *testing.T) {
 			seen[assertCommandReachesItsCommand(t, manifest, dir, line)] = true
 		})
 	}
-	for _, want := range []string{"auth login", "auth logout", "kubeconfig", "config edit", "config status",
+	for _, want := range []string{"auth login", "auth logout", "auth delete-profile", "kubeconfig", "config status",
 		"config set-token-reuse", "kubeconfig", "inspect cluster", "get cluster", "get pod"} {
 		assert.True(t, seen[want], "no remedy runs %s", want)
 	}
@@ -157,6 +157,7 @@ func TestTheRemediesOfTheOtherPackagesParseAndPassTheGates(t *testing.T) {
 			texts = append(texts, ce.Hint)
 		}
 	}
+	texts = append(texts, config.PluginLoginRemoval(entry).String(), config.EntryOrigin(entry).Text(config.ErrServerURLScheme))
 	texts = append(texts, config.ErrNotLoggedInFor(map[string]string{"prod": url, "staging": url}, nil, nil).Message,
 		config.ErrNotLoggedInFor(nil, nil, nil).Message, clierr.NewCommand(config.TokenReuseOffWords).String())
 	credential := clierr.LoginFailureDetails{CredentialRecovery: &clierr.CredentialRecovery{
@@ -182,7 +183,7 @@ func TestTheRemediesOfTheOtherPackagesParseAndPassTheGates(t *testing.T) {
 			seen[assertCommandReachesItsCommand(t, manifest, dir, line)] = true
 		})
 	}
-	for _, want := range []string{"auth login", "auth logout", "auth set-default-profile", "get token", "delete token", "delete management-token", "config set-token-reuse"} {
+	for _, want := range []string{"auth login", "auth logout", "auth delete-profile", "auth set-default-profile", "get token", "delete token", "delete management-token", "config set-token-reuse"} {
 		assert.True(t, seen[want], "no remedy runs %s", want)
 	}
 }
@@ -254,7 +255,7 @@ func parseWithTree(t *testing.T, words []string) (ran, configDir string, setFlag
 
 // TestRemediesNameADashedEntryAfterTheDoubleDash asserts every command a
 // builder writes about a name that starts with a dash prints the name after
-// "--" (config edit takes no name), and the real command tree reads each as the command the builder
+// "--", and the real command tree reads each as the command the builder
 // means and a name. The texts come from the production builders.
 func TestRemediesNameADashedEntryAfterTheDoubleDash(t *testing.T) {
 	testfs.SkipOnWindows(t, "the words are split by a POSIX shell, the one the remedies are quoted for")
@@ -266,7 +267,7 @@ func TestRemediesNameADashedEntryAfterTheDoubleDash(t *testing.T) {
 			commands := remedyCommands(expanded)
 			require.Len(t, commands, len(want), expanded)
 			for i, command := range commands {
-				if !strings.Contains(command, "<name>") && !strings.Contains(command, "<new-name>") && want[i] != string(config.EditWords) {
+				if !strings.Contains(command, "<name>") && !strings.Contains(command, "<new-name>") {
 					assert.True(t, strings.HasSuffix(command, " -- '-x'") || strings.Contains(command, " -- '-x' "), command)
 				}
 				ran, configDir, _ := parseWithTree(t, shellWords(t, placeholderValues.Replace(command)))

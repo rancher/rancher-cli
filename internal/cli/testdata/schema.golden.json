@@ -754,7 +754,7 @@
     {
       "args": [
         {
-          "desc": "profile `name`",
+          "desc": "profile or kubectl login `name`",
           "name": "name",
           "required": true,
           "type": "string"
@@ -762,7 +762,7 @@
       ],
       "auth": false,
       "commandType": "local",
-      "desc": "Deletes the profile's stored login token in every backend and the exec-credential cache records made from its login, revokes on the server the ones of those tokens that the CLI created and recorded, as auth logout does, then removes the profile and clears the default profile when it named the profile. The CA of a server goes with the last profile at it. data.revoked and data.notRevoked report each token; a token left on the removed profile has retry manual, with the commands that revoke it in recovery. A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. Refuses with CONFLICT, keeping the profile, when a login touched the profile while the command ran. Exits 0 when every local delete succeeds, whatever response the server gives. Ctrl-C or a termination signal ends the command with INTERRUPTED (exit 130) when it stops the local delete or leaves a token unreached. Both lists are in the error's details. The profile stays; run the command again to remove it. A signal after the local delete that leaves no token unreached does not stop it. It refuses the name of a kubectl login: log that out with `rancher auth logout <name>`, then remove `pluginLogins.<name>` with `rancher config edit`. --profile, when typed, must name the argument; RANCHER_CLI_PROFILE is ignored.",
+      "desc": "Deletes the stored login token of a profile or a kubectl login in every backend and the exec-credential cache records made from its login, revokes on the server the ones of those tokens that the CLI created and recorded, as auth logout does, then removes the profile or kubectl login and clears the default profile when it was the default. A profile's server CA goes with the last profile at that server; a kubectl login's own CA goes with it. data.revoked and data.notRevoked report each token; a token left on the removed profile or kubectl login has retry manual, with the commands that revoke it in recovery. A token the command could not revoke because the server's certificate failed verification is listed with code TLS_TRUST and the certificate's details. data.remainingPluginLogins lists the kubectl logins left at the server whose URL can be used, each with its name and userId; data.leftCache lists the cached kubectl credentials at the server that belong to no profile or kubectl login, as auth logout does. Refuses with CONFLICT, keeping it, when a login touched it while the command ran. Exits 0 when every local delete succeeds, whatever response the server gives. Ctrl-C or a termination signal ends the command with INTERRUPTED (exit 130) when it stops the local delete or leaves a token unreached. Both lists are in the error's details. The profile or kubectl login stays; run the command again to remove it. A signal after the local delete that leaves no token unreached does not stop it. --profile, when typed, must name the argument; RANCHER_CLI_PROFILE is ignored.",
       "examples": [
         "rancher auth delete-profile prod"
       ],
@@ -771,7 +771,7 @@
       "serverAccess": "write",
       "shape": "text",
       "toolset": "core",
-      "usage": "Delete a profile and its stored credentials"
+      "usage": "Delete a profile or kubectl login and its stored credentials"
     },
     {
       "args": [
@@ -1749,7 +1749,7 @@
       ],
       "auth": false,
       "commandType": "local",
-      "desc": "Stores the token-reuse setting in config.yaml (default off). With it on, the first auth get-token cache miss for a server runs one interactive login, stores the resulting unscoped login credential under a kubectl login named exec-login-<host> (exec-login-<host>-<user id> for a call with --user-id, exec-login-<host>-<user id>-<auth config> with --auth-provider too) with provenance execLogin, and creates cluster-scoped tokens from it silently for every cluster of that server; with --user-id and no --cluster the token is one for Rancher itself. Off restores the per-cluster interactive login without deleting the stored credential; the output then lists every dormant kubectl login and the commands that remove it (`rancher auth logout <name>`, then the removal of `pluginLogins.<name>` with `rancher config edit`) together with any superseded tokens it still names. auth login credentials are never affected.",
+      "desc": "Stores the token-reuse setting in config.yaml (default off). With it on, the first auth get-token cache miss for a server runs one interactive login, stores the resulting unscoped login credential under a kubectl login named exec-login-<host> (exec-login-<host>-<user id> for a call with --user-id, exec-login-<host>-<user id>-<auth config> with --auth-provider too) with provenance execLogin, and creates cluster-scoped tokens from it silently for every cluster of that server; with --user-id and no --cluster the token is one for Rancher itself. Off restores the per-cluster interactive login without deleting the stored credential; the output then lists every dormant kubectl login and the command that removes it (`rancher auth delete-profile <name>`) together with any superseded tokens it still names. auth login credentials are never affected.",
       "examples": [
         "rancher config set-token-reuse on",
         "rancher config set-token-reuse off"

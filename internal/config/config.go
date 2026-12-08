@@ -80,9 +80,6 @@ const (
 	// fixes, since its report shows the change record, what is left and why it
 	// stopped.
 	StatusWords clierr.CommandWord = "config status"
-	// EditWords opens config.yaml in an editor: the only way to remove a
-	// kubectl login, by hand.
-	EditWords clierr.CommandWord = "config edit"
 )
 
 // LogoutHintFor is the command that logs out entry name.
@@ -101,14 +98,11 @@ func SaveServerCA(name string) (save clierr.Command, ok bool) {
 	return clierr.NewCommand(SetServerCAWords).Arg(name), true
 }
 
-// PluginLoginRemoval is the remedy that removes kubectl login name: its
-// logout, which revokes and deletes its credential and keeps the entry, then
-// the removal of its entry under pluginLogins by hand. No command removes a
-// kubectl login.
-func PluginLoginRemoval(name string) clierr.Sequence {
-	return clierr.NewSequence().
-		Then("", LogoutHintFor(name)).
-		Then("then remove that kubectl login under pluginLogins with: ", clierr.NewCommand(EditWords))
+// PluginLoginRemoval is the remedy that removes kubectl login name:
+// auth delete-profile, which revokes the tokens the CLI created, deletes its
+// credential and removes the entry.
+func PluginLoginRemoval(name string) clierr.Command {
+	return clierr.NewCommand(DeleteProfileWords).Arg(name)
 }
 
 // ErrNotLoggedIn builds the standard not-logged-in error for callers that

@@ -205,6 +205,12 @@ var errorRows = []errorRow{
 	{"DeleteTokenFailure.NotRevoked.Recovery", true, false, func(s string) *clierr.Error {
 		return withDetails(token.DeleteTokenFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Recovery = []string{s} })}})
 	}},
+	{"DeleteProfileFailure.NotRevoked.Error", false, false, func(s string) *clierr.Error {
+		return withDetails(auth.DeleteProfileFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Error = s })}})
+	}},
+	{"DeleteProfileFailure.NotRevoked.Recovery", true, false, func(s string) *clierr.Error {
+		return withDetails(auth.DeleteProfileFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Recovery = []string{s} })}})
+	}},
 	// Rerun is not part of the structured output.
 	{"LogoutAllPartialFailure.Rerun", false, true, func(s string) *clierr.Error {
 		return withDetails(auth.LogoutAllPartialFailure{LoggedOut: []string{"a"}, Rerun: s})
@@ -412,8 +418,8 @@ var siteRowCounts = map[string]int{
 	"internal/runtime.renderEffect ExpandText":    1,
 	"internal/runtime.renderEffect ExpandLines":   1,
 	"internal/runtime.renderEffect expandData":    1,
-	"internal/runtime.RenderErrorFor ExpandError": 21,
-	"internal/runtime.RenderErrorFor ExpandText":  21,
+	"internal/runtime.RenderErrorFor ExpandError": 23,
+	"internal/runtime.RenderErrorFor ExpandText":  23,
 	"internal/runtime.RenderErrorFor expandAll":   1,
 	"internal/runtime.WriteErrorFor ExpandText":   1,
 	"internal/cli.completionDebugf ExpandText":    1,

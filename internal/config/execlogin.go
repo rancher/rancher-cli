@@ -19,10 +19,16 @@ func IsExecLoginEntryName(name string) bool { return strings.HasPrefix(name, Exe
 // EntryLabel names a stored entry the way messages do: "profile 'name'", or
 // "kubectl login 'name'" for a name under ExecLoginPrefix.
 func EntryLabel(name string) string {
+	return EntryKind(name) + " " + clierr.ShellQuote(name)
+}
+
+// EntryKind is the noun messages use for the stored entry name: "profile",
+// or "kubectl login" for a name under ExecLoginPrefix.
+func EntryKind(name string) string {
 	if IsExecLoginEntryName(name) {
-		return "kubectl login " + clierr.ShellQuote(name)
+		return "kubectl login"
 	}
-	return "profile " + clierr.ShellQuote(name)
+	return "profile"
 }
 
 // ExecLoginEntryName derives the plugin login entry's name from the

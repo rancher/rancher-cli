@@ -83,7 +83,8 @@ func TestRecordOfRevokeReportsInStructuredOutput(t *testing.T) {
 	t.Parallel()
 	notRevoked := notRevokedFixture()
 	for name, details := range map[string]clierr.TextDetails{
-		"the report of a revoke": token.RevocationReport{NotRevoked: []token.NotRevokedToken{notRevoked}},
+		"the report of a revoke":         token.RevocationReport{NotRevoked: []token.NotRevokedToken{notRevoked}},
+		"a stopped removal of a profile": auth.DeleteProfileFailure{NotRevoked: []token.NotRevokedToken{notRevoked}},
 		"a partial logout of every server": auth.LogoutAllPartialFailure{
 			LoggedOut: []string{"prod"}, NotRevoked: []token.NotRevokedToken{notRevoked},
 		},

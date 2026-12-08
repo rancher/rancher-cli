@@ -138,7 +138,6 @@ func TestServerURLOriginTexts(t *testing.T) {
 	_, rawAt := credhelper.CheckServerURL("https://admin:1234/pwzq7@hostzq7")
 	require.Error(t, rawAt)
 	const rawAtText = "it holds an @ after the host, which usually means a password with a /, ? or # in it"
-	rancher := clierr.Rancher
 	own := clierr.RancherOwnProfile
 	movePlain := func(name string) string {
 		return "<url> is the server's address; move the profile to it with: " + own + " " + string(DeleteProfileWords) + " '" + name + "'; then " +
@@ -166,7 +165,7 @@ func TestServerURLOriginTexts(t *testing.T) {
 			form + "profile 'prod' cannot be used: its scheme is not http or https; " + movePlain("prod")},
 		{"an exec plugin entry", EntryOrigin(ExecLoginPrefix + "abc"), userinfo,
 			form + "kubectl login '" + ExecLoginPrefix + "abc' cannot be used: it holds a user name or password; " +
-				"remove the kubectl login with: " + own + " auth logout '" + ExecLoginPrefix + "abc'; then remove that kubectl login under pluginLogins with: " + rancher + " " + string(EditWords)},
+				"remove the kubectl login with: " + own + " auth delete-profile '" + ExecLoginPrefix + "abc'"},
 		{"a typed flag and an at sign after the host", ServerURLOrigin{Source: "--url"}, rawAt,
 			form + "--url cannot be used: " + rawAtText + "; give a URL like https://host, without a user name or password"},
 		{"the variable and an at sign after the host", ServerURLOrigin{Source: EnvURL}, rawAt,
@@ -178,7 +177,7 @@ func TestServerURLOriginTexts(t *testing.T) {
 			form + "profile 'prod' cannot be used: " + rawAtText + "; " + movePlain("prod")},
 		{"an exec plugin entry and an at sign after the host", EntryOrigin(ExecLoginPrefix + "abc"), rawAt,
 			form + "kubectl login '" + ExecLoginPrefix + "abc' cannot be used: " + rawAtText + "; " +
-				"remove the kubectl login with: " + own + " auth logout '" + ExecLoginPrefix + "abc'; then remove that kubectl login under pluginLogins with: " + rancher + " " + string(EditWords)},
+				"remove the kubectl login with: " + own + " auth delete-profile '" + ExecLoginPrefix + "abc'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -488,10 +487,8 @@ func TestErrNotLoggedInForLeavesAnUnusableURLOut(t *testing.T) {
 		assert.NotContains(t, err.Message, "hostzq7", raw)
 		assert.NotContains(t, err.Message, "auth login "+"'", raw)
 		assert.Empty(t, err.Hint, raw)
-		assert.NotContains(t, err.Message, string(DeleteProfileWords), "a kubectl login has no profile to move")
 		assert.Contains(t, err.Message, "the server URL in "+EntryLabel(name)+" cannot be used: ", raw)
-		assert.Contains(t, err.Message, "remove the kubectl login with: "+clierr.RancherOwnProfile+" auth logout '"+name+"'; then remove that kubectl login under pluginLogins with: "+
-			clierr.Rancher+" "+string(EditWords), raw)
+		assert.Contains(t, err.Message, "remove the kubectl login with: "+clierr.RancherOwnProfile+" auth delete-profile '"+name+"'", raw)
 	}
 }
 

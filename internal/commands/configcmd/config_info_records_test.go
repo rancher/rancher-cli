@@ -93,8 +93,8 @@ func TestConfigStatusShowsARecordOfAnotherServer(t *testing.T) {
 
 // TestSetTokenReuseOffOffersNoLogoutOfALoggedOutPluginEntry asserts the
 // dormant-login list after a logout: a plugin login entry whose TokenRef
-// the logout cleared is told how to remove the entry, never to log out a
-// credential it no longer holds.
+// the logout cleared is told the command that removes the entry, never to
+// log out a credential it no longer has.
 func TestSetTokenReuseOffOffersNoLogoutOfALoggedOutPluginEntry(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
@@ -106,7 +106,7 @@ func TestSetTokenReuseOffOffersNoLogoutOfALoggedOutPluginEntry(t *testing.T) {
 	res, err := NewSetTokenReuse(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"off"}}, ui.Discard())
 	require.NoError(t, err)
 	assert.NotContains(t, res.Text, "auth logout")
-	assert.Contains(t, res.Text, "remove the kubectl login by hand under pluginLogins with: "+clierr.NewCommand(config.EditWords).String())
+	assert.Contains(t, res.Text, "remove it with: "+config.PluginLoginRemoval("exec-login-r.ex").String())
 }
 
 // TestSetTokenReuseOffGivesARecordOfAnotherServerItsServer asserts that the

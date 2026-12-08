@@ -20,9 +20,9 @@ var (
 	// exampleLoginRemoval is the commands that remove the kubectl login the
 	// rows name.
 	exampleLoginRemoval = pluginLoginRemovalText("exec-login-r.example.com")
-	// otherEntriesRemoval is the commands the several-entries refusals give for
+	// otherEntriesRemoval is the command the several-entries refusals give for
 	// each login entry to remove.
-	otherEntriesRemoval = "rancher auth logout <name>; then remove that kubectl login under pluginLogins with: rancher " + string(config.EditWords)
+	otherEntriesRemoval = "rancher auth delete-profile <name>"
 )
 
 // authMessageRows builds each message the checks of a call with --user-id

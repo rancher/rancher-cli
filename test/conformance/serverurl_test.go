@@ -55,6 +55,8 @@ var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/client/provider/version.go:fetchVersionResponse":      {1, "request building, after Effective refused an unusable URL"},
 	"internal/clierr/loginfailure.go:text":                          {1, "the prior entry's URL, set from config.DisplayServerURL by its only producer"},
 	"internal/commands/auth/authcheck.go:Execute":                   {2, "emptiness check, and the URL the install id request is built from, after Preflight reached it"},
+	"internal/commands/auth/deleteprofile.go:Execute":               {2, "the removed entry's stored URL, handed to remainingPluginLogins and onlyPluginLoginLine, which match it against the other entries and check it; the text shows the display form"},
+	"internal/commands/auth/deleteprofile.go:remainingPluginLogins": {1, "the URL of a kubectl login left at the server, checked so an entry the exec plugin never reads is left out of the list; never shown"},
 	"internal/commands/auth/logintarget.go:entryLoginTarget":        {3, "the stored URL is checked (userinfo, parse), and is the login's target"},
 	"internal/commands/auth/logintarget.go:urlLoginTarget":          {2, "comparison with the typed URL, and the stored URL handed to the collision check; the message shows the display form or no URL"},
 	"internal/commands/configcmd/config_info.go:entrySection":       {7, "recovery sequence source, omitted for a value that cannot be used, the entry's own URL for the repair text, an emptiness check, and the entry's URL and the record's server handed to config.DisplayStoredRecordServer"},

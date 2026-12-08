@@ -51,7 +51,7 @@ var profileSelfCheckedCommands = map[string]string{
 	"auth status":              "takes the profile as its optional argument, else the selection, and reports an unknown name as the error of a profile",
 	"auth set-default-profile": "takes the profile to set as its argument or --clear; a typed --profile must equal the argument and the environment variable is ignored",
 	"auth set-server-ca":       "takes the profile as its argument; a typed --profile must equal the argument and the environment variable is ignored",
-	"auth delete-profile":      "takes the profile to delete as its argument; a typed --profile must equal the argument and the environment variable is ignored",
+	"auth delete-profile":      "takes the profile or kubectl login to delete as its argument; a typed --profile must equal the argument and the environment variable is ignored",
 }
 
 // profileClassOf is the class of the command described by d. Every command

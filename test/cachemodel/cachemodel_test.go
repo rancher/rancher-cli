@@ -1402,9 +1402,8 @@ func modelLogout(o modelOpts) modelProgram {
 	)}
 }
 
-// modelDeleteProfile is `auth delete-profile`, and equally the removal of
-// a plugin login entry (`auth logout`, then `config edit`): the credential
-// and the records go first, then the entry.
+// modelDeleteProfile is `auth delete-profile` of a profile or of a kubectl
+// login: the credential and the records go first, then the entry.
 func modelDeleteProfile(o modelOpts) modelProgram {
 	remove := stampedWrite(o, "remove the entry", func(d *modelDir, _ *modelLocals) {
 		d.e[o.x] = modelEntry{}

@@ -128,7 +128,7 @@ func TestTheNextLoginTextOfAnEntryThatCannotBePrintedLeavesOutTheLogin(t *testin
 // TestTheRemovalOfAPluginLoginEntryThatCannotBePrintedIsLeftOutOfTheRelogin
 // asserts the relogin text of a plugin login entry keeps the sentence that
 // names the entry and what the next call does when the entry name cannot be
-// printed, leaves out both steps of the removal and the lead-in, gives no
+// printed, leaves out the removal command and the lead-in, gives no
 // hint, and holds the note once.
 func TestTheRemovalOfAPluginLoginEntryThatCannotBePrintedIsLeftOutOfTheRelogin(t *testing.T) {
 	t.Parallel()
@@ -140,7 +140,7 @@ func TestTheRemovalOfAPluginLoginEntryThatCannotBePrintedIsLeftOutOfTheRelogin(t
 			assert.False(t, hint.OK() && hint.Field() != "")
 			assertLeftOutClause(t, text,
 				[]string{"remove " + clierr.ShellQuote(tc.value), "the next call signs in as 'u-abc12' in a terminal"},
-				[]string{"auth logout", string(config.EditWords), "remove " + clierr.ShellQuote(tc.value) + " with"})
+				[]string{"auth delete-profile", "remove " + clierr.ShellQuote(tc.value) + " with"})
 		})
 	}
 }

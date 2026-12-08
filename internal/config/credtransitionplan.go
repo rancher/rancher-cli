@@ -236,26 +236,15 @@ func pronounFor(names []string) string {
 // removeEntriesText is the prose that ends with the request to remove the
 // named entries, then the command that removes each one, one command per
 // entry in the order given and separated by "; ", then the request to run the
-// command again. A profile is removed by auth delete-profile. No command
-// removes a kubectl login: its command is its logout, and the text then says
-// to remove its entry by hand with config edit. A command that cannot be
-// printed is left out alone; when none can be printed the text carries the
-// note and no command.
+// command again. A profile and a kubectl login are both removed by auth
+// delete-profile. A command that cannot be printed is left out alone; when
+// none can be printed the text carries the note and no command.
 func removeEntriesText(prose string, names []string) string {
 	deletes := make([]clierr.Command, 0, len(names))
-	pluginLogins := false
 	for _, name := range names {
-		if IsExecLoginEntryName(name) {
-			deletes = append(deletes, LogoutHintFor(name))
-			pluginLogins = true
-			continue
-		}
 		deletes = append(deletes, clierr.NewCommand(DeleteProfileWords).Arg(name))
 	}
 	parts := slices.Concat([]any{prose}, commandListParts(" with: ", deletes))
-	if pluginLogins {
-		parts = append(parts, "; then remove each kubectl login under pluginLogins", clierr.Lead(" with: "), clierr.NewCommand(EditWords))
-	}
 	return clierr.Text(append(parts, "; then run this command again")...)
 }
 

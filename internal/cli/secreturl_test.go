@@ -317,7 +317,7 @@ func secretURLRows() []secretRow {
 	// No command changes the URL of an entry the exec plugin made for itself:
 	// the repair is to remove the entry.
 	pluginEntry := "kubectl login 'exec-login-abc'"
-	pluginRepair := "; remove the kubectl login with: rancher auth logout 'exec-login-abc'; then remove that kubectl login under pluginLogins with: rancher config edit"
+	pluginRepair := "; remove the kubectl login with: rancher auth delete-profile 'exec-login-abc'"
 	add(
 		secretRow{env: env, name: "get cluster, the only entry is the plugin's own and holds a bad port", argv: []string{"get", "cluster"},
 			setEnv: map[string]string{env: ""}, stored: &secretStored{name: "exec-login-abc", url: canaryURLBadPort, noCurrent: true}, canary: urlCanary,
@@ -627,7 +627,7 @@ func secretRecordRows() []secretOKRow {
 				records: []config.SupersededToken{{Ref: oldRecord.Ref, UserID: oldRecord.UserID, SupersededAt: oldRecord.SupersededAt}}},
 			check: func(t *testing.T, stdout, stderr string, _ []string) {
 				t.Helper()
-				assert.Contains(t, stdout+stderr, "the server URL in kubectl login 'exec-login-abc' cannot be used: it is not a valid URL; remove the kubectl login with: rancher auth logout 'exec-login-abc'; then remove that kubectl login under pluginLogins with: rancher config edit")
+				assert.Contains(t, stdout+stderr, "the server URL in kubectl login 'exec-login-abc' cannot be used: it is not a valid URL; remove the kubectl login with: rancher auth delete-profile 'exec-login-abc'")
 				assert.NotContains(t, stdout+stderr, "move the profile to it with")
 			}},
 		{name: "config set-token-reuse off, a plugin entry with a raw @ in the path and a record that names no server", argv: []string{"config", "set-token-reuse", "off"},
@@ -635,7 +635,7 @@ func secretRecordRows() []secretOKRow {
 				records: []config.SupersededToken{{Ref: oldRecord.Ref, UserID: oldRecord.UserID, SupersededAt: oldRecord.SupersededAt}}},
 			check: func(t *testing.T, stdout, stderr string, _ []string) {
 				t.Helper()
-				assert.Contains(t, stdout+stderr, "the server URL in kubectl login 'exec-login-abc' cannot be used: "+rawAtReason+"; remove the kubectl login with: rancher auth logout 'exec-login-abc'; then remove that kubectl login under pluginLogins with: rancher config edit")
+				assert.Contains(t, stdout+stderr, "the server URL in kubectl login 'exec-login-abc' cannot be used: "+rawAtReason+"; remove the kubectl login with: rancher auth delete-profile 'exec-login-abc'")
 				assert.NotContains(t, stdout+stderr, "move the profile to it with")
 			}},
 		{name: "auth logout x, a usable entry and a record with an unusable server", argv: []string{"auth", "logout", "x"}, stored: usable, check: text},

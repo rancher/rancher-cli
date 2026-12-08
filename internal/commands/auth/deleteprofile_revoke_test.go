@@ -23,6 +23,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/rancher/rancher-cli/internal/token"
 	"github.com/rancher/rancher-cli/internal/ui"
@@ -33,19 +34,36 @@ import (
 // Rancher, with one cache record of prod's own credential naming its
 // token; dev, a second profile at the same server, records the same owner.
 type deleteProfileDir struct {
+	// entry is the entry the command removes: prod, or a kubectl login.
+	entry string
 	dir   string
 	url   string
 	f     *testrancher.Facade
 	login token.LoginCredential
 	cache token.LoginCredential
 	armed atomic.Pointer[func()]
+	// srv is the Rancher the tokens were created on; deleteStatus, when not
+	// zero, is the status every DELETE it receives responds with.
+	srv          *httptest.Server
+	deleteStatus atomic.Int32
 }
 
 func newDeleteProfileDir(t *testing.T) *deleteProfileDir {
 	t.Helper()
+	return newDeleteProfileDirFor(t, "prod")
+}
+
+// pluginLoginEntry is the kubectl login the fixtures of both kinds name.
+const pluginLoginEntry = config.ExecLoginPrefix + "r.example"
+
+// newDeleteProfileDirFor is newDeleteProfileDir with the entry named entry:
+// a name under the kubectl login prefix makes it a kubectl login (and the
+// default profile is dev), any other name a profile.
+func newDeleteProfileDirFor(t *testing.T, entry string) *deleteProfileDir {
+	t.Helper()
 	keyring.MockInit()
 	t.Setenv(config.EnvCredentialStore, "")
-	r := &deleteProfileDir{dir: t.TempDir()}
+	r := &deleteProfileDir{dir: t.TempDir(), entry: entry}
 	r.f = testrancher.New(testrancher.Options{RequestHook: func(req *http.Request) {
 		if req.Method != http.MethodDelete {
 			return
@@ -54,9 +72,15 @@ func newDeleteProfileDir(t *testing.T) *deleteProfileDir {
 			(*fn)()
 		}
 	}})
-	srv := httptest.NewServer(r.f)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if status := int(r.deleteStatus.Load()); status != 0 && req.Method == http.MethodDelete {
+			w.WriteHeader(status)
+			return
+		}
+		r.f.ServeHTTP(w, req)
+	}))
 	t.Cleanup(srv.Close)
-	r.url = srv.URL
+	r.srv, r.url = srv, srv.URL
 	create := func() token.LoginCredential {
 		cred, err := token.AcquireLoginCredential(t.Context(), srv.Client(),
 			token.LoginRequest{CAFlag: "--cacert", Server: srv.URL, AuthProvider: "localProvider", ResponseType: "json"}, 0,
@@ -65,16 +89,20 @@ func newDeleteProfileDir(t *testing.T) *deleteProfileDir {
 		return cred
 	}
 	r.login, r.cache = create(), create()
-	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{
-		"prod": {URL: srv.URL, Provenance: clierr.ProvenanceDerived, TokenRef: r.login.Ref, User: config.UserByID(r.login.UserID), CacheBindingID: "p1"},
-		"dev":  {URL: srv.URL, User: config.UserByID(r.login.UserID), CacheBindingID: "d1"},
+	prov, def := clierr.ProvenanceDerived, "prod"
+	if config.IsExecLoginEntryName(entry) {
+		prov, def = clierr.ProvenanceExecLogin, "dev"
+	}
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: def, Profiles: map[string]config.Server{
+		"dev": {URL: srv.URL, User: config.UserByID(r.login.UserID), CacheBindingID: "d1"},
 	}}
+	cmdtest.SetEntry(cfg, entry, config.Server{URL: srv.URL, Provenance: prov, TokenRef: r.login.Ref, User: config.UserByID(r.login.UserID), CacheBindingID: "p1"})
 	cfg.SetPath(config.FilePath(r.dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(r.dir)
-	require.NoError(t, store.SetToken(config.ServerRef{Name: "prod", URL: srv.URL}, r.login.Token))
-	b := config.CacheBindingFor(config.CanonicalDir(r.dir), cfg, "prod").WithCreatedToken(r.cache.Ref, r.cache.UserID)
-	require.NoError(t, store.SetCachedCred("prod-c-1", r.cache.Token, time.Now().Add(time.Hour), "prod", config.CanonicalServerIdentity(srv.URL), "c-1", b))
+	require.NoError(t, store.SetToken(config.ServerRef{Name: entry, URL: srv.URL}, r.login.Token))
+	b := config.CacheBindingFor(config.CanonicalDir(r.dir), cfg, entry).WithCreatedToken(r.cache.Ref, r.cache.UserID)
+	require.NoError(t, store.SetCachedCred(entry+"-c-1", r.cache.Token, time.Now().Add(time.Hour), entry, config.CanonicalServerIdentity(srv.URL), "c-1", b))
 	return r
 }
 
@@ -97,9 +125,15 @@ func (r *deleteProfileDir) command() *deleteProfileCmd {
 	return NewDeleteProfile(r.dir).(*deleteProfileCmd)
 }
 
+// run is the command on the fixture's entry, whole.
+func (r *deleteProfileDir) run(t *testing.T) (runtime.Result, error) {
+	t.Helper()
+	return r.command().Execute(t.Context(), cmdtest.Input{Pos: []string{r.entry}}, ui.Discard())
+}
+
 func (r *deleteProfileDir) deleteProfile(t *testing.T) (map[string]any, error) {
 	t.Helper()
-	res, err := r.command().Execute(t.Context(), cmdtest.Input{Pos: []string{"prod"}}, ui.Discard())
+	res, err := r.command().Execute(t.Context(), cmdtest.Input{Pos: []string{r.entry}}, ui.Discard())
 	if err != nil {
 		return nil, err
 	}
@@ -110,17 +144,17 @@ func (r *deleteProfileDir) profile(t *testing.T) (config.Server, bool) {
 	t.Helper()
 	cfg, err := config.Load(config.FilePath(r.dir))
 	require.NoError(t, err)
-	s, ok := cfg.LookupEntry("prod")
+	s, ok := cfg.LookupEntry(r.entry)
 	return s, ok
 }
 
 // decodeDeletionDetails decodes the details of a delete-profile error as the
 // JSON envelope carries them.
-func decodeDeletionDetails(t *testing.T, details any) token.RevocationReport {
+func decodeDeletionDetails(t *testing.T, details any) DeleteProfileFailure {
 	t.Helper()
 	raw, err := json.Marshal(details)
 	require.NoError(t, err)
-	var rep token.RevocationReport
+	var rep DeleteProfileFailure
 	require.NoError(t, json.Unmarshal(raw, &rep))
 	return rep
 }
@@ -186,7 +220,7 @@ func TestDeleteProfileLastSpanChecksTheStamp(t *testing.T) {
 				require.ErrorAs(t, err, &ce)
 				assert.Equal(t, clierr.CodeConflict, ce.Code)
 				require.ErrorContains(t, err, "changed since this command started")
-				details, ok := ce.Details.(token.RevocationReport)
+				details, ok := ce.Details.(DeleteProfileFailure)
 				require.True(t, ok)
 				assert.Len(t, details.Revoked, 2)
 				assert.True(t, present, "the profile is kept")

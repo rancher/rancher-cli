@@ -30,10 +30,9 @@ import (
 const configEditSkeleton = `version: 2
 # No rancher CLI config file exists yet at this path.
 # Save this file as-is (or empty) to leave nothing configured.
-# config edit cannot add or change profiles or the default profile - use
-# rancher auth login, auth set-server-ca, auth delete-profile and
-# auth set-default-profile. It can remove a kubectl login under
-# pluginLogins, after rancher auth logout of it.
+# config edit cannot add, change or remove a profile or a kubectl login, or
+# change the default profile - use rancher auth login, auth set-server-ca,
+# auth delete-profile and auth set-default-profile.
 `
 
 type configEditCmd struct {
@@ -322,14 +321,12 @@ func editedVersionOffense(raw []byte) error {
 }
 
 // checkEditRestrictions diffs the edited buffer against the pre-edit
-// baseline and rejects any change to profiles, plugin logins or the default
-// profile, except the removal of a plugin login - the login, logout,
-// set-server-ca, delete-profile and set-default verbs are the
-// single-write-path invariant's only drivers of profile and default state.
-// No command removes a plugin login, and its removal by hand, after its
-// logout, is the way out the plugin's remedies name: the logout deletes the
-// login's stored credential and cache records, and a removal before it is
-// refused.
+// baseline and rejects any change to profiles, kubectl logins or the default
+// profile - the login, logout, set-server-ca, delete-profile and set-default
+// verbs are the single-write-path invariant's only drivers of profile and
+// default state. Removing a kubectl login by hand would leave its stored
+// credential, its cache records and the tokens recorded on it with no entry
+// to list them; auth delete-profile is the only way to remove one.
 // config edit's
 // own compare-and-write check (a raw byte comparison against a
 // possibly-changed concurrent file) is a DIFFERENT, unrelated guard and runs
@@ -384,19 +381,11 @@ func checkEditRestrictions(realPath string, baseline []byte, baselineExisted boo
 			case !bOK && eOK:
 				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s added; <url> is the server's address", kind.key, n),
 					clierr.Lead("; create it with: "), clierr.NewCommand(config.LoginWords).Arg(n).FlagText(" --url <url>")))
-			case bOK && !eOK && plugin && b.LoggedOutAt == "":
-				// The logout deletes the login's stored credential and cache
-				// records; removed before it, they would be left with no
-				// entry to list them.
-				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s removed before its logout", kind.key, n),
-					clierr.Lead("; log out of it first with: "), config.LogoutHintFor(n)))
-			case bOK && !eOK && plugin:
-				// Allowed after its logout: the way out the plugin's remedies
-				// name.
 			case bOK && !eOK:
 				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s removed", kind.key, n), clierr.Lead("; use: "), clierr.NewCommand(config.DeleteProfileWords).Arg(n)))
 			case bOK && eOK && !reflect.DeepEqual(b, e) && plugin:
-				offenses = append(offenses, fmt.Sprintf("%s.%s changed; only the exec plugin writes a kubectl login, and config edit can only remove it", kind.key, n))
+				offenses = append(offenses, clierr.Text(fmt.Sprintf("%s.%s changed; only the exec plugin writes a kubectl login", kind.key, n),
+					clierr.Lead("; remove it with: "), config.PluginLoginRemoval(n)))
 			case bOK && eOK && !reflect.DeepEqual(b, e):
 				meaning := ""
 				if !caFileSaid {

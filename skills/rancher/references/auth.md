@@ -100,8 +100,7 @@ with the keychain reachable, then run the command again.
   credential helper is refused while the directory has any other profile or
   kubectl login, logged in or not, since the helper may answer for any of
   them: use a different `--config` for the helper, or remove those profiles
-  with `rancher auth delete-profile` and those kubectl logins with `rancher
-  auth logout`, then `rancher config edit`.
+  and kubectl logins with `rancher auth delete-profile`.
   `CREDENTIAL_TRANSITION_INCOMPLETE` (exit 3, retryable) means an earlier
   change has work left: the message names the step and why it could not
   finish; resolve that, then run the command again.
@@ -198,14 +197,12 @@ different actor for a different purpose:
   config.yaml alone cannot reveal an env-supplied store or diagnose a
   misconfigured completion timeout. `config edit` opens the config in
   `$VISUAL`/`$EDITOR` on a temp copy and validates it before writing back;
-  it refuses a `version` other than 2, adding or removing a profile, adding a
-  kubectl login, and changing the fields of either, `defaultProfile` or
-  `credentialStore` - use `auth login`, `auth set-server-ca`,
-  `auth delete-profile`, `auth set-default-profile` and `auth login --credential-store` for
-  those - so it is for settings such as `readOnly` and `completion`, and it
-  removes a kubectl login under `pluginLogins` after `auth logout` of it (the
-  logout deletes its stored credential and cache records; the removal before
-  it is refused); needs a TTY and `$VISUAL`/`$EDITOR` set.
+  it refuses a `version` other than 2, adding, changing or removing a profile or
+  a kubectl login, and changing `defaultProfile` or `credentialStore` - use
+  `auth login`, `auth set-server-ca`, `auth delete-profile`,
+  `auth set-default-profile` and `auth login --credential-store` for those - so
+  it is for settings such as `readOnly` and `completion`; needs a TTY and
+  `$VISUAL`/`$EDITOR` set.
 
 - **Token commands - local vs. server:**
 

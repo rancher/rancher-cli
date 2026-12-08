@@ -202,9 +202,7 @@ func pluginEntriesError(server string, names []string, cfg *config.Config, ident
 		login := NoTerminalLogin(cfg, "", user.clusterID, url, user.caSource, user.caFrom, false)
 		msg += "; " + login.Instruction("to log in to a new profile for "+clierr.ShellQuote(url)+", "+piped)
 	}
-	removal := clierr.NewSequence().
-		Then("", clierr.NewCommand("auth logout").Placeholder("<name>")).
-		Then("then remove that kubectl login under pluginLogins with: ", clierr.NewCommand(config.EditWords))
+	removal := clierr.NewCommand(config.DeleteProfileWords).Placeholder("<name>")
 	msg = clierr.Text(msg+"; or keep one: for each other kubectl login", clierr.Lead(" run "), removal)
 	return withMarker(clierr.New(clierr.CodeAmbiguousSelection, clierr.NoteOnce(msg)).WithCandidates(cands).WithCause(errLookupRefused).WithHintCommand(hint), errNoFixInKubeconfig)
 }

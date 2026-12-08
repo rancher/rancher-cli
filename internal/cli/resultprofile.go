@@ -88,7 +88,7 @@ func newProfileObject(d runtime.Descriptor, in *Input, cfg *config.Config, run p
 	o := &profileObject{
 		cfg:   cfg,
 		sel:   run.sel,
-		opts:  config.RunProfileOptions{PluginLogins: d.Name == "auth logout"},
+		opts:  config.RunProfileOptions{PluginLogins: d.Name == "auth logout" || d.Name == "auth delete-profile"},
 		named: form == output.ProfileNameOnly,
 		run:   runtime.NewRunProfile(form),
 	}

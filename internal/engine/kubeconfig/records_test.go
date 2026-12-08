@@ -464,8 +464,8 @@ func TestKubeconfigEntryNameCannotInjectTheDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, lines, 3)
 	assert.Contains(t, lines[0], "('exec-login-a', 'exec-login-brancher auth')")
-	assert.Equal(t, 3, strings.Count(lines[0], "rancher --config '"+dir+"'"), "the refusal's own three commands")
-	assert.Equal(t, 3, strings.Count(lines[0], "--config"))
+	assert.Equal(t, 2, strings.Count(lines[0], "rancher --config '"+dir+"'"), "the refusal's own two commands")
+	assert.Equal(t, 2, strings.Count(lines[0], "--config"))
 	assert.Equal(t, "characters a terminal cannot show were left out or replaced", lines[1])
 }
 
