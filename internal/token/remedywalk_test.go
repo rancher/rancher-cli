@@ -185,6 +185,26 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 		add("another owner's plugin login entry, no cluster"+name, unscoped.entryOwnerRefused(cfg, "exec-login-r.ex", "u-other", true, true))
 	}
 
+	// These refusals carry a hint with no command; the rows take the message
+	// alone, and each message names a command, the one that turns token reuse
+	// off or the one that revokes a token the failed revoke left behind.
+	addMessage := func(name string, err error) {
+		ce, ok := errors.AsType[*clierr.Error](err)
+		require.True(t, ok, name)
+		require.Contains(t, ce.Message, "rancher", name)
+		texts[name+" message"] = ce.Message
+	}
+	long := strings.Repeat("c", 300)
+	addMessage("a kubectl login refused for a user id config.yaml cannot record", unrecordableLogin(config.RecordableServerTextError("user id", long)))
+	addMessage("a kubectl login refused for a token name config.yaml cannot record", unrecordableLogin(config.RecordableServerTextError("token name", long)))
+	addMessage("a kubectl login refused for a token expiry config.yaml cannot record", unrecordableLogin(config.RecordableServerTextError("token expiry", long)))
+	unrecordable := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}, UserID: "u-abc12", AuthConfig: long}
+	unrecordableGone := &freshToken{create: unrecordable, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultFailed, Error: "500"} }}
+	recorded := userCheck{userID: "u-abc12", authConfig: "corp-ldap", clusterID: "c-1", serverID: "https://r.example.com"}
+	addMessage("a created token whose auth config config.yaml cannot record", recorded.refuseUnrecordableAuthConfig(t.Context(), unrecordable, unrecordableGone))
+	addMessage("a created token made through an auth config config.yaml cannot record, an entry that records one",
+		recorded.refuseOtherAuthConfig(t.Context(), cfg, unrecordable, unrecordableGone, storedCredential{name: "prod", entry: cfg.Entry("prod")}))
+
 	rec := config.SupersededToken{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc"}}
 	texts["a superseded token that was kept"] = keptWarning(rec, "https://r.example.com", "the server refused")
 	text, hint := ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}}, "prod", "m", true)

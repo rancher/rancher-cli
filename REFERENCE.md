@@ -361,13 +361,25 @@ server URL with different users. Kubectl logins are stored apart, under
   the server reports none; `--from-helper` never clears it. A kubectl login
   records none. The login name is display text: no command compares it or
   uses it to find a profile.
-- The user id, the auth config and the login name are recorded only when each
-  is at most 256 bytes and has no character that cannot be shown (a control
-  or format character, a line or paragraph separator, invalid UTF-8). A login
-  name that fails this is not recorded. The login is refused with
-  `VALIDATION` when the user id or auth config fails this: nothing is stored,
-  the message shows the start of the value and its length, and the token the
-  login created is revoked.
+- The user id, the auth config, the login name, the name of the login's token
+  and its expiry are recorded only when each is at most 256 bytes and has no
+  character that cannot be shown (a control or format character, a line or
+  paragraph separator, invalid UTF-8). A token with no expiry records none.
+  A login name that fails this is not recorded. The login is refused with
+  `VALIDATION` when the user id, auth config, token name or token expiry
+  fails this: nothing is stored, the message shows the start of the value and
+  its length, and the token the login created is revoked. A kubectl login is
+  refused the same way: it revokes the tokens it created, and its message tells
+  you to turn token reuse off with `rancher config set-token-reuse off`. A
+  kubectl call with `--user-id` and `--auth-provider` is also refused with
+  `VALIDATION` when it uses a profile or kubectl login that records a user and
+  no auth config, and the token the call creates names an auth config that fails
+  this. The token is revoked, nothing is recorded, and the message says to leave
+  `--auth-provider` out of the exec block. An error shows no token expiry that
+  fails this. A token name that fails it is shown escaped, with its length, and
+  cut to at most its first 64 bytes when it is longer. When such a token could
+  not be revoked, the message gives its name as shown and the command that lists
+  tokens, or the marker in its description.
 - `rancher auth login <name> --url <url> --from-helper` is for a credential
   helper that cannot store (it responds to `store` with `unsupported`): it
   reads the credential the helper has for the profile at that URL, asks the
@@ -5013,7 +5025,13 @@ token; one left on the removed profile is `manual`, with its `recovery`.
 record's `tokenRef`, or `-`. In JSON a record adds `tokenRef` (`{kind, name}`),
 `tokenUserId` and `tokenAuthConfig` when present. The exec plugin records them
 only for a token it created in the same call, never for the stored login it
-hands out as is on a Rancher without `ext.cattle.io` tokens.
+hands out as is on a Rancher without `ext.cattle.io` tokens. A token name or
+user id that is longer than 256 bytes or has a character that cannot be shown is
+not written to the record, as `tokenRef` or `tokenUserId`. The record still
+stores the whole bearer, which has the token name in it (`ext/<name>:<secret>`
+for an ext token, `<name>:<secret>` for a v3 token). A record with no `tokenRef`
+is deleted without revoking its token; the token keeps working until it expires
+or is deleted.
 
 An `auth login`, the exec plugin's own sign-in or a config change can leave a
 cached kubectl credential that the exec plugin no longer serves to any kubectl

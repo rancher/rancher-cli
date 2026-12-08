@@ -309,10 +309,11 @@ func signInForClusterToken(ctx context.Context, client *http.Client, input *logi
 
 // legacyFallbackNotice explains why the login token itself is being stored,
 // named by noun (TokenFate.LoginTokenNoun): this Rancher does not serve the
-// ext token store the derived token would come from.
+// ext token store the derived token would come from. An expiry that fails
+// config.RecordableServerText is left out.
 func legacyFallbackNotice(noun, expiresAt string) clierr.Filtered {
 	note := clierr.Plain(fmt.Sprintf("this Rancher does not serve ext.cattle.io (requires Rancher >= %s, the supported minimum); storing the %s directly", config.MinRancherVersion, noun))
-	if expiresAt != "" {
+	if expiresAt != "" && config.RecordableServerText(expiresAt) {
 		note = note.AppendString(" (expires ").Append(output.FilterValue(expiresAt)).AppendString(")")
 	}
 	return note

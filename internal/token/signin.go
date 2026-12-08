@@ -185,6 +185,7 @@ func failSignInAcquire(ae *AcquireError) error {
 // a token for Rancher itself, which the recovery calls a token.
 func failSignIn(primary error, stage clierr.LoginStage, marker string, login, cluster *clierr.TokenFate, userID, retry, clusterName string) *clierr.Error {
 	ce, pf := primaryOf(primary)
+	login, cluster = shownFate(login), shownFate(cluster)
 	d := clierr.LoginFailureDetails{Primary: pf, Stage: stage, OperationMarker: marker,
 		SessionToken: login, ClusterToken: cluster, Recovery: signInRecovery(login, cluster, marker, userID, retry, clusterName)}
 	return compose(ce, d)
@@ -267,7 +268,7 @@ func signInWho(userID string) (who, as string) {
 	if userID == "" {
 		return "the user who signed in", "that user"
 	}
-	user := "user " + clierr.ShellQuote(clierr.IDText(userID))
+	user := "user " + shownUserID(userID)
 	return user, user
 }
 
@@ -276,20 +277,32 @@ func signInWho(userID string) (who, as string) {
 // runs it, so it is valid as written for that person: a v3 token is an
 // administrator's to delete, an ext token its owner's, from a directory
 // signed in as that owner. userID is the owner as the cluster token's create
-// named it; "" when unknown. marker finds a token whose name is unknown.
+// named it; "" when unknown. marker finds a token whose name is unknown. A
+// name or an expiry that fails config.RecordableServerText is not shown whole:
+// the token is found in the list by the start of its name, and the expiry is
+// left out.
 func signInLeftover(f clierr.TokenFate, userID, marker string) string {
 	who, as := signInWho(userID)
+	if !config.RecordableServerText(f.ExpiresAt) {
+		f.ExpiresAt = ""
+	}
+	find := ""
 	switch {
-	case f.Ref != nil && f.Ref.Kind == clierr.TokenKindV3:
+	case f.Ref != nil && !config.RecordableServerText(f.Ref.Name):
+		find = "delete the one named " + config.ShownServerText(f.Ref.Name)
+	case f.Ref == nil && f.Marked:
+		find = fmt.Sprintf("delete the one whose description carries %q", "[op:"+marker+"]")
+	}
+	switch {
+	case find == "" && f.Ref != nil && f.Ref.Kind == clierr.TokenKindV3:
 		return v3AdminRemedy(*f.Ref, f.ExpiresAt)
-	case f.Ref != nil:
+	case find == "" && f.Ref != nil:
 		expires := ""
 		if f.ExpiresAt != "" {
 			expires = "; or it expires at " + f.ExpiresAt
 		}
 		return clierr.Text(who+" can delete it from a directory signed in as "+as, clierr.Lead("; run: "), clierr.Revoke(*f.Ref), expires)
-	case f.Marked:
-		find := fmt.Sprintf("delete the one whose description carries %q", "[op:"+marker+"]")
+	case find != "":
 		var lists []string
 		if f.Kind != clierr.TokenKindV3 {
 			lists = append(lists, clierr.Text(who+" can list tokens from a directory signed in as "+as, clierr.Lead("; list them with: "), clierr.NewCommand("get tokens"), "; then "+find))
@@ -325,8 +338,8 @@ func signInRevokedClause(subject string, ref *TokenRef, out RevokeOutcome, lefto
 		return subject + " could not be identified; it was not revoked"
 	}
 	cause := ""
-	if out.Error != "" {
-		cause = " (" + out.Error + ")"
+	if e := shownOutcome(out).Error; e != "" {
+		cause = " (" + e + ")"
 	}
 	return subject + " could not be revoked" + cause + "; " + leftover
 }
@@ -339,15 +352,26 @@ func SessionTokenFate(cred LoginCredential) *clierr.TokenFate {
 		cred.SessionCreatedAt, cred.SessionExpiresAt, cred.SessionTokenCleanup, cred.SessionTokenSearch)
 }
 
+// ShownFate is f as a message or a result reports it, whatever the token's
+// name, expiry or revoke error: see shownFate.
+func ShownFate(f *clierr.TokenFate) *clierr.TokenFate { return shownFate(f) }
+
 // LoginTokenWarning is the warning for the token a login created and could
 // not delete, which outlives the login that succeeded: the token, why the
-// delete failed, and recovery(f), how it ends. The token is named as f says
-// (LoginTokenNoun). It reports false when f names no token whose delete
-// failed.
+// delete failed, and the text recovery returns, how it ends. The token is
+// named as f says (LoginTokenNoun). It reports false when f names no token
+// whose delete failed. A name, an expiry or a revoke error that config.yaml
+// could not record is shown as shownFate shows it: the name cut with its
+// length, and recovery gets the fate as shown.
 func LoginTokenWarning(f *clierr.TokenFate, recovery func(clierr.TokenFate) string) (string, bool) {
 	if f == nil || f.Ref == nil || f.Cleanup == nil || f.Cleanup.Result != clierr.ResultFailed {
 		return "", false
 	}
+	shown := shownFate(f)
+	name := f.Ref.String()
+	if !config.RecordableServerText(f.Ref.Name) {
+		name = string(f.Ref.Kind) + "/" + config.ShownServerText(f.Ref.Name)
+	}
 	return fmt.Sprintf("the transient %s %s created by this login could not be revoked (%s); %s",
-		f.LoginTokenNoun(), f.Ref.String(), f.Cleanup.Error, recovery(*f)), true
+		f.LoginTokenNoun(), name, shown.Cleanup.Error, recovery(*shown)), true
 }

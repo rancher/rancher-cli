@@ -88,8 +88,8 @@ var pluginErrorRows = []pluginErrorRow{
 	{clierr.CodeLoginIncomplete, "a login that ended before it was stored", "the login is repeated; no argument changes it", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeCapabilityUnsupported, "an auth config this CLI cannot sign in with, or a Rancher too old for token reuse",
 		"a terminal does not make the auth config usable and the server's version is not the exec block's", unsupportedOrMarked},
-	{clierr.CodeValidation, "the plugin cannot name its login entry for this server (a name too long, or a host the name cannot hold), or the CA file a server entry saves cannot be read, or the profiles at the server hold different CAs, or a config.yaml whose `version` is present and is not an integer, that has a name under the key of the other kind (`profiles`, `pluginLogins`), or that still has `servers` or `currentServer`, or a credentials.yaml whose `version` is not an integer or that has a name under the key of the other kind",
-		"the entry's name is derived from the server's address; the CA path, the CAs of the profiles, the `version` line and the keys are in config.yaml or credentials.yaml; the exec block changes none of them", hasMarker(errNoFixInKubeconfig)},
+	{clierr.CodeValidation, "the plugin cannot name its login entry for this server (a name too long, or a host the name cannot hold), or the CA file a server entry saves cannot be read, or the profiles at the server hold different CAs, or a config.yaml whose `version` is present and is not an integer, that has a name under the key of the other kind (`profiles`, `pluginLogins`), or that still has `servers` or `currentServer`, or a credentials.yaml whose `version` is not an integer or that has a name under the key of the other kind, or the server returned, in a sign-in by the exec plugin, a user id, auth config, token name or token expiry that config.yaml cannot record",
+		"the entry's name is derived from the server's address; the CA path, the CAs of the profiles, the `version` line and the keys are in config.yaml or credentials.yaml; the exec block changes none of them, or of the values the server returns in a sign-in; turning token reuse off is a rancher command", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeAmbiguousSelection, "several plugin logins record one user", "choosing among them takes a rancher command; no argument of the exec block picks one", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeConfigVersion, "an identity record the plugin login reads before its sign-in (under the name it would write, of the plugin login it refreshes, or of another login on a credential store change) was written by another version",
 		"the newer build is the remedy; no argument of the exec block changes it", identityRecordVersionRefusal},
@@ -425,6 +425,8 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 	noTerminalRow := func(err error, c noTerminalCall) error { return cmd.withNoTerminalRemedies(err, call(c)) }
 	byUser := userCheck{userID: "u-other", entry: "prod", entryUser: user, clusterID: clusterID, serverID: serverURL}
 	byEntry := userCheck{entry: "prod", entryUser: user, clusterID: clusterID, serverID: serverURL}
+	unrecordable := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}, UserID: user, AuthConfig: strings.Repeat("c", 300)}
+	unrecordableGone := &freshToken{create: unrecordable, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultRevoked} }}
 
 	type row struct {
 		name  string
@@ -509,6 +511,17 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig},
 		{name: "a stored login the server rejected", err: withMarker(clierr.New(clierr.CodeAuth, "rejected").WithCause(errStoredCredentialRejected), errNoFixInKubeconfig),
 			code: clierr.CodeAuth, class: clierr.ClassNoFixInKubeconfig},
+		{name: "a kubectl login whose user id config.yaml cannot record", err: unrecordableLogin(config.RecordableServerTextError("user id", strings.Repeat("u", 300))),
+			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"turn token reuse off with: rancher config set-token-reuse off"}},
+		{name: "a kubectl login whose token name config.yaml cannot record", err: unrecordableLogin(config.RecordableServerTextError("token name", strings.Repeat("t", 300))),
+			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"turn token reuse off with: rancher config set-token-reuse off"}},
+		{name: "a kubectl login whose token expiry config.yaml cannot record", err: unrecordableLogin(config.RecordableServerTextError("token expiry", "2030-01-01\n")),
+			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"turn token reuse off with: rancher config set-token-reuse off"}},
+		{name: "a token from a stored login whose auth config config.yaml cannot record", err: userCheck{userID: user, authConfig: "corp-ldap", clusterID: clusterID}.refuseUnrecordableAuthConfig(t.Context(), unrecordable, unrecordableGone),
+			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "leave --auth-provider out of the exec block"},
+		{name: "a token from a stored login made through an auth config config.yaml cannot record, an entry that records one",
+			err:  userCheck{userID: user, authConfig: "corp-ldap", clusterID: clusterID}.refuseOtherAuthConfig(t.Context(), &config.Config{}, unrecordable, unrecordableGone, storedCredential{name: "prod"}),
+			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "leave --auth-provider out of the exec block"},
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {

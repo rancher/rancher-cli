@@ -251,13 +251,27 @@ func revokedClause(subject string, ref *TokenRef, out RevokeOutcome) string {
 		return subject + " could not be identified; it was not revoked"
 	}
 	cause := ""
-	if out.Error != "" {
-		cause = " (" + out.Error + ")"
+	if e := shownOutcome(out).Error; e != "" {
+		cause = " (" + e + ")"
+	}
+	if !config.RecordableServerText(ref.Name) {
+		return subject + " could not be revoked" + cause + "; " + nameNotRecordable(*ref)
 	}
 	if ref.Kind == TokenKindV3 {
 		return subject + " could not be revoked" + cause + "; " + v3AdminRemedy(*ref, "")
 	}
 	return clierr.Text(subject+" could not be revoked"+cause, clierr.Lead("; revoke it with: "), clierr.Revoke(*ref))
+}
+
+// nameNotRecordable says how to find a token whose name fails
+// config.RecordableServerText: its name is shown cut, and the list contains it.
+// The command that lists the tokens is an administrator's for a v3 token.
+func nameNotRecordable(ref TokenRef) string {
+	shown := "its name is " + config.ShownServerText(ref.Name)
+	if ref.Kind == TokenKindV3 {
+		return clierr.Text(shown, clierr.Lead("; an administrator can find it with: "), clierr.NewCommand("get management-tokens"))
+	}
+	return clierr.Text(shown, clierr.Lead("; find it with: "), clierr.NewCommand("get tokens"))
 }
 
 // revokeRefused revokes a token the call created and refused to hand
@@ -273,7 +287,7 @@ func revokeRefused(ctx context.Context, fresh *freshToken) RevokeOutcome {
 // a cancelled wait for the direct endpoint reports it in.
 func fateDetails(fresh *freshToken, out RevokeOutcome) directWaitDetails {
 	c := fresh.create
-	return directWaitDetails{Fate: &clierr.TokenFate{Outcome: c.Outcome, Kind: c.Kind, Ref: c.Ref, Marked: c.Marked, CreatedAt: c.CreatedAt, Cleanup: &out},
+	return directWaitDetails{Fate: shownFate(&clierr.TokenFate{Outcome: c.Outcome, Kind: c.Kind, Ref: c.Ref, Marked: c.Marked, CreatedAt: c.CreatedAt, Cleanup: &out}),
 		unscoped: c.ClusterName == ""}
 }
 
@@ -292,7 +306,7 @@ func (u userCheck) checkCreatedOwner(ctx context.Context, cfg *config.Config, cr
 			revokedClause("the token", created.Ref, out)).WithDetails(fateDetails(fresh, out)), errNoFixInKubeconfig)
 	}
 	text, hint := u.relogin(cfg, sc.name, sc.entry.Provenance == clierr.ProvenanceExecLogin)
-	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce("the stored login of "+config.EntryLabel(sc.name)+" belongs to Rancher user "+clierr.ShellQuote(clierr.IDText(created.UserID))+
+	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce("the stored login of "+config.EntryLabel(sc.name)+" belongs to Rancher user "+shownUserID(created.UserID)+
 		", not to "+clierr.ShellQuote(u.userID)+", which this exec block names with --user-id; "+
 		revokedClause("the token created from it", created.Ref, out)+"; "+text)).WithHintCommand(hint).WithDetails(fateDetails(fresh, out)), errAfterLogin)
 }
@@ -309,15 +323,40 @@ func (u userCheck) refuseNoAuthConfig(ctx context.Context, created CreateResult,
 
 // refuseOtherAuthConfig is the refusal of a token created from a stored
 // login that was made through another auth config than the call's: the token
-// is revoked, with the stored login as bearer, and the way on is a login of
-// that entry through the call's auth config.
+// is revoked, with the stored login as bearer, and the remedy is a login of
+// that entry through the call's auth config. When the auth config the token
+// names fails config.RecordableServerText, the message shows it as
+// config.ShownServerText does, and no login of that entry through the call's
+// auth config can succeed, since auth login refuses the same response; the
+// remedy is an exec block without --auth-provider.
 func (u userCheck) refuseOtherAuthConfig(ctx context.Context, cfg *config.Config, created CreateResult, fresh *freshToken, sc storedCredential) error {
 	out := revokeRefused(ctx, fresh)
+	if !config.RecordableServerText(created.AuthConfig) {
+		return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce("the token created from the stored login of "+config.EntryLabel(sc.name)+
+			" was made through auth config "+config.ShownServerText(created.AuthConfig)+", not "+clierr.ShellQuote(u.authConfig)+
+			", which this exec block names with --auth-provider; "+revokedClause("the token", created.Ref, out)+
+			"; to use kubectl with this login, leave --auth-provider out of the exec block")).
+			WithDetails(fateDetails(fresh, out)), errFixInKubeconfig)
+	}
 	text, hint := u.authConfigRemedy(cfg, sc.name, sc.entry.Provenance == clierr.ProvenanceExecLogin)
 	return withMarker(clierr.New(clierr.CodeAuth, clierr.NoteOnce("the token created from the stored login of "+config.EntryLabel(sc.name)+
 		" was made through auth config "+clierr.ShellQuote(created.AuthConfig)+", not "+clierr.ShellQuote(u.authConfig)+
 		", which this exec block names with --auth-provider; "+revokedClause("the token", created.Ref, out)+"; "+text)).
 		WithHintCommand(hint).WithDetails(fateDetails(fresh, out)), errAfterLogin)
+}
+
+// refuseUnrecordableAuthConfig is the refusal of a token created from a
+// stored login whose entry records no auth config, for a call with an auth
+// config, when the create response named an auth config config.yaml cannot
+// record: the token is revoked, with the stored login as bearer, and nothing
+// is recorded. --auth-provider takes only an object name, and no object name
+// can match that response; an exec block without it gets the token, checked
+// against --user-id alone.
+func (u userCheck) refuseUnrecordableAuthConfig(ctx context.Context, created CreateResult, fresh *freshToken) error {
+	out := revokeRefused(ctx, fresh)
+	ce := clierr.From(config.RecordableServerTextError("auth config", created.AuthConfig))
+	return withMarker(ce.WithMessage(clierr.NoteOnce(ce.Message+"; "+revokedClause("the token", created.Ref, out)+
+		"; to use kubectl with this login, leave --auth-provider out of the exec block")).WithDetails(fateDetails(fresh, out)), errFixInKubeconfig)
 }
 
 // noOwnerWithoutExtTokens is the refusal of a call with --user-id on a
@@ -424,7 +463,7 @@ func (u userCheck) checkSignInOwner(ctx context.Context, client *http.Client, ba
 		return u.checkSignInAuthConfig(ctx, created, fresh)
 	}
 	out := revokeRefused(ctx, fresh)
-	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made as Rancher user "+clierr.ShellQuote(clierr.IDText(owner))+", and "+u.userNamedBy(want)+"; "+
+	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made as Rancher user "+shownUserID(owner)+", and "+u.userNamedBy(want)+"; "+
 		signInRevokedClause("the token it created", created.Ref, out, fresh.leftover())+"; "+u.signInAs(want)).
 		WithDetails(fateDetails(fresh, out)), errFixInKubeconfig)
 }
@@ -473,9 +512,29 @@ func (u userCheck) checkSignInAuthConfig(ctx context.Context, created CreateResu
 		return withMarker(clierr.New(clierr.CodeAuth, "the token create response of the sign-in named no auth config; it cannot be checked against "+u.authConfigChecked()+"; "+revoked).
 			WithDetails(fateDetails(fresh, out)), errNoFixInKubeconfig)
 	}
-	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+clierr.ShellQuote(created.AuthConfig)+", not "+clierr.ShellQuote(want)+
+	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+shownAuthConfig(created.AuthConfig)+", not "+clierr.ShellQuote(want)+
 		u.authConfigSource()+"; "+revoked+"; "+u.signInPageChoice()).
 		WithDetails(fateDetails(fresh, out)), errFixInKubeconfig)
+}
+
+// shownAuthConfig is an auth config the server named, as a refusal shows it:
+// quoted when config.RecordableServerText accepts it, else as
+// config.ShownServerText cuts and escapes it.
+func shownAuthConfig(authConfig string) string {
+	if config.RecordableServerText(authConfig) {
+		return clierr.ShellQuote(authConfig)
+	}
+	return config.ShownServerText(authConfig)
+}
+
+// shownUserID is a user id the server named, as a refusal shows it: quoted and
+// escaped when config.RecordableServerText accepts it, else as
+// config.ShownServerText cuts and escapes it.
+func shownUserID(userID string) string {
+	if config.RecordableServerText(userID) {
+		return clierr.ShellQuote(clierr.IDText(userID))
+	}
+	return config.ShownServerText(userID)
 }
 
 // authConfigChecked names what a sign-in's auth config is checked against:
@@ -508,7 +567,7 @@ func (u userCheck) pluginSignInRefused(owner string) *clierr.Error {
 	if owner == "" {
 		return withMarker(clierr.New(clierr.CodeAuth, "the tokens the sign-in created named no owner; the sign-in cannot be checked against "+u.checkedAgainst()+"; nothing was stored"), errNoFixInKubeconfig)
 	}
-	msg := "the sign-in was made as Rancher user " + clierr.ShellQuote(clierr.IDText(owner)) + ", and " + u.userNamedBy(u.want()) + "; nothing was stored; " + u.signInAs(u.want())
+	msg := "the sign-in was made as Rancher user " + shownUserID(owner) + ", and " + u.userNamedBy(u.want()) + "; nothing was stored; " + u.signInAs(u.want())
 	return withMarker(clierr.New(clierr.CodeAuth, msg), errFixInKubeconfig)
 }
 
@@ -521,6 +580,6 @@ func (u userCheck) pluginAuthConfigRefused(named string) *clierr.Error {
 	if named == "" {
 		return withMarker(clierr.New(clierr.CodeAuth, "the tokens the sign-in created named no auth config; they cannot be checked against "+u.authConfigChecked()+"; nothing was stored"), errNoFixInKubeconfig)
 	}
-	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+clierr.ShellQuote(named)+", not "+clierr.ShellQuote(u.wantAuthConfig())+
+	return withMarker(clierr.New(clierr.CodeAuth, "the sign-in was made through auth config "+shownAuthConfig(named)+", not "+clierr.ShellQuote(u.wantAuthConfig())+
 		u.authConfigSource()+"; nothing was stored; "+u.signInPageChoice()), errFixInKubeconfig)
 }

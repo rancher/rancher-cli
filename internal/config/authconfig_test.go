@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -353,14 +354,17 @@ func TestRecordAuthConfigWritesOnlyThatFieldOfThatEntry(t *testing.T) {
 }
 
 // TestRecordAuthConfigIsSkippedWhenAnyGuardFails asserts the write runs only
-// when the entry's cache binding id in the config under the lock is the one
-// the call's load showed, the load did not show its cache writes paused, the
-// binding passes the store check, the entry still records no auth config and
-// still records an owner, and the config lock is free to take at once: every
-// other state writes nothing and says nothing.
+// when the auth config passes RecordableServerText, the entry's cache binding
+// id in the config under the lock is the one the call's load showed, the load
+// did not show its cache writes paused, the binding passes the store check,
+// the entry still records no auth config and still records an owner, and the
+// config lock is free to take at once: every other state writes nothing and
+// says nothing.
 func TestRecordAuthConfigIsSkippedWhenAnyGuardFails(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		// value is the auth config to record; "" records corp-ldap.
+		value string
 		// mutate changes the directory before the binding is loaded.
 		mutate func(*Config)
 		// after changes it between the load and the write.
@@ -429,6 +433,10 @@ func TestRecordAuthConfigIsSkippedWhenAnyGuardFails(t *testing.T) {
 			return func() { close(release); <-done }
 		}},
 		{name: "the config lock is skipped by the environment", env: map[string]string{EnvConfigNoLock: "1"}},
+		{name: "an auth config of 257 bytes", value: strings.Repeat("c", MaxRecordedServerText+1)},
+		{name: "an auth config with a newline", value: "corp\nldap"},
+		{name: "an auth config with a line separator", value: "corp-ldap\u2028"},
+		{name: "an auth config that is not valid UTF-8", value: "corp-\xff"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, b := recordFixture(t, tc.mutate)
@@ -445,7 +453,11 @@ func TestRecordAuthConfigIsSkippedWhenAnyGuardFails(t *testing.T) {
 			if loaded, err := Load(FilePath(dir)); err == nil {
 				was = loaded.Entry("prod").AuthConfig
 			}
-			got, wrote := b.RecordAuthConfig(dir, "prod", "corp-ldap")
+			value := tc.value
+			if value == "" {
+				value = "corp-ldap"
+			}
+			got, wrote := b.RecordAuthConfig(dir, "prod", value)
 			assert.False(t, wrote)
 			assert.Equal(t, b, got, "the binding is as it was")
 			if loaded, err := Load(FilePath(dir)); err == nil {
@@ -453,6 +465,16 @@ func TestRecordAuthConfigIsSkippedWhenAnyGuardFails(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRecordAuthConfigWritesAnAuthConfigOf256Bytes asserts the longest auth
+// config RecordableServerText passes is written.
+func TestRecordAuthConfigWritesAnAuthConfigOf256Bytes(t *testing.T) {
+	dir, b := recordFixture(t, nil)
+	value := strings.Repeat("c", MaxRecordedServerText)
+	_, wrote := b.RecordAuthConfig(dir, "prod", value)
+	require.True(t, wrote)
+	assert.Equal(t, value, recordedAuthConfig(t, dir))
 }
 
 // TestRecordAuthConfigTriesTheLockOnceAndNeverWaits asserts a busy config

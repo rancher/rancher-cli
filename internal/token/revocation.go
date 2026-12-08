@@ -662,7 +662,7 @@ func (d *Deletion) Settle(ctx context.Context) []string {
 			if stamp[it.entry] == nil {
 				stamp[it.entry] = map[TokenRef]clierr.RevokeOutcome{}
 			}
-			stamp[it.entry][*it.ref] = clierr.RevokeOutcome{Result: it.outcome.Result, Error: it.outcome.Error}
+			stamp[it.entry][*it.ref] = lastAttemptOf(it.outcome.Result, it.outcome.Error)
 		}
 	}
 	if len(remove) == 0 && len(stamp) == 0 {

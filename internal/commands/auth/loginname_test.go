@@ -382,7 +382,7 @@ func TestALoginWhoseUserIDOrAuthConfigCannotBeRecordedIsRefused(t *testing.T) {
 					shown = shown[:len(shown)-1]
 				}
 			}
-			require.ErrorContains(t, ce, "the server returned a "+tc.field+" that config.yaml cannot record: "+clierr.IDText(shown)+" ("+strconv.Itoa(len(tc.value))+" bytes")
+			require.ErrorContains(t, ce, "the server returned "+map[string]string{"user id": "a ", "auth config": "an "}[tc.field]+tc.field+" that config.yaml cannot record: "+clierr.IDText(shown)+" ("+strconv.Itoa(len(tc.value))+" bytes")
 			if len(tc.value) > 64 {
 				require.ErrorContains(t, ce, ", the first "+strconv.Itoa(len(shown))+" bytes shown); nothing was stored")
 			}

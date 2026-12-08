@@ -251,7 +251,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		if recorded == "" {
 			recorded = ct.AuthConfig
 		}
-		out, perr := config.PersistLoginCredential(ctx, t.dir, config.PersistLoginInput{
+		persist, berr := config.PersistLoginInput{
 			Name: entry, CollisionSuffix: true, CanonicalURL: in.serverID, CA: ca, SignedInWithSkipVerify: skippedVerify,
 			Provenance: clierr.ProvenanceExecLogin, TokenRef: cred.Ref, TokenUserID: owner, TokenAuthConfig: recorded,
 			Bearer: cred.Token, ExpiresAt: cred.ExpiresAt,
@@ -259,7 +259,15 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 			Policy: decision.Policy, ObservedDeclaration: cfg.CredentialStore,
 			Declaration: config.DeclarationFor(cfg.CredentialStore, "", decision.Policy),
 			OpenStore:   t.loginStoreOpener(),
-		})
+		}.WithRecordableServerText()
+		if berr != nil {
+			// A new sign-in gets the same response; the recovery does not
+			// suggest a new login.
+			st.ClusterToken = clusterTokenFate(ctx, ct, cred)
+			st.NoLoginAgain = true
+			return FailLogin(unrecordableLogin(berr), clierr.StageCommit, st, cred, entry)
+		}
+		out, perr := config.PersistLoginCredential(ctx, t.dir, persist)
 		st.Warnings = append(st.Warnings, out.Warnings...)
 		st.Config, st.Commit, st.ConfigRecovery, st.CompensationError = out.ConfigState, out.Commit, out.ConfigRecovery, out.CompensationError
 		if perr != nil {
@@ -338,6 +346,18 @@ func (u userCheck) entryNameCharacters(cfg *config.Config, p config.NameProblem)
 		why = fmt.Sprintf("the server URL's host holds U+%04X, which is removed when a name is printed", p.Rune)
 	}
 	return withMarker(clierr.New(clierr.CodeValidation, why+"; the exec plugin cannot create a kubectl login for it; <url> stands for the server's address; "+remedy), errNoFixInKubeconfig)
+}
+
+// unrecordableLogin is the refusal of a sign-in by the exec plugin whose user
+// id, auth config, token name or token expiry config.yaml cannot record: the
+// text of config.RecordableServerTextError, then how to get kubectl a token
+// for this server until the server returns a value that can be recorded.
+// With token reuse off the plugin signs in for each cluster and records none
+// of them in config.yaml.
+func unrecordableLogin(err error) error {
+	ce := clierr.From(err)
+	return withMarker(ce.WithMessage(clierr.Text(ce.Message+"; to use kubectl with this server until the administrator fixes it, turn token reuse off",
+		clierr.Lead(" with: "), clierr.NewCommand(config.TokenReuseOffWords))), errNoFixInKubeconfig)
 }
 
 // freshCredentialError names a rejection of the credential this login just

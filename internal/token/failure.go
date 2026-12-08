@@ -114,6 +114,45 @@ func FateOf(outcome clierr.CreateOutcome, kind clierr.TokenKind, ref *clierr.Tok
 	return f
 }
 
+// shownFate is f as an error reports it. A token whose name fails
+// config.RecordableServerText is left out of the fate and of its cleanup
+// outcome, and an expiry that fails it is left out. No server text that
+// config.yaml cannot record reaches an error, whatever the revoke responded
+// with. The recovery then names the marker in the token's description as the
+// way to find it.
+func shownFate(f *clierr.TokenFate) *clierr.TokenFate {
+	if f == nil {
+		return nil
+	}
+	c := *f
+	if f.Ref != nil && !config.RecordableServerText(f.Ref.Name) {
+		c.Ref = nil
+	}
+	if !config.RecordableServerText(c.ExpiresAt) {
+		c.ExpiresAt = ""
+	}
+	if f.Cleanup != nil {
+		o := shownOutcome(*f.Cleanup)
+		c.Cleanup = &o
+	}
+	return &c
+}
+
+// shownOutcome is o as an error reports it: the outcome of a revoke of a
+// token whose name fails config.RecordableServerText names no token, and the
+// error text of the request shows the name as config.ShownServerText does.
+// Whatever the name, each response in the error text is cut as
+// shownRevokeError cuts it: the DNS names a certificate lists are server
+// text too.
+func shownOutcome(o clierr.RevokeOutcome) clierr.RevokeOutcome {
+	if o.Ref != nil && !config.RecordableServerText(o.Ref.Name) {
+		o.Error = strings.ReplaceAll(o.Error, o.Ref.Name, config.ShownServerText(o.Ref.Name))
+		o.Ref = nil
+	}
+	o.Error = shownRevokeError(o.Error)
+	return o
+}
+
 // sessionRefOf names the session token of a derived credential: its
 // revocation attempt is the only place its name survives.
 func sessionRefOf(cred LoginCredential) *clierr.TokenRef { return cred.SessionTokenCleanup.Ref }
@@ -183,7 +222,7 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 	d.ConfigRecovery = st.ConfigRecovery
 	// The cluster token is revoked by the caller, with the login credential
 	// as bearer, before this call: its fate arrives complete.
-	d.ClusterToken = st.ClusterToken
+	d.ClusterToken = shownFate(st.ClusterToken)
 	// The credential is revoked once: when it was already revoked, that
 	// outcome is the one reported.
 	var dClean clierr.RevokeOutcome
@@ -192,7 +231,8 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 	} else {
 		dClean = cred.Revoke()
 	}
-	d.SessionToken, d.DerivedToken = tokenFatesFrom(cred, dClean)
+	session, derived := tokenFatesFrom(cred, dClean)
+	d.SessionToken, d.DerivedToken = shownFate(session), shownFate(derived)
 	persisted := d.CredentialState == clierr.CredentialCommitted ||
 		d.CredentialState == clierr.CredentialHelperNonAtomic ||
 		d.CredentialState == clierr.CredentialCommittedUncompensatable
@@ -222,10 +262,10 @@ func FailAcquire(ae *AcquireError, server string) error {
 func FailAcquireAgain(ae *AcquireError, server string, again clierr.Command) error {
 	ce, pf := primaryOf(ae.Err)
 	d := clierr.LoginFailureDetails{Primary: pf, Stage: clierr.StageAuthentication, OperationMarker: ae.Marker,
-		SessionToken: FateOf(ae.SessionTokenOutcome, ae.SessionTokenKind, ae.SessionTokenRef, !ae.SessionTokenUnmarked,
-			ae.SessionCreatedAt, ae.SessionExpiresAt, ae.SessionTokenCleanup, ae.SessionTokenSearch),
-		DerivedToken: FateOf(ae.DerivedCreateOutcome, clierr.TokenKindExt, ae.DerivedTokenRef, true,
-			ae.DerivedCreatedAt, "", ae.DerivedTokenCleanup, nil),
+		SessionToken: shownFate(FateOf(ae.SessionTokenOutcome, ae.SessionTokenKind, ae.SessionTokenRef, !ae.SessionTokenUnmarked,
+			ae.SessionCreatedAt, ae.SessionExpiresAt, ae.SessionTokenCleanup, ae.SessionTokenSearch)),
+		DerivedToken: shownFate(FateOf(ae.DerivedCreateOutcome, clierr.TokenKindExt, ae.DerivedTokenRef, true,
+			ae.DerivedCreatedAt, "", ae.DerivedTokenCleanup, nil)),
 	}
 	d.Recovery = recoveryText(d, server, false, loginAgain{command: again})
 	if errors.Is(ae.Err, errCredentialForbidden) {

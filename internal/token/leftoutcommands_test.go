@@ -64,9 +64,25 @@ func TestRevokeTextsLeaveOutTheDeleteOfATokenNameThatCannotBePrinted(t *testing.
 						assert.Equal(t, "rancher get tokens", clierr.ExpandRemedies(hint.Field(), ""), "the hint of a left-out revoke is the list command")
 					}
 				}
-				assertDeleteLeftOut(t, signInLeftover(fate, "u-abc12", "m"), kind)
-				assertDeleteLeftOut(t, signInLeftover(fate, "", "m"), kind)
-				assertDeleteLeftOut(t, revokedClause("the token", &ref, RevokeOutcome{Result: ResultFailed}), kind)
+				if config.RecordableServerText(tc.value) {
+					assertDeleteLeftOut(t, signInLeftover(fate, "u-abc12", "m"), kind)
+					assertDeleteLeftOut(t, signInLeftover(fate, "", "m"), kind)
+					assertDeleteLeftOut(t, revokedClause("the token", &ref, RevokeOutcome{Result: ResultFailed}), kind)
+				} else {
+					// A name that fails config.RecordableServerText is shown cut
+					// with its length, and the list contains the token.
+					list := "rancher get tokens"
+					if kind == TokenKindV3 {
+						list = "rancher get management-tokens"
+					}
+					for _, text := range []string{signInLeftover(fate, "u-abc12", "m"), revokedClause("the token", &ref, RevokeOutcome{Result: ResultFailed})} {
+						text = clierr.ExpandRemedies(text, "")
+						assert.Contains(t, text, config.ShownServerText(tc.value))
+						assert.Contains(t, text, list)
+						assert.NotContains(t, text, "delete token")
+						assert.NotContains(t, text, "delete management-token")
+					}
+				}
 
 				cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 				d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
@@ -99,6 +115,16 @@ func TestFailureRecoveryHintOfALeftOutRevokeIsTheListCommand(t *testing.T) {
 			err := FailLogin(clierr.New(clierr.CodeGeneric, "the login failed"), clierr.StageCommit, states, cred, "prod")
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
+			d, ok := ce.Details.(clierr.LoginFailureDetails)
+			require.True(t, ok)
+			if !config.RecordableServerText(tc.value) {
+				// A name that fails config.RecordableServerText is not in the
+				// fate: the recovery finds the token by its marker.
+				assert.Nil(t, d.DerivedToken.Ref)
+				assert.Contains(t, d.Recovery, `"[op:m]"`)
+				assert.NotContains(t, d.Recovery, "delete token")
+				return
+			}
 			assert.Equal(t, "rancher get tokens", clierr.ExpandRemedies(ce.Hint, ""))
 			assert.Equal(t, 1, strings.Count(ce.Message, clierr.LeftOutNote), ce.Message)
 		})

@@ -442,11 +442,12 @@ func TestSignInMessagesKeepServerValuesOnTheirLines(t *testing.T) {
 		assert.Equal(t, output.PrintableLines(shown), shown, "the sign-in address has no character the writer filter removes")
 	})
 
-	t.Run("the expiry of a stored session token", func(t *testing.T) {
+	t.Run("the expiry of a stored session token that cannot be recorded", func(t *testing.T) {
 		var written bytes.Buffer
 		p := newEventPrompter(ui.New(&written, nil, false, false))
 		msg := legacyFallbackNotice((*clierr.TokenFate)(nil).LoginTokenNoun(), hostileValue("expiresAt")).Marked()
 		p.Notice(msg)
-		assertNotice(t, msg, written.String(), "expiresAt")
+		assert.NotContains(t, written.String(), "expiresAt", "the notice leaves the expiry out")
+		assert.False(t, clierr.HasRemovalMark(msg), "nothing was left out of the text that is shown")
 	})
 }

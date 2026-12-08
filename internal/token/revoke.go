@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/client/tlstrust"
+	"github.com/rancher/rancher-cli/internal/config"
 )
 
 // V3TokensPath is the management.cattle.io/v3 Token path through the
@@ -103,6 +105,33 @@ func revokeErrorText(err error) string {
 		return err.Error()
 	}
 	return (&url.Error{Op: ue.Op, URL: ue.URL, Err: ce.Unwrap()}).Error()
+}
+
+// shownRevokeError is the error text of a failed revoke as a record or a
+// warning keeps it. The text of a revoke with a logout is "logout <response>;
+// delete <response>", and each response is cut on its own: one that fails
+// config.RecordableServerText is shown as config.ShownServerText shows it,
+// one that passes is kept whole. A failed certificate check lists the DNS
+// names the server's certificate has, which the server chooses.
+func shownRevokeError(text string) string {
+	cut := func(response string) string {
+		if config.RecordableServerText(response) {
+			return response
+		}
+		return config.ShownServerText(response)
+	}
+	if rest, ok := strings.CutPrefix(text, "logout "); ok {
+		if logout, del, ok := strings.Cut(rest, "; delete "); ok {
+			return "logout " + cut(logout) + "; delete " + cut(del)
+		}
+	}
+	return cut(text)
+}
+
+// lastAttemptOf is the outcome a superseded token's record keeps as its last
+// attempt, with the error text as shownRevokeError shows it.
+func lastAttemptOf(result RevokeResult, text string) RevokeOutcome {
+	return RevokeOutcome{Result: result, Error: shownRevokeError(text)}
 }
 
 // deletesWithOwnBearer reports whether bearer is the v3 token ref's own

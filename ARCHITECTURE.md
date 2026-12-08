@@ -1419,9 +1419,24 @@ kubeconfig it writes names the user with `--user-id`. When a profile name is lat
 for another user, the exec plugin's user check refuses calls from an older kubeconfig
 instead of signing in as the new user. A login also records the login name the server
 reports, under the same test as the user id and auth config
-(`config.RecordableServerText`: at most 256 bytes, every character printable): a user id
-or auth config that fails it refuses the login, and a login name that fails it is not recorded. A login of the profile's user replaces the recorded name, and clears it when the
+(`config.RecordableServerText`: at most 256 bytes, every character printable): a user id,
+auth config, token name or token expiry that fails it refuses the login (a token with no
+expiry records none), and a login name that fails it is not recorded.
+A login of the profile's user replaces the recorded name, and clears it when the
 server reports none; `--from-helper` never clears it, and a sign-in by the exec plugin records none.
+The exec plugin applies the same test to the user id, auth config, token name and token
+expiry of its own sign-in, and refuses a value that fails it. It also applies the test to
+the auth config named by a token it creates from a stored login, when the call has
+`--user-id` and `--auth-provider` and the stored login records a user and no auth config.
+The record in the exec credential cache names the token it caches, and its owner, only
+when each passes the test. The plugin's refusals of a sign-in or token made as another
+user show a user id that fails the test escaped, with its length, and cut to at most its
+first 64 bytes when it is longer. The error of a failed login leaves the name of a token
+that fails the test out of its details, and shows no expiry that fails it in its message,
+details or recovery. The message of a refusal whose token could not be revoked shows such
+a name escaped and cut, with the command that lists tokens. The recovery of a failed login
+gives the marker in the token's description instead of the name, and the error text of a
+failed revoke shows the name cut.
 The login name is only shown: it never selects or checks a profile or a user.
 
 **One CA serves every profile at a server, and it enters only with a login or `auth

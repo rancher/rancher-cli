@@ -2537,6 +2537,9 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 				return Token{}, facts, binding, t.user.refuseNoAuthConfig(ctx, created, fresh, sc)
 			}
 			if sc.entry.User.ID != "" && sc.entry.AuthConfig == "" {
+				if !config.RecordableServerText(created.AuthConfig) {
+					return Token{}, facts, binding, t.user.refuseUnrecordableAuthConfig(ctx, created, fresh)
+				}
 				binding, _ = binding.RecordAuthConfig(t.dir, sc.name, created.AuthConfig)
 			}
 			if created.AuthConfig != t.user.authConfig {

@@ -464,13 +464,18 @@ func CacheBindingForSeedOf(dir string, cfg *Config, name, server, cluster, userI
 // WithCreatedToken is b with the token its record caches named: the ref
 // and owner the create response reported, for a token the call created.
 // The record carries both so a later delete of the record can revoke the
-// token; nothing a hit judges changes.
+// token; nothing a hit judges changes. An owner or a token name that fails
+// RecordableServerText is not named: the record is written without it, and a
+// record without a token name is only deleted, never revoked.
 func (b CacheBinding) WithCreatedToken(ref *clierr.TokenRef, userID string) CacheBinding {
-	if ref != nil {
+	if ref != nil && RecordableServerText(ref.Name) {
 		r := *ref
 		b.tokenRef = &r
 	}
-	b.tokenUserID = userID
+	b.tokenUserID = ""
+	if RecordableServerText(userID) {
+		b.tokenUserID = userID
+	}
 	return b
 }
 
@@ -514,7 +519,8 @@ func (b CacheBinding) withRecordedAuthConfig(name, authConfig string) CacheBindi
 // RecordAuthConfig writes authConfig as the auth config the entry name
 // records, and returns the binding as it stands after the write, and
 // whether it wrote. It writes only when every one of these holds, and
-// writes nothing, with no error, otherwise: the binding is built and bound to
+// writes nothing, with no error, otherwise: authConfig passes
+// RecordableServerText, the binding is built and bound to
 // the entry, the entry's cache writes were not paused in the binding's
 // load, the binding passes CheckStore, the config lock is free to take at
 // once (never under RANCHER_CLI_CONFIG_NO_LOCK, where a free lock proves
@@ -529,7 +535,7 @@ func (b CacheBinding) withRecordedAuthConfig(name, authConfig string) CacheBindi
 // identity or helper-records lock is held.
 func (b CacheBinding) RecordAuthConfig(dir, name, authConfig string) (CacheBinding, bool) {
 	e, ok := b.boundEntryNamed(name)
-	if !b.built || b.refused || authConfig == "" || !ok || e.paused || e.authConfig != "" || b.CheckStore() != nil {
+	if !b.built || b.refused || authConfig == "" || !RecordableServerText(authConfig) || !ok || e.paused || e.authConfig != "" || b.CheckStore() != nil {
 		return b, false
 	}
 	wrote := false

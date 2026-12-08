@@ -123,8 +123,8 @@ func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, s
 			rep.Retired = append(rep.Retired, rec.Ref)
 		default:
 			rep.Failed = append(rep.Failed, rec.Ref)
-			stamps[rec.Ref] = clierr.RevokeOutcome{Result: out.Result, Error: out.Error}
-			rep.Warnings = append(rep.Warnings, keptWarning(rec, serverURL, "it could not be revoked ("+out.Error+")"))
+			stamps[rec.Ref] = lastAttemptOf(out.Result, out.Error)
+			rep.Warnings = append(rep.Warnings, keptWarning(rec, serverURL, "it could not be revoked ("+shownRevokeError(out.Error)+")"))
 		}
 	}
 	if len(rep.Retired) == 0 && len(stamps) == 0 && len(expired) == 0 {

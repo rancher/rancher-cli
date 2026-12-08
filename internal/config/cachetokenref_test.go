@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -64,4 +65,40 @@ func TestWithCreatedTokenKeepsTheBinding(t *testing.T) {
 	assert.Equal(t, "prod", b.Entry())
 	assert.Equal(t, "b1", b.BindingID())
 	require.ErrorIs(t, NewFileStore(dir).SetCachedCred("k", "tok", time.Now().Add(time.Hour), "n", "https://r.ex", "c", b), ErrCacheWritesPaused)
+}
+
+// TestWithCreatedTokenNamesNoTokenWhoseNameCannotBeRecorded asserts a record
+// names the token it caches only when the token name passes
+// RecordableServerText, and names the owner whatever the token name.
+func TestWithCreatedTokenNamesNoTokenWhoseNameCannotBeRecorded(t *testing.T) {
+	keyring.MockInit()
+	exact := "token-" + strings.Repeat("a", MaxRecordedServerText-len("token-"))
+	for _, tc := range []struct {
+		name, token string
+		named       bool
+	}{
+		{"a name of 256 bytes", exact, true},
+		{"a name of 257 bytes", exact + "a", false},
+		{"a name with a newline", "token-a\nb", false},
+		{"a name with U+2028", "token-a\u2028", false},
+		{"a name with U+200B", "token-\u200ba", false},
+		{"a name of 8 bytes", "token-ab", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: tc.token}
+			b := CacheBindingForTest(CanonicalDir(dir), "prod", "b1").WithCreatedToken(ref, "user-alice")
+			require.NoError(t, NewFileStore(dir).SetCachedCred("k", "ext/token-abc:s", time.Now().Add(time.Hour), "k", "https://r.ex", "c-1", b))
+
+			creds, err := NewFileStore(dir).ListCachedCreds()
+			require.NoError(t, err)
+			require.Len(t, creds, 1)
+			if tc.named {
+				assert.Equal(t, ref, creds[0].TokenRef)
+			} else {
+				assert.Nil(t, creds[0].TokenRef)
+			}
+			assert.Equal(t, "user-alice", creds[0].TokenUserID)
+		})
+	}
 }

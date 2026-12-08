@@ -943,7 +943,7 @@ func (l loginCmd) authenticateAndStore(ctx context.Context, in runtime.Input, p 
 			return text
 		}); ok {
 			st.Warnings = append(st.Warnings, w)
-			residual = append(residual, *f)
+			residual = append(residual, *token.ShownFate(f))
 		}
 	}
 
