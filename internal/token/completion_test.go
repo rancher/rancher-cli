@@ -27,7 +27,8 @@ func TestTheCompletionTypesEqualTheSupportedOnes(t *testing.T) {
 // each command's completion over a config: get-token's server is --server,
 // else RANCHER_CLI_URL, never the current entry, and an entry --name identifies at another URL
 // gives none; the legacy command's is --server alone and none with
-// --skip-verify.
+// --skip-verify. A profile selection changes none of it: neither command has a
+// profile.
 func TestCompletionTargetsFollowEachCommandsOwnChoice(t *testing.T) {
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(config.EnvCACert, "")
@@ -37,28 +38,40 @@ func TestCompletionTargetsFollowEachCommandsOwnChoice(t *testing.T) {
 	}}
 	req := func(tail ...string) completion.Request { return completion.Request{Flag: "auth-provider", Tail: tail} }
 
-	_, _, ok := tokenCmd{}.CompletionTarget(cfg, req("--auth-provider"))
+	_, _, ok := tokenCmd{}.CompletionTarget(cfg, config.Selection{}, req("--auth-provider"))
 	assert.False(t, ok, "the current server is no target: with no --server and no RANCHER_CLI_URL there is none")
 
 	t.Setenv(config.EnvURL, "https://variable.example.com")
-	server, _, ok := tokenCmd{}.CompletionTarget(cfg, req("--auth-provider"))
+	server, _, ok := tokenCmd{}.CompletionTarget(cfg, config.Selection{}, req("--auth-provider"))
 	require.True(t, ok)
 	assert.Equal(t, "https://variable.example.com", server)
 	t.Setenv(config.EnvURL, "")
 
-	server, _, ok = tokenCmd{}.CompletionTarget(cfg, req("--server", "named.example.com", "--auth-provider"))
+	server, _, ok = tokenCmd{}.CompletionTarget(cfg, config.Selection{}, req("--server", "named.example.com", "--auth-provider"))
 	require.True(t, ok)
 	assert.Equal(t, "https://named.example.com", server, "a schemeless --server is https, as the command takes it")
 
-	_, _, ok = tokenCmd{}.CompletionTarget(cfg, req("--server", "https://cur.example.com", "--name", "other", "--auth-provider"))
+	_, _, ok = tokenCmd{}.CompletionTarget(cfg, config.Selection{}, req("--server", "https://cur.example.com", "--name", "other", "--auth-provider"))
 	assert.False(t, ok, "--name identifies an entry at another URL")
 
-	_, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, req("--auth-provider"))
+	_, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, config.Selection{}, req("--auth-provider"))
 	assert.False(t, ok, "the legacy command never uses the current entry")
-	server, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, req("--server", "https://named.example.com", "--auth-provider"))
+	server, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, config.Selection{}, req("--server", "https://named.example.com", "--auth-provider"))
 	require.True(t, ok)
 	assert.Equal(t, "https://named.example.com", server)
-	_, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, req("--skip-verify", "--server", "https://named.example.com", "--auth-provider"))
+	_, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, config.Selection{}, req("--skip-verify", "--server", "https://named.example.com", "--auth-provider"))
+	assert.False(t, ok)
+
+	selected := config.Selection{Name: "other", Source: config.SelectedByVariable}
+	server, _, ok = tokenCmd{}.CompletionTarget(cfg, selected, req("--server", "named.example.com", "--auth-provider"))
+	require.True(t, ok)
+	assert.Equal(t, "https://named.example.com", server, "the selected profile is not the server")
+	_, _, ok = tokenCmd{}.CompletionTarget(cfg, selected, req("--auth-provider"))
+	assert.False(t, ok, "the selected profile is not a target")
+	server, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, selected, req("--server", "https://named.example.com", "--auth-provider"))
+	require.True(t, ok)
+	assert.Equal(t, "https://named.example.com", server)
+	_, _, ok = legacyTokenCmd{}.CompletionTarget(cfg, selected, req("--auth-provider"))
 	assert.False(t, ok)
 }
 

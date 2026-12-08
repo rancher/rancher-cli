@@ -368,7 +368,7 @@ type fakeTarget struct {
 
 func (fakeTarget) LiveSource() completion.Source { return tokencomplete.AuthConfigSource() }
 
-func (f fakeTarget) CompletionTarget(*config.Config, completion.Request) (string, string, bool) {
+func (f fakeTarget) CompletionTarget(*config.Config, config.Selection, completion.Request) (string, string, bool) {
 	return f.server, f.ca, f.ok
 }
 

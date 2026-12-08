@@ -213,20 +213,30 @@ func resolveCompletionToken(clusterID string) TokenCapability {
 	// config.IsLegacyCacheSlot is the single source for this predicate so a
 	// future prefix rename compiles instead of silently diverging.
 	profile, profileOK := completionCacheProfile(sel, conn.ServerURL)
-	var native []config.CachedCredEntry
-	for _, e := range entries {
-		if config.IsLegacyCacheSlot(e.Name) {
-			continue
+	// The records of the resolved profile, the one the line selects or else the
+	// default: a TAB then never asks as another user whose kubectl token is
+	// cached for the same server and cluster, and with no profile no record is
+	// used. The profile's own credential is used first; a token the plugin
+	// created for its user and auth config is used only when the profile has no
+	// credential of its own cached.
+	var own, created []config.CachedCredEntry
+	if cfg := storedConfigSnapshot(); profileOK && cfg != nil {
+		entry := cfg.Entry(profile)
+		for _, e := range entries {
+			if config.IsLegacyCacheSlot(e.Name) {
+				continue
+			}
+			if e.IsOwnCredentialOf(profile) {
+				own = append(own, e)
+			}
+			if e.CreatedForProfileUser(entry.User.ID, entry.AuthConfig) {
+				created = append(created, e)
+			}
 		}
-		// The record must be the resolved profile's own, the one the line
-		// names or else the default; a TAB then never asks as another user
-		// whose kubectl token is cached for the same server and cluster, and
-		// with no profile no record answers.
-		cfg := storedConfigSnapshot()
-		if !profileOK || cfg == nil || !e.BelongsToProfile(profile, cfg.Entry(profile).User.ID) {
-			continue
-		}
-		native = append(native, e)
+	}
+	native := own
+	if len(native) == 0 {
+		native = created
 	}
 	if len(native) != 1 {
 		// Missing, error, or ambiguous (multiple principals: skip).

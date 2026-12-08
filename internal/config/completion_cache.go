@@ -56,7 +56,9 @@ func loadCacheMap(path string) (map[string]cachedCred, error) {
 // iteration both readers share. The bearer token is passed alongside the
 // metadata inside the raw record; a conv that does not want the token
 // simply ignores it, so tokens never propagate past the unmarshal on that
-// path.
+// path. The owner the server reported for a token the exec plugin created is
+// copied beside the metadata, and CreatedForProfileUser compares it with the
+// profile's user.
 func collectCacheEntries[T any](path string, conv func(info CachedCredInfo, rec cachedCred) T) ([]T, error) {
 	m, err := loadCacheMap(path)
 	if err != nil {
@@ -78,6 +80,8 @@ func collectCacheEntries[T any](path string, conv func(info CachedCredInfo, rec 
 			Server:  cred.Server,
 			Cluster: cred.Cluster,
 			Expiry:  cred.Expiry,
+			// Never the call's --user-id: it is no proof of who owns the token.
+			TokenUserID: cred.TokenUserID,
 		}, cred))
 	}
 	return out, nil
@@ -195,16 +199,25 @@ type CachedCredEntry struct {
 	record cachedCred
 }
 
-// BelongsToProfile reports whether the cached token is the named profile's
-// own: the record was made from that entry's own credential by a call whose
-// --name identified it (such a record is bound to that entry alone), or the
-// exec plugin created the token for the user the entry records. A profile with
-// no recorded user (profileUserID empty) gets only the first kind.
-func (e CachedCredEntry) BelongsToProfile(profile, profileUserID string) bool {
-	if e.record.Kind == recordOwnCredential && e.record.Identified == profile {
-		return true
-	}
-	return profileUserID != "" && e.TokenUserID == profileUserID
+// IsOwnCredentialOf reports whether the record was made from the named
+// profile's own credential by a call whose --name identified that entry; such
+// a record is bound to that entry alone.
+func (e CachedCredEntry) IsOwnCredentialOf(profile string) bool {
+	return e.record.Kind == recordOwnCredential && e.record.Identified == profile
+}
+
+// CreatedForProfileUser reports whether the exec plugin created the record's
+// token (the record has a token reference) for the user the profile records,
+// through the auth config the profile records. The owner is the user the
+// server reported for the token. The record's auth config is the call's
+// --auth-provider, and a call without --user-id records none. For a call with
+// --user-id and --auth-provider the plugin checks the created token against
+// that auth config before it writes the record. A record with no auth config
+// says nothing about the auth config of its token. It is false for a profile
+// with no recorded user or no recorded auth config.
+func (e CachedCredEntry) CreatedForProfileUser(profileUserID, profileAuthConfig string) bool {
+	return profileUserID != "" && e.record.TokenRef != nil && e.TokenUserID == profileUserID &&
+		e.record.AuthConfig != "" && e.record.AuthConfig == profileAuthConfig
 }
 
 // ReadOnlyCachedCredsForClusterWithTokens returns unexpired entries matching

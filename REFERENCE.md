@@ -567,7 +567,12 @@ the directory sees it, and it takes no lock.
   --profile bob kubeconfig --cluster <id>`.
 - Shell completion: `--profile <TAB>` offers the profile names; a line that names
   no profile, or sets `RANCHER_CLI_TOKEN`, or sets `RANCHER_CLI_URL` for another
-  server, offers nothing that needs the server.
+  server, offers nothing that needs the server. `auth login --auth-provider`
+  completion asks the server the login would connect to: the one at `--url`,
+  else the one of the profile that the name argument, `--profile` or
+  `RANCHER_CLI_PROFILE` selects, else the default profile's. `auth get-token`
+  and `token` have no profile; their `--auth-provider` completion offers no
+  candidates for a line with `--profile`.
 
 ### Which CA a command trusts
 

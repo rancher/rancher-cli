@@ -64,17 +64,18 @@ func TestResolveCompletionTokenAmbiguousExecCredYieldsEmpty(t *testing.T) {
 	store := config.NewFileStore(dir)
 	cfg := &config.Config{
 		DefaultProfile: "srv",
-		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", User: config.UserByID("user-srv"), CacheBindingID: "b-srv"}},
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", User: config.UserByID("user-srv"), AuthConfig: "okta", CacheBindingID: "b-srv"}},
 	}
-	// Two records of the default profile's user for the same server+cluster
-	// → ambiguous.
+	// Two tokens created for the default profile's user through its auth
+	// config for the same server and cluster. Both qualify, and completion
+	// gives no token.
 	for i, name := range []string{"ctx-a", "ctx-b"} {
 		ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-amb0" + string(rune('1'+i))}
 		require.NoError(t, store.SetCachedCred(
-			config.CacheKey(name, "https://rancher.example.com", "c-abc"),
+			config.CacheKeyFor(name, "https://rancher.example.com", "c-abc", "user-srv", "okta"),
 			"tok-"+name, time.Now().Add(time.Hour),
 			name, "https://rancher.example.com", "c-abc",
-			config.CacheBindingForSeed(dir, cfg, name, "https://rancher.example.com", "c-abc").WithCreatedToken(ref, "user-srv"),
+			config.CacheBindingForSeedOf(dir, cfg, name, "https://rancher.example.com", "c-abc", "user-srv", "okta").WithCreatedToken(ref, "user-srv"),
 		))
 	}
 	cfg.SetPath(config.FilePath(dir))
@@ -82,6 +83,31 @@ func TestResolveCompletionTokenAmbiguousExecCredYieldsEmpty(t *testing.T) {
 	setStoredConfigForTest(t, cfg, dir)
 	cap := resolveCompletionToken("c-abc")
 	assert.Empty(t, cap.Token, "ambiguous exec-cred must yield empty")
+}
+
+func TestResolveCompletionTokenUsesOneTokenCreatedForTheProfilesUser(t *testing.T) {
+	// NOT parallel: mutates storedConfig package global and env.
+	t.Setenv(config.EnvToken, "")
+	keyring.MockInit()
+	dir := t.TempDir()
+	store := config.NewFileStore(dir)
+	cfg := &config.Config{
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: "https://rancher.example.com", User: config.UserByID("user-srv"), AuthConfig: "okta", CacheBindingID: "b-srv"}},
+	}
+	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-one01"}
+	require.NoError(t, store.SetCachedCred(
+		config.CacheKeyFor("ctx-a", "https://rancher.example.com", "c-abc", "user-srv", "okta"),
+		"tok-ctx-a", time.Now().Add(time.Hour),
+		"ctx-a", "https://rancher.example.com", "c-abc",
+		config.CacheBindingForSeedOf(dir, cfg, "ctx-a", "https://rancher.example.com", "c-abc", "user-srv", "okta").WithCreatedToken(ref, "user-srv"),
+	))
+	cfg.SetPath(config.FilePath(dir))
+	require.NoError(t, cfg.Write())
+	setStoredConfigForTest(t, cfg, dir)
+	cap := resolveCompletionToken("c-abc")
+	assert.Equal(t, "tok-ctx-a", cap.Token)
+	assert.True(t, cap.IDOnly)
 }
 
 // TestResolveCompletionTokenInvalidServerURLYieldsEmpty asserts that completion
@@ -382,7 +408,45 @@ func setStoredConfigForTest(t *testing.T, cfg *config.Config, dir string) {
 	anchor := config.NewCacheAnchor(dir)
 	setStoredConfig(cfg, dir)
 	config.SetProcessCacheAnchor(anchor.WithConfig(cfg))
-	t.Cleanup(func() { config.SetProcessCacheAnchor(nil) })
+	// A run of the root with --profile leaves the typed value in the process,
+	// and a completion that a test calls directly reads it. Clear it here: the
+	// line the test completes has no --profile, and the next test starts
+	// without one.
+	storedProfileUnset(t)
+	t.Cleanup(func() {
+		config.SetProcessCacheAnchor(nil)
+		storedProfileUnset(t)
+	})
+}
+
+// TestSetStoredConfigForTestClearsTheTypedProfile asserts a test that stores a
+// config starts with no --profile typed, even after a run that typed one, and
+// that a --profile it sets is gone when the test ends.
+// NOT parallel: the stored config and the typed profile are process-wide.
+func TestSetStoredConfigForTestClearsTheTypedProfile(t *testing.T) {
+	t.Setenv(config.EnvProfile, "")
+	storedConfigMu.Lock()
+	storedProfileFlag.value, storedProfileFlag.typed = "left-behind", true
+	storedConfigMu.Unlock()
+	t.Cleanup(func() { storedProfileUnset(t) })
+
+	t.Run("one test", func(t *testing.T) {
+		setStoredConfigForTest(t, &config.Config{}, t.TempDir())
+		sel, ok := completionSelection()
+		assert.True(t, ok)
+		assert.False(t, sel.Selected(), "no --profile is typed on the line this test completes")
+		// The write a run of the root makes: only the cleanup of
+		// setStoredConfigForTest clears it.
+		storedConfigMu.Lock()
+		storedProfileFlag.value, storedProfileFlag.typed = "typed-by-the-test", true
+		storedConfigMu.Unlock()
+		sel, _ = completionSelection()
+		assert.Equal(t, "typed-by-the-test", sel.Name)
+	})
+
+	sel, ok := completionSelection()
+	assert.True(t, ok)
+	assert.False(t, sel.Selected(), "the typed --profile does not outlive the test that set it")
 }
 
 // TestResolveCompletionTokenWithoutADirectoryReadsNoFile asserts that an
@@ -553,6 +617,45 @@ func TestLiveCompletionOperationCounts(t *testing.T) {
 		"srv", "https://rancher.example.com", "c-abc",
 		config.CacheBindingForSeed(dir, cfg, "srv", "https://rancher.example.com", "c-abc"),
 	))
+	setStoredConfigForTest(t, cfg, dir)
+
+	var token string
+	c := cmdtest.CountOperations(t, func() { token = resolveCompletionToken("c-abc").Token })
+
+	assert.Equal(t, "exec-token", token)
+	assert.Equal(t, map[string]int{"pinread": 1, "dirstat": 1, "credentialsread": 1, "stampread": 1}, c.Ops,
+		"the unpinned decision's look and read, then the confirmation of the record")
+	assert.Zero(t, c.Keychain)
+	assert.Zero(t, c.ConfigLocks)
+	assert.Zero(t, c.Flocks)
+	assert.Zero(t, c.TransitionLocks)
+}
+
+// TestLiveCompletionOperationCountsOfATokenCreatedForTheUser asserts that a
+// TAB press that uses a cached credential the exec plugin created for the
+// profile's user does the same operations as one that uses the entry's own
+// credential: the same reads, no lock and no keychain call.
+func TestLiveCompletionOperationCountsOfATokenCreatedForTheUser(t *testing.T) {
+	// NOT parallel: mutates the storedConfig package global, the process
+	// anchor and the package-level observers.
+	t.Setenv(config.EnvToken, "")
+	t.Setenv(config.EnvURL, "")
+	keyring.MockInit()
+	dir := t.TempDir()
+	const server = "https://rancher.example.com"
+	cfg := &config.Config{
+		DefaultProfile: "srv",
+		Profiles:       map[string]config.Server{"srv": {URL: server, User: config.UserByID("user-srv"), AuthConfig: "okta", CacheBindingID: "b1"}},
+	}
+	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-ops01"}
+	require.NoError(t, config.NewFileStore(dir).SetCachedCred(
+		config.CacheKeyFor("ctx", server, "c-abc", "user-srv", "okta"),
+		"exec-token", time.Now().Add(time.Hour),
+		"ctx", server, "c-abc",
+		config.CacheBindingForSeedOf(dir, cfg, "ctx", server, "c-abc", "user-srv", "okta").WithCreatedToken(ref, "user-srv"),
+	))
+	cfg.SetPath(config.FilePath(dir))
+	require.NoError(t, cfg.Write())
 	setStoredConfigForTest(t, cfg, dir)
 
 	var token string

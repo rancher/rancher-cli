@@ -196,24 +196,71 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 		known: known, existing: existing, serverProfile: serverProfile}, nil
 }
 
+// loginByProfile reports whether auth login takes its profile from the
+// selection (--profile, else RANCHER_CLI_PROFILE) instead of from its name
+// argument. It does when there is no name argument and there is a selection.
+// It refuses the name the login would use (the name argument, else the
+// selection's) when that name is in a reserved namespace and is the name
+// argument or comes with --url, because none of those can be a profile. The
+// reserved namespaces are the legacy token shim's cache slots (legacy:), the
+// exec plugin's cache slots of calls with --user-id (user-id:) and its own
+// login entries (exec-login-). It reads no config. The login and the
+// completion of --auth-provider both call it.
+func loginByProfile(arg string, sel config.Selection, url string) (byProfile bool, err error) {
+	name := arg
+	if name == "" && sel.Selected() {
+		name, byProfile = sel.Name, true
+	}
+	if name != "" && (!byProfile || url != "") {
+		if ce := config.ValidateEntryName(name); ce != nil {
+			return false, ce
+		}
+	}
+	return byProfile, nil
+}
+
+// checkSelectedProfile refuses a name that came from the selection when
+// --url is absent and no profile has that name. A kubectl login is not a
+// profile, and with --url the login creates the profile. The login and the
+// completion of --auth-provider both call it, after loginByProfile.
+func checkSelectedProfile(cfg *config.Config, name string, byProfile bool, url string, sel config.Selection) error {
+	if byProfile && url == "" && !cfg.HasProfile(name) {
+		return cfg.ErrUnknownProfile(sel)
+	}
+	return nil
+}
+
 // LiveSource implements completion.Completer: --auth-provider completes
 // the names of the server's auth configs.
 func (loginCmd) LiveSource() completion.Source { return tokencomplete.AuthConfigSource() }
 
 // CompletionTarget is the server and CA auth login would connect with for
-// the line being completed: --url, else the profile named, else the default
-// profile, with the CA that choice trusts (--cacert, RANCHER_CLI_CACERT where
-// it applies, else the profile's saved CA). A line the command refuses gives
-// none.
-func (loginCmd) CompletionTarget(cfg *config.Config, req completion.Request) (server, caPEM string, ok bool) {
-	name := ""
+// the line being completed: the server at --url, else that of the profile the
+// name argument, --profile or RANCHER_CLI_PROFILE (sel) selects, else the
+// default profile's, with the CA that choice trusts (--cacert,
+// RANCHER_CLI_CACERT where it applies, else the profile's saved CA). A line
+// the command refuses gives none. The target decides the profile with the
+// functions the command itself calls, and refuses a blank name argument and a
+// typed --profile that differs from the name argument, as the command does
+// before it runs.
+func (loginCmd) CompletionTarget(cfg *config.Config, sel config.Selection, req completion.Request) (server, caPEM string, ok bool) {
+	arg := ""
 	if len(req.Positionals) > 0 {
-		name = req.Positionals[0]
-		if name == "" || config.ValidateEntryName(name) != nil {
+		arg = req.Positionals[0]
+		if strings.TrimSpace(arg) == "" || sel.Source == config.SelectedByFlag && sel.Name != arg {
 			return "", "", false
 		}
 	}
-	target, err := resolveLoginTarget(cfg, name, strings.TrimSpace(completion.TailFlag(req.Tail, "url")), completion.TailFlag(req.Tail, "cacert"))
+	url := strings.TrimSpace(completion.TailFlag(req.Tail, "url"))
+	byProfile, err := loginByProfile(arg, sel, url)
+	name := arg
+	if byProfile {
+		name = sel.Name
+	}
+	if err != nil || checkSelectedProfile(cfg, name, byProfile, url, sel) != nil {
+		return "", "", false
+	}
+	target, err := resolveLoginTarget(cfg, name, url, completion.TailFlag(req.Tail, "cacert"))
 	if err != nil {
 		return "", "", false
 	}

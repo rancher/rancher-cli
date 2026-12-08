@@ -350,25 +350,21 @@ func (loginCmd) CompleteArgs(_ context.Context, view runtime.ConfigView, _ []str
 }
 
 func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Prompter) (runtime.Result, error) {
-	name := ""
+	arg := ""
 	if a := in.Args(); len(a) > 0 {
-		name = a[0]
-	}
-	if name == "" && l.selection.Selected() {
-		name, l.byProfile = l.selection.Name, true
+		arg = a[0]
 	}
 	url := in.String("url")
 	cacert := in.String("cacert")
-
-	// Names in the reserved namespaces - the legacy token shim's cache
-	// slots (legacy:), the exec plugin's cache slots of calls with
-	// --user-id (user-id:) and its own login entries (exec-login-) - are
-	// refused unconditionally: none can be a profile.
-	if name != "" && (!l.byProfile || url != "") {
-		if ce := config.ValidateEntryName(name); ce != nil {
-			return runtime.Result{}, ce
-		}
+	byProfile, err := loginByProfile(arg, l.selection, url)
+	if err != nil {
+		return runtime.Result{}, err
 	}
+	name := arg
+	if byProfile {
+		name = l.selection.Name
+	}
+	l.byProfile = byProfile
 	fromHelper := in.Bool("from-helper")
 	if fromHelper {
 		if err := fromHelperFlagError(in); err != nil {
@@ -392,8 +388,8 @@ func (l loginCmd) Execute(ctx context.Context, in runtime.Input, p runtime.Promp
 		return runtime.Result{}, perr
 	}
 
-	if l.byProfile && url == "" && !cfg0.HasProfile(name) {
-		return runtime.Result{}, cfg0.ErrUnknownProfile(l.selection)
+	if err := checkSelectedProfile(cfg0, name, l.byProfile, url, l.selection); err != nil {
+		return runtime.Result{}, err
 	}
 	// A name is typed when it is the command's argument. One from --profile,
 	// RANCHER_CLI_PROFILE, the default profile or the host of --url was not,

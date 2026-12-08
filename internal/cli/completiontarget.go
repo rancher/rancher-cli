@@ -18,8 +18,11 @@ import (
 // config it is given, the environment and the CA file, never the credential
 // store, and ok is false when the command would not connect or the line
 // names no server. It is asserted on the command's completion.Completer.
+// sel is the profile the line selects with --profile, else RANCHER_CLI_PROFILE:
+// the only way a target learns the profile, since config.NewSelection is the
+// one reader of the variable and a target never reads it itself.
 type completionTargeter interface {
-	CompletionTarget(cfg *config.Config, req completion.Request) (server, caPEM string, ok bool)
+	CompletionTarget(cfg *config.Config, sel config.Selection, req completion.Request) (server, caPEM string, ok bool)
 }
 
 // noCredentialCandidates serves a site whose source needs no credential:
@@ -38,7 +41,12 @@ func noCredentialCandidates(ctx context.Context, site CompletionSite, lc complet
 		completionDebugf("stop: no config loaded")
 		return nil
 	}
-	server, caPEM, ok := targeter.CompletionTarget(cfg, req)
+	sel, ok := completionSelection()
+	if !ok {
+		completionDebugf("stop: the line has a blank --profile")
+		return nil
+	}
+	server, caPEM, ok := targeter.CompletionTarget(cfg, sel, req)
 	if !ok {
 		completionDebugf("stop: the command names no server to connect to")
 		return nil

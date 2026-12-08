@@ -18,8 +18,10 @@ func (tokenCmd) LiveSource() completion.Source { return tokencomplete.AuthConfig
 // for the line being completed, over cfg: --server, else RANCHER_CLI_URL;
 // --name only identifies the entry whose CA is used. A --name that identifies
 // an entry at another URL, or an unreadable CA, gives none, as the command
-// refuses both.
-func (tokenCmd) CompletionTarget(cfg *config.Config, req completion.Request) (server, caPEM string, ok bool) {
+// refuses both. The command has no profile and ignores the selection. A line
+// with a typed --profile does not get here, because the command refuses
+// --profile.
+func (tokenCmd) CompletionTarget(cfg *config.Config, _ config.Selection, req completion.Request) (server, caPEM string, ok bool) {
 	return completionTarget(cfg, req, "cacert", false)
 }
 
@@ -30,8 +32,10 @@ func (legacyTokenCmd) LiveSource() completion.Source { return tokencomplete.Auth
 // CompletionTarget is the server and CA the legacy token command would
 // connect with for the line being completed: --server, which it requires,
 // never the default profile, and --cacerts. It gives none when the line
-// has --skip-verify: completion offers nothing there.
-func (legacyTokenCmd) CompletionTarget(cfg *config.Config, req completion.Request) (server, caPEM string, ok bool) {
+// has --skip-verify: completion offers nothing there. The command has no
+// profile and ignores the selection. A line with a typed --profile does not
+// get here, because the command refuses --profile.
+func (legacyTokenCmd) CompletionTarget(cfg *config.Config, _ config.Selection, req completion.Request) (server, caPEM string, ok bool) {
 	if tailBool(req.Tail, legacyTokenCmd{}.Describe().Flags, "skip-verify") {
 		return "", "", false
 	}
