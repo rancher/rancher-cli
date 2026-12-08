@@ -182,6 +182,14 @@ func membershipWriteCases() []membershipWriteCase {
 // ClearMembership, named Recv.Name for a method and Name otherwise.
 func membershipWriteCallers(t *testing.T, dir string) []string {
 	t.Helper()
+	return callersOf(t, dir, "SetMembership", "ClearMembership")
+}
+
+// callersOf returns the functions and methods of the non-test files of the
+// package in dir that call a function of the given names, named Recv.Name
+// for a method and Name otherwise.
+func callersOf(t *testing.T, dir string, callees ...string) []string {
+	t.Helper()
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	var callers []string
@@ -199,7 +207,7 @@ func membershipWriteCallers(t *testing.T, dir string) []string {
 			calls := false
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok {
-					if id, ok := call.Fun.(*ast.Ident); ok && (id.Name == "SetMembership" || id.Name == "ClearMembership") {
+					if id, ok := call.Fun.(*ast.Ident); ok && slices.Contains(callees, id.Name) {
 						calls = true
 					}
 				}

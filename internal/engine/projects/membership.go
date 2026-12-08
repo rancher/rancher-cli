@@ -76,9 +76,18 @@ func (c addNamespaceCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 	after := before.DeepCopy()
 	SetMembership(after, cluster, projectID)
 
-	return planMembershipUpdate(ctx, client, before, after, cluster, func(res runtime.Result) runtime.Result {
+	eff, exec, err := planMembershipUpdate(ctx, client, before, after, cluster, func(res runtime.Result) runtime.Result {
 		return withContextLine(res, clierr.Plain(fmt.Sprintf("added to project %s", projectID)))
 	})
+	if err != nil {
+		return eff, exec, err
+	}
+	if !inProject {
+		if w, ok := resourceQuotaWarning(before, nsName, p); ok {
+			eff.Warnings = append(eff.Warnings, w)
+		}
+	}
+	return eff, exec, nil
 }
 
 type removeNamespaceCmd struct {

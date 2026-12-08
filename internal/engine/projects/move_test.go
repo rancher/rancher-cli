@@ -20,7 +20,7 @@ const moveRoleBindingsWarning = "team-a moves from project p-2 to project p-1: R
 
 // moveResourceQuotaWarning is the preview warning of a move of team-a to
 // p-1 when a resource quota or default limits apply.
-const moveResourceQuotaWarning = "Rancher can change or delete team-a's ResourceQuota and can change its LimitRange: each is built from p-1's defaults, and a value in team-a's field.cattle.io/resourceQuota or field.cattle.io/containerDefaultResourceLimit annotation, which can still contain the defaults of a project team-a was in, takes precedence; Rancher deletes the ResourceQuota unless p-1 sets a resource quota and a default resource quota for namespaces"
+const moveResourceQuotaWarning = "Rancher can create, change or delete team-a's ResourceQuota and can create or change its LimitRange: each is built from p-1's defaults, and a value in team-a's field.cattle.io/resourceQuota or field.cattle.io/containerDefaultResourceLimit annotation, which can still contain the defaults of a project team-a was in, takes precedence; Rancher deletes the ResourceQuota unless p-1 sets a resource quota and a default resource quota for namespaces"
 
 // moveInput is the input of a move of ns to the project web on c-x.
 func moveInput(ns string) in {

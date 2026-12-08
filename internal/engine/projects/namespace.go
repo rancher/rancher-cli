@@ -71,5 +71,14 @@ func (c createNamespaceCmd) Plan(ctx context.Context, in runtime.Input) (safety.
 		return safety.Effect{}, nil, err
 	}
 	nsKind, _ := kinds.Lookup("namespace")
-	return engine.PlanCreate(ctx, client, nsKind.GVR, "", obj, nsKind.Redaction(), cluster, nsKind.Name, "Namespace", nsKind.Sensitive)
+	eff, exec, err := engine.PlanCreate(ctx, client, nsKind.GVR, "", obj, nsKind.Redaction(), cluster, nsKind.Name, "Namespace", nsKind.Sensitive)
+	if err != nil {
+		return eff, exec, err
+	}
+	if scoped {
+		if w, ok := createResourceQuotaWarning(name, p); ok {
+			eff.Warnings = append(eff.Warnings, w)
+		}
+	}
+	return eff, exec, nil
 }

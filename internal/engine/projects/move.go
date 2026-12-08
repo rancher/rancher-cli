@@ -13,14 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// The namespace annotations Rancher's resource quota controllers read and
-// write: the namespace's own resource quota and its default container
-// resource limits.
-const (
-	resourceQuotaKey                 = "field.cattle.io/resourceQuota"
-	containerDefaultResourceLimitKey = "field.cattle.io/containerDefaultResourceLimit"
-)
-
 type moveNamespaceCmd struct {
 	clients    engine.ClusterClientFactory
 	namespaces completion.Source
@@ -43,8 +35,8 @@ func (moveNamespaceCmd) Describe() runtime.Descriptor {
 		Desc: "Moves a namespace to the project --project selects in one update of the namespace's `field.cattle.io/projectId` project fields, " +
 			"as the Rancher UI's Move writes them. Rancher then creates the role bindings of the target project's members " +
 			"in the namespace, deletes those of the old project's members, and replaces the copies of the old project's " +
-			"project-scoped secrets with the target project's. It can change or delete the namespace's ResourceQuota " +
-			"and change its LimitRange. Each is built from the target project's defaults (the default resource quota " +
+			"project-scoped secrets with the target project's. It can create, change or delete the namespace's ResourceQuota " +
+			"and create or change its LimitRange. Each is built from the target project's defaults (the default resource quota " +
 			"for namespaces and the default container resource limits), and a value in the namespace's " +
 			"`field.cattle.io/resourceQuota` or `field.cattle.io/containerDefaultResourceLimit` annotation, which can still contain " +
 			"the defaults of a project the namespace was in, takes precedence. The ResourceQuota keeps only the resources " +
@@ -138,23 +130,6 @@ func moveWarnings(ns *unstructured.Unstructured, nsName, old string, target runt
 		warnings = append(warnings, w)
 	}
 	return warnings
-}
-
-// resourceQuotaWarning is the preview warning of a move of ns into target
-// when a resource quota or default container resource limits apply: the
-// target project sets resourceQuota or containerDefaultResourceLimit, or the
-// namespace carries its own resource quota or default container resource
-// limit annotation. ok is false when none applies.
-func resourceQuotaWarning(ns *unstructured.Unstructured, nsName string, target runtime.Project) (string, bool) {
-	annotations := ns.GetAnnotations()
-	_, ownQuota := annotations[resourceQuotaKey]
-	_, ownLimit := annotations[containerDefaultResourceLimitKey]
-	if !target.ResourceQuota && !target.ContainerDefaultResourceLimit && !ownQuota && !ownLimit {
-		return "", false
-	}
-	return fmt.Sprintf(
-		"Rancher can change or delete %s's ResourceQuota and can change its LimitRange: each is built from %s's defaults, and a value in %s's field.cattle.io/resourceQuota or field.cattle.io/containerDefaultResourceLimit annotation, which can still contain the defaults of a project %s was in, takes precedence; Rancher deletes the ResourceQuota unless %s sets a resource quota and a default resource quota for namespaces",
-		nsName, target.ID, nsName, nsName, target.ID), true
 }
 
 // isFleetNamespace is the test Rancher's IsFleetNamespace applies

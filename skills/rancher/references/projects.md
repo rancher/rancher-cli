@@ -28,12 +28,18 @@
   refuses a namespace in another project and hints this command's `--dry-run`.
   Relay the preview warnings before applying: Rancher then replaces the role
   bindings of the old project's members and the copies of the old project's
-  project-scoped secrets with the target project's, and can change the
-  namespace's ResourceQuota and LimitRange or delete the ResourceQuota. A
+  project-scoped secrets with the target project's, and can create, change or
+  delete the namespace's ResourceQuota and create or change its LimitRange. A
   namespace in no project is added; one already in the target is not changed
   (exit 0). The command refuses a Fleet namespace (`fleet-local`,
   `fleet-default`, `cattle-fleet-clusters-system`, or a namespace with the label
   `fleet.cattle.io/managed` set to `"true"`).
+
+- `project add-namespace` gives the same ResourceQuota and LimitRange preview
+  warning as `project move-namespace`, and `create namespace --project` a
+  shorter one about what Rancher creates, when the target project sets a
+  resource quota or default container resource limits, or the namespace has its
+  own annotation for either: relay it before applying.
 
 `create project` and `create resource -f` with a Project manifest give a
 `creatorId annotation not set` warning when the CLI could not get your user

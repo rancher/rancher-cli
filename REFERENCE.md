@@ -1116,10 +1116,10 @@ moves a namespace to another project in one update of the namespace's
 writes. Rancher then creates the role bindings of the target project's members
 in the namespace, deletes those of the old project's members, and replaces the
 copies of the old project's project-scoped secrets with the target project's. It
-can change or delete the namespace's ResourceQuota and change its LimitRange.
-Each is built from the target project's defaults (the default resource quota for
-namespaces and the default container resource limits), and a value in the
-namespace's `field.cattle.io/resourceQuota` or
+can create, change or delete the namespace's ResourceQuota and create or change
+its LimitRange. Each is built from the target project's defaults (the default
+resource quota for namespaces and the default container resource limits), and a
+value in the namespace's `field.cattle.io/resourceQuota` or
 `field.cattle.io/containerDefaultResourceLimit` annotation, which can still
 contain the defaults of a project the namespace was in, takes precedence. The
 ResourceQuota keeps only the resources listed in the default resource quota for
@@ -1133,14 +1133,21 @@ the ResourceQuota and LimitRange when the target project sets `resourceQuota` or
 `field.cattle.io/resourceQuota` or
 `field.cattle.io/containerDefaultResourceLimit` annotation; it warns of nothing
 for a namespace already in the target project. You need `manage-namespaces` on
-the target project. A namespace in no project is added to the target project, as
-`project add-namespace` adds it; a namespace already in the target project is
-not changed, and the command exits 0. The command refuses a Fleet namespace:
+the target project. A namespace in no project is added to the target project,
+as `project add-namespace` adds it; a namespace already in the target project
+is not changed, and the command exits 0. The command refuses a Fleet namespace:
 `fleet-local`, `fleet-default`, `cattle-fleet-clusters-system`, or a namespace
 with the label `fleet.cattle.io/managed` set to `"true"`. `project
 add-namespace` refuses a namespace in another project and hints the move's
 `--dry-run`. To take a namespace out of its project, use `project
 remove-namespace`.
+
+The preview of `project add-namespace` warns of the ResourceQuota and
+LimitRange under the same conditions as the preview of a move, and warns of
+nothing for a namespace already in the target project. The preview of `create
+namespace --project` warns when the target project sets `resourceQuota` or
+`containerDefaultResourceLimit`; the namespace it creates has no annotation of
+its own.
 
 The project is looked up once per command with your permissions: among the
 projects Rancher lists for you on that cluster, by id or display name. An id
