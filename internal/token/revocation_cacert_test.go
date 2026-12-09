@@ -67,7 +67,8 @@ func TestRevokesConnectWithTheCAOfTheEntry(t *testing.T) {
 		{name: "a marked entry, the variable for another server", marked: true, variable: "right", rancherURL: "https://other.example", wantErrContains: "certificate"},
 		{name: "a marked entry, RANCHER_CLI_URL naming it", marked: true, variable: "right", rancherURL: "SERVER", wantRevoked: true},
 		{name: "a marked entry, no variable", marked: true, wantErrContains: "certificate"},
-		{name: "a marked entry, an unreadable variable", marked: true, variable: "missing", wantErrContains: "reading RANCHER_CLI_CACERT: "},
+		{name: "a marked entry, an unreadable variable", marked: true, variable: "missing", wantErrContains: "RANCHER_CLI_CACERT cannot be read: "},
+		{name: "an entry whose saved CA cannot be read", saved: "missing", variable: "right", wantErrContains: "the CA of profile 'prod' cannot be read: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x, right := newTLSRevFixture(t)

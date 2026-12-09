@@ -594,7 +594,7 @@ func (d *Deletion) newClient(trust string) revokeClient {
 		}
 		return revokeClient{err: errors.New(text + "; the token was not sent")}
 	}
-	pem, fromVariable, err := revokeCA(s)
+	pem, fromVariable, err := revokeCA(trust, s)
 	if err != nil {
 		return revokeClient{err: err}
 	}
@@ -615,24 +615,27 @@ func (d *Deletion) newClient(trust string) revokeClient {
 	return rc
 }
 
-// revokeCA is the CA a revoke to an entry's server is verified against: the
-// entry's saved CA. An entry that saves none because an auth login
-// connected with RANCHER_CLI_CACERT (CAFromEnvironment) uses the variable
-// where it applies to the entry's URL; a variable exported for another
-// server does not reach it. Any other entry without a saved CA names a
-// server the system roots verify, whatever the variable says. The second
-// result says the variable supplied the CA.
-func revokeCA(s config.Server) (string, bool, error) {
+// revokeCA is the CA a revoke to the server of the entry name (a profile or
+// kubectl login) is verified against: the entry's saved CA. An entry that saves
+// none because an auth login connected with RANCHER_CLI_CACERT
+// (CAFromEnvironment) uses the variable where it applies to the entry's URL; a
+// variable exported for another server does not reach it. Any other entry
+// without a saved CA names a server the system roots verify, whatever the
+// variable says. The second result says the variable supplied the CA. The error
+// of a CA file that cannot be read is a *config.CAFileError that says the
+// profile or kubectl login, or the variable. It is the note of the revoke and
+// nothing is added, because what to change depends on the command that revokes.
+func revokeCA(name string, s config.Server) (string, bool, error) {
 	if s.CA != "" {
-		pem, err := config.ResolveCA(s.CA)
+		pem, err := config.ResolveCAFrom(s.CA, config.CASource{Kind: config.CASourceEntry, Entry: name})
 		return pem, false, err
 	}
 	if !s.CAFromEnvironment {
 		return "", false, nil
 	}
-	pem, err := config.ResolveCA(config.EnvCACertFor(s.URL))
+	pem, err := config.ResolveCAFrom(config.EnvCACertFor(s.URL), config.CASource{Kind: config.CASourceVariable})
 	if err != nil {
-		return "", false, fmt.Errorf("reading %s: %w", config.EnvCACert, err)
+		return "", false, err
 	}
 	return pem, config.EnvCACertFor(s.URL) != "", nil
 }

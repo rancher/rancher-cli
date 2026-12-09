@@ -22,7 +22,10 @@ type loginTarget struct {
 	server string
 	// caSelector is --cacert, or the CA the entry saves: a path or an inline
 	// PEM.
-	caSelector    string
+	caSelector string
+	// caFrom is where caSelector came from: --cacert, or the profile whose
+	// saved CA it is.
+	caFrom        config.CASource
 	caFingerprint string
 	// variable is RANCHER_CLI_CACERT where it applies to the server, "" for
 	// none. The login connects with it before caSelector, and never saves it.
@@ -98,8 +101,8 @@ func entryLoginTarget(name string, entry config.Server) (loginTarget, error) {
 	if err := config.CheckServerURL(entry.URL); err != nil {
 		return loginTarget{}, config.EntryOrigin(name).Refusal(err)
 	}
-	return loginTarget{name: name, server: entry.URL, caSelector: entry.CA, caFingerprint: entry.CAFingerprint,
-		variable: config.EnvCACertFor(entry.URL), known: true, existing: entry, serverProfile: name}, nil
+	return loginTarget{name: name, server: entry.URL, caSelector: entry.CA, caFrom: config.CASource{Kind: config.CASourceEntry, Entry: name},
+		caFingerprint: entry.CAFingerprint, variable: config.EnvCACertFor(entry.URL), known: true, existing: entry, serverProfile: name}, nil
 }
 
 // urlLoginTarget is the target of a login given --url: a profile it
@@ -167,11 +170,12 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 	// CA, and the login connects with it and saves it, with its fingerprint,
 	// so no profile at one server holds a second CA.
 	caSelector, caFingerprint, serverProfile := cacert, "", ""
+	caFrom := config.CASource{Kind: config.CASourceLoginFlag}
 	switch {
 	case known:
 		serverProfile = name
 		if cacert == "" {
-			caSelector = existing.CA
+			caSelector, caFrom = existing.CA, config.CASource{Kind: config.CASourceEntry, Entry: name}
 		}
 	case cacert != "":
 	default:
@@ -181,6 +185,7 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 		}
 		if ok {
 			caSelector, caFingerprint, serverProfile = trust.CA, trust.Fingerprint, first
+			caFrom = config.CASource{Kind: config.CASourceEntry, Entry: first}
 		}
 	}
 	// With no --cacert the login connects with RANCHER_CLI_CACERT where it
@@ -192,7 +197,7 @@ func urlLoginTarget(cfg *config.Config, name, url, cacert string) (loginTarget, 
 	if cacert == "" {
 		variable = config.EnvCACertFor(canonical)
 	}
-	return loginTarget{name: name, server: canonical, caSelector: caSelector, caFingerprint: caFingerprint, variable: variable,
+	return loginTarget{name: name, server: canonical, caSelector: caSelector, caFrom: caFrom, caFingerprint: caFingerprint, variable: variable,
 		known: known, existing: existing, serverProfile: serverProfile}, nil
 }
 
@@ -268,7 +273,7 @@ func (loginCmd) CompletionTarget(cfg *config.Config, sel config.Selection, req c
 	if target.variable != "" {
 		selector = target.variable
 	}
-	caPEM, err = register.ResolveCA(target.server, selector)
+	caPEM, err = register.ResolveCA(target.server, selector, config.CASource{})
 	if err != nil {
 		return "", "", false
 	}

@@ -1794,11 +1794,9 @@ func (t tokenCmd) resolveConnWithCA(flagServer, flagCluster, caIn, wantName, use
 	if err != nil {
 		return "", "", "", "", config.CASource{}, entryChoice{}, err
 	}
-	caPEM, err = config.ResolveCA(caSource)
+	caPEM, err = config.ResolveCAFrom(caSource, from)
 	if err != nil {
-		// ignoreCurrentContext is set only by the legacy shim, whose flag is
-		// --cacerts.
-		return "", "", "", "", config.CASource{}, entryChoice{}, caReadError(from, ignoreCurrentContext, err)
+		return "", "", "", "", config.CASource{}, entryChoice{}, caReadError(from, err)
 	}
 	return server, caPEM, cluster, caSource, from, choice, nil
 }
@@ -1822,7 +1820,8 @@ func serverRequiredError() *clierr.Error {
 func connectionTarget(cfg *config.Config, flagServer, cluster, caIn, wantName string, shim bool) (server, ca string, from config.CASource, choice entryChoice, err error) {
 	server = flagServer
 	if caIn != "" {
-		from = config.CASource{Kind: config.CASourceFlag}
+		// shim is the legacy token command, whose flag is --cacerts.
+		from = config.CASource{Kind: config.CASourceFlag, Shim: shim}
 	}
 	// Normalize the flag value's scheme here, once: it must happen before
 	// caForServer below, and a variable's value is used as written (a
@@ -1901,28 +1900,15 @@ func checkServerOrigin(server string, origin config.ServerURLOrigin) error {
 // variable are values the exec block or the environment of kubectl supplies,
 // so a change there answers it; the CA path a profile or plugin login saves
 // is in config.yaml, which no change inside kubectl or the kubeconfig reaches.
-func caReadError(from config.CASource, shim bool, cause error) *clierr.Error {
+func caReadError(from config.CASource, cause error) *clierr.Error {
 	marker := errFixInKubeconfig
 	if from.Kind == config.CASourceEntry {
 		marker = errNoFixInKubeconfig
 	}
-	return withMarker(clierr.New(clierr.CodeValidation, "reading "+caReadSource(from, shim)+": "+config.CAFileProblem(cause)), marker)
-}
-
-// caReadSource names where an unreadable CA came from: the flag the call
-// was given (--cacerts for the legacy shim), RANCHER_CLI_CACERT, or the
-// profile or plugin login that saves it.
-func caReadSource(from config.CASource, shim bool) string {
-	switch from.Kind {
-	case config.CASourceVariable:
-		return config.EnvCACert
-	case config.CASourceEntry:
-		if config.IsExecLoginEntryName(from.Entry) {
-			return "the CA of kubectl login " + clierr.ShellQuote(from.Entry)
-		}
-		return "the CA of profile " + clierr.ShellQuote(from.Entry)
+	if ce, ok := errors.AsType[*clierr.Error](config.CAFileRefusal(cause)); ok {
+		return withMarker(ce, marker)
 	}
-	return caFlagName(shim)
+	return withMarker(clierr.New(clierr.CodeValidation, cause.Error()), marker)
 }
 
 // schemeRE matches an explicit URI scheme followed by "://", independent of

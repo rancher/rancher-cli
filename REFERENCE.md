@@ -600,7 +600,9 @@ for all of them in one write. Profiles at one URL that have two different CAs
 accepts a `--cacert` whose certificates are the same as the saved CA's (a copy
 on another path, or with other line endings): the profiles keep their saved CA
 and a warning says so. Any other CA is refused with CONFLICT and a message that
-lists the SHA-256 fingerprints of the certificates that differ. A login that
+lists the SHA-256 fingerprints of the certificates that differ; for a CA file
+that cannot be read, the message gives `cannot be read: <reason>` in place of
+its fingerprints. A login that
 creates a profile with `--cacert` at a server other profiles use sets that CA
 on every profile there once its login is stored, and a warning names them; a
 login that fails changes no profile's CA. A login of a new name at a server a
@@ -609,24 +611,29 @@ refused with the `auth set-server-ca` remedy; the trust prompt is offered only
 for a URL no profile has. `auth set-server-ca <name> --cacert <file>` changes
 the saved CA of every profile at that profile's server.
 
-A command of the `ordinary commands` row of the table above, or `rancher
-kubeconfig`, that cannot read its CA file names the variable or the profile
-that gave the path and the reason the operating system gives, never the path,
-which may be a pasted secret: `RANCHER_CLI_CACERT cannot be read: <reason>`, or
-`the CA of profile '<name>' cannot be read: <reason>` for the CA a profile
-saves, or `the CA of kubectl login '<name>' cannot be read: <reason>` for the
-CA a kubectl login saves. The error is `GENERIC`, and `AUTH` for `rancher auth
-status`. The other commands that read the CA write their own text and show no
-path either. `auth login`, `auth get-token` and `rancher token` print `reading
-<where>: the file does not exist` (`VALIDATION`), or `reading <where>: the file
-cannot be read` when the file exists but cannot be read, where `<where>` is
-`RANCHER_CLI_CACERT`, `--cacert` (`--cacerts` for `rancher token`) or, for the
-CA a profile or a kubectl login saves, `the CA of profile '<name>'` or `the CA
-of kubectl login '<name>'` (`auth login` writes `reading the CA saved for
-profile '<name>': <that reason>; ...`). The revoke note of
-`auth logout`, `auth delete-token` and `auth delete-profile` prints `reading
-RANCHER_CLI_CACERT: the CA file cannot be read: <reason>`, and `the CA file
-cannot be read: <reason>` for the CA a profile saves.
+A command that reads a CA file and cannot read it is refused with `VALIDATION`
+and one text: where the CA came from, `cannot be read` and the reason the
+operating system gives, never the path, which may be a pasted secret. Where the
+CA came from is `RANCHER_CLI_CACERT`, `--cacert` (`--cacerts` for `rancher
+token`), `the CA of profile '<name>'` or `the CA of kubectl login '<name>'`. For
+`RANCHER_CLI_CACERT` the text goes on with `unset it, or set it to the path of a
+file with the server's CA certificate`. For the CA a profile saves it goes on
+with `restore the file, or replace the CA saved for the profiles at its server`,
+what `<file>` is (a file with the server's CA certificate), and `run: rancher
+auth set-server-ca '<name>' --cacert <file>`. For the CA a kubectl login saves
+it goes on with `restore the file`. A CA from a flag adds nothing: the flag says
+where the CA came from. These commands refuse this way: the commands of the
+`ordinary commands` row of the table above, `rancher kubeconfig`, `rancher auth
+status`, `auth login`, `auth set-server-ca`, `auth get-token` and `rancher
+token`. Two `auth` cases are refused with `CONFLICT` instead. A login with
+`--url` and `--cacert` to a profile whose saved CA file cannot be read says
+`saved: cannot be read: <reason>` where the fingerprints of the saved CA would
+be. `auth set-server-ca` says `the CA changed while the command ran (--cacert
+cannot be read: <reason>); nothing was written` when it reads the file again
+before the write and cannot. The revoke note of `auth logout`, `auth
+delete-token` and `auth delete-profile` is where the CA came from, `cannot be
+read` and the reason, with nothing added. Shell completion shows no text: it
+goes on without the CA.
 
 `RANCHER_CLI_CACERT` is not applied to a command that names a server other
 than the one `RANCHER_CLI_URL` names: a variable exported with

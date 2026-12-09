@@ -590,7 +590,7 @@ func (l loginCmd) executeURLLogin(ctx context.Context, in runtime.Input, p runti
 	caSelector, variableCA := target.caSelector, target.variable
 	viaVariable := variableCA != "" && strings.HasPrefix(canonical, "https://")
 
-	probe, err := register.PrepareConnecting(ctx, l.tlsPreflight, canonical, caSelector, variableCA)
+	probe, err := register.PrepareConnecting(ctx, l.tlsPreflight, canonical, caSelector, target.caFrom, variableCA)
 	accepted := false
 	switch {
 	case err != nil && viaVariable:
@@ -735,17 +735,15 @@ func (l loginCmd) authenticateAndStore(ctx context.Context, in runtime.Input, p 
 		// under https, and only when the selector names something" is
 		// encoded - sharing it here keeps this gate from drifting against
 		// register.Prepare's copy.
-		b, raerr := register.ResolveCA(serverURL, caSelector)
+		b, raerr := register.ResolveCA(serverURL, caSelector, config.CASource{Kind: config.CASourceEntry, Entry: name})
 		if raerr != nil {
-			return runtime.Result{}, clierr.New(clierr.CodeValidation,
-				fmt.Sprintf("reading the CA saved for profile %s: %s; restore the file, or replace the CA; ", clierr.ShellQuote(name), config.CAFileProblem(raerr))+
-					loginSaveCARemedy(name))
+			return runtime.Result{}, config.CAFileRefusal(raerr)
 		}
 		caBytes, connBytes = b, b
 		if run.conn.variable != "" {
-			vb, verr := register.ResolveCA(serverURL, run.conn.variable)
+			vb, verr := register.ResolveCA(serverURL, run.conn.variable, config.CASource{Kind: config.CASourceVariable})
 			if verr != nil {
-				return runtime.Result{}, clierr.New(clierr.CodeValidation, "reading "+config.EnvCACert+": "+config.CAFileProblem(verr))
+				return runtime.Result{}, config.CAFileRefusal(verr)
 			}
 			connBytes, viaVariable = vb, vb != ""
 		}

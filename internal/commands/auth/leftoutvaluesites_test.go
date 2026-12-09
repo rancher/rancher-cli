@@ -95,9 +95,9 @@ func TestTheCAChangeOfAProfileWithARotatedCAIsLeftOutForANameThatCannotBePrinted
 
 // TestTheCAChangeOfAProfileWhoseSavedCAFileIsMissingIsLeftOutForANameThatCannotBePrinted
 // asserts the refusal of a login to a profile whose saved CA file cannot be
-// read keeps the problem and the instruction to restore the file or replace
-// the CA, and leaves out the auth set-server-ca command and its lead-in, with
-// the note once, when the profile name cannot be printed.
+// read keeps the problem, the meaning of <file> and the instruction to restore
+// the file or replace the CA, and leaves out the auth set-server-ca command and
+// its lead-in, with the note once, when the profile name cannot be printed.
 func TestTheCAChangeOfAProfileWhoseSavedCAFileIsMissingIsLeftOutForANameThatCannotBePrinted(t *testing.T) {
 	t.Parallel()
 	for name, value := range unprintableValues {
@@ -109,8 +109,8 @@ func TestTheCAChangeOfAProfileWhoseSavedCAFileIsMissingIsLeftOutForANameThatCann
 				cmdtest.Input{Flag: map[string]bool{"token-stdin": true}, Pos: []string{value}}, cmdtest.StdinPrompter("id:sec\n"))
 			ce := asClierr(t, err)
 			assert.Equal(t, 1, strings.Count(ce.Message, clierr.LeftOutNote), ce.Message)
-			assert.True(t, strings.HasPrefix(ce.Message, "reading the CA saved for profile "+clierr.ShellQuote(value)+": "), ce.Message)
-			assert.True(t, strings.HasSuffix(ce.Message, "; restore the file, or replace the CA; "+config.CAFileMeaning+"; "+clierr.LeftOutNote), ce.Message)
+			assert.True(t, strings.HasPrefix(ce.Message, "the CA of profile "+clierr.ShellQuote(value)+" cannot be read: "), ce.Message)
+			assert.True(t, strings.HasSuffix(ce.Message, "; restore the file, or replace the CA saved for the profiles at its server; "+config.CAFileMeaning+"; "+clierr.LeftOutNote), ce.Message)
 			assert.NotContains(t, ce.Message, "auth set-server-ca")
 			assert.NotContains(t, ce.Message, "auth delete-profile")
 		})

@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"io/fs"
 	"net/url"
 	"regexp"
 	"strings"
@@ -436,14 +435,4 @@ func unusableIdentity(raw string) string {
 // bare host shows that host. An identity holds no user information.
 func DisplayServerIdentity(identity string) string {
 	return strings.TrimPrefix(identity, unusableIdentityPrefix)
-}
-
-// CAFileProblem says why a CA file could not be read, in words that name no
-// part of the path: a command that takes secrets never echoes a typed value,
-// and os.ReadFile's own error repeats the path.
-func CAFileProblem(err error) string {
-	if errors.Is(err, fs.ErrNotExist) {
-		return "the file does not exist"
-	}
-	return "the file cannot be read"
 }

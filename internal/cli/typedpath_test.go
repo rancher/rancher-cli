@@ -2,10 +2,15 @@ package cli
 
 import (
 	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -153,7 +158,7 @@ func TestEveryFlagThatReadsAFileIsListedWithItsUnreadablePathRows(t *testing.T) 
 		})), "create secret without its rows")
 	assert.Equal(t, []string{"auth set-server-ca declares --cacert and has no row in secretRows for a path that is the canary and cannot be read"},
 		typedPathGaps(cmds, pathFlags, slices.DeleteFunc(slices.Clone(rows), func(r secretRow) bool {
-			return strings.HasPrefix(strings.Join(r.argv, " "), "auth set-server-ca ") && strings.Contains(r.message, "does not exist")
+			return strings.HasPrefix(strings.Join(r.argv, " "), "auth set-server-ca ") && strings.Contains(r.message, "cannot be read")
 		})), "auth set-server-ca without its row")
 	otherValue := slices.Clone(rows)
 	for i, r := range otherValue {
@@ -273,26 +278,64 @@ func TestEveryCommandWithAFileFlagRefusesAnUnreadablePathWithoutIt(t *testing.T)
 	}
 }
 
+// missingFileReason is the reason the operating system gives for the canary
+// as a path that is no file.
+var missingFileReason = sync.OnceValue(func() string {
+	_, err := os.ReadFile(secretCanary)
+	pe, ok := errors.AsType[*fs.PathError](err)
+	if !ok {
+		panic("reading the canary as a path gave " + fmt.Sprint(err))
+	}
+	return pe.Err.Error()
+})
+
 // connectingPathRows are the rows of the secret input table for the CA a
 // command that connects trusts, when the file of the path cannot be read: the
 // path is in RANCHER_CLI_CACERT or in the CA a profile saves. The path is the
 // canary, because a secret pasted in place of a path names no file. Each row
-// asserts the refusal names the variable, or the profile, and gives the reason
-// the operating system gives, and never the path.
+// asserts the refusal is VALIDATION with the whole text: where the CA came
+// from, the reason the operating system gives and what to change, and never the
+// path. The name of a row starts with the reader of the CA it reaches, a row of
+// caReaders in test/conformance/careads_test.go.
 func connectingPathRows() []secretRow {
 	c := secretCanary
+	reason := missingFileReason()
+	variableText := "RANCHER_CLI_CACERT cannot be read: " + reason + "; unset it, or set it to the path of a file with the server's CA certificate"
+	profileText := "the CA of profile 'x' cannot be read: " + reason + "; restore the file, or replace the CA saved for the profiles at its server; " +
+		config.CAFileMeaning + "; run: rancher auth set-server-ca 'x' --cacert <file>"
 	var rows []secretRow
-	for _, line := range []struct{ name, argv, code string }{
-		{"get configmap, the root client of the command factory", "get configmap app --cluster c-x --namespace default", string(clierr.CodeGeneric)},
-		{"access clusters, the REST config of a cluster", "access clusters", string(clierr.CodeGeneric)},
-		{"auth status, the preflight maps any error that is not a CLI error to AUTH", "auth status", string(clierr.CodeAuth)},
+	for _, line := range []struct{ reader, name, argv string }{
+		{"internal/cli/engine.go:Root", "get configmap, the root client of the command factory", "get configmap app --cluster c-x --namespace default"},
+		{"internal/client/kube/restconfig.go:RESTConfig", "access clusters, the REST config of a cluster", "access clusters"},
+		{"internal/client/kube/restconfig.go:RESTConfig", "auth status, the preflight", "auth status"},
 	} {
 		rows = append(rows,
-			secretRow{env: config.EnvCACert, name: line.name + ": the variable is a path that is the canary", argv: strings.Fields(line.argv),
-				setEnv: map[string]string{config.EnvCACert: c}, code: line.code, message: "RANCHER_CLI_CACERT cannot be read: "},
-			secretRow{env: config.EnvCACert, name: line.name + ": the CA a profile saves is a path that is the canary", argv: strings.Fields(line.argv),
-				setEnv: map[string]string{config.EnvCACert: ""}, stored: &secretStored{url: "{url}", ca: c}, code: line.code, message: "the CA of profile 'x' cannot be read: "},
+			secretRow{env: config.EnvCACert, name: line.reader + ": " + line.name + ": the variable is a path that is the canary", argv: strings.Fields(line.argv),
+				setEnv: map[string]string{config.EnvCACert: c}, code: string(clierr.CodeValidation), message: variableText},
+			secretRow{env: config.EnvCACert, name: line.reader + ": " + line.name + ": the CA a profile saves is a path that is the canary", argv: strings.Fields(line.argv),
+				setEnv: map[string]string{config.EnvCACert: ""}, stored: &secretStored{url: "{url}", ca: c}, code: string(clierr.CodeValidation), message: profileText},
 		)
 	}
 	return rows
+}
+
+// TestAConnectingCommandRefusesAnUnreadableCAWithTheTextOfItsSource asserts,
+// for the commands that reach each reader of the CA in this package, that a CA
+// file that cannot be read from the variable or from the CA a profile saves is
+// refused with VALIDATION and one text: where the CA came from, the reason the
+// operating system gives and what to change, with the path in no output. Not
+// parallel: it sets the process environment and the captured command line.
+func TestAConnectingCommandRefusesAnUnreadableCAWithTheTextOfItsSource(t *testing.T) {
+	restoreRawArgv(t)
+	for _, row := range connectingPathRows() {
+		t.Run(row.name, func(t *testing.T) {
+			stdout, stderr, code := runSecretRow(t, row)
+			assertNoCanary(t, secretCanary, map[string]string{"stdout": stdout, "stderr": stderr})
+			require.NotZero(t, code, "stdout: %s stderr: %s", stdout, stderr)
+			ce := renderedError(t, "json", stderr)
+			assert.Equal(t, row.code, ce.Code)
+			assert.Equal(t, row.message, withoutRunDirectory(ce.Message))
+			assert.Empty(t, ce.Hint, "no hint: the fix is not one command with every value known")
+		})
+	}
 }

@@ -238,7 +238,7 @@ func TestTheFactBeforeACommandSurvivesTheCutOfAnUnprintableDirectory(t *testing.
 		"name collision, log in again":          "is at https://old.example.com",
 		"there is no default profile":           "there is no default profile",
 		"the default profile is another":        "the default profile is",
-		"the stored CA file is missing":         "reading the CA saved for profile",
+		"the stored CA file is missing":         "the CA of profile",
 		"a profile with a rotated CA":           "the server presented a certificate",
 		"--cacert with no name and no --url":    "--cacert without --url",
 		"nothing stored":                        "no profile or kubectl login is stored",

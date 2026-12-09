@@ -14,10 +14,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io/fs"
 	"math/big"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -37,6 +35,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/ui"
 )
 
@@ -628,21 +627,47 @@ func TestKubeconfigDirectEndpointOffIsUnchanged(t *testing.T) {
 	assertOnlyMachineNotice(t, notices.String(), dir)
 }
 
-// TestKubeconfigNamesTheVariableOfACAFileItCannotRead asserts a RANCHER_CLI_CACERT
-// that is the path of a file that cannot be read is refused with the name of
-// the variable and the reason the operating system gives, and the path is in no
-// part of the error.
-func TestKubeconfigNamesTheVariableOfACAFileItCannotRead(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "s3cretpath9")
-	_, readErr := os.ReadFile(missing)
-	pathErr, ok := errors.AsType[*fs.PathError](readErr)
-	require.True(t, ok)
-	t.Setenv("RANCHER_CLI_URL", "https://env.example.com")
-	t.Setenv("RANCHER_CLI_CACERT", missing)
-	dir := t.TempDir()
+// caReader is the key of the row of this command in caReaders, in
+// test/conformance/careads_test.go.
+const caReader = "internal/engine/kubeconfig/command.go:Execute"
 
-	cmd := newTestCommand(dir, config.NewFileStore(dir), stubFactory{})
-	_, err := cmd.(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cluster": "c-env"}}, nil)
-	require.EqualError(t, err, "RANCHER_CLI_CACERT cannot be read: "+pathErr.Err.Error())
-	assert.NotContains(t, fmt.Sprintf("%v %+v", err, err), "s3cretpath9")
+// TestKubeconfigSaysTheSourceOfACAFileItCannotRead asserts a CA that is the
+// path of a file that cannot be read, from RANCHER_CLI_CACERT or from the CA a
+// profile saves, is refused with VALIDATION and a text that says where the CA
+// came from, the reason the operating system gives and what to change, and the
+// path is in no part of the error. The reader is `caReader`.
+func TestKubeconfigSaysTheSourceOfACAFileItCannotRead(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "s3cretpath9")
+	reason := testfs.ReadReason(t, missing)
+	for _, tc := range []struct {
+		name string
+		set  func(t *testing.T) string
+		want string
+	}{
+		{"the variable", func(t *testing.T) string {
+			t.Helper()
+			t.Setenv("RANCHER_CLI_URL", "https://env.example.com")
+			t.Setenv("RANCHER_CLI_CACERT", missing)
+			return t.TempDir()
+		}, "RANCHER_CLI_CACERT cannot be read: " + reason + "; unset it, or set it to the path of a file with the server's CA certificate"},
+		{"a profile", func(t *testing.T) string {
+			t.Helper()
+			t.Setenv("RANCHER_CLI_CACERT", "")
+			dir := writeTestConfig(t, missing)
+			writeLoggedIn(t, dir)
+			return dir
+		}, "the CA of profile 'prod' cannot be read: " + reason +
+			"; restore the file, or replace the CA saved for the profiles at its server; " + config.CAFileMeaning + "; run: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tc.set(t)
+			cmd := newTestCommand(dir, config.NewFileStore(dir), stubFactory{})
+			_, err := cmd.(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cluster": "c-abc"}}, nil)
+			ce, ok := errors.AsType[*clierr.Error](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.True(t, strings.HasPrefix(ce.Message, tc.want), "the reader is %s: %s", caReader, ce.Message)
+			assert.NotContains(t, fmt.Sprintf("%v %+v", err, err), "s3cretpath9")
+		})
+	}
 }

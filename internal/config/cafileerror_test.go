@@ -9,19 +9,10 @@ import (
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// osReason is the reason the operating system gives for reading path, which
-// differs between operating systems.
-func osReason(t *testing.T, path string) string {
-	t.Helper()
-	_, err := os.ReadFile(path)
-	pe, ok := errors.AsType[*fs.PathError](err)
-	require.True(t, ok, "reading %q gave %v", path, err)
-	return pe.Err.Error()
-}
 
 // TestResolveCAUnreadableFileHasNoPath asserts the error of a CA file that
 // cannot be read is a *CAFileError that gives the reason the operating system
@@ -42,7 +33,7 @@ func TestResolveCAUnreadableFileHasNoPath(t *testing.T) {
 			_, err := ResolveCA(path)
 			cafe, ok := errors.AsType[*CAFileError](err)
 			require.True(t, ok, "%v", err)
-			assert.Equal(t, "the CA file cannot be read: "+osReason(t, path), cafe.Error())
+			assert.Equal(t, "the CA file cannot be read: "+testfs.ReadReason(t, path), cafe.Error())
 			assert.NotContains(t, fmt.Sprintf("%v %+v %#v %s", err, err, err, err), canary)
 			pe, ok := errors.AsType[*fs.PathError](err)
 			require.True(t, ok)
@@ -61,7 +52,7 @@ func TestResolveCAUnreadableFileHasNoPath(t *testing.T) {
 func TestResolveCAFromNamesWhereTheCAIsFrom(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "s3cretpath9")
-	reason := osReason(t, missing)
+	reason := testfs.ReadReason(t, missing)
 	for _, tc := range []struct {
 		name string
 		from CASource
@@ -72,6 +63,7 @@ func TestResolveCAFromNamesWhereTheCAIsFrom(t *testing.T) {
 		{"a kubectl login", CASource{Kind: CASourceEntry, Entry: ExecLoginPrefix + "host-8443"}, "the CA of kubectl login '" + ExecLoginPrefix + "host-8443' cannot be read: " + reason},
 		{"the flag", CASource{Kind: CASourceFlag}, "--cacert cannot be read: " + reason},
 		{"the flag of a login", CASource{Kind: CASourceLoginFlag}, "--cacert cannot be read: " + reason},
+		{"the flag of the legacy token command", CASource{Kind: CASourceFlag, Shim: true}, "--cacerts cannot be read: " + reason},
 		{"no source", CASource{}, "the CA file cannot be read: " + reason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,15 +84,19 @@ func TestResolveCAFromNamesWhereTheCAIsFrom(t *testing.T) {
 	}
 }
 
-// TestEffectiveResolveCAUsesTheSourceOfTheCA asserts the CA of a connection that
-// cannot be read is named by the source the connection resolved it from.
+// TestEffectiveResolveCAUsesTheSourceOfTheCA asserts the CA of a connection
+// that cannot be read is refused with the text that says where the connection
+// took it from.
 func TestEffectiveResolveCAUsesTheSourceOfTheCA(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "s3cretpath9")
 	eff := Effective{CA: missing, CASource: CASource{Kind: CASourceVariable}}
 	_, err := eff.ResolveCA()
-	require.Error(t, err)
-	require.EqualError(t, err, "RANCHER_CLI_CACERT cannot be read: "+osReason(t, missing))
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, "RANCHER_CLI_CACERT cannot be read: "+testfs.ReadReason(t, missing)+
+		"; unset it, or set it to the path of a file with the server's CA certificate", ce.Message)
 
 	got, err := Effective{}.ResolveCA()
 	require.NoError(t, err)

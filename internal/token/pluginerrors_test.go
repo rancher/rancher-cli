@@ -9,10 +9,10 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -494,14 +494,16 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 			code: clierr.CodeConflict, class: clierr.ClassFixInKubeconfig, first: "correct --name or --server in the exec block"},
 		{name: "a --name at another server, with no entry registered at the call's server", err: entryOnOtherServerError(&config.Config{Profiles: map[string]config.Server{"other": cfg.Entry("other")}}, "other", serverURL, clusterID),
 			code: clierr.CodeConflict, class: clierr.ClassFixInKubeconfig, first: "correct --name or --server in the exec block"},
-		{name: "an unreadable --cacert", err: caReadError(config.CASource{Kind: config.CASourceFlag}, false, fs.ErrNotExist),
-			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "reading --cacert: "},
-		{name: "an unreadable --cacerts of the legacy token command", err: caReadError(config.CASource{Kind: config.CASourceFlag}, true, fs.ErrNotExist),
-			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "reading --cacerts: "},
-		{name: "an unreadable RANCHER_CLI_CACERT", err: caReadError(config.CASource{Kind: config.CASourceVariable}, false, fs.ErrNotExist),
-			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "reading " + config.EnvCACert + ": "},
-		{name: "an unreadable CA saved on a profile", err: caReadError(config.CASource{Kind: config.CASourceEntry, Entry: "prod"}, false, fs.ErrNotExist),
-			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"reading the CA of profile 'prod': the file does not exist"}},
+		{name: "an unreadable --cacert", err: unreadableCAError(t, config.CASource{Kind: config.CASourceFlag}),
+			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "--cacert cannot be read: "},
+		{name: "an unreadable --cacerts of the legacy token command", err: unreadableCAError(t, config.CASource{Kind: config.CASourceFlag, Shim: true}),
+			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: "--cacerts cannot be read: "},
+		{name: "an unreadable RANCHER_CLI_CACERT", err: unreadableCAError(t, config.CASource{Kind: config.CASourceVariable}),
+			code: clierr.CodeValidation, class: clierr.ClassFixInKubeconfig, first: config.EnvCACert + " cannot be read: "},
+		{name: "an unreadable CA saved on a profile", err: unreadableCAError(t, config.CASource{Kind: config.CASourceEntry, Entry: "prod"}),
+			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"the CA of profile 'prod' cannot be read: "}},
+		{name: "an unreadable CA saved by a kubectl login", err: unreadableCAError(t, config.CASource{Kind: config.CASourceEntry, Entry: config.ExecLoginPrefix + "host-8443"}),
+			code: clierr.CodeValidation, class: clierr.ClassNoFixInKubeconfig, says: []string{"the CA of kubectl login '" + config.ExecLoginPrefix + "host-8443' cannot be read: ", "; restore the file"}},
 		{name: "a --name whose entry holds a URL that cannot be used", err: unusableEntryError(cfg, "bad", serverURL, clusterID, true),
 			code: clierr.CodeConflict, class: clierr.ClassNoFixInKubeconfig},
 		{name: "the config file changed under the call", err: configChangedError("prod", "other"), code: clierr.CodeConflict, class: clierr.ClassNoFixInKubeconfig},
@@ -727,4 +729,13 @@ func TestACopyOfAPluginErrorKeepsItsOwnWarnings(t *testing.T) {
 			assert.Equal(t, []string{"a", "b", "c"}, original.Warnings())
 		})
 	}
+}
+
+// unreadableCAError is the refusal of a CA file that cannot be read, from the
+// source from, as the plugin commands return it.
+func unreadableCAError(t *testing.T, from config.CASource) *clierr.Error {
+	t.Helper()
+	_, err := config.ResolveCAFrom(filepath.Join(t.TempDir(), "missing.pem"), from)
+	require.Error(t, err)
+	return caReadError(from, err)
 }

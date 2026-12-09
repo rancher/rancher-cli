@@ -1,8 +1,6 @@
 package config
 
 import (
-	"errors"
-	"io/fs"
 	"strconv"
 	"strings"
 	"testing"
@@ -458,17 +456,6 @@ func mustProblem(t *testing.T, raw string) error {
 	err := CheckServerURL(raw)
 	require.Error(t, err)
 	return err
-}
-
-// TestCAFileProblemNamesNoPath asserts the CA file failure text names the kind
-// of failure and no part of the path.
-func TestCAFileProblemNamesNoPath(t *testing.T) {
-	t.Parallel()
-	_, err := ResolveCA("/nonexistent/pathzq7.pem")
-	require.Error(t, err)
-	assert.Equal(t, "the file does not exist", CAFileProblem(err))
-	assert.Equal(t, "the file cannot be read", CAFileProblem(&fs.PathError{Op: "open", Path: "/pathzq7", Err: fs.ErrPermission}))
-	assert.Equal(t, "the file cannot be read", CAFileProblem(errors.New("a directory")))
 }
 
 // TestErrNotLoggedInForLeavesAnUnusableURLOut asserts that the login entry

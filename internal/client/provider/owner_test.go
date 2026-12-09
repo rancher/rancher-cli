@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -76,14 +77,15 @@ func TestOwnerPostsOneSelfSubjectReview(t *testing.T) {
 	}
 }
 
-// TestOwnerAndPreflightMapARESTConfigFailureAlike asserts auth login's
-// owner request and auth status's preflight report a connection they
-// cannot build the same way: a typed refusal passes through as it is, and
-// any other failure (a CA file that cannot be read) is AUTH with the
-// entry's login as the hint.
+// TestOwnerAndPreflightMapARESTConfigFailureAlike asserts auth login's owner
+// request and auth status's preflight report a connection they cannot build the
+// same way: a *clierr.Error passes through as it is. For a CA file that cannot
+// be read that is VALIDATION with the text that says where the CA came from and
+// no login hint, because a login does not repair a CA file.
 func TestOwnerAndPreflightMapARESTConfigFailureAlike(t *testing.T) {
 	t.Parallel()
-	missing := config.Effective{URL: "https://r.example.com", Token: "id:secret", ServerName: "prod", CA: filepath.Join(t.TempDir(), "absent.pem")}
+	missing := config.Effective{URL: "https://r.example.com", Token: "id:secret", ServerName: "prod", CA: filepath.Join(t.TempDir(), "absent.pem"),
+		CASource: config.CASource{Kind: config.CASourceEntry, Entry: "prod"}}
 	for name, call := range map[string]func(config.Effective) error{
 		"owner":     func(eff config.Effective) error { _, err := Owner(t.Context(), eff); return err },
 		"preflight": func(eff config.Effective) error { _, err := Preflight(t.Context(), eff); return err },
@@ -92,9 +94,10 @@ func TestOwnerAndPreflightMapARESTConfigFailureAlike(t *testing.T) {
 			t.Parallel()
 			ce, ok := errors.AsType[*clierr.Error](call(missing))
 			require.True(t, ok)
-			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			assert.NotContains(t, ce.Message, "absent.pem", "the AUTH text never has the path of the CA file")
-			assert.Equal(t, "rancher auth login 'prod'", clierr.ExpandRemedies(ce.Hint, ""))
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.True(t, strings.HasPrefix(ce.Message, "the CA of profile 'prod' cannot be read: "), ce.Message)
+			assert.NotContains(t, ce.Message, "absent.pem", "the text never has the path of the CA file")
+			assert.Empty(t, ce.Hint)
 			ce, ok = errors.AsType[*clierr.Error](call(config.Effective{}))
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeNotLoggedIn, ce.Code, "a typed refusal passes through")

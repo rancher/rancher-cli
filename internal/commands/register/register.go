@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	neturl "net/url"
 	"slices"
@@ -53,12 +54,14 @@ type Probe struct {
 // ResolveCA resolves selector to its PEM bytes for TRUST purposes: only
 // under https (a stale or unreadable stored CA must never break an http
 // login, which never touches TLS) and only when selector names
-// something (empty selector is system roots, no bytes to resolve).
-func ResolveCA(canonicalURL, selector string) (string, error) {
+// something (empty selector is system roots, no bytes to resolve). from is
+// where selector came from; the error of a file that cannot be read is a
+// *config.CAFileError that says where selector came from.
+func ResolveCA(canonicalURL, selector string, from config.CASource) (string, error) {
 	if !strings.HasPrefix(canonicalURL, "https://") || selector == "" {
 		return "", nil
 	}
-	return config.ResolveCA(selector)
+	return config.ResolveCAFrom(selector, from)
 }
 
 // CanonicalizeServerURL canonicalizes rawURL for a login or a CA change,
@@ -89,18 +92,20 @@ func CanonicalizeServerURL(rawURL, entry string) (string, error) {
 // CanonicalizeServerURL). tlsPreflight runs for both schemes (an http server
 // can still be probed for its version; TLS classification never fires
 // against a non-TLS connection) so the min-version check is never lost under
-// http.
+// http. caSelector is the value of --cacert: the error of a file that cannot
+// be read says --cacert.
 func Prepare(ctx context.Context, tlsPreflight TLSPreflightFunc, canonicalURL, caSelector string) (Probe, error) {
-	return PrepareConnecting(ctx, tlsPreflight, canonicalURL, caSelector, "")
+	return PrepareConnecting(ctx, tlsPreflight, canonicalURL, caSelector, config.CASource{Kind: config.CASourceFlag}, "")
 }
 
 // PrepareConnecting is Prepare for a login that connects with the CA of
 // RANCHER_CLI_CACERT (variableCA, a path or a PEM; empty for none) instead
-// of caSelector, the CA the entry saves. The preflight uses the variable's
-// bytes; the probe still carries the saved selector and its own bytes,
-// which the commit rechecks, and the variable's CA is never saved. An
-// unreadable saved CA fails first: it is the entry's own state.
-func PrepareConnecting(ctx context.Context, tlsPreflight TLSPreflightFunc, canonicalURL, caSelector, variableCA string) (Probe, error) {
+// of caSelector, the CA the entry saves; caFrom is where caSelector came
+// from. The preflight uses the variable's bytes; the probe still carries the
+// saved selector and its own bytes, which the commit rechecks, and the
+// variable's CA is never saved. An unreadable saved CA fails first: it is the
+// entry's own state.
+func PrepareConnecting(ctx context.Context, tlsPreflight TLSPreflightFunc, canonicalURL, caSelector string, caFrom config.CASource, variableCA string) (Probe, error) {
 	if !config.IsSupportedScheme(canonicalURL) {
 		// The same gate config.Effective's credential-read path applies
 		// (resolve.go) - a scheme it refuses must never reach a committed
@@ -109,15 +114,15 @@ func PrepareConnecting(ctx context.Context, tlsPreflight TLSPreflightFunc, canon
 		// a login that appeared to succeed.
 		return Probe{}, config.ServerURLOrigin{Source: "--url"}.Refusal(config.ErrServerURLScheme)
 	}
-	caBytes, raerr := ResolveCA(canonicalURL, caSelector)
+	caBytes, raerr := ResolveCA(canonicalURL, caSelector, caFrom)
 	if raerr != nil {
-		return Probe{}, clierr.New(clierr.CodeValidation, "reading --cacert: "+config.CAFileProblem(raerr))
+		return Probe{}, config.CAFileRefusal(raerr)
 	}
 	connection, fromEnvironment := caBytes, false
 	if variableCA != "" {
-		b, verr := ResolveCA(canonicalURL, variableCA)
+		b, verr := ResolveCA(canonicalURL, variableCA, config.CASource{Kind: config.CASourceVariable})
 		if verr != nil {
-			return Probe{}, clierr.New(clierr.CodeValidation, "reading "+config.EnvCACert+": "+config.CAFileProblem(verr))
+			return Probe{}, config.CAFileRefusal(verr)
 		}
 		connection, fromEnvironment = b, b != ""
 	}
@@ -172,9 +177,11 @@ func CAUpdateArg(selector string) clierr.CommandOption {
 
 // RecheckCA reports whether probe's CA selector still resolves to the bytes
 // the probe checked; the error is the resolution failure, if any. A caller
-// that writes the CA under the lock calls it there, before the write.
+// that writes the CA under the lock calls it there, before the write. The
+// selector is the value of --cacert: the error of a file that cannot be read
+// says --cacert.
 func RecheckCA(probe Probe) (bool, error) {
-	return recheckBytes(probe.CanonicalURL, probe.CASelector, probe.CABytes)
+	return recheckBytes(probe.CanonicalURL, probe.CASelector, probe.CABytes, config.CASource{Kind: config.CASourceFlag})
 }
 
 // recheckBytes re-resolves selector under canonicalURL and requires the
@@ -185,8 +192,8 @@ func RecheckCA(probe Probe) (bool, error) {
 // the probe-time snapshot alone. The returned error is the resolution
 // failure, if any - nil on a genuine content mismatch - so a caller
 // building a CONFLICT message can name what actually went wrong.
-func recheckBytes(canonicalURL, selector, want string) (bool, error) {
-	now, err := ResolveCA(canonicalURL, selector)
+func recheckBytes(canonicalURL, selector, want string, from config.CASource) (bool, error) {
+	now, err := ResolveCA(canonicalURL, selector, from)
 	return err == nil && now == want, err
 }
 
@@ -228,14 +235,18 @@ type caSide struct {
 
 // caSideOf describes the CA a selector names; text returns the PEM the
 // selector resolves to. The result never carries the selector or the path:
-// an unreadable file is described by config.CAFileProblem.
+// an unreadable file is described by the reason the operating system gives.
 func caSideOf(selector string, text func() (string, error)) caSide {
 	if selector == "" {
 		return caSide{note: "none (system roots)"}
 	}
 	pemText, err := text()
 	if err != nil {
-		return caSide{note: "cannot be compared: " + config.CAFileProblem(err)}
+		note := "cannot be read"
+		if cafe, ok := errors.AsType[*config.CAFileError](err); ok && cafe.Reason() != "" {
+			note += ": " + cafe.Reason()
+		}
+		return caSide{note: note}
 	}
 	fingerprints := certificateFingerprints(pemText)
 	if len(fingerprints) == 0 {
@@ -375,7 +386,7 @@ func SnapshotMatchesCurrent(cfg *config.Config, snap AuthSnapshot) bool {
 			return false
 		}
 	}
-	matches, _ := recheckBytes(snap.CanonicalURL, snap.CASelector, snap.CABytes)
+	matches, _ := recheckBytes(snap.CanonicalURL, snap.CASelector, snap.CABytes, config.CASource{})
 	return matches
 }
 

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -107,8 +108,8 @@ func (c setServerCACmd) Execute(ctx context.Context, in runtime.Input, _ runtime
 		}
 		if same, rerr := register.RecheckCA(probe); !same {
 			text := "the CA changed while the command ran"
-			if rerr != nil {
-				text += " (" + config.CAFileProblem(rerr) + ")"
+			if cafe, ok := errors.AsType[*config.CAFileError](rerr); ok {
+				text += " (" + cafe.Error() + ")"
 			}
 			return clierr.New(clierr.CodeConflict, clierr.Text(text+"; nothing was written",
 				clierr.Lead("; run it again: "), again, meaning))

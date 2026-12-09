@@ -604,7 +604,7 @@ func TestNoCodeForAClosedServerOrAnUnreadableCA(t *testing.T) {
 		assert.Equal(t, "failed", n.Reason)
 		assert.Empty(t, n.Code)
 		assert.Nil(t, n.Certificate)
-		assert.Contains(t, n.Error, "reading RANCHER_CLI_CACERT: ")
+		assert.Contains(t, n.Error, "RANCHER_CLI_CACERT cannot be read: ")
 		assert.NotContains(t, n.Error, "ca.pem", "the note names the variable and never the path")
 	})
 }

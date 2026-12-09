@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,14 +63,24 @@ func onlyFingerprint(t *testing.T, pemText string) string {
 	return tlstrust.Fingerprint(cert)
 }
 
+// caReaderCheckGivenCA is the key of the row of CheckGivenCA in caReaders, in
+// test/conformance/careads_test.go. A side that cannot be read says "cannot be
+// read: <reason>", with the reason the operating system gives; the conflict
+// message puts it after the label of the side (saved or --cacert), and the
+// cases below assert it.
+const caReaderCheckGivenCA = "internal/commands/register/register.go:CheckGivenCA"
+
 func readProblem(path string) string {
 	_, err := os.ReadFile(path)
-	return "cannot be compared: " + config.CAFileProblem(err)
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return "cannot be read: " + pe.Err.Error()
+	}
+	return "cannot be read"
 }
 
 func probeFor(t *testing.T, url, selector string) Probe {
 	t.Helper()
-	bytes, err := ResolveCA(url, selector)
+	bytes, err := ResolveCA(url, selector, config.CASource{Kind: config.CASourceFlag})
 	require.NoError(t, err)
 	return Probe{CanonicalURL: url, CASelector: selector, CABytes: bytes}
 }
@@ -346,9 +357,9 @@ func TestCheckGivenCAHTTPSameCertificateKeepsSavedCAWithNoBytes(t *testing.T) {
 }
 
 // TestCheckGivenCAHTTPUnreadableNewFileIsAConflict asserts that under http a
-// --cacert file that cannot be read is a CONFLICT that says the --cacert
-// side cannot be compared and names no part of the path in the text before
-// the tail. A path below a plain file is the unreadable file.
+// --cacert file that cannot be read is a CONFLICT whose --cacert side says
+// "cannot be read: <reason>", with no part of the path in the text before the
+// tail. A path below a plain file is the unreadable file.
 func TestCheckGivenCAHTTPUnreadableNewFileIsAConflict(t *testing.T) {
 	f := newCAFixture(t)
 	saved := f.write(t, "a.pem", f.pems[1])
@@ -360,6 +371,7 @@ func TestCheckGivenCAHTTPUnreadableNewFileIsAConflict(t *testing.T) {
 	_, rerr := os.ReadFile(given)
 	require.Error(t, rerr, "the --cacert path is unreadable on this system")
 	assertConflict(t, f, err, given, f.fps[1], readProblem(given))
+	require.ErrorContains(t, err, "cannot be read: ", caReaderCheckGivenCA)
 }
 
 // TestPrepareRefusesAnUnreadableCacertUnderHTTPS asserts that under https a
@@ -373,7 +385,7 @@ func TestPrepareRefusesAnUnreadableCacertUnderHTTPS(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.True(t, strings.HasPrefix(ce.Message, "reading --cacert: "))
+	assert.True(t, strings.HasPrefix(ce.Message, "--cacert cannot be read: "), ce.Message)
 }
 
 // TestCertificateFingerprintsFollowTheRootPoolRule asserts the set of

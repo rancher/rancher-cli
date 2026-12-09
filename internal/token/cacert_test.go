@@ -17,6 +17,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/rancher/rancher-cli/internal/ui"
 )
@@ -143,12 +144,13 @@ func TestResolveConnCAReadsTheVariableAsAPathOrAPEM(t *testing.T) {
 	}
 }
 
-// TestResolveConnCANamesTheSourceOfAnUnreadableCA asserts the read error
-// names where the CA came from: --cacert, --cacerts for the legacy shim,
-// RANCHER_CLI_CACERT, or the profile that saves it. The first three are
-// values the exec block or kubectl's environment supplies, so a change there
-// answers them; the profile's saved path is in config.yaml, which none does.
-func TestResolveConnCANamesTheSourceOfAnUnreadableCA(t *testing.T) {
+// TestResolveConnCASaysTheSourceOfAnUnreadableCA asserts the read error says
+// where the CA came from: --cacert, --cacerts for the legacy shim,
+// RANCHER_CLI_CACERT, or the profile that saves it. The first three are values
+// the exec block or kubectl's environment supplies; a change there answers
+// them. The profile's saved path is in config.yaml, which none does.
+func TestResolveConnCASaysTheSourceOfAnUnreadableCA(t *testing.T) {
+	const reader = "internal/token/token.go:resolveConnWithCA" // the row of the reader in caReaders, in test/conformance/careads_test.go
 	missing := filepath.Join(t.TempDir(), "missing.pem")
 	dir := t.TempDir()
 	cfg := &config.Config{Profiles: map[string]config.Server{
@@ -163,21 +165,21 @@ func TestResolveConnCANamesTheSourceOfAnUnreadableCA(t *testing.T) {
 		want                           string
 		class                          clierr.Class
 	}{
-		{"the get-token flag", "https://r.ex", missing, "", false, "reading --cacert: ", clierr.ClassFixInKubeconfig},
-		{"the shim's flag", "https://r.ex", missing, "", true, "reading --cacerts: ", clierr.ClassFixInKubeconfig},
-		{"the variable", "https://bare.ex", "", missing, false, "reading RANCHER_CLI_CACERT: ", clierr.ClassFixInKubeconfig},
-		{"the variable, for the shim", "https://bare.ex", "", missing, true, "reading RANCHER_CLI_CACERT: ", clierr.ClassFixInKubeconfig},
-		{"a profile's saved CA", "https://r.ex", "", "", false, "reading the CA of profile 'prod': ", clierr.ClassNoFixInKubeconfig},
-		{"a profile's saved CA, for the shim", "https://r.ex", "", "", true, "reading the CA of profile 'prod': ", clierr.ClassNoFixInKubeconfig},
+		{"the get-token flag", "https://r.ex", missing, "", false, "--cacert cannot be read: ", clierr.ClassFixInKubeconfig},
+		{"the shim's flag", "https://r.ex", missing, "", true, "--cacerts cannot be read: ", clierr.ClassFixInKubeconfig},
+		{"the variable", "https://bare.ex", "", missing, false, "RANCHER_CLI_CACERT cannot be read: ", clierr.ClassFixInKubeconfig},
+		{"the variable, for the shim", "https://bare.ex", "", missing, true, "RANCHER_CLI_CACERT cannot be read: ", clierr.ClassFixInKubeconfig},
+		{"a profile's saved CA", "https://r.ex", "", "", false, "the CA of profile 'prod' cannot be read: ", clierr.ClassNoFixInKubeconfig},
+		{"a profile's saved CA, for the shim", "https://r.ex", "", "", true, "the CA of profile 'prod' cannot be read: ", clierr.ClassNoFixInKubeconfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(config.EnvCACert, tc.variable)
 			_, _, _, _, _, _, err := tokenCmd{dir: dir, store: config.NewFileStore(dir)}.resolveConnWithCA(tc.server, "c-1", tc.cacert, "", "", tc.shim)
 			ce, ok := clierrOf(err)
 			require.True(t, ok, "%v", err)
-			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.Equal(t, clierr.CodeValidation, ce.Code, reader)
 			require.ErrorContains(t, err, tc.want)
-			require.ErrorContains(t, err, "the file does not exist")
+			require.ErrorContains(t, err, testfs.ReadReason(t, missing))
 			assert.NotContains(t, err.Error(), "missing.pem")
 			assert.Equal(t, tc.class, PluginErrorClass(err))
 			assert.Empty(t, classedVerdict(err))
@@ -261,7 +263,7 @@ func TestAResolvedPathHitWithTheVariableSetIsServedFromTheCache(t *testing.T) {
 	}
 	t.Run("an unreadable path fails the hit", func(t *testing.T) {
 		_, _, err := run(t, filepath.Join(t.TempDir(), "gone.pem"), anchorFor(dir))
-		require.ErrorContains(t, err, "reading RANCHER_CLI_CACERT: ")
+		require.ErrorContains(t, err, "RANCHER_CLI_CACERT cannot be read: ")
 	})
 	t.Run("the flag fast path never reads the variable", func(t *testing.T) {
 		t.Setenv(execInfoEnv, "")

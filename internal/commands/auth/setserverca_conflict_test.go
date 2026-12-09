@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +14,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
 // TestSetServerCAConflictWritesNothingAndKeepsCredentials exercises the
@@ -43,6 +46,30 @@ func TestSetServerCAConflictWritesNothingAndKeepsCredentials(t *testing.T) {
 	after, err := os.ReadFile(config.FilePath(dir))
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after), "a conflict never writes config.yaml")
+}
+
+// TestSetServerCAConflictSaysTheFlagWhenTheFileCannotBeReadUnderTheLock
+// asserts that a CA file removed between the command's read and the check
+// under the lock is a CONFLICT that says --cacert cannot be read and gives the
+// reason the operating system gives, with no part of the path, and writes
+// nothing.
+func TestSetServerCAConflictSaysTheFlagWhenTheFileCannotBeReadUnderTheLock(t *testing.T) {
+	path := cmdtest.WriteCAFile(t, cmdtest.CAPem1)
+	dir, _ := cmdtest.FilePolicyDir(t)
+	seedServer(t, dir, "qa1", "https://qa1.example.com", "", false)
+	c := &setServerCACmd{dir: dir, tlsPreflight: func(context.Context, string, string) (string, error) {
+		require.NoError(t, os.Remove(path))
+		return "", nil
+	}}
+	_, err := c.Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cacert": path}, Pos: []string{"qa1"}}, nil)
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeConflict, ce.Code)
+	assert.True(t, strings.HasPrefix(ce.Message, "the CA changed while the command ran (--cacert cannot be read: "+testfs.ReadReason(t, path)+"); nothing was written"), ce.Message)
+	assert.NotContains(t, ce.Message, filepath.Base(path))
+	after, lerr := config.Load(config.FilePath(dir))
+	require.NoError(t, lerr)
+	assert.Empty(t, after.Entry("qa1").CA)
 }
 
 // TestSetServerCAConflictsWhenTheProfileMovedBeforeTheLock asserts that a

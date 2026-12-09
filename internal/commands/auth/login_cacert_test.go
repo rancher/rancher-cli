@@ -17,6 +17,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/ui"
 )
 
@@ -286,9 +287,13 @@ func TestLoginExplicitCacertThatDiffersFromTheSavedCAStaysAConflict(t *testing.T
 	assert.Equal(t, saved, cfg.Entry("prod").CA, "unchanged")
 }
 
+// caReaderOfLogin is the key of the row of a plain login in caReaders, in
+// test/conformance/careads_test.go.
+const caReaderOfLogin = "internal/commands/auth/login.go:authenticateAndStore"
+
 // TestLoginUnreadableSavedCABlocksTheLoginUnderTheVariable asserts an
 // entry's unreadable saved CA stops the login even when the variable would
-// have connected, with the entry's own text.
+// have connected, with the text of the profile that saves it, on both paths.
 func TestLoginUnreadableSavedCABlocksTheLoginUnderTheVariable(t *testing.T) {
 	url, fix := variableServer(t)
 	t.Setenv(config.EnvCACert, fix.pem)
@@ -304,8 +309,9 @@ func TestLoginUnreadableSavedCABlocksTheLoginUnderTheVariable(t *testing.T) {
 			_, err := tlsLoginCmd(dir, store).Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok, "%v", err)
-			assert.Equal(t, clierr.CodeValidation, ce.Code)
-			assert.Contains(t, ce.Message, "the file does not exist")
+			assert.Equal(t, clierr.CodeValidation, ce.Code, caReaderOfLogin)
+			assert.True(t, strings.HasPrefix(ce.Message, "the CA of profile 'prod' cannot be read: "+testfs.ReadReason(t, missing)+"; "), ce.Message)
+			assert.Contains(t, ce.Message, "restore the file, or replace the CA saved for the profiles at its server; "+config.CAFileMeaning+"; run: ")
 			assert.NotContains(t, ce.Message, "missing.pem")
 			assert.NotContains(t, ce.Message, "RANCHER_CLI_CACERT")
 			_, terr := store.GetToken(config.ServerRef{Name: "prod"})
@@ -314,8 +320,34 @@ func TestLoginUnreadableSavedCABlocksTheLoginUnderTheVariable(t *testing.T) {
 	}
 }
 
+// TestLoginOfANewNameAtAServerWhoseProfileSavesAnUnreadableCA asserts that a
+// --url login of a name that is no profile yet, at a server where another
+// profile saves a CA whose file cannot be read, is refused with the text of
+// the profile that saves it (the login would connect with that CA), and that
+// nothing is stored.
+func TestLoginOfANewNameAtAServerWhoseProfileSavesAnUnreadableCA(t *testing.T) {
+	url, _ := variableServer(t)
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	dir, store := cmdtest.FilePolicyDir(t)
+	seedServer(t, dir, "a", url, missing, false)
+
+	_, err := tlsLoginCmd(dir, store).Execute(t.Context(), urlLoginInput("b", url), cmdtest.StdinPrompter("id:sec\n"))
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.True(t, strings.HasPrefix(ce.Message, "the CA of profile 'a' cannot be read: "+testfs.ReadReason(t, missing)+"; "), ce.Message)
+	assert.NotContains(t, ce.Message, "--cacert cannot be read")
+	assert.NotContains(t, ce.Message, "missing.pem")
+	cfg, lerr := config.Load(config.FilePath(dir))
+	require.NoError(t, lerr)
+	_, stored := cfg.LookupEntry("b")
+	assert.False(t, stored, "no profile is created")
+}
+
 // TestLoginUnreadableVariableSaysSo asserts an unreadable variable path is
-// "reading RANCHER_CLI_CACERT: ..." on both paths.
+// refused with VALIDATION and the whole text "RANCHER_CLI_CACERT cannot be
+// read: <reason>; unset it, or set it to the path of a file with the server's
+// CA certificate" on both paths.
 func TestLoginUnreadableVariableSaysSo(t *testing.T) {
 	url, _ := variableServer(t)
 	missing := filepath.Join(t.TempDir(), "variable-missing.pem")
@@ -329,9 +361,12 @@ func TestLoginUnreadableVariableSaysSo(t *testing.T) {
 				in = urlLoginInput("prod", url)
 			}
 			_, err := tlsLoginCmd(dir, store).Execute(t.Context(), in, cmdtest.StdinPrompter("id:sec\n"))
-			require.ErrorContains(t, err, "reading RANCHER_CLI_CACERT: ")
-			require.ErrorContains(t, err, "the file does not exist")
-			assert.NotContains(t, err.Error(), "variable-missing.pem")
+			ce, ok := errors.AsType[*clierr.Error](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.Equal(t, "RANCHER_CLI_CACERT cannot be read: "+testfs.ReadReason(t, missing)+
+				"; unset it, or set it to the path of a file with the server's CA certificate", ce.Message)
+			assert.NotContains(t, ce.Message, "variable-missing.pem")
 		})
 	}
 }

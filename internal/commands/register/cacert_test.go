@@ -2,12 +2,18 @@ package register
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
+	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
 // TestPrepareConnectingPreflightsWithTheVariableAndKeepsTheSavedCA asserts
@@ -23,7 +29,7 @@ func TestPrepareConnectingPreflightsWithTheVariableAndKeepsTheSavedCA(t *testing
 		return "v2.20.0", nil
 	}
 
-	p, err := PrepareConnecting(t.Context(), preflight, "https://r.ex", saved, variable)
+	p, err := PrepareConnecting(t.Context(), preflight, "https://r.ex", saved, flagCA, variable)
 	require.NoError(t, err)
 	assert.Equal(t, []string{cmdtest.CAPem2}, got)
 	assert.Equal(t, saved, p.CASelector)
@@ -32,7 +38,7 @@ func TestPrepareConnectingPreflightsWithTheVariableAndKeepsTheSavedCA(t *testing
 	assert.True(t, p.FromEnvironment)
 
 	got = nil
-	p, err = PrepareConnecting(t.Context(), preflight, "https://r.ex", "", variable)
+	p, err = PrepareConnecting(t.Context(), preflight, "https://r.ex", "", flagCA, variable)
 	require.NoError(t, err)
 	assert.Equal(t, []string{cmdtest.CAPem2}, got)
 	assert.Empty(t, p.CASelector, "the variable is never the saved CA")
@@ -51,24 +57,73 @@ func TestPrepareConnectingPreflightsWithTheVariableAndKeepsTheSavedCA(t *testing
 // not resolved for an http URL, where no CA applies: nothing was connected
 // with it.
 func TestPrepareConnectingReadsTheVariableOnlyForHTTPS(t *testing.T) {
-	p, err := PrepareConnecting(t.Context(), nil, "http://r.ex", "", "/nonexistent/ca.pem")
+	p, err := PrepareConnecting(t.Context(), nil, "http://r.ex", "", flagCA, "/nonexistent/ca.pem")
 	require.NoError(t, err)
 	assert.Empty(t, p.ConnectionBytes)
 	assert.False(t, p.FromEnvironment)
 }
 
-// TestPrepareConnectingNamesTheUnreadableCA asserts an unreadable variable
-// is "reading RANCHER_CLI_CACERT: ...", and an unreadable saved CA fails
-// first with its own text, even when the variable applies.
-func TestPrepareConnectingNamesTheUnreadableCA(t *testing.T) {
+// flagCA is the source of a CA the command was given as --cacert.
+var flagCA = config.CASource{Kind: config.CASourceFlag}
+
+// TestPrepareConnectingSaysTheSourceOfAnUnreadableCA asserts an unreadable
+// variable is refused with VALIDATION and the whole text "RANCHER_CLI_CACERT
+// cannot be read: <reason>; unset it, or set it to the path of a file with the
+// server's CA certificate", and an unreadable CA fails first with the whole
+// text that says where it came from, the flag or the profile that saves it with
+// its clause, even when the variable applies; neither has the path.
+func TestPrepareConnectingSaysTheSourceOfAnUnreadableCA(t *testing.T) {
 	good := cmdtest.WriteCAFile(t, cmdtest.CAPem1)
-	_, err := PrepareConnecting(t.Context(), nil, "https://r.ex", good, "/nonexistent/variable.pem")
-	require.ErrorContains(t, err, "reading RANCHER_CLI_CACERT: ")
-	require.ErrorContains(t, err, "the file does not exist")
+	variable := filepath.Join(t.TempDir(), "variable.pem")
+	_, err := PrepareConnecting(t.Context(), nil, "https://r.ex", good, flagCA, variable)
+	assertCARefusal(t, err, "RANCHER_CLI_CACERT cannot be read: "+testfs.ReadReason(t, variable)+
+		"; unset it, or set it to the path of a file with the server's CA certificate")
 	assert.NotContains(t, err.Error(), "variable.pem")
 
-	_, err = PrepareConnecting(t.Context(), nil, "https://r.ex", "/nonexistent/saved.pem", good)
-	require.ErrorContains(t, err, "reading --cacert: ")
-	require.ErrorContains(t, err, "the file does not exist")
+	saved := filepath.Join(t.TempDir(), "saved.pem")
+	_, err = PrepareConnecting(t.Context(), nil, "https://r.ex", saved, flagCA, good)
+	assertCARefusal(t, err, "--cacert cannot be read: "+testfs.ReadReason(t, saved))
 	assert.NotContains(t, err.Error(), "saved.pem")
+
+	_, err = PrepareConnecting(t.Context(), nil, "https://r.ex", saved, config.CASource{Kind: config.CASourceEntry, Entry: "prod"}, good)
+	assertCARefusal(t, err, clierr.Text(
+		"the CA of profile 'prod' cannot be read: "+testfs.ReadReason(t, saved)+
+			"; restore the file, or replace the CA saved for the profiles at its server; "+config.CAFileMeaning,
+		clierr.Lead("; run: "), clierr.NewCommand(config.SetServerCAWords).Arg("prod").FlagText(config.CAFileFlag)))
+	assert.NotContains(t, err.Error(), "saved.pem")
+}
+
+// assertCARefusal asserts err is a VALIDATION error with exactly the text want.
+func assertCARefusal(t *testing.T, err error, want string) {
+	t.Helper()
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, want, ce.Message)
+}
+
+// caReaderPrepare and caReaderRecheck are the keys of the rows of
+// PrepareConnecting and of the re-read under the lock in caReaders, in
+// test/conformance/careads_test.go.
+const (
+	caReaderPrepare = "internal/commands/register/register.go:PrepareConnecting"
+	caReaderRecheck = "internal/commands/register/register.go:recheckBytes"
+)
+
+// TestRecheckCASaysTheFlagOfAFileThatCannotBeRead asserts the re-read of the
+// --cacert file under the lock, when the file was removed after the probe, is
+// "--cacert cannot be read: <reason>" with no part of the path. The reader is
+// caReaderRecheck; the first read is caReaderPrepare.
+func TestRecheckCASaysTheFlagOfAFileThatCannotBeRead(t *testing.T) {
+	good := cmdtest.WriteCAFile(t, cmdtest.CAPem1)
+	probe, err := Prepare(t.Context(), nil, "https://r.ex", good)
+	require.NoError(t, err, caReaderPrepare)
+	require.NoError(t, os.Remove(good))
+
+	same, err := RecheckCA(probe)
+	assert.False(t, same)
+	cafe, ok := errors.AsType[*config.CAFileError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "--cacert cannot be read: "+testfs.ReadReason(t, good), cafe.Error(), caReaderRecheck)
+	assert.NotContains(t, err.Error(), filepath.Base(good))
 }

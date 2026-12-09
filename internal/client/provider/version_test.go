@@ -4,16 +4,17 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -257,12 +258,12 @@ func TestRancherVersionTrailingSlashURL(t *testing.T) {
 func TestRancherVersionNamesTheVariableOfACAFileItCannotRead(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "s3cretpath9")
-	_, readErr := os.ReadFile(missing)
-	pathErr, ok := errors.AsType[*fs.PathError](readErr)
-	require.True(t, ok)
 	eff := config.Effective{URL: "https://rancher.invalid", CA: missing, CASource: config.CASource{Kind: config.CASourceVariable}}
 
 	_, err := RancherVersion(t.Context(), eff)
-	require.EqualError(t, err, "RANCHER_CLI_CACERT cannot be read: "+pathErr.Err.Error())
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.True(t, strings.HasPrefix(ce.Message, "RANCHER_CLI_CACERT cannot be read: "+testfs.ReadReason(t, missing)+"; "), ce.Message)
 	assert.NotContains(t, fmt.Sprintf("%v %+v", err, err), "s3cretpath9")
 }
