@@ -121,11 +121,13 @@
   or credential helper this directory uses cannot be read or written right
   now: a locked keychain, a cancelled keychain prompt, no D-Bus session bus
   on Linux (rancher-cli does not start one), a helper that is missing or
-  failing. The message names the store, the profile or kubectl login, the cause and
-  the remedy (on macOS: unlock the keychain with `security unlock-keychain`,
-  or approve the prompt). That remedy needs the person at the keyboard: tell
-  the user, and run the command again only after they have acted. It is
-  never a reason to try another profile, store or `--config`.
+  failing. The message gives the store, the cause and the remedy (on macOS:
+  unlock the keychain with `security unlock-keychain`, or approve the
+  prompt), and the name the credential is stored under when one credential
+  failed. That remedy needs the
+  person at the keyboard: tell the user, and run the command again only
+  after they have acted. It is never a reason to try another profile,
+  store or `--config`.
 - A `NOT_FOUND` list that was cut (`candidatesTotal` is present): `candidates`
   has the first 10 for a project, cluster, cloud credential or pod (the entries
   that contain what was typed first, each part by id), and the first 10 that

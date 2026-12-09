@@ -275,11 +275,12 @@ of a profile or kubectl login), the
 file store when only `credentials.yaml` holds them, and nothing when
 neither does. Credentials in both with no pin are a VALIDATION error for
 every credential command, a login included, because nothing says which
-copy is current: log out the profiles and kubectl logins in the store you
-do not want to keep - to keep the keychain, which has no plaintext, log
-out the ones the error lists in the file - or use a different `--config`;
-the logout of a profile or kubectl login in the keychain needs the keychain
-reachable. Only credentials of the profiles and kubectl logins in
+copy is current: log out the profiles and kubectl logins whose credentials
+are in whichever of the keychain and the plaintext file you do not want to
+keep - to keep the keychain, which has no plaintext, log out the ones the
+error lists in the file - or use a different `--config`; logging out a
+profile or kubectl login whose credential is in the keychain needs the
+keychain reachable. Only credentials of the profiles and kubectl logins in
 `config.yaml` count. A command that creates a profile or kubectl login -
 the exec plugin's sign-in when it creates a kubectl login (only with token
 reuse on) and `auth login --url` for a new name -
@@ -289,23 +290,24 @@ records (`credhelper-provenance.yaml`) name for that name, with a
 warning naming each removal: from the moment the profile or kubectl login
 exists it would count as its credential, perhaps a bearer another server
 issued.
-One in a keychain that cannot be reached, or in a recorded helper that is
-not on `PATH`, refuses the command (a login before its sign-in), and one a
-recorded helper cannot erase refuses it, with nothing more written; make
-the helper available or working and run the command again, use a
-different `--config`, or remove the helper's record for that name from
-`credhelper-provenance.yaml` when the helper is gone for good. A keychain that `auto` chose
-and the process cannot use is a hard error (never a silent downgrade to
-plaintext) whose way out is making the keychain reachable or a different
-`--config`. A login writes the pin as the last step of the change it
-records, after its credential is stored, so a login that fails or is
-cancelled leaves the pin and the credential of every other profile and
-kubectl login exactly as
-they were. The exceptions are written before the credential is stored,
-and state what readers already use: a directory with no pin that a login
-leaves gets the store readers find now, and a pin left behind under an
-explicit declaration that names a store the directory does not use is
-rewritten while no command reads it.
+A credential still stored under that name in a keychain that cannot be
+reached, or under a recorded helper that is not on `PATH`, refuses the
+command (a login before its sign-in), and one that a recorded helper
+cannot erase refuses it too, with nothing more written; make the helper
+available or working and run the command again, use a different `--config`,
+or remove the helper's record for that name from
+`credhelper-provenance.yaml` when the helper is gone for good. A keychain
+that `auto` chose and the process cannot use is a
+hard error (never a silent downgrade to plaintext) whose way out is making
+the keychain reachable or a different `--config`. A login writes the pin as
+the last step of the change it records, after its credential is stored, so
+a login that fails or is cancelled leaves the pin and the credential of
+every other profile and kubectl login exactly as they were. The
+exceptions are written before the credential is stored, and state what
+readers already use: a directory with no pin that a login leaves gets the
+store readers find now, and a pin left behind under an explicit
+declaration of a store the directory does not use is rewritten while no
+command reads it.
 
 Custom backends plug in as credential helpers: `credentialStore: exec:<name>`
 runs the `rancher-credential-<name>` binary from `PATH` (the shipped
@@ -4486,7 +4488,7 @@ present, is the remedy.
 | `CREDENTIAL_REPLACED` | 3 | the stored credential of a profile or kubectl login was replaced by another config directory that shares this one's identity, or by a login in progress |
 | `LOGIN_INCOMPLETE` | 3 | a login for a profile or kubectl login is in progress, or ended before it recorded its credential identity |
 | `CREDENTIAL_TRANSITION_INCOMPLETE` | 3 | a change of this directory's credential store has work left: the old copy of the credential it changed, or the store pin, is not settled yet; a second store change is refused until it is, and other commands proceed |
-| `CREDENTIAL_STORE_UNAVAILABLE` | 14 | the credential store this directory uses cannot be read or written right now: a locked keychain, a keychain prompt that was cancelled, a keychain that cannot be reached, or a credential helper that is missing, timed out or failed; the message names the store, the entry, the cause as far as it is known, and the remedy |
+| `CREDENTIAL_STORE_UNAVAILABLE` | 14 | the credential store this directory uses cannot be read or written right now: a locked keychain, a keychain prompt that was cancelled, a keychain that cannot be reached, or a credential helper that is missing, timed out or failed; the message gives the store, the name the credential is stored under when one credential failed, the cause as far as it is known, and the remedy |
 | `CONFIG_VERSION` | 15 | a file of the config directory was written by another release of the CLI; details name the file (file), the version number it has (foundVersion, null when it has none) and the version number this release writes (expectedVersion), both integers; a file with no version number or a lower one was written by an earlier release, and the message gives the steps that remove the directory and log in again with this release; a higher one was written by a newer release, and the remedy is to run that newer release |
 | `NOT_FOUND` | 4 | no such resource, profile, or name: the server returned 404 for an object or for an API through a downstream cluster, the config directory has no such profile, or the name matched nothing in already-fetched data; when the command has the list of names it could have meant, the error lists them as candidates |
 | `RBAC` | 6 | the server denied the request for lack of permission (HTTP 403, except a 403 from Kubernetes admission that the VALIDATION description lists, and a temporary 403 from Kubernetes admission (the server could not check the request yet), which is a retryable GENERIC; and for `create password-change-request` the 401 Rancher sends when you change another user's password without permission) |
@@ -4808,11 +4810,11 @@ reports the outcome in the error's `details`:
   `clusterToken` (the kubectl plugin's own step, creating the first
   cluster-scoped token from a login credential it just created).
 - `sessionToken` / `derivedToken` / `clusterToken`: each token's `outcome`
-  (`known`, `unknown` when the server may hold a token the CLI never saw,
+  (`known`, `unknown` when the server may have a token the CLI never saw,
   `unidentified`, `notCreated`), its resource name, and its `cleanup`
   result. `clusterToken` is the cluster token of the kubectl login, revoked
   with the login credential as bearer.
-- `credentialRecovery`: what the local credential store may still hold and
+- `credentialRecovery`: what the local credential store may still have and
   the command that clears it (`rancher auth logout <name>`, which removes
   the credential from every backend).
 - `configRecovery`: a profile or kubectl login this login wrote could not be

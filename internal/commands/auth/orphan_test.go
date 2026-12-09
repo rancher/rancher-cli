@@ -69,8 +69,8 @@ func TestALoginRegisteringANewNameRemovesACredentialLeftUnderIt(t *testing.T) {
 	for _, w := range warnings {
 		joined += w + "\n"
 	}
-	assert.Contains(t, joined, "removed a credential stored under acme that no profile or kubectl login named, from the keychain")
-	assert.Contains(t, joined, "removed a credential stored under acme that no profile or kubectl login named, from the plaintext file "+config.CredentialsFilePath(dir))
+	assert.Contains(t, joined, "removed a credential stored under acme that belonged to no profile or kubectl login, from the keychain")
+	assert.Contains(t, joined, "removed a credential stored under acme that belonged to no profile or kubectl login, from the plaintext file "+config.CredentialsFilePath(dir))
 	ids, ierr := config.IdentityEntries(dir)
 	require.NoError(t, ierr)
 	assert.NotContains(t, ids, "acme", "the keychain copy and its record are gone")

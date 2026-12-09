@@ -27,8 +27,9 @@ const orAnotherConfig = ", or use a different --config"
 // keychainError turns a failed keychain call into the error its caller
 // returns. A miss and an oversized value are not the store being
 // unavailable and keep the plain form; every other failure is
-// CREDENTIAL_STORE_UNAVAILABLE, naming the entry, the cause as far as the
-// error shows it, and the remedy for this operating system's keychain.
+// CREDENTIAL_STORE_UNAVAILABLE, giving the name the credential is stored
+// under, the cause as far as the error shows it, and the remedy for this
+// operating system's keychain.
 // op is the go-keyring call ("get", "set" or "delete"); tail is appended
 // to the message as it is, empty or starting with a space.
 func keychainError(op, entry string, err error, tail string) error {
@@ -160,9 +161,9 @@ func keychainRemedyFor(err error) string {
 
 // helperUnavailable is CREDENTIAL_STORE_UNAVAILABLE for a credential
 // helper that is not installed, did not answer in time, or failed: the
-// helper, the operation, the entry, and the cause with its remedy. For a
-// helper that failed, the cause is the helper's own message, which is
-// where its remedy is.
+// helper, the operation, the name the credential is stored under, and the
+// cause with its remedy. For a helper that failed, the cause is the
+// helper's own message, which is where its remedy is.
 func helperUnavailable(binary, verb, entry, cause string) error {
 	op := map[string]string{"get": "read", "store": "store", "erase": "erase"}[verb]
 	return clierr.Retryable(clierr.CodeCredentialStoreUnavailable, fmt.Sprintf(

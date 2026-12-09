@@ -65,14 +65,14 @@ func TestUnpinnedStoreCountsConfiguredEntriesOnly(t *testing.T) {
 	}
 }
 
-// TestTheBothStoresErrorNamesTheWayOut asserts the error's text: the
+// TestTheBothStoresErrorGivesTheLogoutCommands asserts the error's text: the
 // entries in each store, the logouts that keep the keychain, which holds
 // no plaintext, that a keychain entry's logout needs the keychain, and a
 // different --config - and nothing that tells the operator to write the
 // pin by hand, which would pick a copy that may serve the wrong user.
-// While a store change is unfinished the message also names it, with the
-// logout still the hint.
-func TestTheBothStoresErrorNamesTheWayOut(t *testing.T) {
+// While a store change is unfinished the message also says it is unfinished
+// and how to see it, with the logout still the hint.
+func TestTheBothStoresErrorGivesTheLogoutCommands(t *testing.T) {
 	u := Unpinned{Row: UnpinnedBoth, KeychainEntries: []string{"prod"}, FileEntries: []string{"staging"}, dir: "/d"}
 	err := u.Err()
 	ce, ok := errorsAsClierr(err)
@@ -80,14 +80,17 @@ func TestTheBothStoresErrorNamesTheWayOut(t *testing.T) {
 	assert.Equal(t, "VALIDATION", string(ce.Code))
 	require.ErrorContains(t, err, "the keychain (prod) and in the plaintext file "+filepath.Join("/d", "credentials.yaml")+" (staging)")
 	require.ErrorContains(t, err, "to keep the keychain, which has no plaintext, run: "+clierr.RancherOwnProfile+" auth logout 'staging'")
-	require.ErrorContains(t, err, "the logout of a profile or kubectl login in the keychain needs the keychain reachable")
+	require.ErrorContains(t, err, "log out the profiles and kubectl logins whose credentials are in whichever of the keychain and the plaintext file you do not want to keep")
+	require.ErrorContains(t, err, "logging out a profile or kubectl login whose credential is in the keychain needs the keychain reachable")
+	assert.NotContains(t, err.Error(), "the logout of a profile or kubectl login in the keychain")
 	require.ErrorContains(t, err, "or use a different --config")
 	assert.Equal(t, clierr.RancherOwnProfile+" auth logout 'staging'", ce.Hint)
 	assert.NotContains(t, err.Error(), pinFileName)
 	assert.NotContains(t, err.Error(), "config status", "with no change unfinished there is nothing more to see")
 
 	// While a store change is unfinished, the logout stays the hint and
-	// the message names the change, which is what may have left the copy.
+	// the message says the change is unfinished, which is what may have left
+	// the copy.
 	dir := t.TempDir()
 	pending := activeTransition(t, dir, fileDeleteStep(t, dir, "staging", "https://s.ex", "staging-old"))
 	withChange := Unpinned{Row: UnpinnedBoth, KeychainEntries: []string{"prod"}, FileEntries: []string{"staging"}, dir: dir, cfg: pending}

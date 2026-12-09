@@ -83,6 +83,26 @@ func TestCodesDescribeEveryCode(t *testing.T) {
 	}
 }
 
+// TestCredentialStoreUnavailableDescriptionSaysWhatTheMessageGives asserts
+// the description of CREDENTIAL_STORE_UNAVAILABLE says the message gives
+// the name the credential is stored under when one credential failed, not
+// "the entry": that name can belong to no profile or kubectl login, and the
+// refusal of an auto login on a directory whose credentials are in the
+// keychain or a credential helper gives no name.
+func TestCredentialStoreUnavailableDescriptionSaysWhatTheMessageGives(t *testing.T) {
+	t.Parallel()
+	var desc string
+	for _, info := range Codes() {
+		if info.Code == string(CodeCredentialStoreUnavailable) {
+			desc = info.Desc
+		}
+	}
+	require.NotEmpty(t, desc)
+	assert.Contains(t, desc, "the message gives the store, the name the credential is stored under when one credential failed, the cause as far as it is known, and the remedy")
+	assert.NotContains(t, desc, ", the entry,")
+	assert.NotContains(t, desc, "the message names the store")
+}
+
 // TestAllCodesDropsNotImplemented asserts that NOT_IMPLEMENTED, a
 // permanently-dead branch (no construction site ever advertises it), is absent
 // from the enum. The count asserts the full enum: 10 originals plus

@@ -76,7 +76,7 @@ func RemoveOrphanCredentials(ctx context.Context, dir string, cfg *Config, name 
 			notices = append(notices, orphanRemovedNotice(name, "the keychain"))
 		} else {
 			notices = append(notices, fmt.Sprintf(
-				"removed the keychain identity record of a credential stored under %s that no profile or kubectl login named; nothing was deleted from the keychain", name))
+				"removed the keychain identity record of a credential stored under %s that belonged to no profile or kubectl login; nothing was deleted from the keychain", name))
 		}
 	}
 	fs := newFileStore(dir, &noticeBuffer{})
@@ -86,7 +86,7 @@ func RemoveOrphanCredentials(ctx context.Context, dir string, cfg *Config, name 
 	}
 	if _, ok := tokens[name]; ok {
 		if derr := fs.DeleteToken(ServerRef{Name: name}); derr != nil {
-			return notices, fmt.Errorf("removing the credential stored under %s that no profile or kubectl login named, from %s: %w", name, CredentialsFilePath(dir), derr)
+			return notices, fmt.Errorf("removing the credential stored under %s that belongs to no profile or kubectl login, from %s: %w", name, CredentialsFilePath(dir), derr)
 		}
 		notices = append(notices, orphanRemovedNotice(name, "the plaintext file "+CredentialsFilePath(dir)))
 	}
@@ -147,18 +147,19 @@ func checkRecordedHelperOnPath(dir, name, helper string) error {
 	return nil
 }
 
-// orphanKeychainError refuses a command creating an entry whose name has an
-// orphan credential in a keychain the process cannot reach: the orphan has
-// to go before the entry is written, and it cannot. A keychain that is
-// unavailable keeps its own code and remedy.
+// orphanKeychainError refuses a command that creates a profile or kubectl
+// login when removing a credential stored under its name from the keychain
+// did not complete: the credential belongs to no profile or kubectl login
+// and has to go first. A keychain that is unavailable keeps its own code
+// and remedy; any other failure is a VALIDATION error.
 func orphanKeychainError(name string, err error) error {
 	if ce := asStoreUnavailable(err); ce != nil {
 		return ce.WithMessage(fmt.Sprintf(
-			"a credential stored under %s that no profile or kubectl login names is in the keychain and has to be removed before this command creates one with that name: %s",
+			"a credential stored under %s that belongs to no profile or kubectl login is in the keychain and has to be removed before this command creates a profile or kubectl login with that name: %s",
 			clierr.ShellQuote(name), ce.Message))
 	}
 	return clierr.New(clierr.CodeValidation, fmt.Sprintf(
-		"a credential stored under %s that no profile or kubectl login names is in the keychain, which cannot be reached to remove it before this command creates one with that name: %v; make the keychain reachable, or use a different --config, then run this command again",
+		"removing a credential stored under %s that belongs to no profile or kubectl login did not complete, and that has to finish before this command creates a profile or kubectl login with that name: %v; run this command again, or use a different --config",
 		clierr.ShellQuote(name), err)).
 		WithCause(err)
 }
@@ -177,7 +178,7 @@ func orphanHelperError(dir, name, helper string, err error) error {
 		cause = ce.Message
 	}
 	msg := fmt.Sprintf(
-		"the credential helper %s has a credential stored under %s that no profile or kubectl login names and could not erase it (%s); make %s available on PATH (or working) and run this command again, or use a different --config; if %s is gone for good, remove the %s record for %s from %s",
+		"the credential helper %s has a credential stored under %s that belongs to no profile or kubectl login and could not erase it (%s); make %s available on PATH (or working) and run this command again, or use a different --config; if %s is gone for good, remove the %s record for %s from %s",
 		helper, clierr.ShellQuote(name), cause, helper, helper, clierr.ShellQuote(name), helper,
 		filepath.Join(CanonicalDir(dir), helperRecordsFileName))
 	if ce != nil {
@@ -200,5 +201,5 @@ func WithNotices(err error, notices []string) error {
 }
 
 func orphanRemovedNotice(name, store string) string {
-	return fmt.Sprintf("removed a credential stored under %s that no profile or kubectl login named, from %s", name, store)
+	return fmt.Sprintf("removed a credential stored under %s that belonged to no profile or kubectl login, from %s", name, store)
 }

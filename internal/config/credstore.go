@@ -1576,8 +1576,10 @@ func isCredentialsFileRefusal(err error) bool {
 // files a login in dir reads and writes under cfg when another version of the
 // CLI wrote one of them: credentials.yaml as CheckCredentialsFileVersion
 // judges it, then the record of an unfinished credential store change. It is
-// nil when neither is of another version. The exec plugin asks it before it
-// keeps a login of its own: a login it could not save is never signed in for.
+// nil when neither is of another version. The exec plugin asks it when token
+// reuse is on. When it returns an error the plugin turns token reuse off for
+// that call: the call keeps no login and writes no cache record. It does not
+// refuse the call.
 func CheckCredentialFilesVersion(dir string, cfg *Config) error {
 	// A version that is not an integer is not another version's file: the
 	// exec plugin's read of the file refuses it.

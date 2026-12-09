@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
@@ -53,15 +54,15 @@ func TestALoginCreatingAnEntryRemovesACredentialLeftUnderItsName(t *testing.T) {
 	out, err := PersistLoginCredential(t.Context(), dir, pluginCreateInput())
 	require.NoError(t, err)
 	warnings := joinWarnings(out.Warnings)
-	assert.Contains(t, warnings, "removed a credential stored under exec-login-prod that no profile or kubectl login named, from the keychain")
-	assert.Contains(t, warnings, "removed a credential stored under exec-login-prod that no profile or kubectl login named, from the plaintext file "+CredentialsFilePath(dir))
+	assert.Contains(t, warnings, "removed a credential stored under exec-login-prod that belonged to no profile or kubectl login, from the keychain")
+	assert.Contains(t, warnings, "removed a credential stored under exec-login-prod that belonged to no profile or kubectl login, from the plaintext file "+CredentialsFilePath(dir))
 	assert.Empty(t, storedFileToken(t, dir), "the file copy is gone")
 	assert.Equal(t, "id:new", keychainTokenFor(t, dir, "exec-login-prod"), "and the entry holds the new login's credential")
 	assert.Equal(t, "staging-tok", keychainTokenFor(t, dir, "staging"), "another entry is untouched")
 
 	again, err := PersistLoginCredential(t.Context(), dir, pluginCreateInput())
 	require.NoError(t, err)
-	assert.NotContains(t, joinWarnings(again.Warnings), "no profile or kubectl login named", "an entry that exists has no orphan to remove")
+	assert.NotContains(t, joinWarnings(again.Warnings), "belonged to no profile or kubectl login", "an entry that exists has no orphan to remove")
 }
 
 // TestALoginCreatingAnEntryRefusesAnOrphanInAnUnreachableKeychain asserts
@@ -84,7 +85,9 @@ func TestALoginCreatingAnEntryRefusesAnOrphanInAnUnreachableKeychain(t *testing.
 	} {
 		err := run()
 		assertStoreUnavailable(t, err)
-		require.ErrorContains(t, err, "a credential stored under 'exec-login-prod' that no profile or kubectl login names is in the keychain and has to be removed before this command creates one with that name: the keychain could not", name)
+		require.ErrorContains(t, err, "a credential stored under 'exec-login-prod' that belongs to no profile or kubectl login is in the keychain and has to be removed before this command creates a profile or kubectl login with that name: the keychain could not", name)
+		assert.NotContains(t, err.Error(), "no profile or kubectl login names", name)
+		assert.NotContains(t, err.Error(), "creates one with that name", name)
 		require.ErrorContains(t, err, keychainRemedy()+", then run this command again, or use a different --config", name)
 		require.ErrorIs(t, err, errUnreachableKeyring, name)
 	}
@@ -95,6 +98,108 @@ func TestALoginCreatingAnEntryRefusesAnOrphanInAnUnreachableKeychain(t *testing.
 	assert.NoFileExists(t, TransitionPath(dir))
 	require.NoError(t, CheckOrphanCredentials(dir, &Config{PluginLogins: map[string]Server{"exec-login-prod": {}}}, "exec-login-prod"),
 		"an entry that exists is not an orphan")
+}
+
+// tooBigGetKeyring is a keychain whose Get fails with an error that is not
+// the store being unavailable: an oversized value.
+type tooBigGetKeyring struct{}
+
+func (tooBigGetKeyring) Set(string, string, string) error { return nil }
+func (tooBigGetKeyring) Get(string, string) (string, error) {
+	return "", keyring.ErrSetDataTooBig
+}
+func (tooBigGetKeyring) Delete(string, string) error { return nil }
+
+// cancelOnDeleteKeyring is a keychain that deletes the credential and then
+// cancels the context of the command; the removal of the identity record
+// that follows the delete then fails while the keychain delete itself worked.
+type cancelOnDeleteKeyring struct {
+	inner  KeyringOps
+	cancel context.CancelFunc
+}
+
+func (k cancelOnDeleteKeyring) Set(service, account, value string) error {
+	return k.inner.Set(service, account, value)
+}
+
+func (k cancelOnDeleteKeyring) Get(service, account string) (string, error) {
+	return k.inner.Get(service, account)
+}
+
+func (k cancelOnDeleteKeyring) Delete(service, account string) error {
+	err := k.inner.Delete(service, account)
+	k.cancel()
+	return err
+}
+
+// TestAnOrphanRefusalThatIsNotStoreUnavailableSaysItCouldNotRemoveIt
+// asserts the refusal for an error that is not the store being unavailable:
+// a VALIDATION error that says removing the credential did not complete and
+// has to finish before the command creates a profile or kubectl login with
+// that name, not that the keychain cannot be reached, with the remedy "run
+// this command again, or use a different --config". Two failures end here:
+// a keychain read that fails with an oversized value, and a removal of the
+// identity record that fails after the keychain delete worked.
+func TestAnOrphanRefusalThatIsNotStoreUnavailableSaysItCouldNotRemoveIt(t *testing.T) {
+	const want = "removing a credential stored under 'exec-login-prod' that belongs to no profile or kubectl login did not complete, and that has to finish before this command creates a profile or kubectl login with that name: "
+	for _, tc := range []struct {
+		name  string
+		cause error
+		run   func(t *testing.T) error
+	}{
+		{"a keychain read that fails with an oversized value", keyring.ErrSetDataTooBig, func(t *testing.T) error {
+			t.Helper()
+			dir := orphanFixture(t)
+			seedKeychainCredential(t, dir, "exec-login-prod", "exec-login-prod-orphan-keychain")
+			cfg, err := Load(FilePath(dir))
+			require.NoError(t, err)
+			t.Cleanup(SetKeyringBackendForTest(tooBigGetKeyring{}))
+			return CheckOrphanCredentials(dir, cfg, "exec-login-prod")
+		}},
+		{"an identity record removal that fails after the keychain delete", context.Canceled, func(t *testing.T) error {
+			t.Helper()
+			dir := orphanFixture(t)
+			seedKeychainCredential(t, dir, "exec-login-prod", "exec-login-prod-orphan-keychain")
+			cfg, err := Load(FilePath(dir))
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			t.Cleanup(SetKeyringBackendForTest(cancelOnDeleteKeyring{inner: keyringBackend, cancel: cancel}))
+			_, err = RemoveOrphanCredentials(ctx, dir, cfg, "exec-login-prod")
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run(t)
+			require.Error(t, err)
+			ce, ok := errorsAsClierr(err)
+			require.True(t, ok)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			require.ErrorContains(t, err, want)
+			require.ErrorContains(t, err, "; run this command again, or use a different --config")
+			assert.NotContains(t, err.Error(), "cannot be reached")
+			assert.NotContains(t, err.Error(), "make the keychain reachable")
+			assert.NotContains(t, err.Error(), "creates one with that name")
+			assert.NotContains(t, err.Error(), "no profile or kubectl login names")
+			require.ErrorIs(t, err, tc.cause)
+		})
+	}
+}
+
+// TestAnOrphanInTheFileStoreThatCannotBeRemovedSaysItBelongsToNoProfileOrKubectlLogin
+// asserts the error for a credential in credentials.yaml that cannot be
+// removed, because the file cannot be written, says the credential belongs
+// to no profile or kubectl login.
+func TestAnOrphanInTheFileStoreThatCannotBeRemovedSaysItBelongsToNoProfileOrKubectlLogin(t *testing.T) {
+	dir := orphanFixture(t)
+	require.NoError(t, NewFileStore(dir).SetToken(ServerRef{Name: "exec-login-prod"}, "exec-login-prod-orphan-file"))
+	cfg, err := Load(FilePath(dir))
+	require.NoError(t, err)
+	testfs.RestrictAccess(t, dir, 0o500)
+
+	_, err = RemoveOrphanCredentials(t.Context(), dir, cfg, "exec-login-prod")
+	require.ErrorContains(t, err, "removing the credential stored under exec-login-prod that belongs to no profile or kubectl login, from "+CredentialsFilePath(dir)+": ")
+	assert.NotContains(t, err.Error(), "no profile or kubectl login named")
 }
 
 // helperOrphanFixture is a directory declared exec:fake, with a
@@ -142,7 +247,7 @@ func TestALoginCreatingAnEntryRemovesAnOrphanFromARecordedHelper(t *testing.T) {
 	out, err := PersistLoginCredential(t.Context(), dir, in)
 	require.NoError(t, err)
 	assert.Empty(t, served, "no reader of exec-login-prod is served the orphan")
-	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under exec-login-prod that no profile or kubectl login named, from the credential helper fake")
+	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under exec-login-prod that belonged to no profile or kubectl login, from the credential helper fake")
 	tok, gerr := newExecStore("fake", dir, nil).GetToken(ServerRef{Name: "exec-login-prod", URL: "https://r.ex"})
 	require.NoError(t, gerr)
 	assert.Equal(t, "id:new", tok, "the helper has the new login's credential")
@@ -160,7 +265,8 @@ func TestALoginCreatingAnEntryRefusesAnOrphanTheHelperCannotErase(t *testing.T) 
 
 	_, err := PersistLoginCredential(t.Context(), dir, in)
 	require.ErrorContains(t, err, "credential helper")
-	require.ErrorContains(t, err, "no profile or kubectl login names")
+	require.ErrorContains(t, err, "belongs to no profile or kubectl login and could not erase it")
+	assert.NotContains(t, err.Error(), "no profile or kubectl login names")
 	after, lerr := Load(FilePath(dir))
 	require.NoError(t, lerr)
 	assert.NotContains(t, after.EntryNames(), "exec-login-prod", "no entry was written")
@@ -215,8 +321,8 @@ func TestTheOrphanNoticeSaysWhatWasRemoved(t *testing.T) {
 			notices, err := RemoveOrphanCredentials(t.Context(), dir, cfg, "prod")
 			require.NoError(t, err)
 			joined := joinWarnings(notices)
-			assert.Contains(t, joined, "removed the keychain identity record of a credential stored under prod that no profile or kubectl login named; nothing was deleted from the keychain")
-			assert.NotContains(t, joined, "that no profile or kubectl login named, from the keychain", "no claim that the keychain copy went")
+			assert.Contains(t, joined, "removed the keychain identity record of a credential stored under prod that belonged to no profile or kubectl login; nothing was deleted from the keychain")
+			assert.NotContains(t, joined, "that belonged to no profile or kubectl login, from the keychain", "no claim that the keychain copy went")
 			rec, rerr := readIdentityRecord(dir, "prod")
 			require.NoError(t, rerr)
 			assert.Nil(t, rec, "the record is gone")
@@ -229,7 +335,7 @@ func TestTheOrphanNoticeSaysWhatWasRemoved(t *testing.T) {
 // it would read as a failure of its own rather than as the interruption.
 func TestWithNoticesLetsACancellationThrough(t *testing.T) {
 	t.Parallel()
-	notices := []string{"removed a credential stored under prod that no profile or kubectl login named, from file"}
+	notices := []string{"removed a credential stored under prod that belonged to no profile or kubectl login, from file"}
 
 	failed := WithNotices(errors.New("disk full"), notices)
 	ce, ok := errors.AsType[*clierr.Error](failed)

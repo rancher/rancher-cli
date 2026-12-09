@@ -20,9 +20,9 @@ import (
 // login reaches, one row per site, with the failure macOS reports for a
 // locked keychain whose prompt was cancelled: the envelope is
 // CREDENTIAL_STORE_UNAVAILABLE, exit 14, retryable, with no hint, the
-// message names the operation and the entry, and the login commits
-// nothing - the directory still names the store it did and no plaintext
-// file appears.
+// message gives the operation and the name the credential is stored under,
+// and the login commits nothing - the directory still uses the credential
+// store it did and no plaintext file appears.
 // Not parallel: it swaps the package-global keyring seam.
 func TestLoginFailsAsStoreUnavailable(t *testing.T) {
 	for _, tc := range []struct {

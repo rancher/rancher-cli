@@ -321,6 +321,7 @@ var rejectedWording = []wordingRow{
 	{[]string{"closed list", "closed lists"}, "fixed list"},
 	{[]string{"command bug", "command bugs"}, "internal error"},
 	{[]string{"computed statement"}, "say that the bindings do not show what a user can do"},
+	{[]string{"config entry", "config entries"}, "profile or kubectl login"},
 	{[]string{"configuration directory"}, "config directory"},
 	{[]string{"controller-owned"}, "a controller creates and manages it"},
 	{[]string{"correlation"}, "the lookup of the provisioning Cluster"},

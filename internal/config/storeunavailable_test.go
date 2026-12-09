@@ -67,8 +67,9 @@ func withKeychainOS(t *testing.T, goos string) {
 // TestKeychainErrorClassifies asserts the one classification every
 // keychain error site goes through: a miss and an oversized value keep
 // the plain form, and every other failure is CREDENTIAL_STORE_UNAVAILABLE
-// naming the operation, the entry, the cause the error shows, the remedy,
-// and the caller's tail, with the backend's error as the cause.
+// giving the operation, the name the credential is stored under, the cause
+// the error shows, the remedy, and the caller's tail, with the backend's
+// error as the cause.
 func TestKeychainErrorClassifies(t *testing.T) {
 	withKeychainOS(t, "darwin")
 	locked := securityExit(t, 128)

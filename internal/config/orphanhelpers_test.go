@@ -89,7 +89,7 @@ func recordOrphan(t *testing.T, dir, helper string) {
 // prod's leftover credential, with cause in the parentheses.
 func orphanRemedy(dir, helper, cause string) string {
 	records := filepath.Join(CanonicalDir(dir), helperRecordsFileName)
-	return "the credential helper " + helper + " has a credential stored under 'prod' that no profile or kubectl login names and could not erase it (" + cause +
+	return "the credential helper " + helper + " has a credential stored under 'prod' that belongs to no profile or kubectl login and could not erase it (" + cause +
 		"); make " + helper + " available on PATH (or working) and run this command again, or use a different --config; if " +
 		helper + " is gone for good, remove the 'prod' record for " + helper + " from " + records
 }
@@ -124,7 +124,7 @@ func TestALoginCreatingAnEntryErasesAnOrphanFromAHelperItDoesNotUse(t *testing.T
 
 			out, err := PersistLoginCredential(t.Context(), dir, creatingLoginInput(provenance))
 			require.NoError(t, err)
-			assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that no profile or kubectl login named, from the credential helper fake")
+			assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that belonged to no profile or kubectl login, from the credential helper fake")
 			assert.Empty(t, fakeHelperCreds(t, statePath), "the helper no longer holds the orphan")
 			assert.Empty(t, helperRecordedNames(t, dir, "fake"), "and the directory no longer records it")
 			var noToken bool
@@ -253,8 +253,8 @@ func TestARecordedHelperThatFailsLeavesTheEraseBeforeItDone(t *testing.T) {
 	t.Setenv("FAKEHELPER2_MODE", "fail")
 
 	out, err := PersistLoginCredential(t.Context(), dir, creatingLoginInput(clierr.ProvenanceExecLogin))
-	require.ErrorContains(t, err, "the credential helper fake2 has a credential stored under 'prod' that no profile or kubectl login names and could not erase it")
-	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that no profile or kubectl login named, from the credential helper fake\n",
+	require.ErrorContains(t, err, "the credential helper fake2 has a credential stored under 'prod' that belongs to no profile or kubectl login and could not erase it")
+	assert.Contains(t, joinWarnings(out.Warnings), "removed a credential stored under prod that belonged to no profile or kubectl login, from the credential helper fake\n",
 		"the first erase is done and reported")
 	assert.Empty(t, fakeHelperCreds(t, statePath), "the first helper holds nothing")
 	assert.Empty(t, helperRecordedNames(t, dir, "fake"))

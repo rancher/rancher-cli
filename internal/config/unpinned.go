@@ -131,7 +131,7 @@ func (u Unpinned) Err() error {
 		logouts = append(logouts, LogoutHintFor(e))
 	}
 	prose := fmt.Sprintf(
-		"this config directory has credentials in the keychain (%s) and in the plaintext file %s (%s), and nothing records which of the two is current; neither is read; log out the profiles and kubectl logins in the store you do not want to keep, then run this command again; the logout of a profile or kubectl login in the keychain needs the keychain reachable; or use a different --config",
+		"this config directory has credentials in the keychain (%s) and in the plaintext file %s (%s), and nothing records which of the two is current; neither is read; log out the profiles and kubectl logins whose credentials are in whichever of the keychain and the plaintext file you do not want to keep, then run this command again; logging out a profile or kubectl login whose credential is in the keychain needs the keychain reachable; or use a different --config",
 		strings.Join(u.KeychainEntries, ", "), CredentialsFilePath(u.dir), strings.Join(u.FileEntries, ", "))
 	msg := clierr.Text(slices.Concat([]any{prose}, commandListParts("; to keep the keychain, which has no plaintext, run: ", logouts))...)
 	err := clierr.New(clierr.CodeValidation, msg).WithCause(errCredentialsInBothStores)

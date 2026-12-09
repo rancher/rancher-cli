@@ -57,10 +57,10 @@ func runRootJSON(t *testing.T, args ...string) (int, string, string) {
 // CLI, that each command reaching the keychain or a credential helper
 // fails as CREDENTIAL_STORE_UNAVAILABLE when the store cannot be used:
 // the envelope an agent decodes - code, exit 14, retryable, no hint - and
-// a message naming the store, the entry, the cause and the remedy. The
-// keychain fails the way go-keyring reports a locked macOS keychain
-// whose prompt was cancelled; the helper exits non-zero with its own
-// message.
+// a message giving the store, the name the credential is stored under,
+// the cause and the remedy. The keychain fails the way go-keyring reports
+// a locked macOS keychain whose prompt was cancelled; the helper exits
+// non-zero with its own message.
 func TestCommandsFailAsCredentialStoreUnavailable(t *testing.T) {
 	keychainCause := "exit status 128"
 	keychainRemedy := "then run this command again"

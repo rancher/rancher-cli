@@ -565,7 +565,7 @@ func runSweepRow(t *testing.T, r sweepRow) {
 			}
 			removed++
 		}
-		notices := slices.DeleteFunc(slices.Clone(out.Warnings), func(w string) bool { return !strings.Contains(w, "that no profile or kubectl login named") })
+		notices := slices.DeleteFunc(slices.Clone(out.Warnings), func(w string) bool { return !strings.Contains(w, "that belonged to no profile or kubectl login") })
 		assert.Len(t, notices, removed, "one notice for each credential left under prod that was removed: %v", out.Warnings)
 	}
 	for _, store := range r.staging {

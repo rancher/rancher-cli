@@ -15278,7 +15278,7 @@
     },
     {
       "code": "CREDENTIAL_STORE_UNAVAILABLE",
-      "desc": "the credential store this directory uses cannot be read or written right now: a locked keychain, a keychain prompt that was cancelled, a keychain that cannot be reached, or a credential helper that is missing, timed out or failed; the message names the store, the entry, the cause as far as it is known, and the remedy",
+      "desc": "the credential store this directory uses cannot be read or written right now: a locked keychain, a keychain prompt that was cancelled, a keychain that cannot be reached, or a credential helper that is missing, timed out or failed; the message gives the store, the name the credential is stored under when one credential failed, the cause as far as it is known, and the remedy",
       "exit": 14
     },
     {
