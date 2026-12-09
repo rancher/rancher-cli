@@ -26,11 +26,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rancher/rancher-cli/internal/client/httpx"
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/token"
 	"github.com/rogpeppe/go-internal/testscript"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/zalando/go-keyring"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -242,7 +246,7 @@ func (r *recordingT) result() (string, bool) {
 	return r.log.String(), r.failed
 }
 
-// runInlineScript runs script through testscript with only the two commands
+// runInlineScript runs script through testscript with only the commands
 // under test registered, and reports its log and whether it failed.
 func runInlineScript(t *testing.T, script string) (string, bool) {
 	t.Helper()
@@ -255,9 +259,10 @@ func runInlineScript(t *testing.T, script string) (string, bool) {
 		testscript.RunT(rec, testscript.Params{
 			Dir: dir,
 			Cmds: map[string]func(*testscript.TestScript, bool, []string){
-				"jsonget":    cmdJSONGet,
-				"setenvfrom": cmdSetenvFrom,
-				"waitobj":    cmdWaitObj,
+				"jsonget":          cmdJSONGet,
+				"setenvfrom":       cmdSetenvFrom,
+				"waitobj":          cmdWaitObj,
+				"seedkubectllogin": cmdSeedKubectlLogin,
 			},
 		})
 	}()
@@ -324,6 +329,29 @@ func TestJSONGetFailures(t *testing.T) {
 `,
 			want: "jsonget does not support the ! prefix",
 		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log, failed := runInlineScript(t, tc.script)
+			assert.True(t, failed, log)
+			assert.Contains(t, log, tc.want)
+		})
+	}
+}
+
+// TestSeedKubectlLoginRefusals asserts that the command refuses a call with
+// the ! prefix and a call with any argument, before it signs in or reads the
+// environment. A ! line fails instead of passing without asserting anything.
+func TestSeedKubectlLoginRefusals(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{name: "negated", script: "! seedkubectllogin\n", want: "seedkubectllogin does not support the ! prefix"},
+		{name: "with arguments", script: "seedkubectllogin e2e-user e2e-pass\n", want: "usage: seedkubectllogin"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -710,6 +738,98 @@ func cmdSeedExecCache(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	if err := store.SetCachedCred(key, tok, time.Now().Add(24*time.Hour), name, srvID, cluster, binding); err != nil {
 		ts.Fatalf("seedexeccache: %v", err)
+	}
+}
+
+// scriptedPrompter answers the two prompts of a local sign-in, the login
+// name and then the password, one answer per prompt. The CLI's own prompter
+// reads each prompt through a new bufio.Scanner, and the first one takes both
+// lines out of a pipe or buffer: the second prompt would get no input.
+type scriptedPrompter struct{ answers []string }
+
+func (p *scriptedPrompter) next() (string, error) {
+	if len(p.answers) == 0 {
+		return "", io.EOF
+	}
+	a := p.answers[0]
+	p.answers = p.answers[1:]
+	return a, nil
+}
+
+func (p *scriptedPrompter) Prompt(_ context.Context, _ string) (string, error) { return p.next() }
+
+func (p *scriptedPrompter) PromptSecret(_ context.Context, _ string) (string, error) {
+	return p.next()
+}
+
+func (p *scriptedPrompter) ReadLine(_ context.Context) (string, error) { return "", io.EOF }
+
+func (p *scriptedPrompter) Notice(string) {}
+
+func (p *scriptedPrompter) CanPrompt() bool { return true }
+
+func (p *scriptedPrompter) NoInput() bool { return false }
+
+// mockKeyring replaces the operating system's keychain with go-keyring's
+// in-memory one. The call assigns a package variable, and scripts run in
+// parallel in this process; sync.OnceFunc makes it run once.
+var mockKeyring = sync.OnceFunc(keyring.MockInit)
+
+// cmdSeedKubectlLogin creates the kubectl login of this script's server
+// without a terminal: seedkubectllogin. It signs in with the local auth
+// provider as the facade's e2e-user, password e2e-pass, and records the
+// login with the code that a sign-in of the exec plugin runs. The entry,
+// its owner, the token reference and the stored credential are what a
+// sign-in on a terminal leaves. It creates no cache slot and no cluster
+// token. The credential store is the one that RANCHER_CLI_CREDENTIAL_STORE
+// selects in the script's environment. It must be file: the command never
+// opens the operating system's keychain.
+func cmdSeedKubectlLogin(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("seedkubectllogin does not support the ! prefix")
+	}
+	if len(args) != 0 {
+		ts.Fatalf("usage: seedkubectllogin")
+	}
+	mockKeyring()
+	policy := ts.Getenv("RANCHER_CLI_CREDENTIAL_STORE")
+	if policy != "file" {
+		ts.Fatalf("seedkubectllogin: RANCHER_CLI_CREDENTIAL_STORE is %q, want file", policy)
+	}
+
+	rawURL := ts.Getenv("TEST_RANCHER_URL")
+	caPEM := ts.Getenv("TEST_RANCHER_CACERT")
+	dir := ts.Getenv("RANCHER_CLI_CONFIG_DIR")
+	serverID := config.CanonicalServerIdentity(rawURL)
+	cfg, err := config.Load(config.FilePath(dir))
+	if err != nil {
+		ts.Fatalf("seedkubectllogin: %v", err)
+	}
+	client, err := httpx.New(httpx.Options{CACert: caPEM, Timeout: httpx.DefaultTimeout})
+	if err != nil {
+		ts.Fatalf("seedkubectllogin: %v", err)
+	}
+
+	ctx := context.Background() // testscript command callback: no *testing.T in scope
+	req := token.LoginRequest{Server: rawURL, AuthProvider: "localProvider", CAFlag: "--cacert", ResponseType: "json"}
+	cred, err := token.AcquireLoginCredential(ctx, client, req, 0, &scriptedPrompter{answers: []string{"e2e-user", "e2e-pass"}})
+	if err != nil {
+		ts.Fatalf("seedkubectllogin: signing in: %v", err)
+	}
+	persist, err := config.PersistLoginInput{
+		Name: config.ExecLoginEntryNameFor(serverID, "", ""), CollisionSuffix: true, CanonicalURL: serverID, CA: caPEM,
+		Provenance: clierr.ProvenanceExecLogin, TokenRef: cred.Ref, TokenUserID: cred.UserID, TokenAuthConfig: cred.AuthConfig,
+		Bearer: cred.Token, ExpiresAt: cred.ExpiresAt,
+		OwnsEntry: true, Reading: config.ReadForPlugin,
+		Policy: policy, ObservedDeclaration: cfg.CredentialStore,
+		Declaration: config.DeclarationFor(cfg.CredentialStore, "", policy),
+		OpenStore:   config.OpenResolvedStore,
+	}.WithRecordableServerText()
+	if err != nil {
+		ts.Fatalf("seedkubectllogin: %v", err)
+	}
+	if _, err := config.PersistLoginCredential(ctx, dir, persist); err != nil {
+		ts.Fatalf("seedkubectllogin: recording the login: %v", err)
 	}
 }
 

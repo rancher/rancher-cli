@@ -2299,6 +2299,7 @@ func TestScenarios(t *testing.T) {
 			"flipstatus":                cmdFlipStatus,
 			"rawget":                    cmdRawGet,
 			"seedexeccache":             cmdSeedExecCache,
+			"seedkubectllogin":          cmdSeedKubectlLogin,
 			"seedobj":                   cmdSeedObj,
 			"jsonget":                   cmdJSONGet,
 			"setenvfrom":                cmdSetenvFrom,

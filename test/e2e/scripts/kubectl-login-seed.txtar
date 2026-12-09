@@ -1,0 +1,77 @@
+# The kubectl login that seedkubectllogin creates equals the one a sign-in
+# on a terminal leaves: the same entry, owner, auth config, token reference,
+# credential store and saved CA, and `rancher token` returns a token from it.
+# Prompts need a real pty; see auth-login-local.txtar.
+[!unix] skip 'ttyin (real pty) is unix-only'
+env RANCHER_CLI_CREDENTIAL_STORE=file
+
+# A sign-in on a terminal, with token reuse on.
+exec rancher config set-token-reuse on -o json
+ttyin -stdin creds.txt
+exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name setup --auth-provider localProvider
+exec rancher auth list-profiles -o json
+cp stdout signed-in.json
+cp $RANCHER_CLI_CONFIG_DIR/config.yaml signed-in.yaml
+cp $RANCHER_CLI_CONFIG_DIR/credentials.yaml signed-in-credentials.yaml
+exec rancher token --server $TEST_RANCHER_URL --user testcluster
+jsonquery stdout kind ExecCredential
+! jsonquery stdout status.token ''
+
+# The seeded login, in another directory.
+env RANCHER_CLI_CONFIG_DIR=$WORK/seeded-config
+exec rancher config set-token-reuse on -o json
+seedkubectllogin
+exec rancher auth list-profiles -o json
+cp stdout seeded.json
+cp $RANCHER_CLI_CONFIG_DIR/config.yaml seeded.yaml
+cp $RANCHER_CLI_CONFIG_DIR/credentials.yaml seeded-credentials.yaml
+exec rancher token --server $TEST_RANCHER_URL --user testcluster
+jsonquery stdout kind ExecCredential
+! jsonquery stdout status.token ''
+
+# The same values in both, under the name of the entry the sign-in made.
+jsonget signed-in.json data.pluginLogins.0.name signed-in-entry.txt
+setenvfrom SIGNED_IN_ENTRY signed-in-entry.txt
+jsonquery signed-in.json kind ProfileList
+jsonquery signed-in.json 'data.profiles.#' 0
+jsonquery signed-in.json 'data.pluginLogins.#' 1
+jsonquery signed-in.json 'data.pluginLogins.#(name%"exec-login-*")#|#' 1
+jsonquery signed-in.json data.pluginLogins.0.name $SIGNED_IN_ENTRY
+jsonquery signed-in.json data.pluginLogins.0.url $TEST_RANCHER_URL
+jsonquery signed-in.json 'data.pluginLogins.0.user|@ugly' '{"kind":"user","id":"user-e2e","name":null}'
+jsonquery signed-in.json data.pluginLogins.0.credential.source stored
+jsonquery signed-in.json data.pluginLogins.0.credential.provenance execLogin
+jsonquery signed-in.json data.pluginLogins.0.credential.authConfig local
+jsonquery signed-in.json data.pluginLogins.0.credential.tokenRef.kind ext
+! jsonquery signed-in.json data.pluginLogins.0.credential.tokenRef.name ''
+! jsonquery signed-in.json data.pluginLogins.0.credential.expiresAt ''
+jsonquery -yaml signed-in.yaml credentialStore file
+jsonquery -yaml signed-in.yaml tokenReuse true
+jsonquery -yaml signed-in.yaml 'pluginLogins.exec-login-*.ca' $TEST_RANCHER_CACERT
+jsonquery -yaml signed-in.yaml 'pluginLogins.exec-login-*.user.id' user-e2e
+exists signed-in-credentials.yaml
+! jsonquery -yaml signed-in-credentials.yaml 'pluginLogins.exec-login-*' ''
+
+jsonquery seeded.json kind ProfileList
+jsonquery seeded.json 'data.profiles.#' 0
+jsonquery seeded.json 'data.pluginLogins.#' 1
+jsonquery seeded.json 'data.pluginLogins.#(name%"exec-login-*")#|#' 1
+jsonquery seeded.json data.pluginLogins.0.name $SIGNED_IN_ENTRY
+jsonquery seeded.json data.pluginLogins.0.url $TEST_RANCHER_URL
+jsonquery seeded.json 'data.pluginLogins.0.user|@ugly' '{"kind":"user","id":"user-e2e","name":null}'
+jsonquery seeded.json data.pluginLogins.0.credential.source stored
+jsonquery seeded.json data.pluginLogins.0.credential.provenance execLogin
+jsonquery seeded.json data.pluginLogins.0.credential.authConfig local
+jsonquery seeded.json data.pluginLogins.0.credential.tokenRef.kind ext
+! jsonquery seeded.json data.pluginLogins.0.credential.tokenRef.name ''
+! jsonquery seeded.json data.pluginLogins.0.credential.expiresAt ''
+jsonquery -yaml seeded.yaml credentialStore file
+jsonquery -yaml seeded.yaml tokenReuse true
+jsonquery -yaml seeded.yaml 'pluginLogins.exec-login-*.ca' $TEST_RANCHER_CACERT
+jsonquery -yaml seeded.yaml 'pluginLogins.exec-login-*.user.id' user-e2e
+exists seeded-credentials.yaml
+! jsonquery -yaml seeded-credentials.yaml 'pluginLogins.exec-login-*' ''
+
+-- creds.txt --
+e2e-user
+e2e-pass

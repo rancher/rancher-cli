@@ -1,26 +1,25 @@
-# Token shim end to end: a token derived from the server's plugin login, warm
-# cache hit, distinct cache slots, and schema binding. The shim names no entry
-# and no user. It never uses a login stored with `auth login`: with token
-# reuse on it is answered by the server's one plugin login (a plugin login
-# entry), whatever its user, and otherwise it signs in.
-# kubeconfig exec-credential plugins run non-interactively. The plugin
-# login that a sign-in in a terminal stored is what the shim consumes. The
-# different-user step succeeds (not fails) because the plugin login for this
+# Token shim end to end: a token derived from the server's kubectl login, warm
+# cache hit, distinct cache slots, and schema binding. The shim takes no entry
+# name and no Rancher user ID: --user only gives a cache slot its name. It
+# never uses a login stored with `auth login`: with token reuse on it derives
+# its token from the server's one kubectl login, whatever its user, and
+# otherwise it signs in.
+# kubectl runs exec-credential plugins non-interactively. The kubectl login
+# is created by seedkubectllogin, which stores what a sign-in on a terminal
+# stores. The script needs no terminal and runs on every platform. The
+# different-user step succeeds (not fails) because the kubectl login for this
 # server is shared across cache slots; --no-input is irrelevant on the success
-# path since storedCredToken never prompts. Prompts need a real pty; see
-# auth-login-local.txtar.
-[!unix] skip 'ttyin (real pty) is unix-only'
+# path since storedCredToken never prompts. kubectl-login-seed.txtar asserts
+# that the seeded login equals the one a sign-in on a terminal leaves.
 env RANCHER_CLI_CREDENTIAL_STORE=file
 
-# Setup: a login stored with auth login, which the shim never uses, then the
-# plugin login, made by a sign-in in a terminal with token reuse on.
+# Setup: a login stored with auth login, which the shim never uses, then token
+# reuse on and the kubectl login that seedkubectllogin creates.
 stdin token.txt
 exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --token-stdin
 exists $RANCHER_CLI_CONFIG_DIR/config.yaml
 exec rancher config set-token-reuse on -o json
-ttyin -stdin creds.txt
-exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name setup --auth-provider localProvider
-jsonquery stdout kind ExecCredential
+seedkubectllogin
 
 # Kubeconfig-style invocation: exactly the args Rancher's template passes.
 exec rancher token --server $TEST_RANCHER_URL --user testcluster
@@ -58,17 +57,16 @@ jsonquery stdout kind ExecCredential
 ! jsonquery stdout status.token ''
 ! stderr .
 
-# A different --user is a different cache slot. The plugin login is shared.
+# A different --user is a different cache slot. The kubectl login is shared.
 # Even with --no-input the shim succeeds non-interactively.
-# Branch taken: SUCCESS via a token derived from the plugin login.
+# Branch taken: SUCCESS via a token derived from the kubectl login.
 exec rancher token --server $TEST_RANCHER_URL --user othercluster --no-input
 jsonquery stdout kind ExecCredential
 ! jsonquery stdout status.token ''
 
-# Two distinct cache slots were written, one per --user value, beside the
-# record of the sign-in that made the plugin login.
+# Two distinct cache slots were written, one per --user value.
 exec rancher auth list-tokens -o json
-jsonquery stdout 'data.#' 3
+jsonquery stdout 'data.#' 2
 jsonquery stdout 'data.#(name=="legacy:testcluster").name' 'legacy:testcluster'
 jsonquery stdout 'data.#(name=="legacy:othercluster").name' 'legacy:othercluster'
 
@@ -79,9 +77,5 @@ jsonquery stdout data.stability deprecated
 
 -- token.txt --
 e2e:secret
--- creds.txt --
-e2e-user
-e2e-pass
-
 -- broken-config.yaml --
 	: not yaml [
