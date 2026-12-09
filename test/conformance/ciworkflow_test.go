@@ -818,16 +818,20 @@ func TestFreshTimeoutFitsEveryJobThatRunsIt(t *testing.T) {
 }
 
 // TestRaceTimeoutFitsEveryJobThatRunsIt asserts, over every workflow file
-// that runs scripts/test, that the timeout scripts/test gives each go test
-// call of the race pass is longer than go test's default of 10 minutes and at
-// least 5 minutes shorter than the timeout-minutes of every job that runs the
-// race pass, so that a hung test fails with go test's report of the running
-// tests before the runner cancels the job; and that the number of such jobs
-// per file is the one in racePassJobCounts, so that a new job or file that
-// runs the race pass fails here until it is listed. The rule bounds one go
-// test call, as the fresh rule does: a race shard job makes two calls. The
-// Windows jobs run their own go test -race lines, outside scripts/test and
-// outside this rule.
+// that runs scripts/test, that the CI race timeout (race_timeout), which
+// scripts/test gives each go test call of the race pass when CI is set, is
+// longer than go test's default of 10 minutes and at least 5 minutes shorter
+// than the timeout-minutes of every job that runs the race pass. A hung test
+// then fails with go test's report of the running tests before the runner
+// cancels the job. It also asserts that the number of such jobs per file is the
+// one in racePassJobCounts: a new job or file that runs the race pass fails
+// here until it is listed. The local race timeout (local_race_timeout) can be
+// as long as or longer than the timeout-minutes of a job that runs the race
+// pass and is never used in CI: TestNoWorkflowClearsCIForTheRacePass asserts
+// that no workflow sets CI to an empty value or removes it for a job that runs
+// the race pass. The rule checks the timeout of one go test call, as the fresh
+// rule does: a race shard job makes two calls. The Windows jobs run their own
+// go test -race lines, outside scripts/test and outside this rule.
 func TestRaceTimeoutFitsEveryJobThatRunsIt(t *testing.T) {
 	t.Parallel()
 	script, err := os.ReadFile(noRaceScriptPath)
@@ -953,6 +957,203 @@ func raceTimeoutProblems(minutes int, wf workflowFile, wantJobs int) []string {
 	return append(out, passTimeoutProblems("race", minutes, wf, func(step workflowStep) bool {
 		return slices.Contains(racePassStepBodies, strings.TrimSpace(step.Run)) || stepRunsRacePass(step)
 	}, wantJobs)...)
+}
+
+// stepRunsRaceScript reports whether a step runs the race pass through
+// scripts/test: one of the racePassStepBodies, or a body that can run it.
+func stepRunsRaceScript(step workflowStep) bool {
+	return slices.Contains(racePassStepBodies, strings.TrimSpace(step.Run)) || stepRunsRacePass(step)
+}
+
+var (
+	// ciUnsetRE matches a command that removes CI from the environment of the
+	// command it runs or of the rest of the shell: env -u CI, env
+	// --unset=CI, unset CI.
+	ciUnsetRE = regexp.MustCompile(`(^|[\s;&|(])(unset\b[^;&|\n]*\bCI\b|env\b[^;&|\n]*\s(-[A-Za-z]*u\s*|--unset[=\s])CI\b)`)
+	// ciEmptyRE matches an assignment of an empty value to CI in a run body:
+	// CI= make validate, CI="" ./scripts/test, env "CI=" make validate,
+	// echo CI= >> $GITHUB_ENV.
+	ciEmptyRE = regexp.MustCompile(`(?m)(^|[\s;&|("'])CI=["']{0,2}($|[\s;&|)])`)
+)
+
+// raceScriptJobs returns the ids of the jobs of the workflow with a step that
+// runs the race pass through scripts/test, sorted.
+func raceScriptJobs(wf workflowFile) []string {
+	wf = withDefaultDirectories(wf)
+	var ids []string
+	for _, id := range slices.Sorted(maps.Keys(wf.Jobs)) {
+		if slices.ContainsFunc(wf.Jobs[id].Steps, stepRunsRaceScript) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// ciClearedAllowlist lists the places where a workflow may set CI to an empty
+// value or remove it for a job that runs the race pass, as "<workflow path>
+// <place>" (the places are "workflow env", "job <id> env", "job <id> step <n>
+// env" and "job <id> step <n> run"), each with the reason a hung test still
+// fails before the job's timeout-minutes. The map has no entries.
+var ciClearedAllowlist = map[string]string{}
+
+// envClearsCI reports whether an env mapping sets CI to an empty value, a
+// null included.
+func envClearsCI(env yaml.Node) bool {
+	if env.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(env.Content); i += 2 {
+		if env.Content[i].Value == "CI" {
+			value := env.Content[i+1]
+			return value.Kind == yaml.ScalarNode && strings.TrimSpace(value.Value) == ""
+		}
+	}
+	return false
+}
+
+// ciClearedProblems returns a problem for each place that sets CI to an empty
+// value or removes it, unless the allowlist lists the place. For each job that
+// runs the race pass it looks at the env of the workflow, of the job and of
+// each of its steps, and at the run body of each step. scripts/test gives a
+// race pass call outside CI the local race timeout, which can be as long as or
+// longer than the timeout-minutes of a job that runs the race pass. A job that
+// clears CI loses the check that a hung test fails with go test's report before
+// the runner cancels the job.
+func ciClearedProblems(path string, wf workflowFile, allowed map[string]string) []string {
+	wf = withDefaultDirectories(wf)
+	var out []string
+	report := func(place, what string) {
+		if _, ok := allowed[path+" "+place]; !ok {
+			out = append(out, fmt.Sprintf("%s %s %s: a job that runs the race pass must keep CI set, because without it the race pass gets the local race timeout, which can be as long as or longer than the job's timeout-minutes", path, place, what))
+		}
+	}
+	workflowEnvReported := false
+	for _, id := range raceScriptJobs(wf) {
+		job := wf.Jobs[id]
+		if !workflowEnvReported && envClearsCI(wf.Env) {
+			workflowEnvReported = true
+			report("workflow env", "sets CI to an empty value")
+		}
+		if envClearsCI(job.Env) {
+			report("job "+id+" env", "sets CI to an empty value")
+		}
+		for i, step := range job.Steps {
+			place := fmt.Sprintf("job %s step %d", id, i+1)
+			if envClearsCI(step.Env) {
+				report(place+" env", "sets CI to an empty value")
+			}
+			if ciUnsetRE.MatchString(step.Run) {
+				report(place+" run", "removes CI")
+			}
+			if ciEmptyRE.MatchString(step.Run) {
+				report(place+" run", "sets CI to an empty value")
+			}
+		}
+	}
+	return out
+}
+
+// TestNoWorkflowClearsCIForTheRacePass asserts that no workflow sets CI to an
+// empty value or removes it for a job that runs the race pass, except the
+// places in ciClearedAllowlist, and that each allowlist entry has a reason. It
+// also asserts that the number of jobs per file that run the race pass is the
+// one in racePassJobCounts. Without that count, a step body that stops matching
+// would leave its job out of the check.
+func TestNoWorkflowClearsCIForTheRacePass(t *testing.T) {
+	t.Parallel()
+	paths, err := filepath.Glob(".github/workflows/*.y*ml")
+	require.NoError(t, err)
+	require.NotEmpty(t, paths)
+	for _, path := range paths {
+		wf := readWorkflow(t, path)
+		assert.Empty(t, ciClearedProblems(path, wf, ciClearedAllowlist), path)
+		assert.Len(t, raceScriptJobs(wf), racePassJobCounts[filepath.Base(path)], "%s: jobs that run the race pass, as racePassJobCounts counts them", path)
+	}
+	for place, reason := range ciClearedAllowlist {
+		assert.NotEmpty(t, strings.TrimSpace(reason), "the allowlist entry %q needs a reason", place)
+	}
+}
+
+// TestCIClearedProblemsRules asserts that ciClearedProblems reports a problem
+// for an empty or null CI in the env of the workflow, a job or a step, and for
+// a run body that removes CI or assigns it an empty value, in a job that runs
+// the race pass; and that it reports none for a job that runs no race pass, a
+// CI with a value (false and 1 included) or an allowlisted place.
+func TestCIClearedProblemsRules(t *testing.T) {
+	t.Parallel()
+	env := func(text string) yaml.Node {
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(text+"\n"), &doc))
+		return *doc.Content[0]
+	}
+	race := func() workflowFile { return timeoutRulesWorkflow(testsRace1StepBody, 30) }
+	withRun := func(body string) workflowFile {
+		wf := race()
+		job := wf.Jobs["job0"]
+		job.Steps = []workflowStep{{Run: testsRace1StepBody}, {Run: body}}
+		wf.Jobs["job0"] = job
+		return wf
+	}
+	withEnv := func(level, text string) workflowFile {
+		wf := race()
+		job := wf.Jobs["job0"]
+		switch level {
+		case "workflow":
+			wf.Env = env(text)
+		case "job":
+			job.Env = env(text)
+		case "step":
+			job.Steps = slices.Clone(job.Steps)
+			job.Steps[0].Env = env(text)
+		}
+		wf.Jobs["job0"] = job
+		return wf
+	}
+	noRace := race()
+	noRace.Jobs["job0"] = workflowJob{Env: env(`CI: ""`), Steps: []workflowStep{{Run: "make lint"}}}
+	place := func(step int, kind string) string { return fmt.Sprintf("job job0 step %d %s", step, kind) }
+	allowed := map[string]string{"x.yaml job job0 env": "the job has its own time limit for a hung test"}
+	for _, c := range []struct {
+		name    string
+		wf      workflowFile
+		allowed map[string]string
+		want    string
+	}{
+		{name: "no change", wf: race()},
+		{name: "workflow env empty", wf: withEnv("workflow", `CI: ""`), want: "workflow env"},
+		{name: "workflow env null", wf: withEnv("workflow", "CI:"), want: "workflow env"},
+		{name: "job env empty", wf: withEnv("job", `CI: ""`), want: "job job0 env"},
+		{name: "step env empty", wf: withEnv("step", `CI: ''`), want: place(1, "env")},
+		{name: "env true", wf: withEnv("job", "CI: true")},
+		{name: "env false", wf: withEnv("job", `CI: "false"`)},
+		{name: "env 1", wf: withEnv("job", `CI: "1"`)},
+		{name: "another variable empty", wf: withEnv("job", `CI_FLAG: ""`)},
+		{name: "env -u CI", wf: withRun("env -u CI make validate"), want: place(2, "run")},
+		{name: "env -uCI", wf: withRun("env -uCI make validate"), want: "removes CI"},
+		{name: "env --unset=CI", wf: withRun("env --unset=CI make validate"), want: "removes CI"},
+		{name: "env -u of another variable", wf: withRun("env -u CIX make validate")},
+		{name: "unset CI", wf: withRun("unset CI\nmake validate"), want: "removes CI"},
+		{name: "unset -v CI", wf: withRun("unset -v A CI"), want: "removes CI"},
+		{name: "unset of another variable", wf: withRun("unset CI_X")},
+		{name: "CI= before a command", wf: withRun("CI= make validate"), want: "sets CI to an empty value"},
+		{name: "CI empty string before a command", wf: withRun(`CI="" make validate`), want: "sets CI to an empty value"},
+		{name: "CI= in double quotes before a command", wf: withRun(`env "CI=" make validate`), want: "sets CI to an empty value"},
+		{name: "CI= in single quotes before a command", wf: withRun(`env 'CI=' make validate`), want: "sets CI to an empty value"},
+		{name: "CI=1 in quotes before a command", wf: withRun(`env "CI=1" make validate`)},
+		{name: "CI written empty to the environment file", wf: withRun("echo CI= >> $GITHUB_ENV"), want: "sets CI to an empty value"},
+		{name: "CI=1 before a command", wf: withRun("CI=1 make validate")},
+		{name: "CI=false before a command", wf: withRun("CI=false make validate")},
+		{name: "a job that runs no race pass", wf: noRace},
+		{name: "an allowlisted place", wf: withEnv("job", `CI: ""`), allowed: allowed},
+		{name: "an allowlisted place does not cover another", wf: withEnv("workflow", `CI: ""`), allowed: allowed, want: "workflow env"},
+	} {
+		problems := ciClearedProblems("x.yaml", c.wf, c.allowed)
+		if c.want == "" {
+			assert.Empty(t, problems, c.name)
+			continue
+		}
+		assert.True(t, slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, c.want) }), "%s: %q", c.name, problems)
+	}
 }
 
 // timeoutRulesWorkflow returns a workflow with one job per limit, each with

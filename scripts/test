@@ -59,17 +59,27 @@
 # the timeout-minutes of every workflow job that runs the fresh pass
 # (TestFreshTimeoutFitsEveryJobThatRunsIt).
 #
-# Each go test call of the race pass also runs with -timeout=$race_timeout
+# Each go test call of the race pass also runs with -timeout=$race_timeout_used
 # unless the flags name a timeout. go test's default of 10 minutes is close
 # to the run time of the slowest race package on a loaded machine, so a slow
-# run could fail with no sign of a hung test. The value is twice the slowest
-# race package measured locally (9.3 minutes) and 5 minutes under the 25
-# minutes that the 30-minute CI shard jobs allow, so that a hung test fails
-# with go test's report of the running tests before the runner cancels the
-# job. It bounds one go test call, as the fresh timeout does: a shard makes
-# two calls, each with its own timeout. The value stays at least 5 minutes
-# under the timeout-minutes of every workflow job that runs the race pass
-# through this script (TestRaceTimeoutFitsEveryJobThatRunsIt).
+# run could fail with no sign of a hung test. go test hands the timeout to the
+# test binary of every package. It limits each package, not the whole call; a
+# shard makes two calls, each with its own timeout.
+#
+# In CI (CI set and not empty) the value is $race_timeout. It stays at least 5
+# minutes under the timeout-minutes of every workflow job that runs the race
+# pass through this script (TestRaceTimeoutFitsEveryJobThatRunsIt); the CI shard
+# jobs allow 30 minutes. A hung test then fails with go test's report of the
+# running tests before the runner cancels the job. Outside CI the value is
+# $local_race_timeout. It is about twice the slowest run of a race package that
+# finished on a local machine while other test jobs ran on it, and never shorter
+# than $race_timeout (TestLocalRaceTimeoutIsAtLeastTheCIRaceTimeout). It leaves
+# room for a run that finishes on a busy machine; a hung test still fails, after
+# the longer timeout.
+#
+# When a call of the race pass fails and its output has go test's "test timed
+# out" panic, one line on stderr says that a hung test and a slow run on a busy
+# machine both end this way.
 #
 # The listed norace packages hold the source scans (test/conformance) and
 # the cache model (test/cachemodel). Their tests read files or enumerate
@@ -251,7 +261,9 @@ for dir in "${norace[@]}"; do
 done
 
 fresh_timeout=25m
+# race_timeout is the timeout in CI; local_race_timeout is the one outside CI.
 race_timeout=20m
+local_race_timeout=40m
 count_named=
 timeout_named=
 for f in "${flags[@]}"; do
@@ -261,6 +273,13 @@ for f in "${flags[@]}"; do
   esac
 done
 
+# The timeout of a go test call of the race pass: the CI value when CI is set
+# and not empty, the local value otherwise.
+race_timeout_used=$local_race_timeout
+if [ -n "${CI:-}" ]; then
+  race_timeout_used=$race_timeout
+fi
+
 race_flags=("${flags[@]}")
 cli_flags=("${flags[@]}")
 norace_flags=("${flags[@]}")
@@ -269,12 +288,12 @@ if [ -z "$count_named" ]; then
   fresh_flags+=(-count=1)
 fi
 if [ -z "$timeout_named" ]; then
-  race_flags+=("-timeout=$race_timeout")
-  cli_flags+=("-timeout=$race_timeout")
+  race_flags+=("-timeout=$race_timeout_used")
+  cli_flags+=("-timeout=$race_timeout_used")
   fresh_flags+=("-timeout=$fresh_timeout")
 fi
 if [ -n "$profile" ]; then
-  profiles=$(mktemp -d)
+  profiles=$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXX")
   trap 'rm -rf "$profiles"' EXIT
   if [ -z "$covermode" ]; then
     race_flags+=(-covermode=atomic)
@@ -427,6 +446,26 @@ if [ -n "$shard_check" ]; then
   exit 0
 fi
 
+# race_go makes one go test call of the race pass with the arguments given and
+# returns its exit status. The output still streams; a copy goes to a temporary
+# file, removed before the function returns. When the call fails and the copy
+# has go test's "test timed out" panic, one line on stderr gives the duration
+# the panic reports.
+race_go() {
+  local out code panic
+  out=$(mktemp "${TMPDIR:-/tmp}/race-go.XXXXXX")
+  go test -race "$@" | tee "$out"
+  code=${PIPESTATUS[0]}
+  if [ "$code" -ne 0 ]; then
+    panic=$(grep -m 1 -o 'panic: test timed out after [0-9a-z.]*' "$out" || true)
+    if [ -n "$panic" ]; then
+      echo "note: go test stopped a package at its timeout of ${panic##* }. A hung test ends this way, and so does a slow run on a busy machine. The tests that were running are listed above." >&2
+    fi
+  fi
+  rm -f "$out"
+  return "$code"
+}
+
 run_race=
 run_cached=
 run_fresh=
@@ -441,7 +480,7 @@ esac
 status=0
 if [ -n "$run_race" ]; then
   if [ -z "$shard" ]; then
-    go test -race "${race_flags[@]}" "${race_pkgs[@]}" || status=1
+    race_go "${race_flags[@]}" "${race_pkgs[@]}" || status=1
   else
     # Both listings come first: a shard that cannot list stops here, before
     # a go test call that could pass on an empty list.
@@ -457,11 +496,11 @@ if [ -n "$run_race" ]; then
       mine+=("$pkg")
     done <<<"$(shard_call "$shard")"
     if [ ${#mine[@]} -gt 0 ] && [ -n "${mine[0]}" ]; then
-      go test -race "${race_flags[@]}" "${mine[@]}" || status=1
+      race_go "${race_flags[@]}" "${mine[@]}" || status=1
     fi
     pattern=$(lines "$names" | shard_items "$shard" | paste -s -d '|' -)
     if [ -n "$pattern" ]; then
-      go test -race "${cli_flags[@]}" -run "^($pattern)\$" "$module/$sharded_pkg" || status=1
+      race_go "${cli_flags[@]}" -run "^($pattern)\$" "$module/$sharded_pkg" || status=1
     fi
   fi
 fi

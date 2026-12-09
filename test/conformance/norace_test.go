@@ -351,6 +351,30 @@ func raceTimeoutOf(t *testing.T, script string) int {
 	return minutes
 }
 
+// localRaceTimeoutRE matches the script's one assignment of the timeout each
+// go test call of the race pass runs with outside CI, in whole minutes.
+var localRaceTimeoutRE = regexp.MustCompile(`(?m)^local_race_timeout=([0-9]+)m$`)
+
+// localRaceTimeoutOf returns the minutes of the race timeout the script
+// assigns for a run outside CI.
+func localRaceTimeoutOf(t *testing.T, script string) int {
+	t.Helper()
+	m := localRaceTimeoutRE.FindAllStringSubmatch(script, -1)
+	require.Len(t, m, 1, "scripts/test assigns local_race_timeout=<minutes>m exactly once")
+	minutes, err := strconv.Atoi(m[0][1])
+	require.NoError(t, err)
+	return minutes
+}
+
+// TestLocalRaceTimeoutIsAtLeastTheCIRaceTimeout asserts that the timeout of
+// a race call outside CI is not shorter than the one CI gives it.
+func TestLocalRaceTimeoutIsAtLeastTheCIRaceTimeout(t *testing.T) {
+	t.Parallel()
+	script, err := os.ReadFile(noRaceScriptPath)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, localRaceTimeoutOf(t, string(script)), raceTimeoutOf(t, string(script)), "a run outside CI gets at least the timeout of a run in CI")
+}
+
 // freshListRE matches the script's one list of packages that run with
 // -count=1.
 var freshListRE = regexp.MustCompile(`(?m)^fresh=\(([^)]*)\)$`)
@@ -416,7 +440,12 @@ func runPassScript(t *testing.T, packages []string, args ...string) passRun {
 // call; go list -m prints passStubModule, go list ./... prints packages, go
 // test -list prints names (and fails when STUB_LIST_FAIL is set), and a go
 // test call with -coverprofile writes a profile that names each package it
-// was given.
+// was given. A go test call fails when its kind is in STUB_FAIL_KINDS (comma
+// separated): "cli" for a call with -run, "race" for another call with -race,
+// "other" for a call without either; it then prints go test's timeout panic
+// with the duration STUB_PANIC_AFTER when that is set. The script runs outside
+// CI (CI empty) unless extraEnv sets CI. An extraEnv entry with no equals sign
+// removes that variable from the environment of the run.
 func runPassScriptWith(t *testing.T, packages, names, extraEnv []string, args ...string) passRun {
 	t.Helper()
 	root := t.TempDir()
@@ -458,16 +487,48 @@ for arg in "$@"; do
       ;;
   esac
 done
+kind=other
+for arg in "$@"; do
+  case "$arg" in
+    -race) kind=race ;;
+  esac
+done
+for arg in "$@"; do
+  case "$arg" in
+    -run) kind=cli ;;
+  esac
+done
+case ",${STUB_FAIL_KINDS:-}," in
+  *",$kind,"*)
+    if [ -n "${STUB_PANIC_AFTER:-}" ]; then
+      echo "panic: test timed out after $STUB_PANIC_AFTER"
+      echo "	running tests:"
+    fi
+    echo FAIL
+    exit 1
+    ;;
+esac
 `)
 	env := append([]string{
 		"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"STUB_LOG=" + logPath,
 		"STUB_PACKAGES=" + listPath,
 		"STUB_NAMES=" + namesPath,
+		"CI=",
 	}, extraEnv...)
 	cmd := scriptCommand(t.Context(), filepath.Join(root, noRaceScriptPath), args...)
 	cmd.Dir = root
-	cmd.Env = append(testfs.EnvWithoutGit(), env...)
+	cmd.Env = testfs.EnvWithoutGit()
+	for _, entry := range env {
+		if name, _, hasValue := strings.Cut(entry, "="); !hasValue {
+			cmd.Env = slices.DeleteFunc(cmd.Env, func(have string) bool {
+				haveName, _, _ := strings.Cut(have, "=")
+				return haveName == name
+			})
+		} else {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	code := exitCodeOf(t, cmd.Run())
@@ -506,23 +567,24 @@ done
 	return run
 }
 
-// TestTestPassesSplitTheRun asserts that scripts/test with -pass=race makes
-// one go test call with the race detector over every listed package except
-// the norace ones (internal/cli included, with no -run and no -list call)
-// and the script's race timeout; with -pass=norace, two calls without it,
-// the norace packages that are not fresh, with go test's default timeout,
-// and then the fresh ones with -count=1 and the script's fresh timeout (a
-// timeout in any spelling among the flags replaces the race and the fresh
-// timeout, in a call of the race pass or the fresh pass alike); with
-// -pass=norace-cached only
-// the first of those two and with -pass=fresh only the second; with no
-// -pass, the race call followed by the two norace calls, so that every
-// listed package appears in exactly one call; that -pass takes its value
-// in the four spellings the flag package accepts; that every call carries
-// exactly the flags the script was given (two flags; with none, the default
-// -cover) and none carries -pass; and that an
-// unknown, empty, missing or repeated -pass exits 2 before any go call. The
-// norace and fresh lists are read from the script, so the stub package list
+// TestTestPassesSplitTheRun asserts that scripts/test with -pass=race makes one
+// go test call with the race detector over every listed package except the
+// norace ones; internal/cli is in it, with no -run and no -list call. The call
+// has the local race timeout (local_race_timeout) when CI is empty or unset,
+// and the CI race timeout (race_timeout) when CI is set to any value (true, 1
+// and false alike). With -pass=norace it makes two calls without the race
+// detector: the norace packages that are not fresh, with go test's default
+// timeout, and then the fresh ones with -count=1 and the script's fresh
+// timeout. A timeout in any spelling among the flags replaces the race and the
+// fresh timeout, in a call of the race pass or the fresh pass alike. With
+// -pass=norace-cached it makes only the first of those two calls and with
+// -pass=fresh only the second. With no -pass it makes the race call followed by
+// the two norace calls, with every listed package in exactly one call. The test
+// also asserts that -pass takes its value in the four spellings the flag
+// package accepts; that every call carries exactly the flags the script was
+// given (two flags; with none, the default -cover) and none carries -pass; and
+// that an unknown, empty, missing or repeated -pass exits 2 before any go call.
+// The norace and fresh lists are read from the script; the stub package list
 // has the real classes.
 func TestTestPassesSplitTheRun(t *testing.T) {
 	t.Parallel()
@@ -537,6 +599,7 @@ func TestTestPassesSplitTheRun(t *testing.T) {
 	require.NotEmpty(t, freshDirs)
 	freshTimeout := strconv.Itoa(freshTimeoutOf(t, string(script))) + "m"
 	raceTimeout := strconv.Itoa(raceTimeoutOf(t, string(script))) + "m"
+	localRaceTimeout := strconv.Itoa(localRaceTimeoutOf(t, string(script))) + "m"
 
 	var listed, racePkgs, noRaceOnly, fresh []string
 	for _, dir := range noRaceDirs {
@@ -580,7 +643,27 @@ func TestTestPassesSplitTheRun(t *testing.T) {
 	require.Len(t, raceOnly.calls, 1, "race mode makes exactly one go test call, got %q", raceOnly.goLog)
 	assert.True(t, raceOnly.calls[0].race, "race mode runs with -race")
 	assert.Equal(t, racePkgs, raceOnly.calls[0].pkgs, "race mode names every listed package except the norace ones")
-	assert.Equal(t, []string{"-timeout=" + raceTimeout}, raceOnly.calls[0].timeouts, "race mode runs with exactly the script's race timeout")
+	assert.Equal(t, []string{"-timeout=" + localRaceTimeout}, raceOnly.calls[0].timeouts, "race mode outside CI runs with exactly the script's local race timeout")
+
+	ciArgs := func(args ...string) passRun {
+		t.Helper()
+		return runPassScriptWith(t, listed, passStubNames, []string{"CI=true"}, append(slices.Clone(scriptFlags), args...)...)
+	}
+	raceInCI := ciArgs("-pass=race")
+	assertCalls("-pass=race in CI", raceInCI)
+	require.Len(t, raceInCI.calls, 1, "race mode in CI makes exactly one go test call, got %q", raceInCI.goLog)
+	assert.Equal(t, raceOnly.calls[0].pkgs, raceInCI.calls[0].pkgs, "CI changes no package of the race call")
+	assert.Equal(t, []string{"-timeout=" + raceTimeout}, raceInCI.calls[0].timeouts, "race mode in CI runs with exactly the script's race timeout")
+	for _, env := range ciEnvs[2:] {
+		r := runPassScriptWith(t, listed, passStubNames, env, append(slices.Clone(scriptFlags), "-pass=race")...)
+		require.Len(t, r.calls, 1, "race mode with %q makes exactly one go test call, got %q", env, r.goLog)
+		assert.Equal(t, []string{"-timeout=" + raceTimeout}, r.calls[0].timeouts, "race mode with %q counts as CI and runs with exactly the script's race timeout", env)
+	}
+	noRaceInCI := ciArgs("-pass=norace")
+	assertCalls("-pass=norace in CI", noRaceInCI)
+	require.Len(t, noRaceInCI.calls, 2, "norace mode in CI makes exactly two go test calls, got %q", noRaceInCI.goLog)
+	assert.Empty(t, noRaceInCI.calls[0].timeouts, "the norace packages that are not fresh keep go test's default timeout in CI")
+	assert.Equal(t, []string{"-timeout=" + freshTimeout}, noRaceInCI.calls[1].timeouts, "the fresh packages run with exactly the script's fresh timeout in CI")
 
 	noRaceRun := run("-pass=norace")
 	assertCalls("-pass=norace", noRaceRun)
@@ -621,10 +704,12 @@ func TestTestPassesSplitTheRun(t *testing.T) {
 
 	for _, spelling := range timeoutSpellings {
 		for _, pass := range []string{"-pass=fresh", "-pass=race"} {
-			r := runPassScript(t, listed, append([]string{pass}, spelling...)...)
-			require.Zero(t, r.code, "%s %q: %s", pass, spelling, r.stderr)
-			require.Len(t, r.calls, 1, "%s %q", pass, spelling)
-			assertTimeoutSpelling(t, r, spelling, freshTimeout, raceTimeout)
+			for _, env := range ciEnvs {
+				r := runPassScriptWith(t, listed, passStubNames, env, append([]string{pass}, spelling...)...)
+				require.Zero(t, r.code, "%s %q %q: %s", pass, spelling, env, r.stderr)
+				require.Len(t, r.calls, 1, "%s %q %q", pass, spelling, env)
+				assertTimeoutSpelling(t, r, spelling, freshTimeout, raceTimeout, localRaceTimeout)
+			}
 		}
 	}
 
@@ -662,6 +747,11 @@ func TestTestPassesSplitTheRun(t *testing.T) {
 	}
 }
 
+// ciEnvs are the environment entries of a run outside CI (none: CI empty) and
+// of runs in CI: scripts/test takes any value of CI that is not empty as CI,
+// false and 1 included.
+var ciEnvs = [][]string{nil, {"CI=true"}, {"CI=1"}, {"CI=false"}}
+
 // timeoutSpellings are the spellings of a timeout flag that go test accepts
 // and that scripts/test must recognize.
 var timeoutSpellings = [][]string{
@@ -671,7 +761,7 @@ var timeoutSpellings = [][]string{
 
 // assertTimeoutSpelling asserts that every go test call of the run carries
 // the spelling exactly once, as given, and none of the script's own timeouts
-// (the fresh and the race one).
+// (the fresh one and the race ones).
 func assertTimeoutSpelling(t *testing.T, r passRun, spelling []string, defaultTimeouts ...string) {
 	t.Helper()
 	for _, line := range r.goLog {
@@ -749,26 +839,28 @@ func shardStubPackages(t *testing.T) (listed, shardable []string) {
 	return listed, shardable
 }
 
-// TestTestShardsSplitTheRacePass asserts that scripts/test with
-// -pass=race and -shard=I/3 lists the tests of internal/cli once, with no
-// script flag, and makes two go test calls with the race detector and the
-// script's race timeout (a timeout in the flags replaces it in both): the
-// shard's packages and internal/cli with -run set to the shard's names.
-// The shard's packages are every race package except internal/cli, sorted
-// bytewise and assigned by position (item k to shard k mod 3 + 1) over the
-// full list; a shard's call then leaves out the shellpkgs packages, so the
-// list moves no other package to another shard. The names are every name go test -list
-// prints (tests, fuzz tests, examples and benchmarks, the summary line
-// dropped), assigned the same way. The call for internal/cli is skipped when
-// the shard has no name, and no norace call is made.
+// TestTestShardsSplitTheRacePass asserts that scripts/test with -pass=race
+// and -shard=I/3 lists the tests of internal/cli once, with no script flag,
+// and makes two go test calls with the race detector and the local race
+// timeout (local_race_timeout) when CI is empty or unset, or the CI race
+// timeout (race_timeout) when CI is set to any value (a timeout in the flags
+// replaces it in both): the shard's packages and internal/cli with -run set
+// to the shard's names. The shard's packages are every race package except
+// internal/cli, sorted bytewise and assigned by position (item k to shard k
+// mod 3 + 1) over the full list; a shard's call then leaves out the shellpkgs
+// packages and moves no other package to another shard. The names
+// are every name go test -list prints (tests, fuzz tests, examples and
+// benchmarks, the summary line dropped), assigned the same way. The call for
+// internal/cli is skipped when the shard has no name, and no norace call is
+// made.
 //
 // It also asserts that the three shards together make each package other than
 // the shellpkgs packages and each name appear exactly once, and that no shard
 // makes a shellpkgs package appear, while the race pass without -shard runs
-// every shellpkgs package; that -shard takes its value in the four spellings; that every call
-// carries the flags the script was given; and that a failing list, an empty
-// list or a name that is not a Go identifier ends the run with a non-zero
-// status before any go test call.
+// every shellpkgs package; that -shard takes its value in the four spellings;
+// that every call carries the flags the script was given; and that a failing
+// list, an empty list or a name that is not a Go identifier ends the run with
+// a non-zero status before any go test call.
 func TestTestShardsSplitTheRacePass(t *testing.T) {
 	t.Parallel()
 	testfs.SkipOnWindows(t, posixOnlyReason)
@@ -777,6 +869,7 @@ func TestTestShardsSplitTheRacePass(t *testing.T) {
 	script, err := os.ReadFile(noRaceScriptPath)
 	require.NoError(t, err)
 	raceTimeout := strconv.Itoa(raceTimeoutOf(t, string(script))) + "m"
+	localRaceTimeout := strconv.Itoa(localRaceTimeoutOf(t, string(script))) + "m"
 	freshTimeout := strconv.Itoa(freshTimeoutOf(t, string(script))) + "m"
 
 	pattern := func(names []string) string { return "^(" + strings.Join(names, "|") + ")$" }
@@ -790,7 +883,15 @@ func TestTestShardsSplitTheRacePass(t *testing.T) {
 		for j, call := range r.calls {
 			assert.True(t, call.race, "shard %d call %d runs with -race", i, j+1)
 			assert.Equal(t, []string{"-vet=off"}, call.flags, "shard %d call %d carries the script's flags", i, j+1)
-			assert.Equal(t, []string{"-timeout=" + raceTimeout}, call.timeouts, "shard %d call %d runs with exactly the script's race timeout", i, j+1)
+			assert.Equal(t, []string{"-timeout=" + localRaceTimeout}, call.timeouts, "shard %d call %d outside CI runs with exactly the script's local race timeout", i, j+1)
+		}
+		for _, env := range ciEnvs[1:] {
+			inCI := runPassScriptWith(t, listed, passStubNames, env, "-vet=off", "-pass=race", "-shard="+strconv.Itoa(i)+"/3")
+			require.Zero(t, inCI.code, "shard %d with %q: %s", i, env, inCI.stderr)
+			require.Len(t, inCI.calls, 2, "shard %d with %q makes two go test calls, got %q", i, env, inCI.goLog)
+			for j, call := range inCI.calls {
+				assert.Equal(t, []string{"-timeout=" + raceTimeout}, call.timeouts, "shard %d call %d with %q runs with exactly the script's race timeout", i, j+1, env)
+			}
 		}
 		assert.Equal(t, shardCall(t, shardable, i), r.calls[0].pkgs, "shard %d packages", i)
 		assert.Empty(t, r.calls[0].run, "the package call of shard %d sets no -run", i)
@@ -804,10 +905,12 @@ func TestTestShardsSplitTheRacePass(t *testing.T) {
 		}
 	}
 	for _, spelling := range timeoutSpellings {
-		r := runPassScriptWith(t, listed, passStubNames, nil, append([]string{"-pass=race", "-shard=1/3"}, spelling...)...)
-		require.Zero(t, r.code, "%q: %s", spelling, r.stderr)
-		require.Len(t, r.calls, 2, "%q: a shard makes two go test calls, got %q", spelling, r.goLog)
-		assertTimeoutSpelling(t, r, spelling, freshTimeout, raceTimeout)
+		for _, env := range ciEnvs {
+			r := runPassScriptWith(t, listed, passStubNames, env, append([]string{"-pass=race", "-shard=1/3"}, spelling...)...)
+			require.Zero(t, r.code, "%q %q: %s", spelling, env, r.stderr)
+			require.Len(t, r.calls, 2, "%q %q: a shard makes two go test calls, got %q", spelling, env, r.goLog)
+			assertTimeoutSpelling(t, r, spelling, freshTimeout, raceTimeout, localRaceTimeout)
+		}
 	}
 	shell := shellStubPackages(t)
 	for _, pkg := range shell {
@@ -888,6 +991,148 @@ func TestTestShardsSplitTheRacePass(t *testing.T) {
 		want := append(shardCall(t, shardable, 1), passStubCLI)
 		assert.ElementsMatch(t, want, profiled, "the merged profile holds the packages of both calls of the shard")
 	})
+}
+
+// TestRaceTimeoutNoteFollowsATimedOutCall asserts the following for each go
+// test call of the race pass (the one call of a run without -shard, and the
+// package call and the internal/cli call of a shard), with and without
+// -coverprofile. A call that fails with go test's timeout panic ends the run
+// with a non-zero status, lets the panic through on stdout, prints one note on
+// stderr with the duration the panic reports and does not stop the calls after
+// it. A call that fails without the panic fails the run and gets no note. No
+// note is printed when every call passes. The script leaves no temporary file
+// behind in any of these runs, and the profile directory of the script is
+// under the TMPDIR of the run on every platform. The calls are compared with
+// that directory replaced, because it differs from one run to the next. With a
+// timeout in the flags the note gives the duration of the panic, not the
+// script's own.
+func TestRaceTimeoutNoteFollowsATimedOutCall(t *testing.T) {
+	t.Parallel()
+	testfs.SkipOnWindows(t, posixOnlyReason)
+	listed, _ := shardStubPackages(t)
+	shard := []string{"-pass=race", "-shard=1/3"}
+	const note = "note: go test stopped a package at its timeout of "
+	profileDirRE := regexp.MustCompile(`/tmp\.[A-Za-z0-9]+/`)
+	run := func(t *testing.T, args []string, env ...string) passRun {
+		t.Helper()
+		tmp := t.TempDir()
+		r := runPassScriptWith(t, listed, passStubNames, append([]string{"TMPDIR=" + tmp}, env...), args...)
+		entries, err := os.ReadDir(tmp)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "the script leaves no temporary file behind")
+		for i, line := range r.goLog {
+			if _, profile, ok := strings.Cut(line, "-coverprofile="); ok {
+				assert.True(t, strings.HasPrefix(profile, tmp+"/tmp."), "the profile of a call is under TMPDIR, got %q", line)
+			}
+			r.goLog[i] = profileDirRE.ReplaceAllString(strings.ReplaceAll(line, tmp, "TMPDIR"), "/tmp/")
+		}
+		return r
+	}
+	callsOf := func(r passRun) []string { return r.goLog }
+	for _, c := range []struct {
+		name  string
+		args  []string
+		kinds string
+		notes int
+	}{
+		{"unsharded", nil, "race", 1},
+		{"shard packages", shard, "race", 1},
+		{"shard internal/cli", shard, "cli", 1},
+		{"shard both calls", shard, "race,cli", 2},
+	} {
+		for _, cover := range []bool{false, true} {
+			t.Run(c.name+" cover "+strconv.FormatBool(cover), func(t *testing.T) {
+				t.Parallel()
+				args := slices.Clone(c.args)
+				if cover {
+					args = append(args, "-coverprofile="+filepath.Join(t.TempDir(), "cover.out"))
+				}
+				passing := run(t, args)
+				require.Zero(t, passing.code, passing.stderr)
+				assert.NotContains(t, passing.stderr, "note:", "a run whose calls pass prints no note")
+
+				timedOut := run(t, args, "STUB_FAIL_KINDS="+c.kinds, "STUB_PANIC_AFTER=40m0s")
+				assert.Equal(t, 1, timedOut.code, "a timed-out call fails the run: %s", timedOut.stderr)
+				assert.Equal(t, callsOf(passing), callsOf(timedOut), "every call still runs after the failed one")
+				assert.Equal(t, c.notes, strings.Count(timedOut.stderr, note+"40m0s"), "one note per timed-out call, got %q", timedOut.stderr)
+				assert.Equal(t, c.notes, strings.Count(timedOut.stdout, "panic: test timed out after 40m0s"), "the panic still streams to stdout, got %q", timedOut.stdout)
+
+				failed := run(t, args, "STUB_FAIL_KINDS="+c.kinds)
+				assert.Equal(t, 1, failed.code, "a failed call fails the run: %s", failed.stderr)
+				assert.Equal(t, callsOf(passing), callsOf(failed), "every call still runs after the failed one")
+				assert.NotContains(t, failed.stderr, "note:", "a call that fails without the timeout panic gets no note")
+			})
+		}
+	}
+	for _, env := range ciEnvs {
+		r := run(t, []string{"-timeout=5m"}, append([]string{"STUB_FAIL_KINDS=race", "STUB_PANIC_AFTER=5m0s"}, env...)...)
+		assert.Equal(t, 1, r.code, "%q: %s", env, r.stderr)
+		assert.Equal(t, 1, strings.Count(r.stderr, note+"5m0s"), "%q: the note gives the duration of the panic, got %q", env, r.stderr)
+		assert.NotContains(t, r.stderr, "40m0s", "%q", env)
+		assert.NotContains(t, r.stderr, "20m0s", "%q", env)
+	}
+}
+
+// TestRaceProfileDirectoryFollowsTMPDIR asserts that with -coverprofile the
+// script keeps the profile of each go test call in a directory it creates
+// under TMPDIR, or under /tmp when TMPDIR is unset or empty, on every
+// platform (BSD mktemp ignores TMPDIR when it has no template), gives go test
+// that path and removes the directory when the run ends, whether the calls
+// pass or fail with go test's timeout panic.
+func TestRaceProfileDirectoryFollowsTMPDIR(t *testing.T) {
+	t.Parallel()
+	testfs.SkipOnWindows(t, posixOnlyReason)
+	listed, _ := shardStubPackages(t)
+	profileRE := regexp.MustCompile(`-coverprofile=(\S+)`)
+	dirRE := regexp.MustCompile(`^tmp\.[A-Za-z0-9]+$`)
+	for _, c := range []struct {
+		name string
+		env  func(t *testing.T) (env []string, parent string)
+	}{
+		{"set", func(t *testing.T) ([]string, string) {
+			t.Helper()
+			dir := t.TempDir()
+			return []string{"TMPDIR=" + dir}, dir
+		}},
+		{"unset", func(*testing.T) ([]string, string) { return []string{"TMPDIR"}, "/tmp" }},
+		{"empty", func(*testing.T) ([]string, string) { return []string{"TMPDIR="}, "/tmp" }},
+	} {
+		for _, fails := range []bool{false, true} {
+			t.Run(c.name+" fails "+strconv.FormatBool(fails), func(t *testing.T) {
+				t.Parallel()
+				env, parent := c.env(t)
+				if fails {
+					env = append(env, "STUB_FAIL_KINDS=race,cli", "STUB_PANIC_AFTER=40m0s")
+				}
+				args := []string{"-pass=race", "-shard=1/3", "-coverprofile=" + filepath.Join(t.TempDir(), "cover.out")}
+				r := runPassScriptWith(t, listed, passStubNames, env, args...)
+				if fails {
+					assert.Equal(t, 1, r.code, r.stderr)
+				} else {
+					require.Zero(t, r.code, r.stderr)
+				}
+				var profiles []string
+				for _, line := range r.goLog {
+					if m := profileRE.FindStringSubmatch(line); m != nil {
+						profiles = append(profiles, m[1])
+					}
+				}
+				require.Len(t, profiles, 2, "the package call and the internal/cli call each get a profile, got %q", r.goLog)
+				dir := filepath.Dir(profiles[0])
+				assert.Equal(t, parent, filepath.Dir(dir))
+				assert.Regexp(t, dirRE, filepath.Base(dir))
+				assert.Equal(t, []string{"race", "racecli"}, []string{filepath.Base(profiles[0]), filepath.Base(profiles[1])})
+				assert.Equal(t, dir, filepath.Dir(profiles[1]), "both calls write to one directory")
+				_, err := os.Stat(dir)
+				require.ErrorIs(t, err, os.ErrNotExist, "the script removes its profile directory")
+				if parent != "/tmp" {
+					entries, err := os.ReadDir(parent)
+					require.NoError(t, err)
+					assert.Empty(t, entries, "the script leaves no temporary file behind")
+				}
+			})
+		}
+	}
 }
 
 // TestTestShardCheck asserts that scripts/test -shard-check lists the tests
