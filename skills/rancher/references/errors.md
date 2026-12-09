@@ -140,8 +140,15 @@
   lists the projects on that cluster). When the error has a `hint`, run it to
   see the full list (for example `rancher access projects --cluster <id>`); a
   pod has no `hint`; ask the user for a closer name.
-- When you type a username, display name or node name that several objects have,
-  `get`, `patch` and `delete` of a user, project, role template, global role,
-  node driver, auth config or management node return a `NOT_FOUND` that lists
-  every one of them, with no `candidatesTotal`. A project member gets `RBAC`
-  with the same list.
+- `get`, `patch` and `delete` of a `user`, `project`, `roletemplate`,
+  `globalrole`, `nodedriver`, `authconfig` or `management-node` take the
+  object's id (the argument is `id` in the schema), not its username, display
+  name or node name. When one object has the username, display name or node name
+  you typed, the `NOT_FOUND` says which id it is in `data.error.message`, has
+  the object in `data.error.candidates` and hints `rancher get <kind> '<id>'`. A
+  project or a management node also needs `--cluster`. Take the id from the
+  candidates or the hint and run the verb again. When several objects have that
+  text, the code stays `NOT_FOUND` (exit 4) and `data.error.candidates` has
+  every one of them, with no `candidatesTotal`. A project member who types a
+  display name gets `RBAC` (exit 6) instead, with the same message and
+  candidates (the id on one match, the ids on several).

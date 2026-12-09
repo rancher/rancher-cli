@@ -4502,21 +4502,21 @@ present, is the remedy.
 
 The `NOT_FOUND` error of a project, cluster, cloud credential, pod, user or role
 lists at most 10 candidates. The one exception is `get`, `patch` or `delete` of
-a user, project, role template, global role, node driver, auth config or
-management node, when several objects have the username, display name or node
-name you typed: the error lists every one of them. The lookup of a project, a
-cluster, a cloud credential or a pod lists the first 10: the entries whose id or
-name contains the typed text come first and the others follow, each part by id
-(ids sort as text: `p-10` comes before `p-2`). The `VALIDATION` error of
-`--project` without `--cluster` lists the first 10 clusters that have the
+a `user`, `project`, `roletemplate`, `globalrole`, `nodedriver`, `authconfig` or
+`management-node`, when several objects have the username, display name or node
+name you typed: the error has every one of them as candidates. The lookup of a
+project, a cluster, a cloud credential or a pod lists the first 10: the entries
+whose id or name contains the typed text come first and the others follow, each
+part by id (ids sort as text: `p-10` comes before `p-2`). The `VALIDATION` error
+of `--project` without `--cluster` lists the first 10 clusters that have the
 project, by id. The lookup of a user or a role lists the first 10 that contain
 the typed text, or the first 10 of all when none does. When a list is longer
 than 10, `data.error.candidatesTotal` gives the size of the full list, and the
 text output reads `candidates (10 of 77)`. The `hint`, when there is one, is the
 command that lists them all; when the `--project` error tells you which clusters
 to pass, its hint lists every cluster you can read, and when several projects on
-one cluster have that display name, its hint lists the projects on that
-cluster. `AMBIGUOUS_SELECTION` lists every match.
+one cluster have that display name, its hint lists the projects on that cluster.
+`AMBIGUOUS_SELECTION` lists every match.
 
 The `--dry-run` preview of a command that changes the server names every flag
 its `--apply` run needs: the text ends with `dry-run preview - re-run with

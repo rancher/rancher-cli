@@ -260,16 +260,14 @@ The exec plugin, cached credentials and what a logout revokes are in the topic `
   (`c-...`). `projectroletemplatebinding` takes the project's backing
   namespace.
 - **Ids:** `get`, `patch` and `delete` of a `user`, `project`, `roletemplate`,
-  `globalrole` or `nodedriver` take the object's id (the argument is `id` in
-  the schema), not its username or display name. A `NOT_FOUND` on a typed
-  username or display name names the id in `data.error.message`, lists it in
-  `data.error.candidates` and hints `rancher get <kind> '<id>'`; a project
-  also needs `--cluster`. Take the id from there and run the verb again.
-  When several objects have that text the code stays `NOT_FOUND` (exit 4)
-  and `data.error.candidates` lists each one. A project member who types a
-  display name is refused (`RBAC`, exit 6) instead; the message and
-  candidates follow the same rules (the id on one match, the ids as
-  candidates on several). `cluster` takes an id or a display
+  `globalrole`, `nodedriver`, `authconfig` or `management-node` take the
+  object's id (the argument is `id` in the schema), not its username, display
+  name or node name. When one object has the username, display name or node name
+  you typed, the `NOT_FOUND` (`RBAC` for a project member) says which id it is and
+  has the object in `data.error.candidates`: run the verb again with that id (a
+  project or a management node also needs `--cluster`). Several matches stay
+  `NOT_FOUND` (`RBAC` for a project member) with every id in
+  `data.error.candidates` (topic `errors`). `cluster` takes an id or a display
   name.
 - **Project scope (`--project`):** `--project <id-or-name>` names a project on the
   cluster `--cluster` names; pass both. Only the commands whose `rancher schema` entry

@@ -215,9 +215,10 @@ fails with `NOT_FOUND` and prints no object. `patch` and `delete` take one
 name.
 
 `get`, `patch` and `delete` of a `user`, `project`, `roletemplate`,
-`globalrole` or `nodedriver` take the object's id, not its username or
-display name. A miss names the id only when the typed text is exactly the
-username or display name of one object.
+`globalrole`, `nodedriver`, `authconfig` or `management-node` take the object's
+id, not its username, display name or node name. A `NOT_FOUND` says which id the
+object has only when the typed text is exactly the username, display name or
+node name of one object.
 
 Per-kind verb rules and kind notes:
 [REFERENCE.md](REFERENCE.md#kinds--verbs). Composite commands:
