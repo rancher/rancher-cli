@@ -71,7 +71,7 @@ const (
 // by a name that is not a constant, or by a name that is Secret on one command
 // and plain on another.
 var unresolvedFlagReads = map[string]string{
-	"internal/runtime/pipeline.go:Run":                                                 "reads the global flags (output, color and the others) by the names GlobalFlags lists; none is Secret",
+	"internal/runtime/pipeline.go:checkLine":                                           "reads the global flags (output, color and the others) by the names GlobalFlags lists; none is Secret",
 	"internal/runtime/pipeline.go:validateInput":                                       "reads each flag of the descriptor by its name: a Secret flag goes through Secrets in the branch before, any other through String or Strings",
 	"internal/runtime/pipeline.go:emptyValueError":                                     "reads each flag of the descriptor by its name: a Secret flag goes through Secrets in the branch that decides, and the String of a Secret flag only seeds a value that branch replaces",
 	"internal/runtime/duration.go:DurationFlag":                                        "reads the duration flag its caller names, a plain flag",

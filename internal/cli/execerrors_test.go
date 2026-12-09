@@ -1,12 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	rt "github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"github.com/rancher/rancher-cli/internal/token"
 )
 
@@ -38,33 +40,17 @@ type execExitRow struct {
 // directory, the same for every command.
 const raisedBeforeTheCommand = "raised before the command's code runs; the fix is the exec entry's arguments or the directory, the same for every command"
 
-// pipelineCheckRE matches the refusals the pipeline raises before a command's
-// code runs, for a flag typed empty or left out, a value outside a flag's
-// values, an extra argument, an output format or a color it cannot use, a
-// format the command does not allow, --project and --read-only where they do
-// not apply. Three refusals of the plugin's own code share these words
-// (--server is required, --user-id typed empty, --auth-flow outside its
-// values), so the expression accepts them with no class too; the tests of
-// internal/token assert each carries its marker.
-var pipelineCheckRE = regexp.MustCompile(`^(` +
-	`--[a-z-]+ is empty; pass a value( or omit --[a-z-]+)?` +
-	`|--[a-z-]+ is required` +
-	`|--[a-z-]+ value is not one of .*` +
-	`|--(output|color)[= ].*` +
-	`|.* takes no arguments; unexpected argument at position [0-9]+` +
-	`|.* does not support --output=.*` +
-	`|--project does not apply to .*` +
-	`|.* is a local command and --read-only does not apply to it.*` +
-	`)$`)
-
-func isPipelineCheck(ce *clierr.Error) bool { return pipelineCheckRE.MatchString(ce.Message) }
+// isPipelineCheck is true for a refusal the pipeline raised from the command
+// line before the command's code ran: it has the pipeline's marker among its
+// causes. An error with the same text and no marker is not one.
+func isPipelineCheck(ce *clierr.Error) bool { return rt.IsPipelineCheck(ce) }
 
 var execExitRows = []execExitRow{
 	{"flag value", "", raisedBeforeTheCommand, nil},
 	{"profile flag", "", raisedBeforeTheCommand, nil},
 	{"empty config flag", "", raisedBeforeTheCommand, nil},
 	{"directory", "", raisedBeforeTheCommand, nil},
-	{"run", clierr.CodeValidation, raisedBeforeTheCommand + " (the pipeline's checks of the output format, the color and a flag typed empty)", isPipelineCheck},
+	{"run", clierr.CodeValidation, raisedBeforeTheCommand + " (the pipeline's checks of the command line, which carry its marker)", isPipelineCheck},
 	{"run", clierr.CodeGeneric, "a plain error that reaches kubectl as GENERIC with its own text, and whose cause is a cancelled context, a network failure or a failure the plugin marked where it received it (the credential store, a credential helper, the config file, the sign-in flow): no change in the exec block answers it",
 		func(ce *clierr.Error) bool { return token.PluginErrorClass(ce) != clierr.ClassUnset }},
 	{"run", clierr.CodeInterrupted, "the run was interrupted while the command ran; nothing is wrong with the exec entry", nil},
@@ -136,9 +122,10 @@ func failOnExecExitViolations(code int, w io.Writer) int {
 // TestTheExecExitHookRefusesAnErrorWithNoClassAndNoRow asserts what the hook
 // judges at the exit of an exec plugin command: an error raised before the
 // command's code with a site and code no row names is refused; an error with a
-// class, a row, or a command that is no exec plugin command is not. A new
-// refusal before the command with no row fails here and in every test that
-// reaches it.
+// class, a row, or a command that is no exec plugin command is not. The row
+// for the pipeline's checks of the command line accepts them by their marker
+// only: the same words on an error with no marker are refused. A new refusal
+// before the command with no row fails here and in every test that reaches it.
 func TestTheExecExitHookRefusesAnErrorWithNoClassAndNoRow(t *testing.T) {
 	t.Parallel()
 	plugin := &Command{descriptor: &rt.Descriptor{Shape: rt.ShapeExecJSON}}
@@ -169,14 +156,14 @@ func TestTheExecExitHookRefusesAnErrorWithNoClassAndNoRow(t *testing.T) {
 		clierr.New(clierr.CodeValidation, "--project does not apply to token"),
 		clierr.New(clierr.CodeValidation, "token is a local command and --read-only does not apply to it; run it without --read-only"),
 	} {
-		assert.Empty(t, execExitVerdict("run", plugin, ce), "a check of the pipeline: %s", ce.Message)
+		assert.NotEmpty(t, execExitVerdict("run", plugin, ce), "a refusal with a pipeline's wording and no marker: %s", ce.Message)
 	}
 	for _, text := range []string{
 		"--server is required",
 		"--user-id is empty; pass a value or omit --user-id",
 		"--auth-flow value is not one of devicecode|authcode",
 	} {
-		assert.Empty(t, execExitVerdict("run", plugin, clierr.New(clierr.CodeValidation, text)), "a refusal of the plugin with a pipeline's wording, which this hook cannot refuse unmarked: %s", text)
+		assert.NotEmpty(t, execExitVerdict("run", plugin, clierr.New(clierr.CodeValidation, text)), "a refusal of the exec plugin with a pipeline's wording and no marker: %s", text)
 	}
 	assert.Empty(t, execExitVerdict("a new place", other, unclassified), "a command that is no exec plugin command")
 }
@@ -189,4 +176,91 @@ func TestEveryExecExitRowHasItsReason(t *testing.T) {
 		require.NotEmpty(t, row.site)
 		assert.NotEmpty(t, row.reason, row.site+" "+row.code)
 	}
+}
+
+// TestThePipelineChecksOfTheExecPluginCommandsPassTheHookByTheirMarker
+// asserts that each refusal the pipeline raises from the command line of auth
+// get-token and token has the pipeline marker and no class, and that the hook
+// accepts it only by that marker: the same text and code on an error with no
+// marker are refused. EmptyValueError alone does not add the marker.
+func TestThePipelineChecksOfTheExecPluginCommandsPassTheHookByTheirMarker(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+	wr, err := buildWiredRegistry("v-test")
+	require.NoError(t, err)
+	commands := map[string]rt.Command{}
+	for _, cmd := range wr.reg.Commands() {
+		if name := cmd.Describe().Name; name == "auth get-token" || name == "token" {
+			commands[name] = cmd
+		}
+	}
+	require.Len(t, commands, 2)
+
+	set := func(values map[string]string) sweepInput {
+		in := sweepInput{s: map[string]string{}, sl: map[string][]string{}, set: map[string]bool{}}
+		for k, v := range values {
+			in.s[k], in.sl[k], in.set[k] = v, []string{v}, true
+		}
+		return in
+	}
+	type row struct {
+		name    string
+		command string
+		in      sweepInput
+		format  string
+		color   string
+	}
+	var rows []row
+	for _, name := range []string{"auth get-token", "token"} {
+		base := map[string]string{}
+		if name == "token" {
+			base = map[string]string{"server": "https://rancher.example.com", "user": "u"}
+		}
+		with := func(extra map[string]string) sweepInput {
+			values := map[string]string{}
+			maps.Copy(values, base)
+			maps.Copy(values, extra)
+			return set(values)
+		}
+		extraArg := with(nil)
+		extraArg.args = []string{"x"}
+		emptyFlag := "server"
+		if name == "token" {
+			emptyFlag = "cluster"
+		}
+		rows = append(rows,
+			row{name: name + ": -o typed blank", command: name, in: with(map[string]string{"output": " "})},
+			row{name: name + ": --color typed blank", command: name, in: with(map[string]string{"color": " "})},
+			row{name: name + ": a format outside the set", command: name, in: with(nil), format: "x"},
+			row{name: name + ": an empty template", command: name, in: with(nil), format: "template="},
+			row{name: name + ": a template that does not parse", command: name, in: with(nil), format: "template={{"},
+			row{name: name + ": a color outside the set", command: name, in: with(nil), color: "x"},
+			row{name: name + ": a format the command does not allow", command: name, in: with(nil), format: "yaml"},
+			row{name: name + ": an extra argument", command: name, in: extraArg},
+			row{name: name + ": --project", command: name, in: with(map[string]string{"project": "p"})},
+			row{name: name + ": a typed --read-only", command: name, in: with(map[string]string{"read-only": "true"})},
+			row{name: name + ": a flag typed empty", command: name, in: with(map[string]string{emptyFlag: ""})},
+			row{name: name + ": a flag outside its values", command: name, in: with(map[string]string{"auth-flow": "x"})},
+		)
+	}
+	rows = append(rows, row{name: "token: a missing required flag", command: "token", in: set(map[string]string{"user": "u"})})
+
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := commands[tc.command]
+			d := cmd.Describe()
+			plugin := &Command{descriptor: &d}
+			streams := rt.IO{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Format: tc.format, Color: tc.color}
+			_, ce := rt.Run(t.Context(), cmd, tc.in, streams, safety.Binding{})
+			require.NotNil(t, ce, "the command line is refused")
+			assert.Equal(t, clierr.ClassUnset, ce.Class(), ce.Message)
+			assert.True(t, rt.IsPipelineCheck(ce), "the refusal carries the pipeline marker: %s", ce.Message)
+			assert.Empty(t, execExitVerdict("run", plugin, ce), "the hook accepts the refusal by its marker: %s", ce.Message)
+			unmarked := clierr.New(ce.Code, ce.Message)
+			assert.NotEmpty(t, execExitVerdict("run", plugin, unmarked), "the hook refuses the same text with no marker: %s", ce.Message)
+		})
+	}
+
+	plugin := &Command{descriptor: &rt.Descriptor{Shape: rt.ShapeExecJSON}}
+	assert.NotEmpty(t, execExitVerdict("run", plugin, rt.EmptyValueError("cluster")), "EmptyValueError alone does not add the marker")
 }

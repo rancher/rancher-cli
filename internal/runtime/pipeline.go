@@ -141,71 +141,8 @@ func drainNotices(streams IO) []string {
 func Run(ctx context.Context, cmd Command, in Input, streams IO, b safety.Binding) (int, *clierr.Error) {
 	d := cmd.Describe()
 
-	for _, g := range []string{"output", "color"} {
-		if in.IsSet(g) && blank(in.String(g)) {
-			return 0, renderErr(streams, EmptyValueError(g))
-		}
-	}
-
-	if ce := validateFormat(streams.Format, d.SecretInput); ce != nil {
-		return 0, renderErr(streams, ce)
-	}
-
-	if ce := validateColor(streams.Color, d.SecretInput); ce != nil {
-		return 0, renderErr(streams, ce)
-	}
-
-	// The output-policy gate runs immediately after format-syntax
-	// validation and before EVERYTHING else - read-only/dry-run gates,
-	// input validation, capability resolution, Plan - so a rejected format
-	// makes zero total requests, not merely zero mutation requests: a
-	// once-only command's caller can never silently discard the value it
-	// delivers by picking an unsupported -o.
-	if ce := validateOutputPolicy(d, streams.Format); ce != nil {
-		return 0, renderErr(streams, ce)
-	}
-
-	if d.CommandType == Mutating && streams.ReadOnly {
-		return 0, renderErr(streams, clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("read-only mode: %s is a mutating command; enabled by %s",
-				d.Name, strings.Join(streams.ReadOnlySources, ", "))))
-	}
-
-	// A typed --read-only on a local command is refused: the flag applies to
-	// commands that read or change server resources, and a local command
-	// that ignored it would break the flag's one-way promise. IsSet, not
-	// streams.ReadOnly, so a typed --read-only=false is refused too and the
-	// environment and config sources stay usable on local commands. The
-	// refusal carries no hint: dropping the flag from the line does not
-	// always leave a valid command.
-	if d.CommandType == Local && in.IsSet(FlagReadOnly) {
-		return 0, renderErr(streams, clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("%s is a local command and --read-only does not apply to it; run it without --read-only "+
-				"and without any value typed with it "+
-				"(RANCHER_CLI_READONLY and config readOnly apply to every run and still allow local commands)",
-				d.Name)))
-	}
-
-	if streams.DryRun && d.CommandType != Mutating {
-		kind := string(d.CommandType)
-		switch d.CommandType {
-		case ReadOnly:
-			kind = "read-only"
-		case Local:
-			kind = "local"
-		}
-		return 0, renderErr(streams, clierr.New(clierr.CodeDryRunNotApplicable,
-			fmt.Sprintf("%s is a %s command; re-run without --dry-run", d.Name, kind)))
-	}
-
-	if ce := checkProjectFlag(cmd, d, in); ce != nil {
-		return 0, renderErr(streams, ce)
-	}
-
-	// With --project typed, a missing --cluster is the project stage's
-	// refusal, which names the clusters the project is on.
-	if ce := validateInput(d, in, in.IsSet(FlagProject)); ce != nil {
-		return 0, renderErr(streams, ce)
+	if ce := checkLine(cmd, d, in, streams); ce != nil {
+		return 0, renderErr(streams, markPipelineCheck(ce))
 	}
 
 	// Capability detection is a mandatory stage for any command carrying a
@@ -258,6 +195,83 @@ func Run(ctx context.Context, cmd Command, in Input, streams IO, b safety.Bindin
 		return 0, renderErr(streams, clierr.New(clierr.CodeGeneric,
 			"internal error: command implements neither ReadCommand nor MutatingCommand: "+d.Name))
 	}
+}
+
+// checkLine runs the checks of the command line, in order, before capability
+// resolution and before the command's own code: the global flags, the output
+// format and color, the output policy, --read-only, --dry-run, --project and
+// the command's arguments and flags. It returns the first refusal. Run marks
+// it as a refusal of the command line (markPipelineCheck) and renders it; a
+// check added here is marked with the rest.
+func checkLine(cmd Command, d Descriptor, in Input, streams IO) *clierr.Error {
+	for _, g := range []string{"output", "color"} {
+		if in.IsSet(g) && blank(in.String(g)) {
+			return EmptyValueError(g)
+		}
+	}
+
+	if ce := validateFormat(streams.Format, d.SecretInput); ce != nil {
+		return ce
+	}
+
+	if ce := validateColor(streams.Color, d.SecretInput); ce != nil {
+		return ce
+	}
+
+	// The output-policy gate runs immediately after format-syntax
+	// validation and before EVERYTHING else - read-only/dry-run gates,
+	// input validation, capability resolution, Plan - so a rejected format
+	// makes zero total requests, not merely zero mutation requests: a
+	// once-only command's caller can never silently discard the value it
+	// delivers by picking an unsupported -o.
+	if ce := validateOutputPolicy(d, streams.Format); ce != nil {
+		return ce
+	}
+
+	if d.CommandType == Mutating && streams.ReadOnly {
+		return clierr.New(clierr.CodeValidation,
+			fmt.Sprintf("read-only mode: %s is a mutating command; enabled by %s",
+				d.Name, strings.Join(streams.ReadOnlySources, ", ")))
+	}
+
+	// A typed --read-only on a local command is refused: the flag applies to
+	// commands that read or change server resources, and a local command
+	// that ignored it would break the flag's one-way promise. IsSet, not
+	// streams.ReadOnly, so a typed --read-only=false is refused too and the
+	// environment and config sources stay usable on local commands. The
+	// refusal carries no hint: dropping the flag from the line does not
+	// always leave a valid command.
+	if d.CommandType == Local && in.IsSet(FlagReadOnly) {
+		return clierr.New(clierr.CodeValidation,
+			fmt.Sprintf("%s is a local command and --read-only does not apply to it; run it without --read-only "+
+				"and without any value typed with it "+
+				"(RANCHER_CLI_READONLY and config readOnly apply to every run and still allow local commands)",
+				d.Name))
+	}
+
+	if streams.DryRun && d.CommandType != Mutating {
+		kind := string(d.CommandType)
+		switch d.CommandType {
+		case ReadOnly:
+			kind = "read-only"
+		case Local:
+			kind = "local"
+		}
+		return clierr.New(clierr.CodeDryRunNotApplicable,
+			fmt.Sprintf("%s is a %s command; re-run without --dry-run", d.Name, kind))
+	}
+
+	if ce := checkProjectFlag(cmd, d, in); ce != nil {
+		return ce
+	}
+
+	// With --project typed, a missing --cluster is the project stage's
+	// refusal, which names the clusters the project is on.
+	if ce := validateInput(d, in, in.IsSet(FlagProject)); ce != nil {
+		return ce
+	}
+
+	return nil
 }
 
 // runMutating drives the Plan → invariant checks → confirmation gate →
@@ -344,12 +358,12 @@ func runRead(ctx context.Context, c ReadCommand, in Input, streams IO, b safety.
 
 // validateFormat closes the -o/--output value set: the OutputFormats literals
 // (plus "" for the default) and template=<go-template>, whose source must
-// parse. Run calls it before dispatch so an unknown format is a structured
-// VALIDATION error and a mutation can never execute and then fail at render.
-// The template parse here makes Render's own parse effectively pre-checked;
-// the duplicate parse is cheap and intentional (Render keeps it as defense in
-// depth for non-pipeline callers). A flag typed with no value takes
-// the next word as its value, a secret among them: for a command that
+// parse. checkLine calls it before dispatch so an unknown format is a
+// structured VALIDATION error and a mutation can never execute and then fail
+// at render. The template parse here makes Render's own parse effectively
+// pre-checked; the duplicate parse is cheap and intentional (Render keeps it
+// as defense in depth for non-pipeline callers). A flag typed with no value
+// takes the next word as its value, a secret among them: for a command that
 // takes a secret input (hideInput) no text has the value or the parser's
 // message, which quotes parts of the source.
 func validateFormat(format string, hideInput bool) *clierr.Error {
@@ -383,7 +397,7 @@ func validateFormat(format string, hideInput bool) *clierr.Error {
 }
 
 // validateColor closes the --color value set: "" (the flag omitted, same as
-// "auto") and the ColorModes literals. Run calls it before dispatch so an
+// "auto") and the ColorModes literals. checkLine calls it before dispatch so an
 // unrecognized value is a structured VALIDATION error rather than a silent
 // fall-through to auto. For a command that takes a secret input (hideInput) the
 // text leaves the value out.
