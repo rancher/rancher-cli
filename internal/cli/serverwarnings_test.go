@@ -1,0 +1,168 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/rancher/rancher-cli/internal/client/kube"
+	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
+)
+
+const (
+	serverWarningText = "the server warns about this ConfigMap"
+	deleteWarningText = "the server warns about this delete"
+	// formatWarningText has a Unicode format character, which a text format
+	// removes.
+	formatWarningText = "a format\u2063character"
+	// controlWarningHeader is a warning whose text, RFC 2047 encoded, has an
+	// escape character and a carriage return: client-go drops a warning text
+	// with a control character.
+	controlWarningHeader = `299 - "=?utf-8?q?an=1B[2Jescape_and_a=0Dreturn?="`
+)
+
+// defaultWarnings keeps every warning client-go's process-wide handler is
+// given; without a handler of the CLI's own that handler logs a raw line on
+// stderr.
+type defaultWarnings struct {
+	mu    sync.Mutex
+	texts []string
+}
+
+func (d *defaultWarnings) HandleWarningHeaderWithContext(_ context.Context, _ int, _ string, text string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.texts = append(d.texts, text)
+}
+
+// warningConfigMapServer is a cluster proxy that answers each request with
+// the Warning header serverWarningText and the Warning headers in extra, and
+// a delete with deleteWarningText too: the ConfigMap "app" is there until a
+// delete that is not a dry run, any other name is not.
+func warningConfigMapServer(t *testing.T, extra ...string) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	deleted := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Add("Warning", "299 - "+strconv.Quote(serverWarningText))
+		for _, h := range extra {
+			w.Header().Add("Warning", h)
+		}
+		switch {
+		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/configmaps/app"):
+			w.Header().Add("Warning", "299 - "+strconv.Quote(deleteWarningText))
+			deleted = deleted || r.URL.Query().Get("dryRun") == ""
+			writeKubeJSON(w, http.StatusOK, secretConfigMap)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/configmaps/app") && !deleted:
+			writeKubeJSON(w, http.StatusOK, secretConfigMap)
+		default:
+			writeKubeJSON(w, http.StatusNotFound, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404,"message":"not found"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestServerWarningsGoIntoTheWarningsOfTheRun asserts, through the real CLI,
+// that the warnings of the server's responses go into the warnings of the
+// envelope of a result, a preview and an error, and into the "# warning:"
+// lines of text output, each text once however many responses carry it and
+// each after kube.ServerWarningPrefix, and that none reaches client-go's
+// default handler, which logs a raw line on stderr. A server text reaches
+// the envelope as it was sent, and a "# warning:" line with its format
+// characters written as escapes; a text with a control character reaches
+// neither. Not parallel: it sets environment variables and replaces the
+// process-wide default handler.
+func TestServerWarningsGoIntoTheWarningsOfTheRun(t *testing.T) {
+	logged := &defaultWarnings{}
+	rest.SetDefaultWarningHandlerWithContext(logged)
+	t.Cleanup(func() { rest.SetDefaultWarningHandlerWithContext(rest.WarningLogger{}) })
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
+	t.Setenv(config.EnvToken, "id:secret")
+	// run runs args against a new server: each run finds the ConfigMap.
+	run := func(t *testing.T, extra []string, args ...string) (string, string, int) {
+		t.Helper()
+		srv := warningConfigMapServer(t, extra...)
+		t.Setenv(config.EnvConfigDir, t.TempDir())
+		t.Setenv(config.EnvURL, srv.URL)
+		t.Setenv(config.EnvCACert, string(pemFromServer(t, srv)))
+		return runWithStdin(t, args, "")
+	}
+
+	envelopeWarnings := func(t *testing.T, text string) []string {
+		t.Helper()
+		var env struct {
+			Warnings []string `json:"warnings"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(text), &env), text)
+		return env.Warnings
+	}
+	server := kube.ServerWarningPrefix + serverWarningText
+	deleteText := kube.ServerWarningPrefix + deleteWarningText
+	format := kube.ServerWarningPrefix + formatWarningText
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		extra []string
+		fails bool
+		want  []string
+	}{
+		{name: "a result", args: []string{"get", "configmap", "app", "-n", "default", "--cluster", "local"}, want: []string{server}},
+		{name: "a preview", args: []string{"delete", "configmap", "app", "-n", "default", "--cluster", "local", "--dry-run"}, want: []string{server, deleteText}},
+		{name: "a delete", args: []string{"delete", "configmap", "app", "-n", "default", "--cluster", "local", "--apply", "--yes"}, want: []string{server, deleteText}},
+		{name: "an error", args: []string{"get", "configmap", "gone", "-n", "default", "--cluster", "local"}, fails: true, want: []string{server}},
+		{
+			name:  "control and format characters",
+			args:  []string{"get", "configmap", "app", "-n", "default", "--cluster", "local"},
+			extra: []string{`299 - "` + formatWarningText + `"`, controlWarningHeader},
+			want:  []string{server, format},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, stderr, code := run(t, tc.extra, append(tc.args, "-o", "json")...)
+			envelope := stdout
+			if tc.fails {
+				require.NotZero(t, code, stdout)
+				envelope = stderr
+			} else {
+				require.Zero(t, code, stderr)
+			}
+			assert.Equal(t, tc.want, envelopeWarnings(t, envelope))
+
+			_, stderr, _ = run(t, tc.extra, tc.args...)
+			// A text format writes a line with a control or format character
+			// as a quoted string with escapes.
+			var lines []string
+			for line := range strings.Lines(stderr) {
+				text, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "# warning: ")
+				if unquoted, err := strconv.Unquote(text); ok && err == nil {
+					text = unquoted
+				}
+				if ok && strings.HasPrefix(text, kube.ServerWarningPrefix) {
+					lines = append(lines, text)
+				}
+			}
+			assert.Equal(t, tc.want, lines, "the server's warnings among the warning lines: %q", stderr)
+			for _, c := range []string{"\x1b", "\r", "\u2063"} {
+				assert.NotContains(t, stderr, c, "a control or format character on stderr")
+			}
+		})
+	}
+	logged.mu.Lock()
+	defer logged.mu.Unlock()
+	assert.Empty(t, logged.texts, "a server warning reached client-go's default handler")
+}

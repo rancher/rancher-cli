@@ -736,13 +736,16 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			if run.err != nil {
 				return renderDepsError(c, io, run.err)
 			}
-			// The factory (a cluster lookup's warning) and the store (a
-			// loose-permission finding, a keychain degrade) are the drain
-			// handles for every notice recorded outside a Result, in that
-			// order - wired here so renderErr/renderResult can drain them
-			// ahead of rendering.
+			// The factory (a cluster lookup's warning), the server's
+			// warnings (the Warning headers of its responses, each text
+			// once) and the store (a loose-permission finding, a keychain
+			// degrade) are the drain handles for every notice recorded
+			// outside a Result, in that order - wired here so
+			// renderErr/renderResult can drain them ahead of rendering.
 			f := newClientFactory(dir, store).withConfig(cfg, object.resolvedFunc()).withSelection(run.flagSel)
-			sources := noticeSources{f}
+			serverWarnings := &kube.ServerWarnings{}
+			ctx = kube.WithServerWarnings(ctx, serverWarnings)
+			sources := noticeSources{f, serverWarnings}
 			if run.notices != nil {
 				sources = append(sources, run.notices)
 			}

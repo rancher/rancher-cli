@@ -75,6 +75,40 @@ func TestTheEntryPointRunsTheCommandThroughCliRun(t *testing.T) {
 	assert.True(t, callsCliRun, "%s calls cli.Run", mainEntryFile)
 }
 
+// TestTheEntryPointSetsTheDefaultWarningHandlerBeforeTheCommandTree
+// asserts that main calls kube.SetDefaultWarningHandler in a statement of
+// its own before the statement that calls cli.BuildRoot: every process of
+// the binary, the exec credential plugin kubectl starts included, replaces
+// client-go's default warning handler, which logs each warning the server
+// sends through klog, before it builds any client.
+func TestTheEntryPointSetsTheDefaultWarningHandlerBeforeTheCommandTree(t *testing.T) {
+	t.Parallel()
+	file, err := parser.ParseFile(token.NewFileSet(), mainEntryFile, nil, 0)
+	require.NoError(t, err)
+	var body []ast.Stmt
+	for _, decl := range file.Decls {
+		if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "main" {
+			body = fd.Body.List
+		}
+	}
+	set, build := -1, -1
+	for i, stmt := range body {
+		if es, ok := stmt.(*ast.ExprStmt); ok && set < 0 {
+			if call, ok := es.X.(*ast.CallExpr); ok && isSelector(call.Fun, "kube", "SetDefaultWarningHandler") {
+				set = i
+			}
+		}
+		ast.Inspect(stmt, func(n ast.Node) bool {
+			if expr, ok := n.(ast.Expr); ok && isBuildRootCall(expr) && build < 0 {
+				build = i
+			}
+			return true
+		})
+	}
+	require.GreaterOrEqual(t, build, 0, "main in %s calls cli.BuildRoot", mainEntryFile)
+	assert.True(t, set >= 0 && set < build, "main in %s calls kube.SetDefaultWarningHandler before cli.BuildRoot", mainEntryFile)
+}
+
 // isBuildRootCall reports whether expr is a call of cli.BuildRoot.
 func isBuildRootCall(expr ast.Expr) bool {
 	call, ok := expr.(*ast.CallExpr)

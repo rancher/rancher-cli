@@ -1753,6 +1753,39 @@ func TestRunRawBytesAndExecJSONWarningsMirrorUnderEveryFormat(t *testing.T) {
 	}
 }
 
+// TestRunExecJSONResultWritesNoticesToStderr asserts that a notice drained
+// in the run of an exec credential (a warning the server sent, say) goes to
+// stderr as a "# warning:" line under every format, its control and format
+// characters written as escapes, and that stdout is one bare JSON object
+// with no warnings key: kubectl reads the plugin's stdout as one
+// ExecCredential.
+func TestRunExecJSONResultWritesNoticesToStderr(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"", "table", "json", "yaml"} {
+		t.Run("format="+format, func(t *testing.T) {
+			t.Parallel()
+			notices := &stubNoticeSource{notices: []string{"from the server: a\x1b[2Jb\rc\u2063d"}}
+			cmd := fakeRead{
+				d:   Descriptor{Name: "auth get-token", CommandType: Local, Shape: ShapeExecJSON},
+				res: Result{Raw: true, Kind: "ExecCredential", Data: map[string]string{"token": "t"}},
+			}
+			var out, errBuf bytes.Buffer
+			_, ce := Run(t.Context(), cmd, mapInput{}, IO{Out: &out, Err: &errBuf, Format: format, Notices: notices}, safety.Binding{})
+			require.Nil(t, ce)
+			dec := json.NewDecoder(&out)
+			var credential map[string]any
+			require.NoError(t, dec.Decode(&credential))
+			assert.False(t, dec.More(), "stdout has more than one JSON value")
+			assert.Equal(t, map[string]any{"token": "t"}, credential)
+			assert.Equal(t, `# warning: "from the server: a\x1b[2Jb\rc\u2063d"`+"\n", errBuf.String())
+			for _, c := range []string{"\x1b", "\r", "\u2063"} {
+				assert.NotContains(t, errBuf.String(), c)
+			}
+			assert.Empty(t, notices.notices)
+		})
+	}
+}
+
 // TestValidateInputMissingRequiredFlagUsesDeclaredMessage asserts that a
 // required flag which declares MissingMessage and MissingHint is refused
 // with exactly those, hint included, while a flag without them keeps the

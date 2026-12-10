@@ -4318,6 +4318,17 @@ Some commands (e.g. `logs`) render a plain-text default
 under `table`/default format instead, with warnings on stderr as
 `# warning: <w>` lines; `-o json`/`yaml`/`template=`/`name` still see the
 normal envelope over `data`.
+
+A warning Kubernetes sends in the `Warning` header of a response, such as
+the one for a deprecated API version, is a warning of the command: it is in
+`warnings` under `-o json` and `-o yaml`, and a `# warning:` line on stderr
+under every other format, as `from the server: <text>` with the server's
+text. A `# warning:` line whose text has an invisible format character is
+written as a double-quoted string with escapes, and a text with a control
+character is dropped. A text the server sends more than once in a run is
+shown once. A warning sent during a wait is shown when the command ends,
+with its result or its error.
+
 Every text format - the text of composites and
 `access` - removes control characters (including the escape character
 that starts an ANSI sequence, carriage return and tab) and Unicode format

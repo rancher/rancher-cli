@@ -154,7 +154,7 @@ func Dynamic(rc *rest.Config) (dynamic.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	return dynamic.NewForConfigAndClient(rc, hc)
+	return dynamic.NewForConfigAndClient(withServerWarnings(rc), hc)
 }
 
 // TableClient builds the REST client for requests whose answer is a Table:
@@ -168,7 +168,7 @@ func TableClient(rc *rest.Config) (rest.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := rest.CopyConfig(rc)
+	cfg := rest.CopyConfig(withServerWarnings(rc))
 	cfg.ContentType = runtime.ContentTypeJSON
 	cfg.AcceptContentTypes = runtime.ContentTypeJSON
 	cfg.NegotiatedSerializer = scheme.Codecs.WithoutConversion()
@@ -186,7 +186,7 @@ func Discovery(rc *rest.Config) (discovery.DiscoveryInterface, error) {
 	if err != nil {
 		return nil, err
 	}
-	return discovery.NewDiscoveryClientForConfigAndClient(rc, hc)
+	return discovery.NewDiscoveryClientForConfigAndClient(withServerWarnings(rc), hc)
 }
 
 // Clientset builds a typed client-go clientset, used for pod log streaming.
@@ -195,5 +195,5 @@ func Clientset(rc *rest.Config) (kubernetes.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	return kubernetes.NewForConfigAndClient(rc, hc)
+	return kubernetes.NewForConfigAndClient(withServerWarnings(rc), hc)
 }

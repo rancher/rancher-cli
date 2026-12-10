@@ -73,7 +73,7 @@ what drifted the previous revision of this doc).
 
 | Package | Responsibility |
 |---|---|
-| `cmd/rancher` | Process entrypoint: install the embedded skill source, build the root command, run it with `cli.Run`, and exit with the code it returns. Two other exits stay in `main`: the failure to build the command tree, and the forced exit on a second interrupt, passed to `cli.InterruptContext`. A source scan over `internal/`, `credhelper/`, `skills/` and `cmd/rancher` refuses the calls that end the process (`os.Exit`, `log.Fatal` and the like) outside those exits and the credential helper's serve mode. |
+| `cmd/rancher` | Process entrypoint: install the embedded skill source, make the CLI's warning handler client-go's default (`kube.SetDefaultWarningHandler`) before the command tree exists, build the root command, run it with `cli.Run`, and exit with the code it returns. Two other exits stay in `main`: the failure to build the command tree, and the forced exit on a second interrupt, passed to `cli.InterruptContext`. A source scan over `internal/`, `credhelper/`, `skills/` and `cmd/rancher` refuses the calls that end the process (`os.Exit`, `log.Fatal` and the like) outside those exits and the credential helper's serve mode. |
 | `cmd/rancher-credential-vault` | The Vault credential helper binary over `credhelper`. |
 | `skills` | The agent skills this repository maintains, embedded as a tree (`go:embed` cannot climb out of its package directory) and read by `cmd/rancher`. |
 | `internal/cli` | The CLI's command tree, command-line parser and dispatcher: declarative entry table, per-invocation cluster-client factory, adapts commands into the runtime pipeline; owns the `completion` command and its embedded shell scripts (`internal/cli/completions`). `Run` records one usage event per command run through `internal/telemetry`, after the command has ended and its output is written; recording never changes the output or the exit code. After the event, within one 2 second deadline, it asks the server the command reached for each record that is due: the version and edition, and the install id when the command built the root client, when `auth login` or `auth status` registered the request (after `auth status` passed its check, or after `auth login` checked its token or an auth provider issued it), or when the exec plugin's cache miss registered it. `Run` registers the function a plugin sign-in calls for its facts requests, holds the answers that call got, and writes them in the same refresh. It writes the server's facts file once. After the refresh, a development build with the `telemetryupload` experiment may send stored events once an hour inside the same deadline, through `internal/telemetrysend`; the kubectl exec plugin never does. The first `auth login`, `auth get-token` or `token` run on a fresh install, which creates the config directory, writes the server's facts file and records no event. |
@@ -230,6 +230,7 @@ graph TD
     main --> cli
     main --> httpx
     main --> invocation
+    main --> kube
     main --> skillinstall
     main --> skills
     vault --> credhelper
