@@ -54,6 +54,15 @@ only your account, which files and folders created in it inherit. A
 directory that already exists keeps its permissions. Data files are
 owner-only on every system.
 
+The commands that save a login, a cached credential or a setting create a
+missing config directory: `auth login`, the kubectl exec plugin after a
+sign-in, `config set-completion`, `config set-token-reuse`, `telemetry on` and
+`telemetry off`. `auth logout`, `auth delete-profile`, `auth delete-token` and
+`auth set-default-profile` only remove or change what the config directory
+has: when it does not exist they fail with `NOT_FOUND` (exit 4), show the
+directory in the message and create nothing. Check `--config`,
+`RANCHER_CLI_CONFIG_DIR` and `XDG_CONFIG_HOME` when this happens.
+
 Precedence above the default everywhere: `--config` flag (`-c`) >
 `RANCHER_CLI_CONFIG_DIR` > `$XDG_CONFIG_HOME/rancher`.
 
@@ -4521,7 +4530,7 @@ present, is the remedy.
 | `CREDENTIAL_TRANSITION_INCOMPLETE` | 3 | a change of this directory's credential store has work left: the old copy of the credential it changed, or the store pin, is not settled yet; a second store change is refused until it is, and other commands proceed |
 | `CREDENTIAL_STORE_UNAVAILABLE` | 14 | the credential store this directory uses cannot be read or written right now: a locked keychain, a keychain prompt that was cancelled, a keychain that cannot be reached, or a credential helper that is missing, timed out or failed; the message gives the store, the name the credential is stored under when one credential failed, the cause as far as it is known, and the remedy |
 | `CONFIG_VERSION` | 15 | a file of the config directory was written by another release of the CLI; details name the file (file), the version number it has (foundVersion, null when it has none) and the version number this release writes (expectedVersion), both integers; a file with no version number or a lower one was written by an earlier release, and the message gives the steps that remove the directory and log in again with this release; a higher one was written by a newer release, and the remedy is to run that newer release |
-| `NOT_FOUND` | 4 | no such resource, profile, or name: the server returned 404 for an object or for an API through a downstream cluster, the config directory has no such profile, or the name matched nothing in already-fetched data; when the command has the list of names it could have meant, the error lists them as candidates |
+| `NOT_FOUND` | 4 | no such resource, profile, or name: the server returned 404 for an object or for an API through a downstream cluster, the config directory has no such profile, the config directory does not exist (for a command that only removes or changes what it has), or the name matched nothing in already-fetched data; when the command has the list of names it could have meant, the error lists them as candidates |
 | `RBAC` | 6 | the server denied the request for lack of permission (HTTP 403, except a 403 from Kubernetes admission that the VALIDATION description lists, and a temporary 403 from Kubernetes admission (the server could not check the request yet), which is a retryable GENERIC; and for `create password-change-request` the 401 Rancher sends when you change another user's password without permission) |
 | `VALIDATION` | 2 | the request was refused before or by the server: a missing or invalid flag or argument, a mutation under read-only mode, a disabled feature, a config.yaml whose `version` is not an integer, an object the server refused (HTTP 400 or 422, or a 403 from Kubernetes admission: a ResourceQuota, a LimitRanger, PodSecurity, a namespace that is being deleted or may not be deleted, a ValidatingAdmissionPolicy, or a refusal by one of the ServiceAccount, Priority, RuntimeClass, PersistentVolumeClaimResize or CertificateSubjectRestriction admission plugins; for `app install`, `app upgrade` and `app uninstall`, also the 500 that Rancher returns when Kubernetes admission refuses the pod it runs Helm in), or, for `create password-change-request`, a missing or wrong current password that Rancher reports with a 500 |
 | `PRIME_REQUIRED` | 9 | the command requires Rancher Prime and the connected server does not have it |

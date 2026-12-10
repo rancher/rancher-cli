@@ -23,8 +23,9 @@ func (setDefaultProfileCmd) Describe() runtime.Descriptor {
 		Usage: "Set the default profile (the profile used when a run names none)",
 		Desc: "Makes the profile the default for every run that names none with --profile or RANCHER_CLI_PROFILE. " +
 			"--clear removes the default. --profile and RANCHER_CLI_PROFILE " +
-			"override it for one run. It changes the default for every process on the config directory.",
-		CommandType: runtime.Local,
+			"override it for one run. It changes the default for every process on the config directory. Fails with NOT_FOUND, and creates nothing, when the config directory does not exist.",
+		CommandType:       runtime.Local,
+		RequiresConfigDir: true,
 		// Required:false - a missing name is handled here with an AMBIGUOUS_SELECTION
 		// candidate list (profile names), richer than the generic validateInput error.
 		Args:     []runtime.ArgSpec{{Name: "name", Type: "string", Desc: "profile `name`"}},

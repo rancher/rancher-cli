@@ -244,6 +244,14 @@ type Descriptor struct {
 	// yes to, whose environment already names the directory. Go-only; used
 	// only with RemedyConfigDir.
 	RemedyConfigDirUnless func(Input) bool `json:"-"`
+	// RequiresConfigDir marks a Local command that only removes or changes
+	// what its config directory already has. The CLI layer refuses it with
+	// NOT_FOUND before it opens the directory when the directory does not
+	// exist: the command creates no directory, lock file or setting. A
+	// command that saves a login, a cached credential or a setting leaves it
+	// unset and creates the directory. Not read for a bare command,
+	// which opens no directory. Go-only; the manifest does not carry it.
+	RequiresConfigDir bool `json:"-"`
 	// SecretInput marks a command that takes a secret value from an
 	// argument, a flag or stdin. For this command only, the refusal of an
 	// extra argument, of a bool flag's value typed as its own word, of the

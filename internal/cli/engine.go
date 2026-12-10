@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -709,6 +711,11 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 				return renderDepsError(c, io, err)
 			}
 			io.RemedyDir = remedyDirOf(d, in, dir)
+			if d.RequiresConfigDir {
+				if err := requireConfigDir(dir); err != nil {
+					return renderDepsError(c, io, err)
+				}
+			}
 			store, anchor, err := openDirectory(dir, d.SecretInput, configReading(d))
 			if err != nil {
 				return renderDepsError(c, io, err)
@@ -761,6 +768,19 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 	}
 	installShellComplete(probe, cmd)
 	return cmd
+}
+
+// requireConfigDir returns the NOT_FOUND error when dir does not exist, for a
+// command whose descriptor sets RequiresConfigDir. It makes one stat call and
+// creates nothing. Any other stat error is left to the command, which reports
+// it as it would without the check. A path below a plain file reads as
+// not-exist on Windows, and the check refuses it; elsewhere it reads as "not
+// a directory", and the check leaves it to the command.
+func requireConfigDir(dir string) error {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return clierr.ConfigDirMissing(dir)
+	}
+	return nil
 }
 
 // remedyDirOf is the directory the remedies of a run of d against dir name

@@ -37,7 +37,7 @@ in detail.
 | `auth status [<name>]` | Check the connection and credential of one profile (the default when none is named): connectivity, the credential, the user the profile records (AUTH when the server reports another user); an unfinished credential store change and what it has left |
 | `auth get-token` | exec-credential plugin (invoked by kubeconfigs, not by hand); with `--user-id` it hands kubectl only tokens Rancher reports as that user's |
 | `auth list-tokens` | List cached exec-credential records (name, server, cluster, token, expiry); the TOKEN column names the token of each record |
-| `auth delete-token [<name>]` | Clear cached exec-credential token(s), then revoke on the server the cluster tokens the CLI created and recorded; idempotent (no match = success) |
+| `auth delete-token [<name>]` | Clear cached exec-credential token(s), then revoke on the server the cluster tokens the CLI created and recorded; idempotent (no match = success, in a config directory that exists; a config directory that does not exist is `NOT_FOUND` and nothing is created) |
 
 ## Configuration
 

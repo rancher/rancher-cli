@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -150,12 +151,25 @@ func everyCommandHint(t *testing.T, prefix []string, want func(runtime.Descripto
 	require.NoError(t, err)
 	opened := refuseToOpenDirectory(t)
 	cmds := directoryCommands(t, wr)
+	// A directory that exists before the first command stays. Every command
+	// that does not set RequiresConfigDir runs with the directory as it was
+	// before the first command; the test creates it for the four that do.
+	dir := configDirOf(t, prefix)
+	existedAtStart := pathExists(dir)
 	ran := 0
 	for _, d := range cmds {
 		t.Run(d.Name, func(t *testing.T) {
 			line, err := directoryLine(d)
 			require.NoError(t, err, "a command whose line cannot be built is a failure")
 			*opened = nil
+			if !d.RequiresConfigDir {
+				assert.Equal(t, existedAtStart, pathExists(dir), "%s: the directory %s is as it was before the first command", d.Name, dir)
+			} else {
+				// These commands fail when the directory does not exist, before
+				// they open it; the directory is created here because this test
+				// asserts the hint of a run that opens it.
+				createConfigDirOf(t, prefix)
+			}
 			argv := append(slices.Clone(prefix), line...)
 			_, stderr := runDirectoryLine(t, wr.root("v-test"), argv...)
 			require.Len(t, *opened, 1, "%v does not reach the directory open: %s", argv, stderr)
@@ -165,6 +179,42 @@ func everyCommandHint(t *testing.T, prefix []string, want func(runtime.Descripto
 		})
 	}
 	assert.Equal(t, len(cmds), ran, "every command is run")
+}
+
+// createConfigDirOf creates the config directory that a run resolves with
+// prefix ahead of its command line: the one a leading --config gives, else
+// the one the environment and the platform give. When the directory did not
+// exist, it is removed when the test ends. The commands after this one then
+// run against a directory that does not exist.
+func createConfigDirOf(t *testing.T, prefix []string) {
+	t.Helper()
+	dir := configDirOf(t, prefix)
+	existed := pathExists(dir)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	if !existed {
+		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	}
+}
+
+// configDirOf is the absolute path of the config directory a run resolves
+// with prefix ahead of its command line.
+func configDirOf(t *testing.T, prefix []string) string {
+	t.Helper()
+	flag := ""
+	if len(prefix) == 2 && prefix[0] == "--config" {
+		flag = prefix[1]
+	}
+	dir, err := config.ResolveDir(flag)
+	require.NoError(t, err)
+	dir, err = filepath.Abs(dir)
+	require.NoError(t, err)
+	return dir
+}
+
+// pathExists is false only when the path reads as not-exist.
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // platformDefaultDir is the directory a run with no input of its own

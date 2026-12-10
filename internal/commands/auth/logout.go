@@ -67,11 +67,12 @@ func (logoutCmd) Describe() runtime.Descriptor {
 			"unreached does not stop it. " +
 			"The exec-credential cache records of the cluster tokens kubectl got by signing in on its own belong to no profile or kubectl login: " +
 			"a logout leaves them, and data.leftCache lists the key of each, as `rancher auth " +
-			"delete-token` takes it.",
-		CommandType:  runtime.Local,
-		ServerAccess: runtime.ServerAccessWrite,
-		Args:         []runtime.ArgSpec{{Name: "name", Type: "string"}},
-		Flags:        []runtime.ArgSpec{{Name: "all", Type: "bool", Desc: "log out of all profiles and kubectl logins"}},
+			"delete-token` takes it. Fails with NOT_FOUND, and creates nothing, when the config directory does not exist.",
+		CommandType:       runtime.Local,
+		RequiresConfigDir: true,
+		ServerAccess:      runtime.ServerAccessWrite,
+		Args:              []runtime.ArgSpec{{Name: "name", Type: "string"}},
+		Flags:             []runtime.ArgSpec{{Name: "all", Type: "bool", Desc: "log out of all profiles and kubectl logins"}},
 		Examples: []string{
 			"rancher auth logout",
 			"rancher auth logout prod",

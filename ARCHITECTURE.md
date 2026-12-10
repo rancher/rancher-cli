@@ -1129,8 +1129,23 @@ whichever of them supplies it; the lookup reads only that one, with the kubectl 
 fallback while token reuse is on; a call that identifies none ranks the profiles and kubectl logins for its
 URL and fails when more than one at the winning rank has a credential. That lookup is one function,
 `token.LookupStoredLogin`, returning one typed outcome; `rancher kubeconfig` calls it too. `delete-token <name>` resolves the bare name
-against every record and **deletes all matches**, and is **idempotent** (zero matches →
-success, never `NOT_FOUND`) so teardown scripts stay green.
+against every record and **deletes all matches**, and is **idempotent** (zero matches in a config
+directory that exists → success, never `NOT_FOUND`) so teardown scripts stay green. A config
+directory that does not exist is `NOT_FOUND` (next paragraph).
+
+**A command that only removes or changes state needs its directory.** `auth logout`,
+`auth delete-profile`, `auth delete-token` and `auth set-default-profile` set `RequiresConfigDir`
+on their descriptors, next to `RemedyConfigDir`. The CLI layer checks it once, in
+`internal/cli/engine.go`, after it resolves the directory and before `openDirectory`: one
+`os.Stat`, no lock, no write. A directory that does not exist is `NOT_FOUND`
+(`clierr.ConfigDirMissing`, exit 4) before the argument checks, the flag checks (such as `--read-only`)
+and the command's own checks run. The command creates no directory, lock file or setting. If the
+directory is removed after the check and before the command takes its lock, taking the lock creates it
+again. A command that saves a login, a cached credential or a setting (`auth login`, the kubectl exec
+plugin after a sign-in, `config set-completion`, `config set-token-reuse`, `telemetry on`,
+`telemetry off`) leaves the field unset and creates the directory. The field is not read for a bare
+command. `TestEveryCommandRunsAgainstAMissingConfigDirectoryAsItsRowSays` runs every command of
+the registry against a directory that does not exist and needs a row for each Local command.
 
 **Remedies name the invocation's directory.** A remedy command opens with
 `clierr.Rancher`, the word rancher behind a marker chosen for each process, so only

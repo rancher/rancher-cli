@@ -1059,11 +1059,12 @@ func (deleteTokenCmd) Describe() runtime.Descriptor {
 			"token as auth logout does. A token the command could not revoke because the server's certificate " +
 			"failed verification is listed with code TLS_TRUST and the certificate's details. Exits 0 when every local delete succeeds, whatever response the server gives, " +
 			"unless Ctrl-C or a termination signal leaves a token unreached: then INTERRUPTED (exit 130), with both " +
-			"lists in the error's details.",
-		CommandType:  runtime.Local,
-		ServerAccess: runtime.ServerAccessWrite,
-		Args:         []runtime.ArgSpec{{Name: "name", Type: "string"}},
-		Flags:        []runtime.ArgSpec{{Name: "all", Type: "bool", Desc: "delete all cached credentials"}},
+			"lists in the error's details. Fails with NOT_FOUND, and creates nothing, when the config directory does not exist.",
+		CommandType:       runtime.Local,
+		RequiresConfigDir: true,
+		ServerAccess:      runtime.ServerAccessWrite,
+		Args:              []runtime.ArgSpec{{Name: "name", Type: "string"}},
+		Flags:             []runtime.ArgSpec{{Name: "all", Type: "bool", Desc: "delete all cached credentials"}},
 		Examples: []string{
 			"rancher auth delete-token --all",
 			"rancher auth delete-token prod",

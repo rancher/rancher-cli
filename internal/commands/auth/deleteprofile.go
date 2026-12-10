@@ -52,12 +52,13 @@ func (deleteProfileCmd) Describe() runtime.Descriptor {
 			"command with INTERRUPTED (exit 130) when it stops the local delete or leaves a token unreached. Both lists are in " +
 			"the error's details. The profile or kubectl login stays; run the command again to remove it. A signal after the local delete that " +
 			"leaves no token unreached does not stop it. --profile, when typed, must name the argument; " +
-			"RANCHER_CLI_PROFILE is ignored.",
-		CommandType:  runtime.Local,
-		ServerAccess: runtime.ServerAccessWrite,
-		Args:         []runtime.ArgSpec{{Name: "name", Type: "string", Required: true, Desc: "profile or kubectl login `name`"}},
-		Examples:     []string{"rancher auth delete-profile prod"},
-		Shape:        runtime.ShapeText,
+			"RANCHER_CLI_PROFILE is ignored. Fails with NOT_FOUND, and creates nothing, when the config directory does not exist.",
+		CommandType:       runtime.Local,
+		RequiresConfigDir: true,
+		ServerAccess:      runtime.ServerAccessWrite,
+		Args:              []runtime.ArgSpec{{Name: "name", Type: "string", Required: true, Desc: "profile or kubectl login `name`"}},
+		Examples:          []string{"rancher auth delete-profile prod"},
+		Shape:             runtime.ShapeText,
 		// The text still has certificate text with its hidden characters
 		// removed: no filter note until that text is shown with escapes.
 		NoFilterNote: true,
