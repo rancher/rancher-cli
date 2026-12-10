@@ -1,6 +1,6 @@
 module github.com/rancher/rancher-cli
 
-go 1.27.4
+go 1.27.5
 
 replace (
 	k8s.io/apiserver => k8s.io/apiserver v0.37.3
