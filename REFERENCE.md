@@ -1616,7 +1616,7 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
   file, even when stdin is that device. A file that is a terminal is
   refused, and so is a file or stdin of more than 1 MiB, the size limit of a
   Secret; the CLI reads no more than that. Unlike kubectl, a directory is
-  refused, a comma is part of a path, and there is no `--from-env-file`. Unlike
+  refused and a comma is part of a path. Unlike
   `create cloud-credential`, which splits at the first `=`, `create secret`
   refuses a second one, as kubectl does. A refusal names the argument by its
   position and never repeats it, and a file that cannot be read is named by
@@ -1630,6 +1630,31 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
   JSON). A key given twice, by two files or by a file and `--from-literal`, is
   refused. The files are read after the cluster and the project are found. The
   preview shows `<redacted>` for every value.
+- `create secret --from-env-file path` reads `KEY=value` lines, as `kubectl create
+  secret generic --from-env-file` does, and stores each value in `data` as its
+  bytes. It can be repeated, and the files are read in order. It cannot be
+  combined with `--from-file` or `--from-literal`. A line is split at its first
+  `=`: the key is the text before it and the value is everything after it;
+  quotes, trailing white space and a `#` stay in the value; there is no
+  `export`, expansion or escape. White space at the start of a line is dropped,
+  and a blank line and a line that starts with `#` are skipped. Every line must be
+  UTF-8 text, a comment line too. A UTF-8 byte order mark at the start of the
+  first line is dropped, and a UTF-16 file is refused. CRLF line ends read as LF.
+  A key must be valid as a Secret key and as a variable name (up to 253 letters,
+  digits, `-`, `_` or `.`, not starting with a digit), and a key given twice, in
+  one file or in two, is refused. Unlike kubectl, `--from-env-file` with a path of `-`
+  reads stdin once, with every UTF-8 byte order mark at its start dropped (refused when stdin
+  is a terminal, or is empty); a line with no `=` is refused, where kubectl takes
+  the value from the variable of that name in its own environment, because this
+  command reads no environment; the preview warns of a value in quotes, which
+  kubectl stores with its quotes and does not warn of; and a line of more than
+  64 KiB is read, where kubectl stops reading the file at that line without an error. A
+  file or stdin of more than 1 MiB is refused, and a file with no key gets a
+  warning. A refusal says which argument it is about by its position and which
+  line by its number, counted from 1 over every line of the file, and never
+  repeats a path, a key, a value or the text of a line. The files are read after
+  the cluster and the project are found. The preview shows each key as a `/data/<key>`
+  path and `<redacted>` for every value; the result shows no value.
 - Rancher role bindings (`projectroletemplatebinding`,
   `clusterroletemplatebinding`, `globalrolebinding`): prefer `grant`/`revoke`,
   which resolve the subject, detect duplicates and report partial failures. The

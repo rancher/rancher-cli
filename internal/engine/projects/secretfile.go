@@ -78,7 +78,7 @@ func splitFileWord(w secret.Value, position int) (fileWord, error) {
 			clierr.FlagArgument(flagFromFile, position)+" reads stdin and needs a key; give <key>=-")
 	case len(validation.IsConfigMapKey(key)) > 0:
 		return fileWord{}, clierr.New(clierr.CodeValidation,
-			clierr.FlagArgument(flagFromFile, position)+" has a key that a Secret cannot hold; a key is up to 253 letters, digits, \"-\", \"_\" or \".\", is not \".\" and does not start with \"..\"; give <key>=<path> to name it")
+			clierr.FlagArgument(flagFromFile, position)+" has a key that is not valid for a Secret; a key is up to 253 letters, digits, \"-\", \"_\" or \".\", is not \".\" and does not start with \"..\"; give <key>=<path> to name it")
 	}
 	return fileWord{key: key, path: filePath, position: position}, nil
 }
@@ -127,12 +127,7 @@ func fileWords(in runtime.Input, literal map[string]any) ([]fileWord, error) {
 // invocation is read as stdin is, once; a file that is a terminal, and a value
 // over the size of a Secret, are refused.
 func (c createSecretCmd) readFiles(words []fileWord) (map[string]any, []string, error) {
-	files := c.src
-	wasStdin := func(path string) bool { return path == stdinPath }
-	if vs, ok := c.src.(engine.ValueFileSource); ok {
-		vf := vs.ForValues(maxSecretValueSize)
-		files, wasStdin = vf, vf.WasStdin
-	}
+	files, wasStdin := c.valueFiles()
 	data := make(map[string]any, len(words))
 	var warnings []string
 	stdinRead := false
@@ -164,6 +159,28 @@ func (c createSecretCmd) readFiles(words []fileWord) (map[string]any, []string, 
 		data[w.key] = encoded
 	}
 	return data, warnings, nil
+}
+
+// valueFiles returns the reader of the files and stdin that become Secret
+// values, bound to the size of a Secret when the source can bind it, and the
+// test of a path that is the stdin of the invocation.
+func (c createSecretCmd) valueFiles() (engine.FileSource, func(path string) bool) {
+	files := c.src
+	wasStdin := func(path string) bool { return path == stdinPath }
+	if vs, ok := c.src.(engine.ValueFileSource); ok {
+		vf := vs.ForValues(maxSecretValueSize)
+		files, wasStdin = vf, vf.WasStdin
+	}
+	return files, wasStdin
+}
+
+// readValues reads the files of the --from-env-file arguments, or those of the
+// --from-file arguments: the command refuses both together before this point.
+func (c createSecretCmd) readValues(words []fileWord, envWords []envFileWord) (map[string]any, []string, error) {
+	if len(envWords) > 0 {
+		return c.readEnvFiles(envWords)
+	}
+	return c.readFiles(words)
 }
 
 // origin names the value of an argument for a warning: its file or its stdin,

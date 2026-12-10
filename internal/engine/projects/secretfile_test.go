@@ -187,24 +187,24 @@ func TestCreateSecretFromFileRefusalsComeBeforeAnyRequestOrRead(t *testing.T) {
 		in      fileIn
 		message string
 	}{
-		"an empty key":                    {namespacedFileIn("", "="+fileCanary), "the 1st --from-file has an empty key"},
-		"an empty path":                   {namespacedFileIn("", fileCanary+"="), "the 1st --from-file has an empty path"},
-		"more than one equals":            {namespacedFileIn("", "a=b=c"+fileCanary), "the 1st --from-file has more than one \"=\"; a key and a path cannot contain \"=\""},
-		"a bare dash":                     {namespacedFileIn("", "-"), "the 1st --from-file reads stdin and needs a key; give <key>=-"},
-		"an empty word":                   {namespacedFileIn("", ""), "the 1st --from-file has an empty path"},
-		"the second argument is bad":      {namespacedFileIn("", "a=b", "="+fileCanary), "the 2nd --from-file has an empty key"},
-		"a key given twice":               {namespacedFileIn("", "k=a", "k=b"), "the 1st --from-file and the 2nd --from-file give the same key; give each key once"},
-		"a key given twice, not next to":  {namespacedFileIn("", "k=a", "x=b", "k=c"), "the 1st --from-file and the 3rd --from-file give the same key; give each key once"},
-		"a key that is the canary":        {namespacedFileIn("", fileCanary+" x=f"), "the 1st --from-file has a key that a Secret cannot hold"},
-		"a key that starts with two dots": {namespacedFileIn("", "..a=f"), "the 1st --from-file has a key that a Secret cannot hold"},
-		"a key a Secret cannot hold":      {namespacedFileIn("", "a b="+fileCanary), "the 1st --from-file has a key that a Secret cannot hold"},
-		"a key that is two dots":          {namespacedFileIn("", "..=f"), "the 1st --from-file has a key that a Secret cannot hold"},
-		"a path alone with a bad name":    {namespacedFileIn("", "dir/my file.txt"), "the 1st --from-file has a key that a Secret cannot hold"},
-		"a key given by a path twice":     {namespacedFileIn("", "x/f", "y/f"), "the 1st --from-file and the 2nd --from-file give the same key; give each key once"},
-		"a key that a literal has":        {namespacedFileIn("k=v", "k=a"), "the 1st --from-file and --from-literal give the same key; give each key once"},
-		"stdin twice":                     {namespacedFileIn("", "a=-", "b=-"), "--from-file is given a path of - more than once; stdin can be read once"},
-		"stdin from a terminal":           {fileIn{memberIn: namespacedFileIn("", "a=-").memberIn, words: []string{"a=-"}, terminal: true}, "--from-file reads stdin, which is a terminal; pipe the value on stdin or give a file"},
-		"a literal the command refuses":   {namespacedFileIn("pw="+fileCanary+",", "a=b"), "malformed --from-literal value"},
+		"an empty key":                         {namespacedFileIn("", "="+fileCanary), "the 1st --from-file has an empty key"},
+		"an empty path":                        {namespacedFileIn("", fileCanary+"="), "the 1st --from-file has an empty path"},
+		"more than one equals":                 {namespacedFileIn("", "a=b=c"+fileCanary), "the 1st --from-file has more than one \"=\"; a key and a path cannot contain \"=\""},
+		"a bare dash":                          {namespacedFileIn("", "-"), "the 1st --from-file reads stdin and needs a key; give <key>=-"},
+		"an empty word":                        {namespacedFileIn("", ""), "the 1st --from-file has an empty path"},
+		"the second argument is bad":           {namespacedFileIn("", "a=b", "="+fileCanary), "the 2nd --from-file has an empty key"},
+		"a key given twice":                    {namespacedFileIn("", "k=a", "k=b"), "the 1st --from-file and the 2nd --from-file give the same key; give each key once"},
+		"a key given twice, not next to":       {namespacedFileIn("", "k=a", "x=b", "k=c"), "the 1st --from-file and the 3rd --from-file give the same key; give each key once"},
+		"a key that is the canary":             {namespacedFileIn("", fileCanary+" x=f"), "the 1st --from-file has a key that is not valid for a Secret"},
+		"a key that starts with two dots":      {namespacedFileIn("", "..a=f"), "the 1st --from-file has a key that is not valid for a Secret"},
+		"a key that is not valid for a Secret": {namespacedFileIn("", "a b="+fileCanary), "the 1st --from-file has a key that is not valid for a Secret"},
+		"a key that is two dots":               {namespacedFileIn("", "..=f"), "the 1st --from-file has a key that is not valid for a Secret"},
+		"a path alone with a bad name":         {namespacedFileIn("", "dir/my file.txt"), "the 1st --from-file has a key that is not valid for a Secret"},
+		"a key given by a path twice":          {namespacedFileIn("", "x/f", "y/f"), "the 1st --from-file and the 2nd --from-file give the same key; give each key once"},
+		"a key that a literal has":             {namespacedFileIn("k=v", "k=a"), "the 1st --from-file and --from-literal give the same key; give each key once"},
+		"stdin twice":                          {namespacedFileIn("", "a=-", "b=-"), "--from-file is given a path of - more than once; stdin can be read once"},
+		"stdin from a terminal":                {fileIn{memberIn: namespacedFileIn("", "a=-").memberIn, words: []string{"a=-"}, terminal: true}, "--from-file reads stdin, which is a terminal; pipe the value on stdin or give a file"},
+		"a literal the command refuses":        {namespacedFileIn("pw="+fileCanary+",", "a=b"), "malformed --from-literal value"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -428,7 +428,7 @@ func TestCreateSecretFromFileNeverShowsTheValue(t *testing.T) {
 // kubectl create secret generic splits them. A path typed with a drive letter
 // or with backslashes has the last element as its key only on Windows, where
 // the backslash separates elements; elsewhere the whole word is the key and is
-// refused as a key a Secret cannot hold.
+// refused as a key that is not valid for a Secret.
 func TestSplitFileWord(t *testing.T) {
 	t.Parallel()
 	nested := filepath.Join("some", "dir", "tls.crt")
@@ -466,7 +466,7 @@ func TestSplitFileWord(t *testing.T) {
 				assert.Equal(t, fileWord{key: "tls.crt", path: word, position: 1}, got)
 				return
 			}
-			require.ErrorContains(t, err, "the 1st --from-file has a key that a Secret cannot hold")
+			require.ErrorContains(t, err, "the 1st --from-file has a key that is not valid for a Secret")
 			assert.NotContains(t, err.Error(), "certs")
 		})
 	}

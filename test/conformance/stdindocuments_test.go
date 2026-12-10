@@ -115,6 +115,8 @@ var stdinDocUseAllowlist = map[string]stdinDocUseEntry{
 		"internal/engine/provisioning/cloudcredwrite.go:cleanValue", stdinDocValue},
 	"internal/engine/projects/secretfile.go:createSecretCmd.readFiles": {1, "reads every --from-file file of create secret, stdin included", stdinDocTableTest,
 		"internal/engine/projects/secretfile.go:encodeValue", stdinDocValue},
+	"internal/engine/projects/secretenvfile.go:createSecretCmd.readEnvFiles": {1, "reads every --from-env-file file of create secret, stdin included", stdinDocTableTest,
+		"internal/engine/projects/secretenvfile.go:envFileData.add", stdinDocValue},
 }
 
 // stdinDocDeclAllowlist maps "<file>:<Type>.<Method>" to why a declaration of

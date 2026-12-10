@@ -35,12 +35,13 @@ type createSecretCmd struct {
 }
 
 // NewCreateSecret builds `create secret <name> [--from-literal k=v[,k=v...]]
-// [--from-file [key=]path]... [--type <t>]` (mutating) with two routing modes,
+// [--from-file [key=]path]... [--from-env-file path]... [--type <t>]`
+// (mutating) with two routing modes,
 // exactly one of which the flags select: --namespace (an ordinary namespaced
 // Secret on the target cluster) and --project (a project-scoped Secret,
 // written on the management cluster into the project's backing namespace -
 // Rancher's own GetProjectBackingNamespace fallback semantics). src reads the
-// files and stdin of --from-file.
+// files and stdin of --from-file and --from-env-file.
 func NewCreateSecret(clients engine.ClusterClientFactory, src engine.FileSource) runtime.Command {
 	return &createSecretCmd{clients: clients, src: src}
 }
@@ -56,11 +57,14 @@ func (createSecretCmd) Describe() runtime.Descriptor {
 			"--from-literal gives key=value pairs on the command line, separated by commas; a value with a comma is refused. " +
 			"--from-file [key=]path reads a value from a file and can be repeated. As in kubectl create secret generic, " +
 			"the key is the last element of the path when left out, a key and a path cannot contain \"=\" and the Secret keeps the bytes of the file as they are in data; " +
-			"unlike kubectl, a directory is refused, a comma is part of a path and --from-env-file does not exist. " +
+			"unlike kubectl, a directory is refused and a comma is part of a path. " +
 			"--from-file key=- reads stdin, once, with every UTF-8 byte order mark at its start dropped and a UTF-16 mark kept; stdin must not be a terminal or empty, and a path that names stdin, such as /dev/stdin, is read the same way. " +
 			"The preview warns of a file that starts with a UTF-8 or a UTF-16 byte order mark, and of stdin that starts with a UTF-16 mark. " +
 			"A file that is a terminal is refused, and so is a value of more than 1 MiB, the size limit of a Secret. " +
-			"A refusal names a --from-file argument by its position and never repeats its text: a pasted secret stays out of the error; a refusal of the server is shown as the server wrote it. " +
+			"--from-env-file path reads KEY=value lines as kubectl create secret generic does: a line is split at its first \"=\", the value keeps its quotes and trailing white space, and a blank line and a line that starts with # are skipped; it can be repeated, a key given twice is refused, and it cannot be combined with --from-file or --from-literal. " +
+			"Unlike kubectl, --from-env-file with a path of - reads stdin, once, with every UTF-8 byte order mark at its start dropped; a line with no \"=\" is refused, where kubectl reads the environment variable of that name; and a line of more than 64 KiB is read. " +
+			"The preview warns of a value in quotes, and of a file with no KEY=value line. " +
+			"A refusal says which --from-file or --from-env-file argument it is about by its position, and which line of an env file by its number, and never repeats their text: a pasted secret stays out of the error; a refusal of the server is shown as the server wrote it. " +
 			"The preview hides every value.",
 		Args: []runtime.ArgSpec{{Name: "name", Type: "string", Required: true}},
 		Flags: []runtime.ArgSpec{
@@ -69,12 +73,14 @@ func (createSecretCmd) Describe() runtime.Descriptor {
 			runtime.ProjectFlag(false, "create a project-scoped secret in this project's backing namespace; Rancher copies it into every namespace of the project (not with --namespace)"),
 			{Name: "from-literal", Type: "string", Once: true, Desc: "secret data as `key=value` pairs (comma-separated); give a credential with --from-file"},
 			{Name: flagFromFile, Type: "stringSlice", Secret: true, Desc: "a secret value read from a file, as `[key=]path`; key=- reads stdin once"},
+			{Name: flagFromEnvFile, Type: "stringSlice", Secret: true, Desc: "a file of KEY=value lines, given as `path`; a path of - reads stdin once"},
 			{Name: "type", Type: "string", Desc: "secret `type` (default Opaque)"},
 		},
 		Examples: []string{
 			"rancher create secret app-secret --namespace team-a --cluster c-x --from-literal key=v1,other=v2 --apply --yes",
 			"rancher create secret registry-auth --namespace tools --cluster c-x --type kubernetes.io/dockerconfigjson --from-file .dockerconfigjson=./config.json --apply --yes",
 			"rancher create secret shared-cred --project p-x --cluster c-x --from-file token=- --apply --yes < token.txt",
+			"rancher create secret app-env --namespace team-a --cluster c-x --from-env-file ./app.env --apply --yes",
 		},
 		Destructive: "true",
 		Auth:        true,
@@ -105,6 +111,10 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 		return safety.Effect{}, nil, ce
 	}
 
+	envWords, err := envFileWords(in, in.String("from-literal"))
+	if err != nil {
+		return safety.Effect{}, nil, err
+	}
 	var stringData map[string]any
 	if literal := in.String("from-literal"); literal != "" {
 		var err error
@@ -140,7 +150,7 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 		if err != nil {
 			return safety.Effect{}, nil, err
 		}
-		data, fileWarnings, err := c.readFiles(words)
+		data, fileWarnings, err := c.readValues(words, envWords)
 		if err != nil {
 			return safety.Effect{}, nil, err
 		}
@@ -187,7 +197,7 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
-	data, fileWarnings, err := c.readFiles(words)
+	data, fileWarnings, err := c.readValues(words, envWords)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -211,7 +221,8 @@ func (c createSecretCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 }
 
 // setSecretData puts the --from-literal pairs in the stringData field of obj
-// and the --from-file values in its data field, each only when it has a pair.
+// and the --from-file or --from-env-file values in its data field, each only
+// when it has a pair.
 func setSecretData(obj *unstructured.Unstructured, stringData, data map[string]any) {
 	if stringData != nil {
 		_ = unstructured.SetNestedMap(obj.Object, stringData, "stringData")

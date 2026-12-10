@@ -88,6 +88,7 @@ var surfaceConcepts = []surfaceConcept{
 	{"filename", "filename"},
 	{"for", "for"},
 	{"force", "force"},
+	{"from-env-file", "from-env-file"},
 	{"from-file", "from-file"},
 	{"from-helper", "from-helper"},
 	{"from-literal", "from-literal"},

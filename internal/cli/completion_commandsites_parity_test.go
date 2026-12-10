@@ -143,6 +143,8 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "create secret --from-file offers nothing for an empty value", words: []string{"create", "secret", "s", "--from-file"}, hits: map[string]int{}},
 		{name: "create secret --from-file offers nothing for a path", words: []string{"create", "secret", "s", "--from-file"}, cur: "./a", hits: map[string]int{}},
 		{name: "create secret --from-file offers nothing for a key and a path", words: []string{"create", "secret", "s", "--from-file"}, cur: "k=./a", hits: map[string]int{}},
+		{name: "create secret --from-env-file offers nothing for an empty value", words: []string{"create", "secret", "s", "--from-env-file"}, hits: map[string]int{}},
+		{name: "create secret --from-env-file offers nothing for a path", words: []string{"create", "secret", "s", "--from-env-file"}, cur: "./a", hits: map[string]int{}},
 		{name: "create cloud-credential --set of an inactive driver", words: []string{"create", "cloud-credential", "linode", "--set"}, hits: map[string]int{nodeDriversPath: 1}},
 		{name: "create cloud-credential --set before a driver", words: []string{"create", "cloud-credential", "--set"}, hits: map[string]int{}},
 		{name: "create cloud-credential --set with the network off", words: []string{"create", "cloud-credential", "amazonec2", "--set"}, noNet: true, hits: map[string]int{}},

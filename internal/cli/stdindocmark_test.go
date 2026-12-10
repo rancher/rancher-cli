@@ -218,6 +218,12 @@ func stdinDocRows() []stdinDocRow {
 		}
 		return cur
 	}
+	envValue := func(inside bool) string {
+		if inside {
+			return "x" + byteOrderMark + "y"
+		}
+		return "xy"
+	}
 	secretValue := func(inside bool) string {
 		tail := "z"
 		if inside {
@@ -387,6 +393,35 @@ func stdinDocRows() []stdinDocRow {
 				return stdinDocRun{received: map[string]any{"data.k": string(value)}}
 			},
 		},
+		{
+			flag:    "from-env-file",
+			command: "create secret",
+			document: func(inside bool) string {
+				return "A=1\r\nB=2\r\nC=" + envValue(inside) + "\r\n"
+			},
+			received: func(inside bool) map[string]any {
+				return map[string]any{"data.A": "1", "data.B": "2", "data.C": envValue(inside)}
+			},
+			empty: "is empty; pipe a non-empty file on stdin",
+			run: func(t *testing.T, stdin string) stdinDocRun {
+				t.Helper()
+				seen := &docSeen{}
+				secretServer(t, secretCreateStub(seen), secretBearer)
+				_, stderr, code := runWithStdin(t, []string{"-o", "json", "create", "secret", "s", "--cluster", "c-x", "--namespace", "d",
+					"--from-env-file", "-", "--apply", "--yes"}, stdin)
+				if code != 0 {
+					return stdinDocFailure(t, stderr, code)
+				}
+				received := map[string]any{}
+				for _, key := range []string{"A", "B", "C"} {
+					encoded, _ := dig(seen.committed(t), "data", key).(string)
+					value, err := base64.StdEncoding.DecodeString(encoded)
+					require.NoError(t, err)
+					received["data."+key] = string(value)
+				}
+				return stdinDocRun{received: received}
+			},
+		},
 	}
 }
 
@@ -394,7 +429,7 @@ func stdinDocRows() []stdinDocRow {
 // the built command tree whose description names stdin and whose name does not
 // end in -stdin has a row in the table of
 // TestEveryStdinDocumentDropsLeadingByteOrderMarks, that no row is stale, and
-// that the set of the flags is the four that read a document. The check is
+// that the set of the flags is the five that read a document. The check is
 // by flag name: a new command that reuses one of the names has a row already,
 // and the source scan of the readers covers it.
 func TestEveryStdinDocumentFlagHasAByteOrderMarkRow(t *testing.T) {
@@ -413,7 +448,7 @@ func TestEveryStdinDocumentFlagHasAByteOrderMarkRow(t *testing.T) {
 		rows[stdinDocKey(row.flag)] = true
 	}
 	assert.Empty(t, stdinDocGaps(descriptors, rows))
-	assert.Equal(t, []string{"filename", "from-file", "patch-file", "values"}, slices.Sorted(maps.Keys(rows)))
+	assert.Equal(t, []string{"filename", "from-env-file", "from-file", "patch-file", "values"}, slices.Sorted(maps.Keys(rows)))
 }
 
 // TestStdinDocGapsNamesAFlagWithNoRowAndARowWithNoFlag asserts that the gap

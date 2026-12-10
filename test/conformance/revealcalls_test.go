@@ -79,6 +79,11 @@ var revealCallSites = map[string]revealRow{
 	"internal/engine/projects/secretfile.go:encodeValue": {
 		"turns the bytes read from a file or stdin into the base64 text of the data field of a Secret; a read from stdin first drops the UTF-8 byte order marks at its start; it also says which byte order mark the bytes start with, if any; the preview warns of a file that has one, and of stdin that starts with a UTF-16 mark", "string, int, projects.byteOrderMark",
 		"the create of a Secret, whose preview and result hide data"},
+	"internal/engine/projects/secretenvfile.go:envFileWords": {
+		"the path of a --from-env-file argument, to open the file; it may be a pasted secret and no refusal repeats it", "[]projects.envFileWord, error", "none"},
+	"internal/engine/projects/secretenvfile.go:envFileData.add": {
+		"turns the text read from an env file or stdin into the base64 text of the data field of a Secret; a read from stdin first drops the UTF-8 byte order marks at its start; a refusal gives the position of the argument and the number of the line, and never repeats a path, a key, a value or a line", "error",
+		"the create of a Secret, whose preview and result hide data"},
 	"internal/engine/provisioning/cloudcredwrite.go:typedFieldName": {
 		"a typed field name that equals a field of the driver without regard to case is quoted in a refusal, as typed; it reveals only after EqualFoldString matched", "string, bool", "none"},
 }

@@ -60,7 +60,7 @@ migrating target for the legacy `server switch` command; `--profile` or
 |---|---|
 | `create project [id]` | Create a project with an id you give, or with an id Rancher generates when you pass `--display-name` and no id; optionally with a resource quota and default container resource limits; Rancher gives the creator the project's creator default roles - dry-run/apply |
 | `create namespace <name>` | Create a namespace, optionally inside a project from birth - dry-run/apply |
-| `create secret <name>` | Create a secret: bare namespaced, or project-scoped into the project's backing namespace; values from `--from-literal` pairs, or from files and stdin with `--from-file [key=]path` - dry-run/apply |
+| `create secret <name>` | Create a secret: bare namespaced, or project-scoped into the project's backing namespace; values from `--from-literal` pairs, or from files and stdin with `--from-file [key=]path`, or from `KEY=value` lines of a file or stdin with `--from-env-file path` - dry-run/apply |
 | `create resource -f <file\|->` | Create/apply a resource from a YAML manifest (file or stdin; every byte order mark at the start of the file or stdin is dropped); dry-run/apply |
 | `create token` | Create a server-side derived token (`ext.Token`), shown once - sensitive; dry-run/apply --yes |
 | `create kubeconfig` | Create a server-side, embedded, revocable kubeconfig (`ext.Kubeconfig`) to stdout, shown once - sensitive; dry-run/apply --yes |

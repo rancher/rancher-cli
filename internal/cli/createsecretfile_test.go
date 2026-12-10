@@ -125,7 +125,7 @@ func TestCreateSecretFromFileRefusesAFileItCannotRead(t *testing.T) {
 				assert.Equal(t, "VALIDATION", string(ce.Code))
 				want := "the 1st --from-file cannot be read"
 				if form == "with a path only" && !testfs.OnWindows() && strings.Contains(path, `\`) {
-					want = "the 1st --from-file has a key that a Secret cannot hold"
+					want = "the 1st --from-file has a key that is not valid for a Secret"
 				}
 				assert.Contains(t, ce.Message, want)
 				assertNoPathInRefusal(t, path, stdout, stderr)

@@ -42,13 +42,14 @@ type pathFlag struct {
 // pathFlags has one entry, under the flag's name, for each flag that reads a
 // file or names one.
 var pathFlags = map[string]pathFlag{
-	"filename":    {sweep: true, message: "--filename cannot be read: "},
-	"patch-file":  {sweep: true, message: "--patch-file cannot be read: "},
-	"values":      {sweep: true, message: "the 1st --values cannot be read: "},
-	"from-file":   {rows: "the rows of create secret, create cloud-credential and patch cloud-credential"},
-	"cacert":      {rows: "the rows of auth login, auth get-token and auth set-server-ca for a --cacert that is the canary"},
-	"cacerts":     {rows: "the row of token for a --cacerts that is the canary"},
-	"output-file": {unread: "the file is created for the output and never read"},
+	"filename":      {sweep: true, message: "--filename cannot be read: "},
+	"patch-file":    {sweep: true, message: "--patch-file cannot be read: "},
+	"values":        {sweep: true, message: "the 1st --values cannot be read: "},
+	"from-env-file": {rows: "the rows of create secret for a --from-env-file that is the canary"},
+	"from-file":     {rows: "the rows of create secret, create cloud-credential and patch cloud-credential"},
+	"cacert":        {rows: "the rows of auth login, auth get-token and auth set-server-ca for a --cacert that is the canary"},
+	"cacerts":       {rows: "the row of token for a --cacerts that is the canary"},
+	"output-file":   {unread: "the file is created for the output and never read"},
 }
 
 // pathPlaceholder matches the placeholder a flag's description puts in
@@ -152,7 +153,10 @@ func TestEveryFlagThatReadsAFileIsListedWithItsUnreadablePathRows(t *testing.T) 
 		typedPathGaps(with(runtime.Descriptor{Name: "create x"}, runtime.ArgSpec{Name: "bundle", Type: "string", Desc: "the CA `path`"}), pathFlags, rows), "a new flag whose description names a path")
 	assert.Equal(t, []string{"create x declares --from-file and has no row in secretRows for a path that is the canary and cannot be read"},
 		typedPathGaps(with(runtime.Descriptor{Name: "create x"}, runtime.ArgSpec{Name: "from-file", Type: "stringSlice"}), pathFlags, rows), "a new command with --from-file and no row")
-	assert.Equal(t, []string{"create secret declares --from-file and has no row in secretRows for a path that is the canary and cannot be read"},
+	assert.Equal(t, []string{
+		"create secret declares --from-env-file and has no row in secretRows for a path that is the canary and cannot be read",
+		"create secret declares --from-file and has no row in secretRows for a path that is the canary and cannot be read",
+	},
 		typedPathGaps(cmds, pathFlags, slices.DeleteFunc(slices.Clone(rows), func(r secretRow) bool {
 			return strings.HasPrefix(strings.Join(r.argv, " "), "create secret ") && strings.Contains(r.message, "cannot be read")
 		})), "create secret without its rows")

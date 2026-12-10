@@ -69,7 +69,10 @@ commands (the install location, which coding-agent harnesses call a scope); `--f
 `node drain` (kubectl drain); `--profile` names a profile, not kubectl's `--profile` (the profile to
 capture) or the `--profile` of `kubectl debug`; `--from-file` takes `<field>=<path>` on `create cloud-credential` and `patch
 cloud-credential` (the field of the credential) and `[key=]path` on `create secret` (the form of `kubectl create
-secret generic`), and `-` as the path reads stdin; `--user` on `get token` and `get management-token` is the id of the Rancher user whose
+secret generic`), and `-` as the path reads stdin; `--from-env-file` on `create secret` takes the line syntax of
+`kubectl create secret generic --from-env-file`, except that `-` as the path reads stdin, a line with no `=` is refused
+where kubectl reads the environment variable of that name, a value in quotes gets a warning, a line of more than 64 KiB is read, and
+stdin loses every UTF-8 byte order mark at its start where a file loses only the first; `--user` on `get token` and `get management-token` is the id of the Rancher user whose
 tokens the command lists. `--user` of the `token` command is a kubeconfig user name, as in kubectl; Rancher generates
 the name.
 
@@ -93,8 +96,8 @@ flag has a singular name; Helm's `--values` keeps its name. The test fails on a 
 repeatable flag: rule 11 makes the object an argument and refuses `--name`.
 
 Kept on purpose: `--from-file` on `create secret`, `create cloud-credential` and `patch cloud-credential` is repeatable and keeps the
-name of the flag of `kubectl create secret generic`; a comma in its value is part of a path, where kubectl splits
-the value at commas.
+name of the flag of `kubectl create secret generic`, and so does `--from-env-file` on `create secret`; a comma in
+their values is part of a path, where kubectl splits the value at commas.
 
 Checked by: `TestEveryListFlagIsRepeatable` (internal/cli/surfaceconventions_test.go)
 

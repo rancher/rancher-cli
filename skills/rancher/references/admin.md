@@ -88,6 +88,13 @@
   argument by its position, never its text, and what a file holds is in no
   refusal the CLI writes; a refusal of the server is shown as the server wrote
   it; the preview shows `<redacted>`.
+- An env file of `KEY=value` lines goes in `--from-env-file path` (a path of `-`
+  reads stdin, once); the flag can be repeated and takes the line syntax of
+  `kubectl create secret generic --from-env-file`. It cannot be combined with
+  `--from-file` or `--from-literal`. A line with no `=` is refused (kubectl
+  would read the environment variable of that name), a value in quotes keeps its quotes (the preview
+  warns), a key given twice is refused, and a refusal gives the position of the
+  argument and the number of the line, never a path, a key or a value.
 
 ### OIDC clients
 
