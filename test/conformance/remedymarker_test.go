@@ -1091,6 +1091,8 @@ var remedyExceptions = []remedyException{
 	{"internal/engine/projects/membership.go", remedyCheckWord, "internal error: project add-namespace ran without --project", false, "an internal error that names the command that is running", "project add-namespace"},
 	{"internal/engine/projects/move.go", remedyCheckWord, "internal error: project move-namespace ran without --project", false, "an internal error that names the command that is running", "project move-namespace"},
 	{"internal/engine/projects/move.go", remedyCheckWord, "%s is a Fleet namespace; project move-namespace does not move it", false, "a refusal that names the command that is running", "project move-namespace"},
+	{"internal/engine/projects/membership.go", remedyCheckWord, "%s is a Fleet namespace; project add-namespace does not add it", false, "a refusal that says which command is running", "project add-namespace"},
+	{"internal/engine/projects/namespace.go", remedyCheckWord, "%s is a Fleet namespace; create namespace --project does not add it to a project", false, "a refusal that says which command is running", "create namespace"},
 	{"internal/engine/resources/create.go", remedyCheckWord, "internal error: create resource read manifest %q and was then given %q", false, "an internal error that names the command that is running", "create resource"},
 	{"internal/commands/telemetrycmd/reset.go", remedyCheckWord, "telemetry reset is incomplete", false, "names the command that is running in its failure message", "telemetry reset"},
 	{"internal/commands/telemetrycmd/upload.go", remedyCheckWord, "telemetry upload has no sender in this run", false, "names the command that is running in its failure message", "telemetry upload"},

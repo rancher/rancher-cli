@@ -25,15 +25,21 @@
 
 - `project move-namespace <ns> --project <target> --cluster <c>` moves a
   namespace from its project to the target in one write; `project add-namespace`
-  refuses a namespace in another project and hints this command's `--dry-run`.
-  Relay the preview warnings before applying: Rancher then replaces the role
-  bindings of the old project's members and the copies of the old project's
-  project-scoped secrets with the target project's, and can create, change or
-  delete the namespace's ResourceQuota and create or change its LimitRange. A
-  namespace in no project is added; one already in the target is not changed
-  (exit 0). The command refuses a Fleet namespace (`fleet-local`,
-  `fleet-default`, `cattle-fleet-clusters-system`, or a namespace with the label
+  refuses a namespace in another project and hints this command's `--dry-run`,
+  except a Fleet namespace, which gets no hint. Relay the preview warnings
+  before applying: Rancher then replaces the role bindings of the old project's
+  members and the copies of the old project's project-scoped secrets with the
+  target project's, and can create, change or delete the namespace's
+  ResourceQuota and create or change its LimitRange. A namespace in no project
+  is added; one already in the target is not changed (exit 0). The command
+  refuses a Fleet namespace (`fleet-local`, `fleet-default`,
+  `cattle-fleet-clusters-system`, or a namespace with the label
   `fleet.cattle.io/managed` set to `"true"`).
+
+- `project add-namespace` refuses a Fleet namespace as the move does, also when
+  the namespace is in another project or already in the target project, and
+  `create namespace --project` refuses the names `fleet-local`, `fleet-default`
+  and `cattle-fleet-clusters-system`.
 
 - `project add-namespace` gives the same ResourceQuota and LimitRange preview
   warning as `project move-namespace`, and `create namespace --project` a

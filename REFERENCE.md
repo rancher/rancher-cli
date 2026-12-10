@@ -1152,8 +1152,14 @@ is not changed, and the command exits 0. The command refuses a Fleet namespace:
 `fleet-local`, `fleet-default`, `cattle-fleet-clusters-system`, or a namespace
 with the label `fleet.cattle.io/managed` set to `"true"`. `project
 add-namespace` refuses a namespace in another project and hints the move's
-`--dry-run`. To take a namespace out of its project, use `project
-remove-namespace`.
+`--dry-run`, except a Fleet namespace, which gets no hint. To take a namespace
+out of its project, use `project remove-namespace`.
+
+`project add-namespace` refuses a Fleet namespace as the move does, also when
+the namespace is in another project or already in the target project. `create
+namespace --project` refuses the names `fleet-local`, `fleet-default` and
+`cattle-fleet-clusters-system`. Both refuse with `VALIDATION` before any request
+that writes. `create namespace` without `--project` has no such check.
 
 The preview of `project add-namespace` warns of the ResourceQuota and
 LimitRange under the same conditions as the preview of a move, and warns of
