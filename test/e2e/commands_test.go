@@ -29,6 +29,8 @@ import (
 	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
+	clirt "github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/secret"
 	"github.com/rancher/rancher-cli/internal/token"
 	"github.com/rogpeppe/go-internal/testscript"
 	"github.com/stretchr/testify/assert"
@@ -69,6 +71,46 @@ func cmdJSONQuery(ts *testscript.TestScript, neg bool, args []string) {
 			ts.Fatalf("jsonquery %s %q: got %q, want anything but %q", file, path, got, want)
 		}
 		ts.Fatalf("jsonquery %s %q: got %q, want %q", file, path, got, want)
+	}
+}
+
+// cmdJSONSame asserts that two JSON documents (YAML with -yaml) have the same
+// value at each gjson path, and that every path selects a value in both:
+// jsonsame [-yaml] <file> <other-file> <gjson-path>...
+func cmdJSONSame(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("jsonsame does not support the ! prefix")
+	}
+	asYAML := false
+	if len(args) > 0 && args[0] == "-yaml" {
+		asYAML = true
+		args = args[1:]
+	}
+	if len(args) < 3 {
+		ts.Fatalf("usage: jsonsame [-yaml] <file> <other-file> <gjson-path>...")
+	}
+	docs := make([]string, 2)
+	for i, name := range args[:2] {
+		docs[i] = ts.ReadFile(name)
+		if asYAML {
+			j, err := yaml.YAMLToJSON([]byte(docs[i]))
+			if err != nil {
+				ts.Fatalf("jsonsame: converting %s from YAML: %v", name, err)
+			}
+			docs[i] = string(j)
+		}
+	}
+	for _, path := range args[2:] {
+		first, second := gjson.Get(docs[0], path), gjson.Get(docs[1], path)
+		if !first.Exists() {
+			ts.Fatalf("jsonsame %q: selects nothing in %s", path, args[0])
+		}
+		if !second.Exists() {
+			ts.Fatalf("jsonsame %q: selects nothing in %s", path, args[1])
+		}
+		if first.Raw != second.Raw {
+			ts.Fatalf("jsonsame %q: %s has %s, %s has %s", path, args[0], first.Raw, args[1], second.Raw)
+		}
 	}
 }
 
@@ -260,9 +302,12 @@ func runInlineScript(t *testing.T, script string) (string, bool) {
 			Dir: dir,
 			Cmds: map[string]func(*testscript.TestScript, bool, []string){
 				"jsonget":          cmdJSONGet,
+				"jsonsame":         cmdJSONSame,
 				"setenvfrom":       cmdSetenvFrom,
 				"waitobj":          cmdWaitObj,
 				"seedkubectllogin": cmdSeedKubectlLogin,
+				"seedprofilelogin": cmdSeedProfileLogin,
+				"seedlegacytoken":  cmdSeedLegacyToken,
 			},
 		})
 	}()
@@ -362,6 +407,162 @@ func TestSeedKubectlLoginRefusals(t *testing.T) {
 		})
 	}
 }
+
+// TestSeedProfileLoginRefusals asserts that the command refuses these calls
+// before it signs in or reads the rest of the environment: a call with the !
+// prefix, with no name, with two names, with an unknown option, and with a
+// credential store other than file. A ! line fails instead of passing without
+// asserting anything.
+func TestSeedProfileLoginRefusals(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{name: "negated", script: "! seedprofilelogin one\n", want: "seedprofilelogin does not support the ! prefix"},
+		{name: "without a name", script: "seedprofilelogin\n", want: "usage: seedprofilelogin [-default] <name>"},
+		{name: "default without a name", script: "seedprofilelogin -default\n", want: "usage: seedprofilelogin [-default] <name>"},
+		{name: "with two names", script: "seedprofilelogin one two\n", want: "usage: seedprofilelogin [-default] <name>"},
+		{name: "with an unknown option", script: "seedprofilelogin -other one\n", want: "usage: seedprofilelogin [-default] <name>"},
+		{name: "keychain store", script: "env RANCHER_CLI_CREDENTIAL_STORE=keychain\nseedprofilelogin one\n", want: "RANCHER_CLI_CREDENTIAL_STORE is \"keychain\", want file"},
+		{name: "store not set", script: "seedprofilelogin one\n", want: "RANCHER_CLI_CREDENTIAL_STORE is \"\", want file"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log, failed := runInlineScript(t, tc.script)
+			assert.True(t, failed, log)
+			assert.Contains(t, log, tc.want)
+		})
+	}
+}
+
+// TestSeedLegacyTokenRefusals asserts that the command refuses these calls
+// before it signs in or reads the rest of the environment: a call with the !
+// prefix, with any argument, and with a credential store other than file. A !
+// line fails instead of passing without asserting anything.
+func TestSeedLegacyTokenRefusals(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{name: "negated", script: "! seedlegacytoken\n", want: "seedlegacytoken does not support the ! prefix"},
+		{name: "with arguments", script: "seedlegacytoken testcluster\n", want: "usage: seedlegacytoken"},
+		{name: "keychain store", script: "env RANCHER_CLI_CREDENTIAL_STORE=keychain\nseedlegacytoken\n", want: "RANCHER_CLI_CREDENTIAL_STORE is \"keychain\", want file"},
+		{name: "store not set", script: "seedlegacytoken\n", want: "RANCHER_CLI_CREDENTIAL_STORE is \"\", want file"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log, failed := runInlineScript(t, tc.script)
+			assert.True(t, failed, log)
+			assert.Contains(t, log, tc.want)
+		})
+	}
+}
+
+// TestSeedsRefuseTheProcessCredentialStore asserts that each seed command
+// stops with an error that says to unset the variable when the process that
+// runs the tests has RANCHER_CLI_CREDENTIAL_STORE set to a value other than
+// file, although the script's own environment says file. It does not run in
+// parallel: it sets an environment variable of the process.
+func TestSeedsRefuseTheProcessCredentialStore(t *testing.T) {
+	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "keychain")
+	for _, seed := range []string{"seedkubectllogin", "seedprofilelogin one", "seedlegacytoken"} {
+		t.Run(seed, func(t *testing.T) {
+			log, failed := runInlineScript(t, "env RANCHER_CLI_CREDENTIAL_STORE=file\n"+seed+"\n")
+			assert.True(t, failed, log)
+			assert.Contains(t, log, "RANCHER_CLI_CREDENTIAL_STORE is \"keychain\" in the environment of the process that runs the tests; it must be unset or file")
+		})
+	}
+}
+
+// TestJSONSame asserts that jsonsame passes when every path has the same value
+// in both documents. It asserts that jsonsame fails when a value differs, when
+// a path selects nothing in either document, with the ! prefix and without
+// enough arguments.
+func TestJSONSame(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		script string
+		want   string
+	}{
+		{
+			name:   "the same values",
+			script: "jsonsame a.json b.json data.name data.list\n" + sameDocs,
+		},
+		{
+			name:   "the same values in YAML",
+			script: "jsonsame -yaml a.yaml b.yaml name list.0\n" + sameYAMLDocs,
+		},
+		{
+			name:   "a different value",
+			script: "jsonsame a.json b.json data.name data.other\n" + sameDocs,
+			want:   `jsonsame "data.other": a.json has "x", b.json has "y"`,
+		},
+		{
+			name:   "a different type",
+			script: "jsonsame a.json b.json data.count\n" + sameDocs,
+			want:   `jsonsame "data.count": a.json has 1, b.json has "1"`,
+		},
+		{
+			name:   "a path missing from the first",
+			script: "jsonsame a.json b.json data.onlyb\n" + sameDocs,
+			want:   `jsonsame "data.onlyb": selects nothing in a.json`,
+		},
+		{
+			name:   "a path missing from the second",
+			script: "jsonsame a.json b.json data.onlya\n" + sameDocs,
+			want:   `jsonsame "data.onlya": selects nothing in b.json`,
+		},
+		{
+			name:   "a path missing from both",
+			script: "jsonsame a.json b.json data.nothing\n" + sameDocs,
+			want:   `jsonsame "data.nothing": selects nothing in a.json`,
+		},
+		{
+			name:   "negated",
+			script: "! jsonsame a.json b.json data.name\n" + sameDocs,
+			want:   "jsonsame does not support the ! prefix",
+		},
+		{
+			name:   "no path",
+			script: "jsonsame a.json b.json\n" + sameDocs,
+			want:   "usage: jsonsame [-yaml] <file> <other-file> <gjson-path>...",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log, failed := runInlineScript(t, tc.script)
+			assert.Equal(t, tc.want != "", failed, log)
+			if tc.want != "" {
+				assert.Contains(t, log, tc.want)
+			}
+		})
+	}
+}
+
+const sameDocs = `
+-- a.json --
+{"data":{"name":"n","list":[1,2],"other":"x","count":1,"onlya":true}}
+-- b.json --
+{"data":{"name":"n","list":[1,2],"other":"y","count":"1","onlyb":true}}
+`
+
+const sameYAMLDocs = `
+-- a.yaml --
+name: n
+list:
+  - 1
+-- b.yaml --
+list: [1]
+name: n
+`
 
 // TestSetenvFromSetsTrimmedValue asserts the round trip the recovery scenario
 // depends on: what jsonget wrote is what later lines expand.
@@ -775,6 +976,23 @@ func (p *scriptedPrompter) NoInput() bool { return false }
 // parallel in this process; sync.OnceFunc makes it run once.
 var mockKeyring = sync.OnceFunc(keyring.MockInit)
 
+// seedCredentialStore stops the script unless RANCHER_CLI_CREDENTIAL_STORE is
+// file in the script's environment, and is unset or file in the environment of
+// the process that runs the tests. The code a seed runs also reads the variable
+// from that process, and another value there fails the seed with an error
+// about the config directory, although the script's own environment says file.
+// It returns the value in the script's environment.
+func seedCredentialStore(ts *testscript.TestScript, command string) string {
+	policy := ts.Getenv("RANCHER_CLI_CREDENTIAL_STORE")
+	if policy != "file" {
+		ts.Fatalf("%s: RANCHER_CLI_CREDENTIAL_STORE is %q, want file", command, policy)
+	}
+	if own := os.Getenv("RANCHER_CLI_CREDENTIAL_STORE"); own != "" && own != "file" {
+		ts.Fatalf("%s: RANCHER_CLI_CREDENTIAL_STORE is %q in the environment of the process that runs the tests; it must be unset or file. Unset it and run the tests again", command, own)
+	}
+	return policy
+}
+
 // cmdSeedKubectlLogin creates the kubectl login of this script's server
 // without a terminal: seedkubectllogin. It signs in with the local auth
 // provider as the facade's e2e-user, password e2e-pass, and records the
@@ -792,10 +1010,7 @@ func cmdSeedKubectlLogin(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("usage: seedkubectllogin")
 	}
 	mockKeyring()
-	policy := ts.Getenv("RANCHER_CLI_CREDENTIAL_STORE")
-	if policy != "file" {
-		ts.Fatalf("seedkubectllogin: RANCHER_CLI_CREDENTIAL_STORE is %q, want file", policy)
-	}
+	policy := seedCredentialStore(ts, "seedkubectllogin")
 
 	rawURL := ts.Getenv("TEST_RANCHER_URL")
 	caPEM := ts.Getenv("TEST_RANCHER_CACERT")
@@ -830,6 +1045,114 @@ func cmdSeedKubectlLogin(ts *testscript.TestScript, neg bool, args []string) {
 	}
 	if _, err := config.PersistLoginCredential(ctx, dir, persist); err != nil {
 		ts.Fatalf("seedkubectllogin: recording the login: %v", err)
+	}
+}
+
+// cmdSeedProfileLogin creates a profile for this script's server without a
+// terminal: seedprofilelogin [-default] <name>. It signs in with the local
+// auth provider as the facade's e2e-user, password e2e-pass. It then records
+// the login with the code that `auth login <name> --url ... --cacert ...` runs
+// for a profile that does not exist yet. The credential store is the one that
+// RANCHER_CLI_CREDENTIAL_STORE selects in the script's environment, and it must
+// be file: the command never opens the operating system's keychain.
+func cmdSeedProfileLogin(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("seedprofilelogin does not support the ! prefix")
+	}
+	makeDefault := len(args) > 0 && args[0] == "-default"
+	if makeDefault {
+		args = args[1:]
+	}
+	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		ts.Fatalf("usage: seedprofilelogin [-default] <name>")
+	}
+	name := args[0]
+	mockKeyring()
+	policy := seedCredentialStore(ts, "seedprofilelogin")
+
+	rawURL := ts.Getenv("TEST_RANCHER_URL")
+	caPEM := ts.Getenv("TEST_RANCHER_CACERT")
+	dir := ts.Getenv("RANCHER_CLI_CONFIG_DIR")
+	cfg, err := config.Load(config.FilePath(dir))
+	if err != nil {
+		ts.Fatalf("seedprofilelogin: %v", err)
+	}
+	client, err := httpx.New(httpx.Options{CACert: caPEM, Timeout: httpx.DefaultTimeout})
+	if err != nil {
+		ts.Fatalf("seedprofilelogin: %v", err)
+	}
+
+	ctx := context.Background() // testscript command callback: no *testing.T in scope
+	req := token.LoginRequest{Server: rawURL, AuthProvider: "localProvider", CAFlag: "--cacert", ResponseType: "json"}
+	cred, err := token.AcquireLoginCredential(ctx, client, req, 0, &scriptedPrompter{answers: []string{"e2e-user", "e2e-pass"}})
+	if err != nil {
+		ts.Fatalf("seedprofilelogin: signing in: %v", err)
+	}
+	persist, err := config.PersistLoginInput{
+		Name: name, CanonicalURL: config.CanonicalServerIdentity(rawURL), MakeDefault: makeDefault, OwnsEntry: true,
+		Provenance: cred.Provenance, TokenRef: cred.Ref, TokenUserID: cred.UserID, TokenAuthConfig: cred.AuthConfig,
+		TokenLoginName: cred.LoginName,
+		Bearer:         cred.Token, ExpiresAt: cred.ExpiresAt,
+		Policy: policy, ObservedDeclaration: cfg.CredentialStore,
+		Declaration:  config.DeclarationFor(cfg.CredentialStore, "", policy),
+		OpenStore:    config.OpenResolvedStore,
+		PendingTrust: &config.PendingTrust{CA: caPEM},
+	}.WithRecordableServerText()
+	if err != nil {
+		ts.Fatalf("seedprofilelogin: %v", err)
+	}
+	if _, err := config.PersistLoginCredential(ctx, dir, persist); err != nil {
+		ts.Fatalf("seedprofilelogin: recording the login: %v", err)
+	}
+}
+
+// legacyTokenInput is the input of the legacy token command: the flags it
+// reads, by name. Every other flag reads as unset.
+type legacyTokenInput map[string]string
+
+func (in legacyTokenInput) String(name string) string { return in[name] }
+
+func (in legacyTokenInput) Bool(string) bool { return false }
+
+func (in legacyTokenInput) Strings(string) []string { return nil }
+
+func (in legacyTokenInput) Secrets(string) []secret.Value { return nil }
+
+func (in legacyTokenInput) IsSet(name string) bool { _, ok := in[name]; return ok }
+
+func (in legacyTokenInput) Args() []string { return nil }
+
+// cmdSeedLegacyToken caches the v3 token of the legacy `rancher token`
+// command without a terminal: seedlegacytoken. It runs that command in this
+// process against this script's server, with --user testcluster (the cache
+// slot key; the slot is legacy:testcluster) and the local auth provider. It
+// answers the sign-in prompts as the facade's e2e-user with password e2e-pass.
+// The command itself writes the cache record. The credential store is file:
+// the command never opens the operating system's keychain.
+func cmdSeedLegacyToken(ts *testscript.TestScript, neg bool, args []string) {
+	if neg {
+		ts.Fatalf("seedlegacytoken does not support the ! prefix")
+	}
+	if len(args) != 0 {
+		ts.Fatalf("usage: seedlegacytoken")
+	}
+	mockKeyring()
+	seedCredentialStore(ts, "seedlegacytoken")
+
+	dir := ts.Getenv("RANCHER_CLI_CONFIG_DIR")
+	in := legacyTokenInput{
+		"server":        ts.Getenv("TEST_RANCHER_URL"),
+		"user":          "testcluster",
+		"cacerts":       ts.Getenv("TEST_RANCHER_CACERT"),
+		"auth-provider": "localProvider",
+	}
+	cmd, ok := token.NewLegacyTokenCommand(dir, config.NewFileStore(dir), nil).(clirt.ReadCommand)
+	if !ok {
+		ts.Fatalf("seedlegacytoken: the legacy token command needs a plan to run, and this command runs it without one")
+	}
+	ctx := context.Background() // testscript command callback: no *testing.T in scope
+	if _, err := cmd.Execute(ctx, in, &scriptedPrompter{answers: []string{"e2e-user", "e2e-pass"}}); err != nil {
+		ts.Fatalf("seedlegacytoken: %v", err)
 	}
 }
 

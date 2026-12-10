@@ -1,0 +1,174 @@
+# seedprofilelogin creates the same profiles as a sign-in on a terminal, next to
+# the kubectl login of seedkubectllogin. auth list-profiles, auth status and
+# config.yaml show the same user, provenance, auth config, token reference
+# kind, saved CA, default profile and credential store for both.
+# Prompts need a real pty; see auth-login-local.txtar.
+[!unix] skip 'ttyin (real pty) is unix-only'
+env RANCHER_CLI_CREDENTIAL_STORE=file
+
+# Sign-ins on a terminal, with token reuse on.
+exec rancher config set-token-reuse on -o json
+ttyin -stdin creds.txt
+exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name plugin --auth-provider localProvider
+ttyin -stdin creds.txt
+exec rancher auth login one --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
+ttyin -stdin creds.txt
+exec rancher auth login two --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider --default
+exec rancher auth list-profiles -o json
+cp stdout signed-in.json
+exec rancher auth status one -o json
+cp stdout signed-in-status.json
+cp $RANCHER_CLI_CONFIG_DIR/config.yaml signed-in.yaml
+cp $RANCHER_CLI_CONFIG_DIR/credentials.yaml signed-in-credentials.yaml
+
+# The seeded logins, in another directory.
+env RANCHER_CLI_CONFIG_DIR=$WORK/seeded-config
+exec rancher config set-token-reuse on -o json
+seedkubectllogin
+seedprofilelogin one
+seedprofilelogin -default two
+exec rancher auth list-profiles -o json
+cp stdout seeded.json
+exec rancher auth status one -o json
+cp stdout seeded-status.json
+cp $RANCHER_CLI_CONFIG_DIR/config.yaml seeded.yaml
+cp $RANCHER_CLI_CONFIG_DIR/credentials.yaml seeded-credentials.yaml
+
+# Both directories have the same values. The token names, the times and the
+# directory differ.
+jsonsame signed-in.json seeded.json kind data.defaultProfile 'data.profiles.#' data.profiles.0.name data.profiles.0.url data.profiles.0.user.id data.profiles.0.user.name data.profiles.0.credential.source data.profiles.0.credential.provenance data.profiles.0.credential.authConfig data.profiles.0.credential.tokenRef.kind data.profiles.1.name data.profiles.1.url data.profiles.1.user.id data.profiles.1.user.name data.profiles.1.credential.source data.profiles.1.credential.provenance data.profiles.1.credential.authConfig data.profiles.1.credential.tokenRef.kind 'data.pluginLogins.#' data.pluginLogins.0.url data.pluginLogins.0.user data.pluginLogins.0.credential.provenance data.pluginLogins.0.credential.authConfig data.pluginLogins.0.credential.tokenRef.kind
+jsonsame signed-in-status.json seeded-status.json kind data.ok data.server data.user.id data.user.name data.credential.source data.credential.provenance data.credential.authConfig data.credential.tokenRef.kind data.credentialStore.policy data.token.kind data.token.provider
+jsonsame -yaml signed-in.yaml seeded.yaml credentialStore tokenReuse defaultProfile 'pluginLogins.exec-login-*.ca' profiles.one.url profiles.one.ca profiles.one.user.id profiles.one.user.name profiles.one.provenance profiles.one.authConfig profiles.one.tokenRef.kind profiles.two.url profiles.two.ca profiles.two.user.id profiles.two.user.name profiles.two.provenance profiles.two.authConfig profiles.two.tokenRef.kind
+
+# The same values in both.
+jsonquery signed-in.json kind ProfileList
+jsonquery signed-in.json data.defaultProfile two
+jsonquery signed-in.json 'data.profiles.#' 2
+jsonquery signed-in.json data.profiles.0.name one
+jsonquery signed-in.json data.profiles.0.url $TEST_RANCHER_URL
+jsonquery signed-in.json data.profiles.0.user.id user-e2e
+jsonquery signed-in.json data.profiles.0.user.name e2e-user
+jsonquery signed-in.json data.profiles.0.credential.source stored
+jsonquery signed-in.json data.profiles.0.credential.provenance derived
+jsonquery signed-in.json data.profiles.0.credential.authConfig local
+jsonquery signed-in.json data.profiles.0.credential.tokenRef.kind ext
+! jsonquery signed-in.json data.profiles.0.credential.tokenRef.name ''
+! jsonquery signed-in.json data.profiles.0.credential.expiresAt ''
+jsonquery signed-in.json data.profiles.1.name two
+jsonquery signed-in.json data.profiles.1.url $TEST_RANCHER_URL
+jsonquery signed-in.json data.profiles.1.user.id user-e2e
+jsonquery signed-in.json data.profiles.1.user.name e2e-user
+jsonquery signed-in.json data.profiles.1.credential.source stored
+jsonquery signed-in.json data.profiles.1.credential.provenance derived
+jsonquery signed-in.json data.profiles.1.credential.authConfig local
+jsonquery signed-in.json data.profiles.1.credential.tokenRef.kind ext
+! jsonquery signed-in.json data.profiles.1.credential.tokenRef.name ''
+! jsonquery signed-in.json data.profiles.1.credential.expiresAt ''
+jsonquery signed-in.json 'data.pluginLogins.#' 1
+jsonquery signed-in.json data.pluginLogins.0.url $TEST_RANCHER_URL
+jsonquery signed-in.json 'data.pluginLogins.0.user|@ugly' '{"kind":"user","id":"user-e2e","name":null}'
+jsonquery signed-in.json data.pluginLogins.0.credential.provenance execLogin
+jsonquery signed-in.json data.pluginLogins.0.credential.authConfig local
+jsonquery signed-in.json data.pluginLogins.0.credential.tokenRef.kind ext
+jsonquery signed-in-status.json kind AuthCheck
+jsonquery signed-in-status.json data.ok true
+jsonquery signed-in-status.json data.server one
+jsonquery signed-in-status.json data.user.id user-e2e
+jsonquery signed-in-status.json data.user.name e2e-user
+jsonquery signed-in-status.json data.credential.source stored
+jsonquery signed-in-status.json data.credential.provenance derived
+jsonquery signed-in-status.json data.credential.authConfig local
+jsonquery signed-in-status.json data.credential.tokenRef.kind ext
+jsonquery signed-in-status.json data.credentialStore.policy file
+jsonquery signed-in-status.json data.token.kind derived
+jsonquery signed-in-status.json data.token.provider local
+jsonquery -yaml signed-in.yaml credentialStore file
+jsonquery -yaml signed-in.yaml tokenReuse true
+jsonquery -yaml signed-in.yaml defaultProfile two
+jsonquery -yaml signed-in.yaml 'pluginLogins.exec-login-*.ca' $TEST_RANCHER_CACERT
+jsonquery -yaml signed-in.yaml profiles.one.url $TEST_RANCHER_URL
+jsonquery -yaml signed-in.yaml profiles.one.ca $TEST_RANCHER_CACERT
+jsonquery -yaml signed-in.yaml profiles.one.user.id user-e2e
+jsonquery -yaml signed-in.yaml profiles.one.user.name e2e-user
+jsonquery -yaml signed-in.yaml profiles.one.provenance derived
+jsonquery -yaml signed-in.yaml profiles.one.authConfig local
+jsonquery -yaml signed-in.yaml profiles.one.tokenRef.kind ext
+jsonquery -yaml signed-in.yaml profiles.two.url $TEST_RANCHER_URL
+jsonquery -yaml signed-in.yaml profiles.two.ca $TEST_RANCHER_CACERT
+jsonquery -yaml signed-in.yaml profiles.two.user.id user-e2e
+jsonquery -yaml signed-in.yaml profiles.two.user.name e2e-user
+jsonquery -yaml signed-in.yaml profiles.two.provenance derived
+jsonquery -yaml signed-in.yaml profiles.two.authConfig local
+jsonquery -yaml signed-in.yaml profiles.two.tokenRef.kind ext
+exists signed-in-credentials.yaml
+! jsonquery -yaml signed-in-credentials.yaml 'pluginLogins.exec-login-*' ''
+! jsonquery -yaml signed-in-credentials.yaml profiles.one ''
+! jsonquery -yaml signed-in-credentials.yaml profiles.two ''
+
+jsonquery seeded.json kind ProfileList
+jsonquery seeded.json data.defaultProfile two
+jsonquery seeded.json 'data.profiles.#' 2
+jsonquery seeded.json data.profiles.0.name one
+jsonquery seeded.json data.profiles.0.url $TEST_RANCHER_URL
+jsonquery seeded.json data.profiles.0.user.id user-e2e
+jsonquery seeded.json data.profiles.0.user.name e2e-user
+jsonquery seeded.json data.profiles.0.credential.source stored
+jsonquery seeded.json data.profiles.0.credential.provenance derived
+jsonquery seeded.json data.profiles.0.credential.authConfig local
+jsonquery seeded.json data.profiles.0.credential.tokenRef.kind ext
+! jsonquery seeded.json data.profiles.0.credential.tokenRef.name ''
+! jsonquery seeded.json data.profiles.0.credential.expiresAt ''
+jsonquery seeded.json data.profiles.1.name two
+jsonquery seeded.json data.profiles.1.url $TEST_RANCHER_URL
+jsonquery seeded.json data.profiles.1.user.id user-e2e
+jsonquery seeded.json data.profiles.1.user.name e2e-user
+jsonquery seeded.json data.profiles.1.credential.source stored
+jsonquery seeded.json data.profiles.1.credential.provenance derived
+jsonquery seeded.json data.profiles.1.credential.authConfig local
+jsonquery seeded.json data.profiles.1.credential.tokenRef.kind ext
+! jsonquery seeded.json data.profiles.1.credential.tokenRef.name ''
+! jsonquery seeded.json data.profiles.1.credential.expiresAt ''
+jsonquery seeded.json 'data.pluginLogins.#' 1
+jsonquery seeded.json data.pluginLogins.0.url $TEST_RANCHER_URL
+jsonquery seeded.json 'data.pluginLogins.0.user|@ugly' '{"kind":"user","id":"user-e2e","name":null}'
+jsonquery seeded.json data.pluginLogins.0.credential.provenance execLogin
+jsonquery seeded.json data.pluginLogins.0.credential.authConfig local
+jsonquery seeded.json data.pluginLogins.0.credential.tokenRef.kind ext
+jsonquery seeded-status.json kind AuthCheck
+jsonquery seeded-status.json data.ok true
+jsonquery seeded-status.json data.server one
+jsonquery seeded-status.json data.user.id user-e2e
+jsonquery seeded-status.json data.user.name e2e-user
+jsonquery seeded-status.json data.credential.source stored
+jsonquery seeded-status.json data.credential.provenance derived
+jsonquery seeded-status.json data.credential.authConfig local
+jsonquery seeded-status.json data.credential.tokenRef.kind ext
+jsonquery seeded-status.json data.credentialStore.policy file
+jsonquery seeded-status.json data.token.kind derived
+jsonquery seeded-status.json data.token.provider local
+jsonquery -yaml seeded.yaml credentialStore file
+jsonquery -yaml seeded.yaml tokenReuse true
+jsonquery -yaml seeded.yaml defaultProfile two
+jsonquery -yaml seeded.yaml 'pluginLogins.exec-login-*.ca' $TEST_RANCHER_CACERT
+jsonquery -yaml seeded.yaml profiles.one.url $TEST_RANCHER_URL
+jsonquery -yaml seeded.yaml profiles.one.ca $TEST_RANCHER_CACERT
+jsonquery -yaml seeded.yaml profiles.one.user.id user-e2e
+jsonquery -yaml seeded.yaml profiles.one.user.name e2e-user
+jsonquery -yaml seeded.yaml profiles.one.provenance derived
+jsonquery -yaml seeded.yaml profiles.one.authConfig local
+jsonquery -yaml seeded.yaml profiles.one.tokenRef.kind ext
+jsonquery -yaml seeded.yaml profiles.two.url $TEST_RANCHER_URL
+jsonquery -yaml seeded.yaml profiles.two.ca $TEST_RANCHER_CACERT
+jsonquery -yaml seeded.yaml profiles.two.user.id user-e2e
+jsonquery -yaml seeded.yaml profiles.two.user.name e2e-user
+jsonquery -yaml seeded.yaml profiles.two.provenance derived
+jsonquery -yaml seeded.yaml profiles.two.authConfig local
+jsonquery -yaml seeded.yaml profiles.two.tokenRef.kind ext
+exists seeded-credentials.yaml
+! jsonquery -yaml seeded-credentials.yaml 'pluginLogins.exec-login-*' ''
+! jsonquery -yaml seeded-credentials.yaml profiles.one ''
+! jsonquery -yaml seeded-credentials.yaml profiles.two ''
+
+-- creds.txt --
+e2e-user
+e2e-pass

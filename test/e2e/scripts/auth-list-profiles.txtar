@@ -2,21 +2,17 @@
 # plugin sign-in leaves, from config.yaml alone, each with the user it
 # records: the login name the server reported for a profile's sign-in, none
 # for the kubectl login. auth status <name> checks the named profile while
-# the default is the other. Prompts need a real pty; see
-# auth-login-local.txtar. Assert data.* only, never warnings.* (the
-# server-version Setting is a shared singleton auth-min-version.txtar
-# patches concurrently).
-[!unix] skip 'ttyin (real pty) is unix-only'
+# the default is the other. seedkubectllogin and seedprofilelogin create the
+# logins. kubectl-login-seed.txtar and profile-login-seed.txtar compare them
+# with a sign-in on a terminal. Assert data.* only, never warnings.* (the
+# server-version Setting is a shared singleton auth-min-version.txtar patches
+# concurrently).
 env RANCHER_CLI_CREDENTIAL_STORE=file
 
 exec rancher config set-token-reuse on -o json
-ttyin -stdin creds.txt
-exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name plugin --auth-provider localProvider
-
-ttyin -stdin creds.txt
-exec rancher auth login one --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider
-ttyin -stdin creds.txt
-exec rancher auth login two --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider localProvider --default
+seedkubectllogin
+seedprofilelogin one
+seedprofilelogin -default two
 
 exec rancher auth list-profiles -o json
 jsonquery stdout kind ProfileList
@@ -37,7 +33,3 @@ jsonquery stdout data.server one
 jsonquery stdout data.user.id user-e2e
 jsonquery stdout data.user.name e2e-user
 jsonquery stdout data.credential.source stored
-
--- creds.txt --
-e2e-user
-e2e-pass

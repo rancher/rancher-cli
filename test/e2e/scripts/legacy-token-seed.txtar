@@ -1,0 +1,117 @@
+# The v3 token that seedlegacytoken caches equals the one a sign-in on a
+# terminal through `rancher token` leaves: the same cache slot name, record
+# fields, token reference kind and config.yaml values, and auth delete-token
+# revokes either one the same way.
+# Prompts need a real pty; see auth-login-local.txtar.
+[!unix] skip 'ttyin (real pty) is unix-only'
+env RANCHER_CLI_CREDENTIAL_STORE=file
+
+# A sign-in on a terminal.
+mkdir $RANCHER_CLI_CONFIG_DIR
+exec sh -c 'printf "version: 2\nprofiles:\n  prod:\n    url: %s\n" "$1" > "$RANCHER_CLI_CONFIG_DIR/config.yaml"' sh $TEST_RANCHER_URL
+exec rancher auth set-server-ca prod --cacert $TEST_RANCHER_CACERT -o json
+ttyin -stdin creds.txt
+exec rancher token --server $TEST_RANCHER_URL --user testcluster --cacerts $TEST_RANCHER_CACERT --auth-provider localProvider
+jsonquery stdout kind ExecCredential
+! jsonquery stdout status.token ''
+exec rancher auth list-tokens -o json
+cp stdout signed-in.json
+cp $RANCHER_CLI_CONFIG_DIR/token-cache.yaml signed-in-cache.yaml
+cp $RANCHER_CLI_CONFIG_DIR/config.yaml signed-in.yaml
+jsonget signed-in.json data.0.tokenRef.name signed-in-token.txt
+setenvfrom SIGNED_IN_TOKEN signed-in-token.txt
+
+# The seeded token, in another directory.
+env RANCHER_CLI_CONFIG_DIR=$WORK/seeded-config
+mkdir $RANCHER_CLI_CONFIG_DIR
+exec sh -c 'printf "version: 2\nprofiles:\n  prod:\n    url: %s\n" "$1" > "$RANCHER_CLI_CONFIG_DIR/config.yaml"' sh $TEST_RANCHER_URL
+exec rancher auth set-server-ca prod --cacert $TEST_RANCHER_CACERT -o json
+seedlegacytoken
+exec rancher auth list-tokens -o json
+cp stdout seeded.json
+cp $RANCHER_CLI_CONFIG_DIR/token-cache.yaml seeded-cache.yaml
+cp $RANCHER_CLI_CONFIG_DIR/config.yaml seeded.yaml
+jsonget seeded.json data.0.tokenRef.name seeded-token.txt
+setenvfrom SEEDED_TOKEN seeded-token.txt
+
+# Both directories have the same values. The token, its name, the times and
+# the directory differ.
+jsonsame signed-in.json seeded.json kind 'data.#' data.0.name data.0.server data.0.tokenRef.kind data.0.inUse
+jsonsame -yaml signed-in-cache.yaml seeded-cache.yaml 'legacy:testcluster*.version' 'legacy:testcluster*.name' 'legacy:testcluster*.kind' 'legacy:testcluster*.server' 'legacy:testcluster*.tokenRef.kind' 'legacy:testcluster*.entries' 'legacy:testcluster*.tokenReuse'
+jsonsame -yaml signed-in.yaml seeded.yaml version profiles.prod.url profiles.prod.ca
+
+# The same values in both.
+jsonquery signed-in.json kind TokenList
+jsonquery signed-in.json 'data.#' 1
+jsonquery signed-in.json data.0.name legacy:testcluster
+jsonquery signed-in.json data.0.server $TEST_RANCHER_URL
+jsonquery signed-in.json data.0.tokenRef.kind v3
+! jsonquery signed-in.json data.0.tokenRef.name ''
+! jsonquery signed-in.json data.0.expiry ''
+jsonquery signed-in.json data.0.inUse true
+jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.version' 2
+jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.name' legacy:testcluster
+jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.kind' server
+jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.server' $TEST_RANCHER_URL
+jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.tokenRef.kind' v3
+! jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.tokenRef.name' ''
+! jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.token' ''
+! jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.dir' ''
+! jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.expiry' ''
+jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.entries.#' 0
+jsonquery -yaml signed-in-cache.yaml 'legacy:testcluster*.tokenReuse' false
+jsonquery -yaml signed-in.yaml version 2
+jsonquery -yaml signed-in.yaml profiles.prod.url $TEST_RANCHER_URL
+jsonquery -yaml signed-in.yaml profiles.prod.ca $TEST_RANCHER_CACERT
+jsonquery -yaml signed-in.yaml credentialStore ''
+jsonquery -yaml signed-in.yaml tokenReuse ''
+jsonquery -yaml signed-in.yaml defaultProfile ''
+
+jsonquery seeded.json kind TokenList
+jsonquery seeded.json 'data.#' 1
+jsonquery seeded.json data.0.name legacy:testcluster
+jsonquery seeded.json data.0.server $TEST_RANCHER_URL
+jsonquery seeded.json data.0.tokenRef.kind v3
+! jsonquery seeded.json data.0.tokenRef.name ''
+! jsonquery seeded.json data.0.expiry ''
+jsonquery seeded.json data.0.inUse true
+jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.version' 2
+jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.name' legacy:testcluster
+jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.kind' server
+jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.server' $TEST_RANCHER_URL
+jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.tokenRef.kind' v3
+! jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.tokenRef.name' ''
+! jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.token' ''
+! jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.dir' ''
+! jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.expiry' ''
+jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.entries.#' 0
+jsonquery -yaml seeded-cache.yaml 'legacy:testcluster*.tokenReuse' false
+jsonquery -yaml seeded.yaml version 2
+jsonquery -yaml seeded.yaml profiles.prod.url $TEST_RANCHER_URL
+jsonquery -yaml seeded.yaml profiles.prod.ca $TEST_RANCHER_CACERT
+jsonquery -yaml seeded.yaml credentialStore ''
+jsonquery -yaml seeded.yaml tokenReuse ''
+jsonquery -yaml seeded.yaml defaultProfile ''
+
+# auth delete-token --all revokes the v3 token of each directory.
+exec rancher auth delete-token --all -o json
+cp stdout seeded-deleted.json
+jsonquery seeded-deleted.json 'data.deleted.#' 1
+jsonquery seeded-deleted.json 'data.revoked.#' 1
+jsonquery seeded-deleted.json data.revoked.0.ref.kind v3
+jsonquery seeded-deleted.json data.revoked.0.ref.name $SEEDED_TOKEN
+jsonquery seeded-deleted.json data.revoked.0.source cache
+jsonquery seeded-deleted.json 'data.notRevoked.#' 0
+env RANCHER_CLI_CONFIG_DIR=$WORK/rancher-config
+exec rancher auth delete-token --all -o json
+cp stdout signed-in-deleted.json
+jsonquery signed-in-deleted.json 'data.deleted.#' 1
+jsonquery signed-in-deleted.json 'data.revoked.#' 1
+jsonquery signed-in-deleted.json data.revoked.0.ref.kind v3
+jsonquery signed-in-deleted.json data.revoked.0.ref.name $SIGNED_IN_TOKEN
+jsonquery signed-in-deleted.json data.revoked.0.source cache
+jsonquery signed-in-deleted.json 'data.notRevoked.#' 0
+
+-- creds.txt --
+e2e-user
+e2e-pass
