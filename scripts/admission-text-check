@@ -5,13 +5,20 @@ set -euo pipefail
 # internal/clierr/admission.go are still written by Kubernetes. The CLI
 # reports a 403 whose text is one of those texts as VALIDATION (or a retryable
 # GENERIC) and not as RBAC; when a Kubernetes release rewords one, the CLI
-# reports that 403 as RBAC again and no unit test fails.
+# reports that 403 as RBAC again and no unit test fails. The same applies to the
+# 409 texts of uidConflictWords in internal/clierr/admission.go: the CLI reports
+# a 409 with those words as a uid conflict; when a Kubernetes release rewords
+# one, the CLI reports that 409 as a resourceVersion race.
 #
 # test/conformance/testdata/admission-words.json (the words file) lists, for
 # each text of the list, the fixed words its matcher needs and the module and
 # directory whose Go code writes the text. Where Kubernetes writes one text in
 # more than one form, the words file lists each form as a variant, with its own
-# words. For each edition and each text, this script parses the non-test .go
+# words. test/conformance/testdata/uid-conflict-words.json (the conflict words
+# file) has the same shape for the entries of uidConflictWords: its rows are the
+# 409 texts. The script reads both files as one list of texts and checks every
+# text the same way; an id may appear in one file only. For each edition and
+# each text, this script parses the non-test .go
 # files under that directory, recursively, with go/parser and looks for one
 # string literal (or one concatenation of string literals) that has all the
 # words of a variant, in order, in the same literal. Comments and _test.go files
@@ -65,6 +72,8 @@ set -euo pipefail
 #       present, must equal the version the go.mod file has.
 #   ADMISSION_TEXT_CHECK_WORDS_FILE    the path of a words file read in place
 #       of test/conformance/testdata/admission-words.json.
+#   ADMISSION_TEXT_CHECK_UID_CONFLICT_WORDS_FILE  the path of a conflict words
+#       file read in place of test/conformance/testdata/uid-conflict-words.json.
 #   ADMISSION_TEXT_CHECK_BINARY        the absolute path of the compiled check
 #       program. When a file is there, the script runs it as it is, without
 #       building the program and without checking that it matches this script.
@@ -77,14 +86,18 @@ set -euo pipefail
 # words file problem, with the step named. A run that checks no text, no module
 # or no edition exits 1.
 #
-# The check searches only for the words the words file lists. The tests in
+# The check searches only for the words the two files have. The tests in
 # test/conformance show that each listed word is needed and that no other word
 # of the example message in a row is. A word a matcher needs that no example
 # message shows (a rare form of a text) is found only by reading the matchers
-# in internal/clierr/admission.go.
+# in internal/clierr/admission.go. For the conflict words file, a test reads
+# uidConflictWords in internal/clierr/admission.go and fails unless the rows of
+# the conflict words file and the entries of uidConflictWords have the same
+# words.
 
 cd "$(dirname "$0")/.."
 WORDS="test/conformance/testdata/admission-words.json"
+CONFLICT_WORDS="test/conformance/testdata/uid-conflict-words.json"
 GOLDEN="internal/cli/testdata/rancher-api-fields.golden.json"
 
 work=$(mktemp -d)
@@ -142,6 +155,7 @@ const (
 	envGoModDir        = "ADMISSION_TEXT_CHECK_GOMOD_DIR"
 	envModulesFile     = "ADMISSION_TEXT_CHECK_MODULES_FILE"
 	envWordsFile       = "ADMISSION_TEXT_CHECK_WORDS_FILE"
+	envConflictWords   = "ADMISSION_TEXT_CHECK_UID_CONFLICT_WORDS_FILE"
 	failureLineFormat  = "error: admission text %s (%s %s@%s): no string literal under %s has the words %s in this order"
 	goldenEditionError = "the golden %s has no entry for the edition %s"
 )
@@ -195,14 +209,17 @@ func fatalf(format string, args ...any) {
 }
 
 func main() {
-	if len(os.Args) != 4 {
-		fatalf("usage: check <words file> <golden file> <resolve directory>")
+	if len(os.Args) != 5 {
+		fatalf("usage: check <words file> <golden file> <resolve directory> <conflict words file>")
 	}
-	wordsPath, goldenPath, resolveDir := os.Args[1], os.Args[2], os.Args[3]
+	wordsPath, goldenPath, resolveDir, conflictPath := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
 	if v := os.Getenv(envWordsFile); v != "" {
 		wordsPath = v
 	}
-	words := readWords(wordsPath)
+	if v := os.Getenv(envConflictWords); v != "" {
+		conflictPath = v
+	}
+	words := mergeWords(wordsPath, readWords(wordsPath), conflictPath, readWords(conflictPath))
 	golden := readGolden(goldenPath)
 	goModDir := os.Getenv(envGoModDir)
 	hook := readModulesHook(os.Getenv(envModulesFile))
@@ -361,6 +378,27 @@ func readWords(path string) wordsFile {
 		}
 	}
 	return w
+}
+
+// mergeWords returns the modules and texts of both words files as one list. A
+// text id in both files stops the program.
+func mergeWords(path string, words wordsFile, otherPath string, other wordsFile) wordsFile {
+	seen := map[string]bool{}
+	for _, t := range words.Texts {
+		seen[t.ID] = true
+	}
+	for _, t := range other.Texts {
+		if seen[t.ID] {
+			fatalf("the text %s is in both the words file %s and the conflict words file %s", t.ID, path, otherPath)
+		}
+	}
+	for _, module := range other.Modules {
+		if !slices.Contains(words.Modules, module) {
+			words.Modules = append(words.Modules, module)
+		}
+	}
+	words.Texts = append(words.Texts, other.Texts...)
+	return words
 }
 
 // checkGoModDir stops the program when the go.mod directory has no .mod file or
@@ -679,4 +717,4 @@ if [ ! -e "$program" ]; then
   (cd "$work/check" && run "building the check program" go build -o "$program" .)
 fi
 
-"$program" "$WORDS" "$GOLDEN" "$work/resolve"
+"$program" "$WORDS" "$GOLDEN" "$work/resolve" "$CONFLICT_WORDS"

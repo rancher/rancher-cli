@@ -301,6 +301,15 @@ func webhookDenial(text string) bool {
 // be fulfilled on <resource> "<name>": <text>`; the words of an entry are found
 // in order anywhere in the message. A 409 on an update or a delete with any
 // other text, including every resourceVersion race, is not in the list.
+//
+// k8s.io/apiserver writes every entry. The weekly make admission-text-check
+// looks for the words of each entry, together and in order, in one string
+// literal of that module, at the versions it checks for the admission texts.
+// The other modules that write these texts, which the comments below mention,
+// are not checked. A test compares
+// test/conformance/testdata/uid-conflict-words.json with this list: when an
+// entry here is changed, added or removed, the test fails until that file has
+// the same words.
 var uidConflictWords = [][]string{
 	// A PUT whose body has a different uid from the stored object's, and a
 	// delete with a uid precondition checked by the store. The storage error

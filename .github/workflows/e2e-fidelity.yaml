@@ -91,10 +91,12 @@ jobs:
 
   # Checks that the words of every admission text in
   # internal/clierr/admission.go are written in the Kubernetes modules
-  # (k8s.io/apiserver, k8s.io/kubernetes, k8s.io/pod-security-admission) at
-  # the versions the Rancher commit of each pinned Rancher image requires and
-  # at the versions in this repository's go.mod. It needs the Go module proxy
-  # and runs here, not on every pull request.
+  # (k8s.io/apiserver, k8s.io/kubernetes, k8s.io/pod-security-admission), and
+  # that the words of every entry of uidConflictWords in the same file are
+  # written in k8s.io/apiserver, at the versions the Rancher commit of each
+  # pinned Rancher image requires and at the versions in this repository's
+  # go.mod. It needs the Go module proxy and runs here, not on every pull
+  # request.
   admission-text-check:
     runs-on: ubuntu-latest
     timeout-minutes: 30

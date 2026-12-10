@@ -1,0 +1,40 @@
+{
+  "modules": [
+    "k8s.io/apiserver"
+  ],
+  "texts": [
+    {
+      "id": "uid-in-precondition",
+      "module": "k8s.io/apiserver",
+      "dir": "pkg/storage",
+      "variants": [
+        {
+          "sample": "Precondition failed: UID in precondition: 8b7f1c2e, UID in object meta: 3d94a0b6",
+          "words": ["UID in precondition: ", ", UID in object meta: "]
+        }
+      ]
+    },
+    {
+      "id": "uid-precondition-does-not-match",
+      "module": "k8s.io/apiserver",
+      "dir": "pkg/registry/rest",
+      "variants": [
+        {
+          "sample": "the UID in the precondition (8b7f1c2e) does not match the UID in record (3d94a0b6). The object might have been deleted and then recreated",
+          "words": ["the UID in the precondition (", ") does not match the UID in record ("]
+        }
+      ]
+    },
+    {
+      "id": "uid-mismatch-no-object",
+      "module": "k8s.io/apiserver",
+      "dir": "pkg/endpoints/handlers",
+      "variants": [
+        {
+          "sample": "uid mismatch: the provided object specified uid 8b7f1c2e, and no existing object was found",
+          "words": ["uid mismatch: the provided object specified uid ", ", and no existing object was found"]
+        }
+      ]
+    }
+  ]
+}

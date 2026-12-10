@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -43,10 +44,25 @@ type admissionCheckRun struct {
 	exit           int
 }
 
+// readCheckedWords returns the modules and rows of the words file and of the
+// conflict words file as the script reads them, one list.
+func readCheckedWords(t *testing.T) admissionWords {
+	t.Helper()
+	words := readAdmissionWords(t)
+	conflicts := readUIDConflictWords(t)
+	for _, module := range conflicts.Modules {
+		if !slices.Contains(words.Modules, module) {
+			words.Modules = append(words.Modules, module)
+		}
+	}
+	words.Texts = slices.Concat(words.Texts, conflicts.Texts)
+	return words
+}
+
 func newAdmissionCheckSetup(t *testing.T, bin string, editions ...string) *admissionCheckSetup {
 	t.Helper()
 	testfs.SkipOnWindows(t, posixOnlyReason)
-	s := &admissionCheckSetup{t: t, bin: bin, root: t.TempDir(), words: readAdmissionWords(t), editions: editions}
+	s := &admissionCheckSetup{t: t, bin: bin, root: t.TempDir(), words: readCheckedWords(t), editions: editions}
 	for _, edition := range editions {
 		for _, text := range s.words.Texts {
 			for i, v := range text.Variants {
@@ -312,6 +328,16 @@ func admissionCheckSearch(t *testing.T, bin string) {
 		assert.NotContains(t, res.stderr, "(community ")
 	})
 
+	t.Run("a word changed in the literal of a uid conflict text", func(t *testing.T) {
+		t.Parallel()
+		s := newAdmissionCheckSetup(t, bin, "community", "prime")
+		s.replaceVariant("prime", "uid-in-precondition", 0, "package p\n\nvar s = \"Precondition failed: uid in precondition: %s, UID in object meta: %s\"\n")
+		res := s.runWithVersions()
+		assert.Equal(t, 1, res.exit)
+		assert.Contains(t, res.stderr, `admission text uid-in-precondition (prime k8s.io/apiserver@v0.35.6): no string literal under pkg/storage has the words "UID in precondition: " | ", UID in object meta: " in this order`)
+		assert.NotContains(t, res.stderr, "(community ")
+	})
+
 	t.Run("every failure is listed", func(t *testing.T) {
 		t.Parallel()
 		s := newAdmissionCheckSetup(t, bin, "community", "prime")
@@ -549,6 +575,85 @@ func admissionCheckInputs(t *testing.T, bin string) {
 		res := s.run("ADMISSION_TEXT_CHECK_MODULES_FILE=" + s.modulesFile(false))
 		assert.Equal(t, 1, res.exit)
 		assert.Contains(t, res.stderr, "has no version for k8s.io/apiserver of the edition community")
+	})
+
+	t.Run("the conflict words file is unreadable", func(t *testing.T) {
+		t.Parallel()
+		s := newAdmissionCheckSetup(t, bin, "community")
+		path := filepath.Join(t.TempDir(), "missing.json")
+		res := s.runWithVersions("ADMISSION_TEXT_CHECK_UID_CONFLICT_WORDS_FILE=" + path)
+		assert.Equal(t, 1, res.exit)
+		assert.Contains(t, res.stderr, "reading the words file "+path)
+		assert.Empty(t, linesWithPrefix(res.stdout, "checked "))
+	})
+
+	t.Run("a text id is in both words files", func(t *testing.T) {
+		t.Parallel()
+		s := newAdmissionCheckSetup(t, bin, "community")
+		w := readUIDConflictWords(t)
+		w.Texts[0].ID = readAdmissionWords(t).Texts[0].ID
+		path := s.writeJSON("conflicts.json", w)
+		res := s.runWithVersions("ADMISSION_TEXT_CHECK_UID_CONFLICT_WORDS_FILE=" + path)
+		assert.Equal(t, 1, res.exit)
+		assert.Contains(t, res.stderr, "the text "+w.Texts[0].ID+" is in both the words file ")
+		assert.Empty(t, linesWithPrefix(res.stdout, "checked "))
+	})
+
+	t.Run("a text of the conflict words file has a module that is not listed", func(t *testing.T) {
+		t.Parallel()
+		s := newAdmissionCheckSetup(t, bin, "community")
+		w := readUIDConflictWords(t)
+		w.Texts[0].Module = "k8s.io/unknown"
+		path := s.writeJSON("conflicts.json", w)
+		res := s.runWithVersions("ADMISSION_TEXT_CHECK_UID_CONFLICT_WORDS_FILE=" + path)
+		assert.Equal(t, 1, res.exit)
+		assert.Contains(t, res.stderr, path)
+		assert.Contains(t, res.stderr, "is not in its modules list")
+	})
+
+	t.Run("the conflict words file is empty", func(t *testing.T) {
+		t.Parallel()
+		s := newAdmissionCheckSetup(t, bin, "community")
+		path := filepath.Join(t.TempDir(), "empty.json")
+		require.NoError(t, os.WriteFile(path, nil, 0o644))
+		res := s.runWithVersions("ADMISSION_TEXT_CHECK_UID_CONFLICT_WORDS_FILE=" + path)
+		assert.Equal(t, 1, res.exit)
+		assert.Contains(t, res.stderr, path)
+		assert.Contains(t, res.stderr, "is empty")
+		assert.Empty(t, linesWithPrefix(res.stdout, "checked "))
+	})
+
+	t.Run("the conflict words file has no texts", func(t *testing.T) {
+		t.Parallel()
+		s := newAdmissionCheckSetup(t, bin, "community")
+		w := readUIDConflictWords(t)
+		w.Texts = []admissionWordsText{}
+		path := s.writeJSON("conflicts.json", w)
+		res := s.runWithVersions("ADMISSION_TEXT_CHECK_UID_CONFLICT_WORDS_FILE=" + path)
+		assert.Equal(t, 1, res.exit)
+		assert.Contains(t, res.stderr, path)
+		assert.Contains(t, res.stderr, "lists no texts")
+		assert.Empty(t, linesWithPrefix(res.stdout, "checked "))
+	})
+
+	t.Run("a module only the conflict words file has is resolved and searched", func(t *testing.T) {
+		t.Parallel()
+		s := newAdmissionCheckSetup(t, bin, "community")
+		w := readAdmissionWords(t)
+		w.Modules = slices.DeleteFunc(w.Modules, func(module string) bool { return module == "k8s.io/apiserver" })
+		w.Texts = slices.DeleteFunc(w.Texts, func(text admissionWordsText) bool { return text.Module == "k8s.io/apiserver" })
+		require.NotEmpty(t, w.Texts)
+		path := s.writeJSON("words.json", w)
+
+		res := s.runWithVersions("ADMISSION_TEXT_CHECK_WORDS_FILE=" + path)
+		require.Zero(t, res.exit, "%s", res.stderr)
+		assert.Contains(t, res.stdout, "resolved community k8s.io/apiserver@v0.36.5\n")
+		assert.Contains(t, res.stdout, "ok community k8s.io/apiserver@v0.36.5\n")
+
+		s.replaceVariant("community", "uid-in-precondition", 0, "package p\n\nvar s = \"x\"\n")
+		res = s.runWithVersions("ADMISSION_TEXT_CHECK_WORDS_FILE=" + path)
+		assert.Equal(t, 1, res.exit)
+		assert.Contains(t, res.stderr, "admission text uid-in-precondition (community k8s.io/apiserver@v0.36.5)")
 	})
 
 	words := func(t *testing.T, mutate func(w *admissionWords)) string {

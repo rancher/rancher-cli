@@ -82,7 +82,13 @@ type admissionWordsSample struct {
 
 func readAdmissionWords(t *testing.T) admissionWords {
 	t.Helper()
-	data, err := os.ReadFile(filepath.FromSlash(admissionWordsFile))
+	return readWordsFile(t, admissionWordsFile)
+}
+
+// readWordsFile reads a words file of scripts/admission-text-check.
+func readWordsFile(t *testing.T, name string) admissionWords {
+	t.Helper()
+	data, err := os.ReadFile(filepath.FromSlash(name))
 	require.NoError(t, err)
 	var words admissionWords
 	dec := json.NewDecoder(bytes.NewReader(data))
