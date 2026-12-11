@@ -22,9 +22,15 @@ const handleKindListMinimum = 3
 // each Markdown file has. A list in a file with no row here, or a different
 // count, fails the check: a new list needs a row here, and a list that was
 // reworded or cut below handleKindListMinimum kinds is found missing.
+//
+// The REFERENCE.md paragraph about live completion is one of the lists. A kind
+// with a Handle and no live completion source makes this check want it in
+// that paragraph, and the check of that paragraph (internal/cli) wants it out.
+// The two disagree about it; the fix is another wording that both accept,
+// stated in both.
 var handleKindLists = map[string]int{
 	"COMMANDS.md":                         1,
-	"REFERENCE.md":                        2,
+	"REFERENCE.md":                        3,
 	"skills/rancher/SKILL.md":             1,
 	"skills/rancher/references/errors.md": 1,
 }

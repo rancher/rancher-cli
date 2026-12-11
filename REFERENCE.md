@@ -966,15 +966,18 @@ positional names), project names, namespaces, pods, deployments, and nodes from
 the Rancher API. `rancher config set-completion --network=true` prints a note on
 which completions work with your credential store or `RANCHER_CLI_TOKEN`.
 
-User, role template, global role and node driver ids complete as well. A user,
-project, cluster, role template, global role or node driver id is offered with a
-description when the object has a display name or, for a user, a username. Where
-the shell shows descriptions, it shows one beside the id: a user's username and
-display name (`u-abc12`, `alice (Alice Smith)`), the display name for the
-others. The value inserted is always the id. A username or display name that
-completion offers as a value carries no description. A description is cut to 56
-characters; control and invisible characters in it are dropped or shown as a
-space.
+Ids of these kinds complete as the argument of `get`, and of `patch` and
+`delete` where the kind allows them: `user`, `project`, `roletemplate`,
+`globalrole`, `nodedriver`, `authconfig` and `management-node`. `project` and
+`management-node` ids need `--cluster` typed first. An id of one of these kinds,
+or of a cluster, is offered with a description when the object has a display
+name, a username (for a user) or a node name (for a management node). Where the
+shell shows descriptions, it shows one beside the id: a user's username and
+display name (`u-abc12`, `alice (Alice Smith)`), the node name of a management
+node, the display name for the others. The value inserted is always the id. A
+username or display name that completion offers as a value carries no
+description. A description is cut to 56 characters; control and invisible
+characters in it are dropped or shown as a space.
 
 `grant --role` completion leaves out role templates whose `locked` field is true
 and, at global scope, global roles that inherit a locked role template or one
