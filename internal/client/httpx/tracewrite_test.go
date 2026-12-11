@@ -264,11 +264,14 @@ func TestACallStoppedWhileItsBodyFailsCountsAsNotSent(t *testing.T) {
 }
 
 // blockMidBody is a request body that gives its first part, closes started,
-// and then blocks until release is closed before it gives the rest.
+// and then closes blocked and blocks until release is closed before it gives
+// the rest. blocked is closed when the request body is asked for its second
+// part, so the write of the request has not ended.
 type blockMidBody struct {
 	parts   [2][]byte
 	i       int
 	started chan struct{}
+	blocked chan struct{}
 	release chan struct{}
 }
 
@@ -280,6 +283,7 @@ func (b *blockMidBody) Read(p []byte) (int, error) {
 		close(b.started)
 		return n, nil
 	case 1:
+		close(b.blocked)
 		<-b.release
 		b.i++
 		return copy(p, b.parts[1]), nil
@@ -294,6 +298,7 @@ func newBlockMidBody(t *testing.T) (*blockMidBody, func()) {
 	b := &blockMidBody{
 		parts:   [2][]byte{[]byte(`{"a":"first-part",`), []byte(`"b":"second-part"}`)},
 		started: make(chan struct{}),
+		blocked: make(chan struct{}),
 		release: make(chan struct{}),
 	}
 	release := sync.OnceFunc(func() { close(b.release) })
@@ -352,7 +357,9 @@ func TestAnHTTP1CallStoppedWhileItsBodyBlocksCountsAsNotSent(t *testing.T) {
 // still blocks, the request counts as sent although the server does not get
 // the whole body: the headers were written and the write of the request had
 // not ended. The function reports sent and the error tells the user to read
-// the object first.
+// the object first. The stop comes after the request body blocks on its
+// second part; before that the stop can close the connection ahead of the
+// first body write, which ends the write of the request with an error.
 func TestAStopAfterAnHTTP1ResponseThatCameBeforeTheBodyCountsAsSent(t *testing.T) {
 	t.Parallel()
 	got := make(chan int, 1)
@@ -383,6 +390,11 @@ func TestAStopAfterAnHTTP1ResponseThatCameBeforeTheBodyCountsAsSent(t *testing.T
 	first := make([]byte, len("partial"))
 	_, err = io.ReadFull(resp.Body, first)
 	require.NoError(t, err)
+	select {
+	case <-body.blocked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request body did not block on its second part")
+	}
 	stop()
 	_, err = io.ReadAll(resp.Body)
 	require.ErrorIs(t, err, context.Canceled)

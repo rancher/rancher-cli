@@ -812,7 +812,9 @@ func TestFaultTraceRefusals(t *testing.T) {
 	// signalRun starts the script with a program that waits on its stdin,
 	// sends the signal to the script once the file ready exists, and returns
 	// the script's exit status and output, the write end of the program's
-	// stdin and the log directory.
+	// stdin and the log directory. The program must write the file ready once
+	// it runs: the signal is sent only after that, so it reaches a script whose
+	// program, and every process between them, already started.
 	signalRun := func(t *testing.T, pathDir, ready string, sig syscall.Signal, program string) (int, string, *os.File, string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -853,9 +855,11 @@ func TestFaultTraceRefusals(t *testing.T) {
 			ready := filepath.Join(t.TempDir(), "ready")
 			// A stand-in strace that ignores the four signals, as strace does
 			// while it traces, and leaves every condition of a repeat in place.
-			body := `trap '' HUP INT QUIT TERM; echo '` + ptraceError + `' >&2; : >"$log"; echo up >'` + ready + `'; "$@"`
+			// The program, not the stand-in, writes ready, so the signal comes
+			// after the stand-in started the wrapper.
+			body := `trap '' HUP INT QUIT TERM; echo '` + ptraceError + `' >&2; : >"$log"; "$@"`
 			stub := retryStub(t, body, body)
-			code, out, stdinW, logDir := signalRun(t, stub, ready, c.sig, "read -r x")
+			code, out, stdinW, logDir := signalRun(t, stub, ready, c.sig, "echo up >'"+ready+"'; read -r x")
 			assert.Equal(t, 128+int(c.sig), code, out)
 			assert.Equal(t, "1", attempts(t, stub), out)
 			assert.Contains(t, out, ptraceError, "strace's stderr is printed")
