@@ -581,7 +581,7 @@ func TestBudgetAndCancellation(t *testing.T) {
 		d, rep, err := x.run(x.req(DeleteForLogout, "prod"))
 		require.NoError(t, err)
 		assert.False(t, d.Cancelled(), "a run that only ran out of budget was not interrupted")
-		assert.Equal(t, "failed", notRevoked(t, rep, ct.Ref.Name).Reason, "the hanging request spends the budget")
+		assert.Equal(t, "unknown", notRevoked(t, rep, ct.Ref.Name).Reason, "the hanging request spends the budget, after it was sent")
 		var reasons []string
 		for _, n := range rep.NotRevoked {
 			reasons = append(reasons, n.Reason)

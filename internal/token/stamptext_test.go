@@ -39,13 +39,17 @@ func TestTheLastAttemptOfARetiredTokenShowsAnErrorTextThatCannotBeRecordedCut(t 
 		fail func(*http.Request) (*http.Response, error)
 		// whole is true when the last attempt is the error text as it was.
 		whole bool
+		// words say what became of the token: the request of a certificate
+		// failure was not sent, and a 500 with no Kubernetes Status may
+		// follow a delete the server applied.
+		words string
 	}{
 		{name: "a certificate with 99 names", fail: func(*http.Request) (*http.Response, error) {
 			return nil, hostnameFailure(manyNamesCertificate(), "prod.example.test")
-		}},
+		}, words: "it could not be revoked"},
 		{name: "a short error", fail: func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody}, nil
-		}, whole: true},
+		}, whole: true, words: "it may not have been revoked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -79,7 +83,7 @@ func TestTheLastAttemptOfARetiredTokenShowsAnErrorTextThatCannotBeRecordedCut(t 
 			assert.Equal(t, want, recs[0].LastAttempt.Error)
 			assert.True(t, config.RecordableServerText(recs[0].LastAttempt.Error))
 			warnings := strings.Join(rep.Warnings, "\n")
-			assert.Contains(t, warnings, "it could not be revoked ("+want+")", "the warning shows the error text as the last attempt does")
+			assert.Contains(t, warnings, tc.words+" ("+want+")", "the warning shows the error text as the last attempt does")
 			if !tc.whole {
 				assert.NotContains(t, warnings, uncut)
 				assert.Less(t, len(warnings), 2000, "the warning has the whole error text")

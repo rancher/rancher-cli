@@ -254,13 +254,18 @@ func revokedClause(subject string, ref *TokenRef, out RevokeOutcome) string {
 	if e := shownOutcome(out).Error; e != "" {
 		cause = " (" + e + ")"
 	}
+	words := " could not be revoked"
+	if out.Result == ResultUnknown {
+		// The delete may have been applied.
+		words = " may not have been revoked"
+	}
 	if !config.RecordableServerText(ref.Name) {
-		return subject + " could not be revoked" + cause + "; " + nameNotRecordable(*ref)
+		return subject + words + cause + "; " + nameNotRecordable(*ref)
 	}
 	if ref.Kind == TokenKindV3 {
-		return subject + " could not be revoked" + cause + "; " + v3AdminRemedy(*ref, "")
+		return subject + words + cause + "; " + v3AdminRemedy(*ref, "")
 	}
-	return clierr.Text(subject+" could not be revoked"+cause, clierr.Lead("; revoke it with: "), clierr.Revoke(*ref))
+	return clierr.Text(subject+words+cause, clierr.Lead("; revoke it with: "), clierr.Revoke(*ref))
 }
 
 // nameNotRecordable says how to find a token whose name fails

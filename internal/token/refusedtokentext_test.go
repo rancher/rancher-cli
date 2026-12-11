@@ -17,9 +17,10 @@ import (
 	"github.com/rancher/rancher-cli/internal/testrancher"
 )
 
-// failDeletes wraps h so that every DELETE fails: with a 500 response, or, with
-// closeConnection set, with no response, which puts the request's URL into the
-// error of the client.
+// failDeletes wraps h so that every DELETE fails: with a 500 response that is
+// a Kubernetes Status (the server deleted nothing), or, with closeConnection
+// set, with no response, which puts the request's URL into the error of the
+// client and leaves the result of the delete unknown.
 func failDeletes(closeConnection bool) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,9 +34,28 @@ func failDeletes(closeConnection bool) func(http.Handler) http.Handler {
 				}
 				return
 			}
-			http.Error(w, "unavailable", http.StatusInternalServerError)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"the delete failed","reason":"InternalError","code":500}`))
 		})
 	}
+}
+
+// revokeResultOf is the result failDeletes leaves: unknown when the delete got
+// no response, failed when it got the Status.
+func revokeResultOf(closeConnection bool) RevokeResult {
+	if closeConnection {
+		return ResultUnknown
+	}
+	return ResultFailed
+}
+
+// notRevokedText is the words a message gives the token failDeletes leaves.
+func notRevokedText(closeConnection bool) string {
+	if closeConnection {
+		return "may not have been revoked"
+	}
+	return "could not be revoked"
 }
 
 // assertErrorSmallerThan asserts err, rendered as kubectl gets it (text), as
@@ -95,7 +115,7 @@ func TestAFailedLoginShowsNoTokenNameOrExpiryThatCannotBeRecorded(t *testing.T) 
 				assert.Nil(t, d.DerivedToken.Ref, "the login credential's name fails config.RecordableServerText")
 				require.NotNil(t, d.DerivedToken.Cleanup)
 				assert.Nil(t, d.DerivedToken.Cleanup.Ref)
-				assert.Equal(t, ResultFailed, d.DerivedToken.Cleanup.Result)
+				assert.Equal(t, revokeResultOf(tc.closeConnection), d.DerivedToken.Cleanup.Result)
 				assert.True(t, d.DerivedToken.Marked)
 				assert.Contains(t, d.Recovery, "[op:"+d.OperationMarker+"]", "the marker finds the token")
 			}
@@ -235,7 +255,7 @@ func TestARefusedSignInShowsNoUserIDTokenNameOrExpiryThatCannotBeRecorded(t *tes
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
 			assert.True(t, strings.HasPrefix(msg, "the sign-in was made as Rancher user "+config.ShownServerText(longID)+", and "), msg)
-			assert.Contains(t, msg, "could not be revoked")
+			assert.Contains(t, msg, notRevokedText(tc.closeConnection))
 			if tc.answer.name == "" {
 				assert.Contains(t, msg, "can delete it from a directory signed in as user "+config.ShownServerText(longID))
 				assert.Equal(t, tc.shownExpiry != "", strings.Contains(msg, "; or it expires at "+tc.shownExpiry), msg)
@@ -267,7 +287,7 @@ func TestARefusedStoredLoginShowsNoTokenNameThatCannotBeRecorded(t *testing.T) {
 			_, err := x.executeWith(authCall{cluster: "c-test", name: "prod", userID: "user-alice"})
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			assert.Contains(t, msg, "the token created from it could not be revoked")
+			assert.Contains(t, msg, "the token created from it "+notRevokedText(closeConnection))
 			assert.Contains(t, msg, "; its name is "+config.ShownServerText(long)+"; find it with: rancher get tokens")
 			assertErrorSmallerThan(t, err, long)
 			d, ok := ce.Details.(directWaitDetails)
@@ -276,7 +296,7 @@ func TestARefusedStoredLoginShowsNoTokenNameThatCannotBeRecorded(t *testing.T) {
 			assert.Nil(t, d.Fate.Ref)
 			require.NotNil(t, d.Fate.Cleanup)
 			assert.Nil(t, d.Fate.Cleanup.Ref)
-			assert.Equal(t, ResultFailed, d.Fate.Cleanup.Result)
+			assert.Equal(t, revokeResultOf(closeConnection), d.Fate.Cleanup.Result)
 		})
 	}
 }

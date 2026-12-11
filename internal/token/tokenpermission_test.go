@@ -284,8 +284,8 @@ func forbiddenEntries() []forbiddenEntry {
 		}
 	}
 	return []forbiddenEntry{
-		{name: "auth login", functions: []string{"FailAcquireAgain"}, text: acquire("prod")},
-		{name: "plugin login", functions: []string{"FailAcquireAgain"}, text: acquire(config.ExecLoginPrefix + "r.example.com")},
+		{name: "auth login", functions: []string{"failAcquire"}, text: acquire("prod")},
+		{name: "plugin login", functions: []string{"failAcquire"}, text: acquire(config.ExecLoginPrefix + "r.example.com")},
 		{name: "sign-in over ext", functions: []string{"unscopedCreateRefusal"}, text: signIn(testrancher.Options{DerivedCreateStatus: http.StatusForbidden}, true)},
 		{name: "sign-in over Norman", functions: []string{"unscopedCreateRefusal", "signInTokenError"},
 			text: signIn(testrancher.Options{Legacy: true, V3TokenCreate: true, V3CreateStatus: http.StatusForbidden}, false)},

@@ -104,7 +104,9 @@ and `auth delete-profile <name>` leave the cluster tokens kubectl got by signing
 in on its own, which belong to no profile or kubectl login, and list their keys in
 `leftCache`, with the `rancher auth delete-token` command for each. Their data carries
 `revoked` and `notRevoked`; the exit code is 0 whenever the local deletes
-succeed, so read `notRevoked`. A Ctrl-C or termination signal that stops
+succeed, so read `notRevoked`; a token with reason `unknown` may already be
+gone, since its delete got no response that says what the server did. A
+Ctrl-C or termination signal that stops
 the local delete, or leaves a token unreached, ends the command with
 `INTERRUPTED` (exit 130) and both lists in the error's details
 (`auth delete-profile` keeps the profile or kubectl login; run it again to

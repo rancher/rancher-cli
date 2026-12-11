@@ -24,7 +24,9 @@ type TokenRef struct {
 func (r TokenRef) String() string { return string(r.Kind) + "/" + r.Name }
 
 // CreateOutcome classifies what a token create left on the server, as far
-// as the client can tell. Only a deterministic 4xx proves absence.
+// as the client can tell. A request that was not sent whole, and a response
+// that says the server applied nothing, prove absence; a request that was
+// sent and got no response that says what the server did is unknown.
 type CreateOutcome string
 
 const (
@@ -44,6 +46,12 @@ const (
 	ResultFailed        RevokeResult = "failed"
 	ResultNotAttempted  RevokeResult = "notAttempted"
 	ResultNotApplicable RevokeResult = "notApplicable"
+	// ResultUnknown is a delete whose request was sent and whose response does
+	// not say whether the server deleted the token: none arrived, or a 502, a
+	// 504, or a 500 or 503 whose body is not a Kubernetes Status. It is also a
+	// delete with the token's own bearer that got 401 after a logout with such
+	// a result: the logout may have deleted the token.
+	ResultUnknown RevokeResult = "unknown"
 )
 
 // RevokeOutcome records one revocation attempt.
@@ -63,6 +71,13 @@ type RevokeOutcome struct {
 	// server's certificate, nil otherwise; never serialized. Error keeps the
 	// request's own text.
 	TLSError *Error `json:"-"`
+	// Sent is true when the DELETE request was sent whole, as
+	// httpx.TraceWrite reports it; never serialized.
+	Sent bool `json:"-"`
+	// LogoutUnknown is true when the logout of a v3 token revoked with its own
+	// bearer was sent and its response does not say whether the server
+	// deleted the token, as ResultUnknown reads a response; never serialized.
+	LogoutUnknown bool `json:"-"`
 }
 
 // Provenance says who created a login credential and therefore who may
@@ -438,9 +453,12 @@ func fateLine(noun DetailPart, f *TokenFate) DetailLine {
 	// Every cleanup result the payload carries is rendered: a notAttempted
 	// or notApplicable cleanup is a fact, not an omission.
 	if f.Cleanup != nil && f.Cleanup.Result != "" {
-		if f.Cleanup.Result == ResultFailed {
+		switch f.Cleanup.Result {
+		case ResultFailed:
 			parts = append(parts, ValuePart("; cleanup failed: ", f.Cleanup.Error))
-		} else {
+		case ResultUnknown:
+			parts = append(parts, ValuePart("; cleanup result unknown: ", f.Cleanup.Error))
+		default:
 			parts = append(parts, ValuePart("; cleanup: ", string(f.Cleanup.Result)))
 		}
 	}

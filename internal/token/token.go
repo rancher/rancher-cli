@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -1230,13 +1229,16 @@ func basicAuth(ctx context.Context, client *http.Client, input *loginInput, p ru
 	}
 
 	reqURL := fmt.Sprintf(loginURL, input.server)
+	// written reports whether the sign-in was sent whole: a lost response
+	// after that may follow a token the server created.
+	ctx, written := httpx.TraceWrite(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(reqBody))
 	if err != nil {
 		return notAttempted, flowErrorf("error creating request: %w", err)
 	}
 	createdAt := time.Now().UTC().Format(time.RFC3339)
 	resp, respBody, err := httpx.Do(client, req)
-	r := loginCreateResult(resp, respBody, err, createdAt, input.description != "")
+	r := loginCreateResult(resp, respBody, err, written(err), createdAt, input.description != "")
 	return r, loginError(resp, respBody, err)
 }
 
@@ -1264,9 +1266,9 @@ func loginError(resp *http.Response, body []byte, err error) error {
 // loginCreateResult classifies a login response: the body declares which
 // token kind Rancher created, and the classifier reads the identity out of
 // that shape. A response that declares no shape leaves the kind unknown.
-func loginCreateResult(resp *http.Response, body []byte, err error, createdAt string, marked bool) CreateResult {
+func loginCreateResult(resp *http.Response, body []byte, err error, sent bool, createdAt string, marked bool) CreateResult {
 	kind, _ := LoginResponseShape(body)
-	return classifyCreate(resp, body, err, createdAt, marked, kind)
+	return classifyCreate(resp, body, err, sent, createdAt, marked, kind)
 }
 
 // samlPageResponseType is the responseType of the sign-in URL the browser
@@ -1988,7 +1990,7 @@ func CreateDerivedToken(ctx context.Context, client *http.Client, base, bearerTo
 	if clusterID != "" {
 		spec["clusterName"] = clusterID
 	}
-	r, resp, err := postTokenCreate(ctx, client, kube.NewWriteRequest, base+ExtTokensPath, bearerToken, map[string]any{"spec": spec}, TokenKindExt, description, extCreateVerb)
+	r, resp, err := postTokenCreate(ctx, client, base+ExtTokensPath, bearerToken, map[string]any{"spec": spec}, TokenKindExt, description, extCreateVerb)
 	if err != nil {
 		return r, err
 	}
@@ -2008,17 +2010,25 @@ func CreateDerivedToken(ctx context.Context, client *http.Client, base, bearerTo
 // stays recognizable as cancellation after cleanup wraps it), a 401 or a
 // 403 on the bearer, and any status other than 200, 201, and 404. The
 // caller is left with 404 and success, which mean different things on each
-// route. newRequest builds the request: the ext route passes
+// route. kind decides how the request is built: the ext route builds it with
 // kube.NewWriteRequest, so the create names the field manager, and the v3
-// route passes http.NewRequestWithContext because Rancher's own API takes no
+// route with http.NewRequestWithContext because Rancher's own API takes no
 // field manager.
-func postTokenCreate(ctx context.Context, client *http.Client, newRequest func(ctx context.Context, method, rawURL string, body io.Reader) (*http.Request, error), url, bearer string, body map[string]any, kind TokenKind, description, verb string) (CreateResult, *http.Response, error) {
+func postTokenCreate(ctx context.Context, client *http.Client, url, bearer string, body map[string]any, kind TokenKind, description, verb string) (CreateResult, *http.Response, error) {
 	notAttempted := CreateResult{Outcome: CreateNotAttempted, Kind: kind, Marked: description != ""}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return notAttempted, nil, flowErrorf("building the token create request: %w", err)
 	}
-	req, err := newRequest(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	// written reports whether the create was sent whole: a lost response
+	// after that may follow a token the server created.
+	ctx, written := httpx.TraceWrite(ctx)
+	var req *http.Request
+	if kind == TokenKindExt {
+		req, err = kube.NewWriteRequest(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	}
 	if err != nil {
 		return notAttempted, nil, flowErrorf("building the token create request: %w", err)
 	}
@@ -2027,7 +2037,7 @@ func postTokenCreate(ctx context.Context, client *http.Client, newRequest func(c
 
 	createdAt := time.Now().UTC().Format(time.RFC3339)
 	resp, respBody, err := httpx.Do(client, req)
-	r := classifyCreate(resp, respBody, err, createdAt, description != "", kind)
+	r := classifyCreate(resp, respBody, err, written(err), createdAt, description != "", kind)
 	if err != nil {
 		if ce := tlstrust.TypedError(err); ce != nil {
 			return r, nil, fromBelow(ce)

@@ -4598,8 +4598,23 @@ no `hint` either: the message says to ask a user who can get the object to
 check, and names the command that lists the objects of its kind, which you may
 not be allowed to run. The field is set on the writes of the commands that
 create, patch or delete a resource through the Kubernetes API, and `create
-user` keeps it on an error after the user was created. `auth login`, which
-creates the derived token, and `auth logout`, which deletes it, do not set it.
+user` keeps it on an error after the user was created. `auth login` sets it
+when its sign-in or the create of its derived token was sent and got no
+response, or one of the responses above: the server may have created a token
+whose value the CLI never received, and `details.sessionToken.outcome` or
+`details.derivedToken.outcome` is `unknown` (see "When login fails after a
+token was created"). That error keeps the code and `hint` of the failure it
+reports and is not always `GENERIC`; it is not retryable, nor is its copy in
+`details.primary`, and neither message ends with the words that say a retry
+may succeed. Its `hint` is the next step, not a read to run
+first: logging in again creates another token and changes nothing else, and
+`details.recovery` says how to find and revoke a token the failed login left.
+A failed `auth login` whose only unknown result is a token delete does not set
+it; the delete is `cleanup.result: unknown` in its details. `auth get-token`
+does not set it; its error details report the token's `outcome` the same way.
+`auth logout`, `auth delete-token` and `auth delete-profile` do not set it: a
+token whose delete has an unknown result is in `data.notRevoked` with reason
+`unknown`.
 `revoke` and `delete project --delete-namespaces`, which send a sequence of
 deletes, set it when the delete that stopped the sequence has an unknown
 result. `revoke`
@@ -4853,7 +4868,17 @@ reports the outcome in the error's `details`:
   (`known`, `unknown` when the server may have a token the CLI never saw,
   `unidentified`, `notCreated`), its resource name, and its `cleanup`
   result. `clusterToken` is the cluster token of the kubectl login, revoked
-  with the login credential as bearer.
+  with the login credential as bearer. A create is `unknown` when it was sent
+  and got no response, a response that sets `outcomeUnknown` on other writes
+  (502, 504, or 500 or 503 with a body that is not a Kubernetes Status), or a
+  2xx response whose body could not be read or does not show a token; any
+  other error response is `notCreated`, and a create that was not sent is not
+  reported. `cleanup.result` is `revoked`, `alreadyGone`,
+  `failed` (`cleanup.error` has the response or the error), `unknown` (the
+  delete was sent and its response, with the same rule, does not say whether
+  the server deleted the token, or a delete with the token's own bearer got
+  401 after a logout with such a result; `cleanup.error` has it),
+  `notAttempted` or `notApplicable`.
 - `credentialRecovery`: what the local credential store may still have and
   the command that clears it (`rancher auth logout <name>`, which removes
   the credential from every backend).
@@ -4993,7 +5018,7 @@ The data of each command gains two lists, `[]` when empty, never null:
 - `notRevoked`: `{ref?, source, server, entry?, reason, code?, error?,
   certificate?, retry, recovery?, loginAs?}` for each token that may still be
   live. `entry` is the profile or kubectl login the token is recorded on, `error` the response or
-  transport error behind `failed`, `recovery` a command sequence; for a v3
+  transport error behind `failed` or `unknown`, `recovery` a command sequence; for a v3
   token it is the administrator's delete alone. When a value in the sequence
   or the delete cannot be printed so that every supported shell reads it as
   written, `recovery` holds only the command that lists the tokens (`rancher get
@@ -5028,8 +5053,9 @@ them as an escape; no character is removed.
 
 | `reason` | Meaning |
 |---|---|
-| `failed` | any other answer, or a transport error (`error` holds it) |
-| `unconfirmed` | 401 or 404 to the token's own bearer; for a v3 token, 401 from logout (the token is deleted, expired or disabled) or 404 to the delete |
+| `failed` | any other response, or a delete that was not sent (`error` has it) |
+| `unknown` | the delete was sent and got no response, or 502, 504, or 500 or 503 with a body that is not a Kubernetes Status: the server may have deleted the token (`error` has it) |
+| `unconfirmed` | 401 or 404 to the token's own bearer; for a v3 token, 401 from logout (the token is deleted, expired or disabled), 404 to the delete, or 401 to the delete after a logout that got no response or a response of the `unknown` row |
 | `forbidden` | 403 to an ext token's own bearer; the record is removed |
 | `budget` | the 10 s budget ran out before this token |
 | `cancelled` | a Ctrl-C or termination signal |

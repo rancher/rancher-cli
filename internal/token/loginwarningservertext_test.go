@@ -120,7 +120,7 @@ func TestTheWarningOfALoginTokenThatCannotBeRecordedShowsItCut(t *testing.T) {
 				require.Len(t, res.Warnings, 1)
 				w := res.Warnings[0]
 				assert.Less(t, len(w), 4000, "the warning has the whole name or expiry")
-				assert.Contains(t, w, "could not be revoked")
+				assert.Contains(t, w, "may not have been revoked", "a delete with no response may have been applied")
 				if tc.sessionID != "" {
 					assert.Contains(t, w, "the transient session token v3/"+config.ShownServerText(tc.sessionID)+" created by this login")
 					assert.Contains(t, w, "[op:", "the marker finds the token")

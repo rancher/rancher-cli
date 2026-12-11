@@ -148,7 +148,8 @@ with the keychain reachable, then run the command again.
   profile's user or auth config): do not retry it; follow the message, which
   names the login under another name. The fates a login reports are `sessionToken`,
   `derivedToken`, and `clusterToken` (the cluster token of a kubectl
-  login).
+  login). A `cleanup.result` of `unknown` means the token's delete got no
+  response that says what the server did: the token may still exist.
 
 - Created ≠ logged in: a profile that `auth logout` logged out keeps its
   server and has no stored credential (`NOT_LOGGED_IN` until you log in

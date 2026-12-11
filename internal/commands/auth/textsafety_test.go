@@ -296,10 +296,12 @@ func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 			"SupersededTokens[].LastAttempt.TLSError": "superseded tokens are not part of the credential line",
 		},
 		nonText: map[string]string{
-			"CAFromEnvironment":                           "a bool, which holds no text",
-			"SignedInWithSkipVerify":                      "a bool, which holds no text",
-			"SupersededTokens[].LastAttempt.Status":       "an HTTP status number, which holds no newline",
-			"SupersededTokens[].LastAttempt.LogoutStatus": "an HTTP status number, which holds no newline",
+			"CAFromEnvironment":                            "a bool, which holds no text",
+			"SignedInWithSkipVerify":                       "a bool, which holds no text",
+			"SupersededTokens[].LastAttempt.Status":        "an HTTP status number, which holds no newline",
+			"SupersededTokens[].LastAttempt.LogoutStatus":  "an HTTP status number, which holds no newline",
+			"SupersededTokens[].LastAttempt.Sent":          "a bool, which has no text",
+			"SupersededTokens[].LastAttempt.LogoutUnknown": "a bool, which has no text",
 		},
 	}
 	typ := reflect.TypeFor[config.Server]()

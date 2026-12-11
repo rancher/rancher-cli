@@ -116,7 +116,7 @@ var writeRequestRows = []createCallRow{
 	{"internal/client/provider/review.go", "dynamicClient.PostReview", 1, "an authorization or authentication review (the kinds engine.ReviewGVR accepts)"},
 	{"internal/token/directwait.go", "probeDirect", 1, "a SelfSubjectReview"},
 	{"internal/token/owner.go", "requestOwner", 1, "a SelfSubjectReview"},
-	{"internal/token/token.go", "CreateDerivedToken", 1, "a derived token"},
+	{"internal/token/token.go", "postTokenCreate", 1, "a derived token, or a cluster token through ext.cattle.io"},
 }
 
 // useCounts returns "file function" -> number of uses for every function in

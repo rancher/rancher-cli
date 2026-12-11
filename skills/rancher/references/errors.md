@@ -47,8 +47,12 @@
   500 or 503 and a body that is not a Kubernetes Status). The change may be on
   the server. Do not run the command again yet: run the `hint`, a `rancher get`
   command that reads the object (or lists the objects of its kind when the
-  create sent no name). If the object shows the change, do not repeat it; if it
-  does not, run the command again. For a delete, an object that is gone, or
+  create sent no name). `auth login` is the exception: its error keeps the
+  code and `hint` of its failure, and the `hint` is the next step (log in
+  again, or revoke a leftover token as `details.recovery` says), not a read:
+  logging in again creates another token and changes nothing else. If the
+  object shows the change, do not repeat it; if it does not, run the command
+  again. For a delete, an object that is gone, or
   that has a `metadata.deletionTimestamp`, means the delete was applied. For a
   create that sent no name, look in the list for the object this command
   created. With no `hint`, the CLI cannot read the object back: check whether

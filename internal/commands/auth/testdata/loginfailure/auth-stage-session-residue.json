@@ -4,17 +4,17 @@
   "data": {
     "error": {
       "code": "GENERIC",
-      "message": "creating derived token: an error on the server (\"Internal Server Error\") has prevented the request from succeeding - retrying may succeed",
+      "message": "creating derived token: an error on the server (\"Internal Server Error\") has prevented the request from succeeding",
       "hint": "rancher auth login 'prod'",
-      "retryable": true,
+      "retryable": false,
       "details": {
         "primary": {
           "code": "GENERIC",
-          "message": "creating derived token: an error on the server (\"Internal Server Error\") has prevented the request from succeeding - retrying may succeed",
-          "retryable": true
+          "message": "creating derived token: an error on the server (\"Internal Server Error\") has prevented the request from succeeding",
+          "retryable": false
         },
         "stage": "authentication",
-        "operationMarker": "c2f7baa3c8f4",
+        "operationMarker": "e563d699341e",
         "sessionToken": {
           "outcome": "known",
           "kind": "v3",
@@ -23,7 +23,7 @@
             "name": "fac-token-1"
           },
           "marked": true,
-          "createdAt": "2026-11-02T02:21:16Z",
+          "createdAt": "2026-12-10T23:51:08Z",
           "cleanup": {
             "ref": {
               "kind": "v3",
@@ -37,13 +37,14 @@
           "outcome": "unknown",
           "kind": "ext",
           "marked": true,
-          "createdAt": "2026-11-02T02:21:16Z",
+          "createdAt": "2026-12-10T23:51:08Z",
           "cleanup": {
             "result": "notAttempted"
           }
         },
-        "recovery": "no credential was stored; log in again with: rancher auth login 'prod'; v3/fac-token-1 expires at 2026-11-02T18:21:16Z; an administrator can delete it sooner with: rancher delete management-token 'fac-token-1' --apply --yes --allow-deprecated; no credential was stored; log in again with: rancher auth login 'prod'; then list tokens with: rancher get tokens; a leftover token created by this login carries \"[op:c2f7baa3c8f4]\" in its description; revoke it with the found name"
-      }
+        "recovery": "no credential was stored; log in again with: rancher auth login 'prod'; v3/fac-token-1 expires at 2026-12-11T15:51:08Z; an administrator can delete it sooner with: rancher delete management-token 'fac-token-1' --apply --yes --allow-deprecated; no credential was stored; log in again with: rancher auth login 'prod'; then list tokens with: rancher get tokens; a leftover token created by this login carries \"[op:e563d699341e]\" in its description; revoke it with the found name"
+      },
+      "outcomeUnknown": true
     }
   }
 }

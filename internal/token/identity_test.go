@@ -1,6 +1,7 @@
 package token
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -66,13 +67,19 @@ func TestUsableBearer(t *testing.T) {
 	}
 }
 
-// TestClassifyCreate asserts the conservative classification: only a
-// deterministic 4xx proves absence; transport errors, 5xx, and unreadable
-// bodies are unknown; a name without a usable bearer is known with an
-// empty bearer, whatever the body carried in the bearer field.
+// TestClassifyCreate asserts the classification: a sent request with no
+// response, a 502, a 504, a 500 or 503 whose body is not a Kubernetes
+// Status, and an unreadable 2xx are unknown; every other non-2xx status is
+// notCreated, also when its body could not be read; a name without a usable
+// bearer is known with an empty bearer, whatever the body carried in the
+// bearer field.
 func TestClassifyCreate(t *testing.T) {
 	t.Parallel()
 	ext := func(body string) []byte { return []byte(body) }
+	status := func(code int) []byte {
+		return []byte(fmt.Sprintf(`{"kind":"Status","apiVersion":"v1","status":"Failure","code":%d,"reason":"InternalError","message":"m"}`, code))
+	}
+	unread := errors.New("unexpected EOF")
 	cases := []struct {
 		name    string
 		resp    *http.Response
@@ -84,8 +91,22 @@ func TestClassifyCreate(t *testing.T) {
 	}{
 		{"transport error", nil, nil, errors.New("EOF"), CreateUnknown, "", ""},
 		{"500", &http.Response{StatusCode: 500}, nil, nil, CreateUnknown, "", ""},
+		{"500 text", &http.Response{StatusCode: 500}, ext("upstream failed"), nil, CreateUnknown, "", ""},
+		{"500 Status", &http.Response{StatusCode: 500}, status(500), nil, CreateNotCreated, "", ""},
+		{"503 text", &http.Response{StatusCode: 503}, ext("no endpoints"), nil, CreateUnknown, "", ""},
+		{"503 Status", &http.Response{StatusCode: 503}, status(503), nil, CreateNotCreated, "", ""},
+		{"502", &http.Response{StatusCode: 502}, status(502), nil, CreateUnknown, "", ""},
+		{"504", &http.Response{StatusCode: 504}, nil, nil, CreateUnknown, "", ""},
+		{"429", &http.Response{StatusCode: 429}, nil, nil, CreateNotCreated, "", ""},
+		{"408", &http.Response{StatusCode: 408}, nil, nil, CreateNotCreated, "", ""},
+		{"413", &http.Response{StatusCode: 413}, nil, nil, CreateNotCreated, "", ""},
+		{"501", &http.Response{StatusCode: 501}, nil, nil, CreateNotCreated, "", ""},
+		{"505", &http.Response{StatusCode: 505}, nil, nil, CreateNotCreated, "", ""},
 		{"401", &http.Response{StatusCode: 401}, nil, nil, CreateNotCreated, "", ""},
 		{"409", &http.Response{StatusCode: 409}, nil, nil, CreateNotCreated, "", ""},
+		{"429 with a body that could not be read", &http.Response{StatusCode: 429}, nil, unread, CreateNotCreated, "", ""},
+		{"502 with a body that could not be read", &http.Response{StatusCode: 502}, nil, unread, CreateUnknown, "", ""},
+		{"201 with a body that could not be read", &http.Response{StatusCode: 201}, nil, unread, CreateUnknown, "", ""},
 		{"201 unreadable", &http.Response{StatusCode: 201}, ext(`{not json`), nil, CreateUnknown, "", ""},
 		{"201 no name no bearer", &http.Response{StatusCode: 201}, ext(`{"broken":true}`), nil, CreateUnidentified, "", ""},
 		{"201 name only", &http.Response{StatusCode: 201}, ext(`{"apiVersion":"ext.cattle.io/v1","kind":"Token","metadata":{"name":"ext-1"},"status":{}}`), nil, CreateKnown, "ext-1", ""},
@@ -97,8 +118,9 @@ func TestClassifyCreate(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r := classifyCreate(tc.resp, tc.body, tc.err, "2026-09-02T00:00:00Z", true, TokenKindExt)
+			r := classifyCreate(tc.resp, tc.body, tc.err, true, "2026-09-02T00:00:00Z", true, TokenKindExt)
 			assert.Equal(t, tc.outcome, r.Outcome)
+			assert.True(t, r.Sent)
 			assert.Equal(t, TokenKindExt, r.Kind, "the derived token create endpoint's kind is known whatever the response")
 			assert.Equal(t, tc.bearer, r.Bearer)
 			assert.True(t, r.Marked)
@@ -111,6 +133,21 @@ func TestClassifyCreate(t *testing.T) {
 				assert.Equal(t, TokenKindExt, r.Ref.Kind)
 			}
 		})
+	}
+}
+
+// TestClassifyCreateNotSentIsNotAttempted asserts that a create whose
+// request was not sent whole is notAttempted whatever error ended it: the
+// server cannot have created a token. The same errors after a request that
+// was sent are unknown.
+func TestClassifyCreateNotSentIsNotAttempted(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{errors.New("dial tcp: connection refused"), context.Canceled, context.DeadlineExceeded} {
+		r := classifyCreate(nil, nil, err, false, "t", true, TokenKindExt)
+		assert.Equal(t, CreateNotAttempted, r.Outcome, "%v", err)
+		assert.False(t, r.Sent)
+		r = classifyCreate(nil, nil, err, true, "t", true, TokenKindExt)
+		assert.Equal(t, CreateUnknown, r.Outcome, "%v", err)
 	}
 }
 
@@ -147,17 +184,17 @@ func TestLoginResponseShapeFollowsTheBody(t *testing.T) {
 // TestClassifyCreateDeterministic4xxWithUnknownKind asserts that a login
 // rejection proves absence whatever the body: a bodyless or error-bodied
 // 401/403/409 with no recognized shape is notCreated, not unknown, while a
-// 500 with no shape stays unknown of unknown kind.
+// 500 with no body stays unknown of unknown kind.
 func TestClassifyCreateDeterministic4xxWithUnknownKind(t *testing.T) {
 	t.Parallel()
 	for _, status := range []int{401, 403, 404, 409, 422} {
 		kind, _ := LoginResponseShape([]byte(`{"type":"error","status":` + fmt.Sprint(status) + `}`))
 		require.Empty(t, kind)
-		r := classifyCreate(&http.Response{StatusCode: status}, nil, nil, "t", true, kind)
+		r := classifyCreate(&http.Response{StatusCode: status}, nil, nil, true, "t", true, kind)
 		assert.Equal(t, clierr.CreateNotCreated, r.Outcome, status)
 		assert.Empty(t, r.Kind)
 	}
-	r := classifyCreate(&http.Response{StatusCode: 500}, nil, nil, "t", true, "")
+	r := classifyCreate(&http.Response{StatusCode: 500}, nil, nil, true, "t", true, "")
 	assert.Equal(t, clierr.CreateUnknown, r.Outcome)
 	assert.Empty(t, r.Kind)
 }
@@ -171,7 +208,7 @@ func TestClassifyCreateExtVersionWithoutTokenKindIsNotKnown(t *testing.T) {
 	body := []byte(`{"apiVersion":"ext.cattle.io/v1","kind":"Session","metadata":{"name":"ext-1"},"status":{"bearerToken":"ext/ext-1:s"}}`)
 	kind, ok := LoginResponseShape(body)
 	require.False(t, ok)
-	r := classifyCreate(&http.Response{StatusCode: 201}, body, nil, "t", true, kind)
+	r := classifyCreate(&http.Response{StatusCode: 201}, body, nil, true, "t", true, kind)
 	assert.Equal(t, clierr.CreateUnknown, r.Outcome)
 	assert.Empty(t, r.Bearer)
 	assert.Nil(t, r.Ref)
@@ -186,7 +223,7 @@ func TestClassifyCreateKubeconfigLoginExtShape(t *testing.T) {
 	body := []byte(`{"apiVersion":"ext.cattle.io/v1","kind":"Token","metadata":{"name":"fac-token-1","resourceVersion":"1"},"status":{"bearerToken":"ext/fac-token-1:fac-secret-1","expiresAt":"2030-01-01T00:00:00Z"}}`)
 	kind, ok := LoginResponseShape(body)
 	require.True(t, ok)
-	r := classifyCreate(&http.Response{StatusCode: 201}, body, nil, "t", false, kind)
+	r := classifyCreate(&http.Response{StatusCode: 201}, body, nil, true, "t", false, kind)
 	assert.Equal(t, clierr.CreateKnown, r.Outcome)
 	assert.Equal(t, TokenKindExt, r.Kind)
 	require.NotNil(t, r.Ref)
@@ -199,13 +236,13 @@ func TestClassifyCreateKubeconfigLoginExtShape(t *testing.T) {
 // that fails validation leaves a known token with no usable bearer.
 func TestClassifyCreateV3Login(t *testing.T) {
 	t.Parallel()
-	r := classifyCreate(&http.Response{StatusCode: 201}, []byte(`{"token":"token-x:k","id":"token-x","expiresAt":"2030-01-01T00:00:00Z"}`), nil, "t", true, TokenKindV3)
+	r := classifyCreate(&http.Response{StatusCode: 201}, []byte(`{"token":"token-x:k","id":"token-x","expiresAt":"2030-01-01T00:00:00Z"}`), nil, true, "t", true, TokenKindV3)
 	assert.Equal(t, clierr.CreateKnown, r.Outcome)
 	require.NotNil(t, r.Ref)
 	assert.Equal(t, TokenRef{Kind: TokenKindV3, Name: "token-x"}, *r.Ref)
 	assert.Equal(t, "token-x:k", r.Bearer)
 	for _, bad := range []string{`"malformed"`, `"token-x:"`, `"token-y:k"`, `""`} {
-		r := classifyCreate(&http.Response{StatusCode: 201}, []byte(`{"token":`+bad+`,"id":"token-x"}`), nil, "t", true, TokenKindV3)
+		r := classifyCreate(&http.Response{StatusCode: 201}, []byte(`{"token":`+bad+`,"id":"token-x"}`), nil, true, "t", true, TokenKindV3)
 		assert.Equal(t, clierr.CreateKnown, r.Outcome, bad)
 		require.NotNil(t, r.Ref, bad)
 		assert.Equal(t, "token-x", r.Ref.Name, bad)
@@ -219,18 +256,18 @@ func TestClassifyCreateV3Login(t *testing.T) {
 func TestClassifyCreateReadsOwnerAndScope(t *testing.T) {
 	t.Parallel()
 	ext := []byte(`{"metadata":{"name":"token-1"},"spec":{"clusterName":"c-test","userID":"user-a"},"status":{"bearerToken":"ext/token-1:s"}}`)
-	r := classifyCreate(&http.Response{StatusCode: 201}, ext, nil, "t", true, TokenKindExt)
+	r := classifyCreate(&http.Response{StatusCode: 201}, ext, nil, true, "t", true, TokenKindExt)
 	assert.Equal(t, CreateKnown, r.Outcome)
 	assert.Equal(t, "user-a", r.UserID)
 	assert.Equal(t, "c-test", r.ClusterName)
 
 	v3 := []byte(`{"id":"kubeconfig-u-x","token":"kubeconfig-u-x:s","clusterId":"c-test","userId":"user-b","expiresAt":"2026-01-01T00:00:00Z"}`)
-	r = classifyCreate(&http.Response{StatusCode: 201}, v3, nil, "t", true, TokenKindV3)
+	r = classifyCreate(&http.Response{StatusCode: 201}, v3, nil, true, "t", true, TokenKindV3)
 	assert.Equal(t, "user-b", r.UserID)
 	assert.Equal(t, "c-test", r.ClusterName)
 
 	bare := []byte(`{"metadata":{"name":"token-2"},"status":{"bearerToken":"ext/token-2:s"}}`)
-	r = classifyCreate(&http.Response{StatusCode: 201}, bare, nil, "t", true, TokenKindExt)
+	r = classifyCreate(&http.Response{StatusCode: 201}, bare, nil, true, "t", true, TokenKindExt)
 	assert.Empty(t, r.UserID)
 	assert.Empty(t, r.ClusterName)
 }
@@ -244,7 +281,7 @@ func TestLoginCreateResult(t *testing.T) {
 
 	t.Run("a v3 token answer", func(t *testing.T) {
 		body := []byte(`{"type":"token","id":"token-abc","token":"token-abc:secretxyz","expiresAt":"2026-08-01T12:00:00Z","userId":"user-123"}`)
-		r := loginCreateResult(created, body, nil, "t", true)
+		r := loginCreateResult(created, body, nil, true, "t", true)
 		assert.Equal(t, clierr.CreateKnown, r.Outcome)
 		assert.Equal(t, TokenKindV3, r.Kind)
 		assert.Equal(t, &TokenRef{Kind: TokenKindV3, Name: "token-abc"}, r.Ref)
@@ -255,7 +292,7 @@ func TestLoginCreateResult(t *testing.T) {
 
 	t.Run("an ext Token answer keeps its ext prefix", func(t *testing.T) {
 		body := []byte(`{"apiVersion":"ext.cattle.io/v1","kind":"Token","metadata":{"name":"token-xyz"},"spec":{"userID":"user-123"},"status":{"bearerToken":"ext/token-xyz:secretabc","expiresAt":"2026-08-01T12:00:00Z"}}`)
-		r := loginCreateResult(created, body, nil, "t", true)
+		r := loginCreateResult(created, body, nil, true, "t", true)
 		assert.Equal(t, clierr.CreateKnown, r.Outcome)
 		assert.Equal(t, TokenKindExt, r.Kind)
 		assert.Equal(t, "ext/token-xyz:secretabc", r.Bearer)
@@ -265,7 +302,7 @@ func TestLoginCreateResult(t *testing.T) {
 
 	t.Run("a foreign apiVersion establishes no token", func(t *testing.T) {
 		body := []byte(`{"apiVersion":"ext.cattle.io/v2","kind":"Token","status":{}}`)
-		r := loginCreateResult(created, body, nil, "t", true)
+		r := loginCreateResult(created, body, nil, true, "t", true)
 		assert.Equal(t, clierr.CreateUnknown, r.Outcome)
 		assert.Empty(t, r.Kind)
 		assert.Empty(t, r.Bearer)
@@ -274,7 +311,7 @@ func TestLoginCreateResult(t *testing.T) {
 
 	t.Run("a versioned body that is not an ext Token is not read as v3", func(t *testing.T) {
 		body := []byte(`{"apiVersion":"management.cattle.io/v3","kind":"somethingElse","token":"tok:sec","expiresAt":""}`)
-		r := loginCreateResult(created, body, nil, "t", true)
+		r := loginCreateResult(created, body, nil, true, "t", true)
 		assert.Equal(t, clierr.CreateUnknown, r.Outcome)
 		assert.Empty(t, r.Bearer)
 		assert.Nil(t, r.Ref)
@@ -282,7 +319,7 @@ func TestLoginCreateResult(t *testing.T) {
 
 	t.Run("an ext Token answer with no name and no bearer is unidentified", func(t *testing.T) {
 		body := []byte(`{"apiVersion":"ext.cattle.io/v1","kind":"Token","status":{}}`)
-		r := loginCreateResult(created, body, nil, "t", true)
+		r := loginCreateResult(created, body, nil, true, "t", true)
 		assert.Equal(t, clierr.CreateUnidentified, r.Outcome)
 		assert.Equal(t, TokenKindExt, r.Kind)
 		assert.Empty(t, r.Bearer)
@@ -290,7 +327,7 @@ func TestLoginCreateResult(t *testing.T) {
 	})
 
 	t.Run("unreadable JSON leaves the create unknown", func(t *testing.T) {
-		r := loginCreateResult(created, []byte(`{not json`), nil, "t", true)
+		r := loginCreateResult(created, []byte(`{not json`), nil, true, "t", true)
 		assert.Equal(t, clierr.CreateUnknown, r.Outcome)
 		assert.Empty(t, r.Kind)
 		assert.Empty(t, r.Bearer)
@@ -298,11 +335,11 @@ func TestLoginCreateResult(t *testing.T) {
 
 	t.Run("a login answer that carries createdTS and ttl keeps the expiry it gave", func(t *testing.T) {
 		withExpiry := []byte(`{"id":"token-abc","token":"token-abc:s","expiresAt":"2026-08-01T12:00:00Z","createdTS":1785585600000,"ttl":3600000}`)
-		r := loginCreateResult(created, withExpiry, nil, "t", true)
+		r := loginCreateResult(created, withExpiry, nil, true, "t", true)
 		assert.Equal(t, "2026-08-01T12:00:00Z", r.ExpiresAt)
 
 		noExpiry := []byte(`{"id":"token-abc","token":"token-abc:s","expiresAt":"","createdTS":1785585600000,"ttl":3600000}`)
-		r = loginCreateResult(created, noExpiry, nil, "t", true)
+		r = loginCreateResult(created, noExpiry, nil, true, "t", true)
 		assert.Empty(t, r.ExpiresAt, "the login path never computes an expiry")
 	})
 }
@@ -315,7 +352,7 @@ func TestClassifyCreateReadsCreatedTSAndTTLOfAV3Answer(t *testing.T) {
 	ok := &http.Response{StatusCode: 201}
 	v3 := func(fields string) CreateResult {
 		body := []byte(`{"id":"token-1","token":"token-1:s","expiresAt":"",` + fields + `}`)
-		return classifyCreate(ok, body, nil, "t", false, TokenKindV3)
+		return classifyCreate(ok, body, nil, true, "t", false, TokenKindV3)
 	}
 	r := v3(`"createdTS":1791564534000,"ttl":7776000000`)
 	assert.Equal(t, int64(1791564534000), r.CreatedTS)
@@ -330,7 +367,7 @@ func TestClassifyCreateReadsCreatedTSAndTTLOfAV3Answer(t *testing.T) {
 	assert.Zero(t, r.TTL)
 
 	ext := []byte(`{"metadata":{"name":"token-1"},"createdTS":1791564534000,"ttl":7776000000,"status":{"bearerToken":"ext/token-1:s"}}`)
-	r = classifyCreate(ok, ext, nil, "t", false, TokenKindExt)
+	r = classifyCreate(ok, ext, nil, true, "t", false, TokenKindExt)
 	assert.Zero(t, r.CreatedTS, "an ext answer's fields are not read")
 	assert.Zero(t, r.TTL)
 }

@@ -1337,7 +1337,7 @@ func TestLoginProviderFlowRevokeFailureToleratedLoginStillSucceeds(t *testing.T)
 	tok, err := store.GetToken(config.ServerRef{Name: "prod"})
 	require.NoError(t, err)
 	assert.Equal(t, "ext/derived-1:secretvalue", tok, "a revoke failure must not block login")
-	assert.Contains(t, strings.Join(res.Warnings, "\n"), "could not be revoked")
+	assert.Contains(t, strings.Join(res.Warnings, "\n"), "may not have been revoked", "a 500 with no Kubernetes Status may follow a delete the server applied")
 	assert.Len(t, res.Data.(map[string]any)["residualTokens"], 1)
 }
 

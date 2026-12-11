@@ -403,6 +403,9 @@ func rancherLogin(ctx context.Context, client *http.Client, input *loginInput, o
 		return notAttempted, flowErrorf("failed to marshal request body: %w", err)
 	}
 
+	// written reports whether the sign-in was sent whole: a lost response
+	// after that may follow a token the server created.
+	ctx, written := httpx.TraceWrite(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(reqBody))
 	if err != nil {
 		return notAttempted, flowErrorf("error creating request: %w", err)
@@ -411,6 +414,6 @@ func rancherLogin(ctx context.Context, client *http.Client, input *loginInput, o
 
 	createdAt := time.Now().UTC().Format(time.RFC3339)
 	resp, respBody, err := httpx.Do(client, req)
-	r := loginCreateResult(resp, respBody, err, createdAt, input.description != "")
+	r := loginCreateResult(resp, respBody, err, written(err), createdAt, input.description != "")
 	return r, loginError(resp, respBody, err)
 }

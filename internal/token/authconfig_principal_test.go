@@ -44,7 +44,7 @@ func TestACreateResponseNamesItsAuthConfigThroughItsPrincipal(t *testing.T) {
 		var probe map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal([]byte(body), &probe))
 		resp := &http.Response{StatusCode: http.StatusCreated}
-		return classifyCreate(resp, []byte(body), nil, "2026-10-19T00:00:00Z", true, kind)
+		return classifyCreate(resp, []byte(body), nil, true, "2026-10-19T00:00:00Z", true, kind)
 	}
 	ext := created(TokenKindExt, `{"metadata":{"name":"token-a"},"spec":{"userID":"u-1","userPrincipal":{"name":"corp-ldap_user://u-1","provider":"openldap"}},"status":{"bearerToken":"ext/token-a:s"}}`)
 	assert.Equal(t, "corp-ldap", ext.AuthConfig)

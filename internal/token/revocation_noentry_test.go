@@ -114,14 +114,14 @@ func TestARecordBoundToNoEntryIsSelectedOnlyByTheCommandsThatHaveNoEntry(t *test
 		})
 	}
 
-	t.Run("a delete that fails leaves a manual revoke and no entry", func(t *testing.T) {
+	t.Run("a delete whose result is unknown leaves a manual revoke and no entry", func(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
 		x.login("alice-prod", "alice")
 		ct := x.token("alice")
 		x.emptyServerRecord("srv", ct)
 		_, rep := x.runSeeded(x.req(DeleteForLogoutAll), "alice-prod", false, answer{status: 200}, answer{status: 500}, nil)
 		n := notRevoked(t, rep, ct.Ref.Name)
-		assert.Equal(t, reasonFailed, n.Reason)
+		assert.Equal(t, reasonUnknown, n.Reason, "a 500 with no Kubernetes Status may follow a delete the server applied")
 		assert.Equal(t, retryManual, n.Retry)
 		assert.Empty(t, n.Entry)
 	})

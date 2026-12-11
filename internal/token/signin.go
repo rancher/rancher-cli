@@ -188,7 +188,7 @@ func failSignIn(primary error, stage clierr.LoginStage, marker string, login, cl
 	login, cluster = shownFate(login), shownFate(cluster)
 	d := clierr.LoginFailureDetails{Primary: pf, Stage: stage, OperationMarker: marker,
 		SessionToken: login, ClusterToken: cluster, Recovery: signInRecovery(login, cluster, marker, userID, retry, clusterName)}
-	return compose(ce, d)
+	return compose(ce, d, false)
 }
 
 // withSignInFate adds the login token's fate to an error raised after the
@@ -341,7 +341,12 @@ func signInRevokedClause(subject string, ref *TokenRef, out RevokeOutcome, lefto
 	if e := shownOutcome(out).Error; e != "" {
 		cause = " (" + e + ")"
 	}
-	return subject + " could not be revoked" + cause + "; " + leftover
+	words := " could not be revoked"
+	if out.Result == ResultUnknown {
+		// The delete may have been applied.
+		words = " may not have been revoked"
+	}
+	return subject + words + cause + "; " + leftover
 }
 
 // SessionTokenFate is the fate of the transient session token a login
@@ -358,13 +363,14 @@ func ShownFate(f *clierr.TokenFate) *clierr.TokenFate { return shownFate(f) }
 
 // LoginTokenWarning is the warning for the token a login created and could
 // not delete, which outlives the login that succeeded: the token, why the
-// delete failed, and the text recovery returns, how it ends. The token is
-// named as f says (LoginTokenNoun). It reports false when f names no token
-// whose delete failed. A name, an expiry or a revoke error that config.yaml
+// delete failed or why its result is unknown, and the text recovery returns,
+// how it ends. The token is named as f says (LoginTokenNoun). It reports
+// false for a fate with no token, or with a delete that did not fail and
+// whose result is known. A name, an expiry or a revoke error that config.yaml
 // could not record is shown as shownFate shows it: the name cut with its
 // length, and recovery gets the fate as shown.
 func LoginTokenWarning(f *clierr.TokenFate, recovery func(clierr.TokenFate) string) (string, bool) {
-	if f == nil || f.Ref == nil || f.Cleanup == nil || f.Cleanup.Result != clierr.ResultFailed {
+	if f == nil || f.Ref == nil || f.Cleanup == nil || (f.Cleanup.Result != clierr.ResultFailed && f.Cleanup.Result != clierr.ResultUnknown) {
 		return "", false
 	}
 	shown := shownFate(f)
@@ -372,6 +378,11 @@ func LoginTokenWarning(f *clierr.TokenFate, recovery func(clierr.TokenFate) stri
 	if !config.RecordableServerText(f.Ref.Name) {
 		name = string(f.Ref.Kind) + "/" + config.ShownServerText(f.Ref.Name)
 	}
-	return fmt.Sprintf("the transient %s %s created by this login could not be revoked (%s); %s",
-		f.LoginTokenNoun(), name, shown.Cleanup.Error, recovery(*shown)), true
+	words := "could not be revoked"
+	if f.Cleanup.Result == clierr.ResultUnknown {
+		// The delete may have been applied.
+		words = "may not have been revoked"
+	}
+	return fmt.Sprintf("the transient %s %s created by this login %s (%s); %s",
+		f.LoginTokenNoun(), name, words, shown.Cleanup.Error, recovery(*shown)), true
 }

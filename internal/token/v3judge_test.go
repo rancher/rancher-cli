@@ -30,12 +30,19 @@ type v3Stub struct {
 func newV3Stub(t *testing.T, logout, del int) *v3Stub {
 	t.Helper()
 	s := &v3Stub{}
-	answer := func(w http.ResponseWriter, status int) {
+	respond := func(w http.ResponseWriter, status int, statusBody bool) {
 		if status == 0 {
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
 				_ = conn.Close()
 			}
+			return
+		}
+		if statusBody && status == http.StatusInternalServerError {
+			// The API server's own 500: it deleted nothing.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"the delete failed","reason":"InternalError","code":500}`))
 			return
 		}
 		w.WriteHeader(status)
@@ -47,10 +54,10 @@ func newV3Stub(t *testing.T, logout, del int) *v3Stub {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == LogoutPath:
 			s.logouts = append(s.logouts, bearer)
-			answer(w, logout)
+			respond(w, logout, false)
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, V3TokensPath+"/"):
 			s.deletes = append(s.deletes, bearer)
-			answer(w, del)
+			respond(w, del, true)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -120,18 +127,22 @@ func v3Rows() []v3Row {
 		{name: "logout 401, delete 403", logout: 401, del: 403, reason: "unconfirmed", stampResult: clierr.ResultFailed, stampErr: "logout 401; " + forbidden},
 		{name: "logout 401, delete 404", logout: 401, del: 404, reason: "unconfirmed", stampResult: clierr.ResultAlreadyGone},
 		{name: "logout 401, delete 500", logout: 401, del: 500, reason: "unconfirmed", stampResult: clierr.ResultFailed, stampErr: "logout 401; " + server},
-		{name: "logout 401, delete transport error", logout: 401, del: 0, reason: "unconfirmed", stampResult: clierr.ResultFailed, stampErr: "logout 401; delete ", prefix: true},
-		{name: "logout 500, delete 401", logout: 500, del: 401, reason: "failed", errText: "logout 500; delete 401 Unauthorized", stampResult: clierr.ResultFailed, stampErr: "logout 500; delete 401 Unauthorized"},
+		{name: "logout 401, delete transport error", logout: 401, del: 0, reason: "unconfirmed", stampResult: clierr.ResultUnknown, stampErr: "logout 401; delete ", prefix: true},
+		{name: "logout 500, delete 401", logout: 500, del: 401, reason: "unconfirmed", stampResult: clierr.ResultUnknown, stampErr: "logout 500; delete 401 Unauthorized"},
+		{name: "logout 502, delete 401", logout: 502, del: 401, reason: "unconfirmed", stampResult: clierr.ResultUnknown, stampErr: "logout 502; delete 401 Unauthorized"},
+		{name: "logout transport error, delete 401", logout: 0, del: 401, reason: "unconfirmed", stampResult: clierr.ResultUnknown, stampErr: "logout ", prefix: true},
+		{name: "logout 404, delete 401", logout: 404, del: 401, reason: "failed", errText: "logout 404; delete 401 Unauthorized", stampResult: clierr.ResultFailed, stampErr: "logout 404; delete 401 Unauthorized"},
+		{name: "logout 404, delete 502", logout: 404, del: 502, reason: "unknown", errText: "logout 404; delete 502 Bad Gateway", stampResult: clierr.ResultUnknown, stampErr: "logout 404; delete 502 Bad Gateway"},
 		{name: "logout 500, delete 403", logout: 500, del: 403, reason: "failed", errText: "logout 500; " + forbidden, stampResult: clierr.ResultFailed, stampErr: "logout 500; " + forbidden},
 		{name: "logout 500, delete 500", logout: 500, del: 500, reason: "failed", errText: "logout 500; " + server, stampResult: clierr.ResultFailed, stampErr: "logout 500; " + server},
 		{name: "logout 500, delete 404", logout: 500, del: 404, reason: "unconfirmed", stampResult: clierr.ResultAlreadyGone},
 		{name: "logout 500, delete 200", logout: 500, del: 200, revoked: true},
-		{name: "logout 500, delete transport error", logout: 500, del: 0, reason: "failed", errText: "logout 500; delete ", stampResult: clierr.ResultFailed, stampErr: "logout 500; delete ", prefix: true},
+		{name: "logout 500, delete transport error", logout: 500, del: 0, reason: "unknown", errText: "logout 500; delete ", stampResult: clierr.ResultUnknown, stampErr: "logout 500; delete ", prefix: true},
 		{name: "logout 401, delete 204", logout: 401, del: 204, revoked: true},
 		{name: "logout 404, delete 403", logout: 404, del: 403, reason: "failed", errText: "logout 404; " + forbidden, stampResult: clierr.ResultFailed, stampErr: "logout 404; " + forbidden},
 		{name: "logout transport error, delete 403", logout: 0, del: 403, reason: "failed", errText: "logout ", stampResult: clierr.ResultFailed, stampErr: "logout ", prefix: true},
 		{name: "logout transport error, delete 404", logout: 0, del: 404, reason: "unconfirmed", stampResult: clierr.ResultAlreadyGone},
-		{name: "logout transport error, delete transport error", logout: 0, del: 0, reason: "failed", errText: "logout ", stampResult: clierr.ResultFailed, stampErr: "logout ", prefix: true},
+		{name: "logout transport error, delete transport error", logout: 0, del: 0, reason: "unknown", errText: "logout ", stampResult: clierr.ResultUnknown, stampErr: "logout ", prefix: true},
 		{name: "logout not sent, delete 401", logoutNotSent: true, del: 401, reason: "failed", errText: "401 Unauthorized"},
 		{name: "logout not sent, delete 403", logoutNotSent: true, del: 403, reason: "failed", errText: "403 Forbidden"},
 		{name: "logout not sent, delete 404", logoutNotSent: true, del: 404, reason: "unconfirmed"},
@@ -154,8 +165,11 @@ func v3AdminDeleteCommand(name string) string {
 
 // TestJudgeAV3TokenWithItsOwnBearer asserts the verdict for every pair of
 // logout and delete answers: a 200 or 204 from either request revokes, a
-// 404 to the delete or a 401 to the logout leaves the token unconfirmed, any
-// other pair fails, and none is forbidden. Each row that sends requests
+// 404 to the delete or a 401 to the logout leaves the token unconfirmed, as
+// does a 401 to the delete after a logout whose result is unknown (no
+// response, a 502, or a 500 with no Kubernetes Status), a delete whose
+// result is unknown is reason unknown, any other pair fails, and none is
+// forbidden. Each row that sends requests
 // runs through a revoke of an unscoped cache record and asserts the report,
 // the stamp on the record kept, the retry and the recovery; the rows whose
 // logout is never sent assert the judge alone.

@@ -401,8 +401,10 @@ type Options struct {
 	ForcedSingleLogout bool
 
 	// SessionDeleteMode and DerivedDeleteMode fail the revoke of a located
-	// record by its role, on either route: "" answers normally, "gone"
-	// answers 404 (401 from logout), "fail" answers 500. "forbidden" (403)
+	// record by its role, on either route: "" responds normally, "gone"
+	// responds with 404 (401 from logout), "fail" responds with 500 (a
+	// Kubernetes Status to DELETE, no body from logout), "lost" deletes the
+	// token and closes the connection with no response. "forbidden" (403)
 	// applies to DELETE only; logout ignores it.
 	SessionDeleteMode string
 	DerivedDeleteMode string
@@ -1720,7 +1722,14 @@ func (f *Facade) handleDelete(w http.ResponseWriter, r *http.Request, kind, name
 		http.NotFound(w, r)
 		return
 	case "fail":
-		w.WriteHeader(http.StatusInternalServerError)
+		// The API server's own response: it deleted nothing.
+		writeStatus(w, http.StatusInternalServerError, "InternalError", "the test facade failed the delete")
+		return
+	case "lost":
+		f.mu.Lock()
+		delete(f.tokens, name)
+		f.mu.Unlock()
+		dropConnection(w)
 		return
 	case "forbidden":
 		w.WriteHeader(http.StatusForbidden)
@@ -1805,6 +1814,10 @@ func (f *Facade) handleLogout(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	delete(f.tokens, rec.name)
 	f.mu.Unlock()
+	if f.deleteMode(rec) == "lost" {
+		dropConnection(w)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -1822,9 +1835,12 @@ func (f *Facade) bearerIsClusterScoped(bearer string) bool {
 }
 
 // SetDeleteMode makes DELETE of one token answer a fault mode: "gone"
-// (404), "fail" (500), "forbidden" (403), "unauthorized" (401), "hang"
-// (until the request ends). Logout answers "gone" and "unauthorized" with
-// 401, "fail" with 500, hangs on "hang", and ignores "forbidden". The name
+// (404), "fail" (500 with a Kubernetes Status body), "forbidden" (403),
+// "unauthorized" (401), "hang" (until the request ends), "lost" (the token is
+// deleted and the connection closes with no response). Logout responds to
+// "gone" and "unauthorized" with 401 and to "fail" with 500 and no body,
+// hangs on "hang", deletes the token and closes the connection on "lost", and
+// ignores "forbidden". The name
 // is the one the create answered, so a caller faults the very token it holds
 // instead of guessing what the facade numbered it.
 func (f *Facade) SetDeleteMode(name, mode string) {

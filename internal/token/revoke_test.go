@@ -43,14 +43,20 @@ func TestRevokeTokenChoosesPathByKind(t *testing.T) {
 	assert.Equal(t, "ext", f.DeleteRequests()[1].Kind)
 }
 
-// TestRevokeTokenFailedCarriesStatus asserts the failed shape.
+// TestRevokeTokenFailedCarriesStatus asserts the failed shape: a 500 that is
+// a Kubernetes Status, the server's own response.
 func TestRevokeTokenFailedCarriesStatus(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"the delete failed","reason":"InternalError","code":500}`))
+	}))
 	t.Cleanup(srv.Close)
 	out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "ext-1"}, "b")
 	assert.Equal(t, ResultFailed, out.Result)
 	assert.Contains(t, out.Error, "500")
+	assert.True(t, out.Sent)
 }
 
 // TestCleanupContextIsDetachedAndBounded asserts the two properties every
@@ -172,7 +178,7 @@ func TestRevokeCreatedUsesTheCredentialAsBearerAndBoundsItself(t *testing.T) {
 		defer dcancel()
 		start := time.Now()
 		out = cred.RevokeCreated(dctx, TokenRef{Kind: TokenKindExt, Name: "slow-1"})
-		assert.Equal(t, ResultFailed, out.Result)
+		assert.Equal(t, ResultUnknown, out.Result, "the DELETE was sent and its response never came")
 		assert.Equal(t, 150*time.Millisecond, time.Since(start), "the caller's deadline, not the cleanup bound, ended the wait on the fake clock")
 
 		assert.Equal(t, ResultNotApplicable, UserSupplied("x").RevokeCreated(t.Context(), TokenRef{Kind: TokenKindExt, Name: "n"}).Result)
@@ -325,7 +331,11 @@ func TestRevokeTokenLogoutFallsBackToDelete(t *testing.T) {
 		{"logout 500, delete 404", http.StatusInternalServerError, http.StatusNotFound, ResultAlreadyGone, ""},
 		{"logout 500, delete 403", http.StatusInternalServerError, http.StatusForbidden, ResultFailed, "logout 500; delete 403 Forbidden"},
 		{"logout 401, delete 401", http.StatusUnauthorized, http.StatusUnauthorized, ResultFailed, "logout 401; delete 401 Unauthorized"},
-		{"logout 404, delete 500", http.StatusNotFound, http.StatusInternalServerError, ResultFailed, "logout 404; delete 500 Internal Server Error"},
+		{"logout 404, delete 500", http.StatusNotFound, http.StatusInternalServerError, ResultUnknown, "logout 404; delete 500 Internal Server Error"},
+		{"logout 404, delete 502", http.StatusNotFound, http.StatusBadGateway, ResultUnknown, "logout 404; delete 502 Bad Gateway"},
+		{"logout 500, delete 401", http.StatusInternalServerError, http.StatusUnauthorized, ResultUnknown, "logout 500; delete 401 Unauthorized"},
+		{"logout 504, delete 401", http.StatusGatewayTimeout, http.StatusUnauthorized, ResultUnknown, "logout 504; delete 401 Unauthorized"},
+		{"logout 404, delete 401", http.StatusNotFound, http.StatusUnauthorized, ResultFailed, "logout 404; delete 401 Unauthorized"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -406,7 +416,7 @@ func TestRevokeTokenLogoutAndFallbackShareOneBound(t *testing.T) {
 		defer cancel()
 		start := time.Now()
 		out := revokeToken(ctx, srv.Client(), srv.URL, TokenRef{Kind: TokenKindV3, Name: "token-1"}, "token-1:secret")
-		assert.Equal(t, ResultFailed, out.Result)
+		assert.Equal(t, ResultUnknown, out.Result, "the logout was sent and got no response: it may have deleted the token")
 		assert.Equal(t, 150*time.Millisecond, time.Since(start))
 		assert.Equal(t, int32(1), requests.Load(), "the fallback could not send after the bound passed")
 		assert.Contains(t, out.Error, "; delete ")

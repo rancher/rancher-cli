@@ -35,34 +35,44 @@ func cleanupContext(parent context.Context) (context.Context, context.CancelFunc
 const LogoutPath = "/v1/logout"
 
 // revokeToken deletes one token by kind and name with bearer as the
-// Authorization bearer. 404 is alreadyGone: the goal state holds.
+// Authorization bearer. 404 is alreadyGone: the goal state holds. A DELETE
+// that was sent whole and got no response, or a response that leaves open
+// whether the server deleted the token (mayHaveApplied), is unknown; one that
+// was not sent, and every other response, is failed, except after a logout
+// whose result is unknown (below). A status that arrived
+// decides even when its body could not be read.
 //
 // A v3 token whose own bearer this is goes through the logout endpoint
 // first. Logout deletes the bearer's token and nothing else, so the local
 // check must pass before any request: sending it with another token's
-// bearer would delete that token instead. Any logout answer other than
+// bearer would delete that token instead. Any logout response other than
 // 200 or 204 (the cluster-scoped token is refused there, a provider set to
 // forced single logout fails it) is followed by the proxy DELETE with the
-// same ref and bearer, whose answer decides the outcome.
+// same ref and bearer, whose response decides the outcome. After a logout
+// whose result is unknown (LogoutUnknown), a 401 to the DELETE is unknown
+// too: the logout may have deleted the token, and a 401 does not say whether
+// it was deleted, expired or disabled. A DELETE that was not sent after such
+// a logout is unknown for the same reason.
 func revokeToken(ctx context.Context, client *http.Client, base string, ref TokenRef, bearer string) RevokeOutcome {
 	out := RevokeOutcome{Ref: &ref}
 	logout := ""
 	if deletesWithOwnBearer(ref, bearer) {
-		status, err := postLogout(ctx, client, base, bearer)
+		status, body, sent, err := postLogout(ctx, client, base, bearer)
 		out.LogoutStatus = status
 		if status == http.StatusOK || status == http.StatusNoContent {
 			out.Status, out.Result = status, ResultRevoked
 			return out
 		}
+		out.LogoutUnknown = sent && (status == 0 || mayHaveApplied(http.MethodPost, status, body))
 		logout = strconv.Itoa(status)
 		if err != nil && status == 0 {
 			logout = revokeErrorText(err)
 		}
 	}
-	fail := func(answer string) RevokeOutcome {
-		out.Result, out.Error = ResultFailed, answer
+	end := func(result RevokeResult, detail string) RevokeOutcome {
+		out.Result, out.Error = result, detail
 		if logout != "" {
-			out.Error = "logout " + logout + "; delete " + answer
+			out.Error = "logout " + logout + "; delete " + detail
 		}
 		return out
 	}
@@ -70,15 +80,30 @@ func revokeToken(ctx context.Context, client *http.Client, base string, ref Toke
 	if ref.Kind == TokenKindExt {
 		path = base + ExtTokensPath + "/" + ref.Name
 	}
+	// written reports whether the DELETE was sent whole: a lost response
+	// after that may follow a delete the server applied.
+	ctx, written := httpx.TraceWrite(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, path, nil)
 	if err != nil {
-		return fail(err.Error())
+		// A request that cannot be built is a DELETE that was not sent: after a
+		// logout whose result is unknown it leaves the result open, as below.
+		if out.LogoutUnknown {
+			return end(ResultUnknown, err.Error())
+		}
+		return end(ResultFailed, err.Error())
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
-	resp, _, err := httpx.Do(client, req)
-	if err != nil {
+	resp, body, err := httpx.Do(client, req)
+	out.Sent = written(err)
+	if resp == nil {
 		out.TLSError = tlstrust.TypedError(err)
-		return fail(revokeErrorText(err))
+		// A DELETE that was not sent after a logout whose result is unknown
+		// leaves the result open: the logout may have deleted the token, as
+		// for a 401 below.
+		if out.Sent || out.LogoutUnknown {
+			return end(ResultUnknown, revokeErrorText(err))
+		}
+		return end(ResultFailed, revokeErrorText(err))
 	}
 	out.Status = resp.StatusCode
 	switch resp.StatusCode {
@@ -87,7 +112,16 @@ func revokeToken(ctx context.Context, client *http.Client, base string, ref Toke
 	case http.StatusNotFound:
 		out.Result = ResultAlreadyGone
 	default:
-		return fail(fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode)))
+		detail := fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		// After a logout whose result is unknown, only a 401 leaves the result
+		// open: the bearer no longer authenticates, and the logout may have
+		// deleted the token. A 403, or any other 4xx but 404, shows that
+		// Rancher authenticated the token's own bearer: the token still exists,
+		// and the result is failed.
+		if mayHaveApplied(req.Method, resp.StatusCode, body) || (out.LogoutUnknown && resp.StatusCode == http.StatusUnauthorized) {
+			return end(ResultUnknown, detail)
+		}
+		return end(ResultFailed, detail)
 	}
 	return out
 }
@@ -142,20 +176,22 @@ func deletesWithOwnBearer(ref TokenRef, bearer string) bool {
 
 // postLogout sends one logout request with bearer, no query string and no
 // body: a query asking for logout of every session would end the account's
-// sessions at the identity provider. It returns the status the server
-// answered, 0 when none arrived. A response whose body cannot be read still
+// sessions at the identity provider. It returns the status of the response,
+// 0 when none arrived, the body of the response, and whether the request was
+// sent whole (httpx.TraceWrite). A response whose body cannot be read still
 // carries its status.
-func postLogout(ctx context.Context, client *http.Client, base, bearer string) (int, error) {
+func postLogout(ctx context.Context, client *http.Client, base, bearer string) (status int, body []byte, sent bool, err error) {
+	ctx, written := httpx.TraceWrite(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+LogoutPath, nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
-	resp, _, err := httpx.Do(client, req)
+	resp, body, err := httpx.Do(client, req)
 	if resp != nil {
-		return resp.StatusCode, err
+		return resp.StatusCode, body, written(err), err
 	}
-	return 0, err
+	return 0, nil, written(err), err
 }
 
 // LoginCredential is a token ready to be stored, with everything the
@@ -184,8 +220,8 @@ type LoginCredential struct {
 	// token is user-supplied or unidentified.
 	Ref *TokenRef
 	// SessionTokenCleanup is S's fate on the derived path (revoked,
-	// alreadyGone, or failed); zero-valued for legacySession (S is the
-	// credential) and userSupplied.
+	// alreadyGone, failed, or unknown); zero-valued for legacySession (S is
+	// the credential) and userSupplied.
 	SessionTokenCleanup RevokeOutcome
 	// SessionTokenUnmarked is true when S carries no marker (the SAML
 	// authtokens flow cannot set a description).
