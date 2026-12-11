@@ -14,10 +14,10 @@ import (
 
 // assertCAFileMeaningOnce asserts msg names --cacert <file> and says what
 // <file> is once: before the command that holds the placeholder when
-// commandHoldsFile is set, after the clause that names it otherwise.
-func assertCAFileMeaningOnce(t *testing.T, msg string, commandHoldsFile bool) {
+// commandHasFile is set, after the clause that names it otherwise.
+func assertCAFileMeaningOnce(t *testing.T, msg string, commandHasFile bool) {
 	t.Helper()
-	remedytest.AssertClauseOnce(t, msg, config.CAFileMeaning, config.CAFileArg("--cacert"), commandHoldsFile)
+	remedytest.AssertClauseOnce(t, msg, config.CAFileMeaning, config.CAFileArg("--cacert"), commandHasFile)
 }
 
 // TestLoginMessagesThatNameTheCAFileSayWhatTheFileIs asserts each message of

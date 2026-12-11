@@ -622,8 +622,8 @@ func TestTheLeftOutClauseLeavesNoWordsBeforeIt(t *testing.T) {
 	update := NewCommand("auth set-server-ca").Arg("e").FlagText(" --cacert <file>").String()
 	for name, tc := range map[string]struct{ in, want string }{
 		"an apostrophe in the prose": {
-			"save with: " + update + ", where <file> holds the server's CA; or run: " + plain,
-			"save with: rancher --config 'd' auth set-server-ca 'e' --cacert <file>, where <file> holds the server's CA; " + note,
+			"save with: " + update + ", where <file> has the server's CA; or run: " + plain,
+			"save with: rancher --config 'd' auth set-server-ca 'e' --cacert <file>, where <file> has the server's CA; " + note,
 		},
 		"no separator": {
 			"save with: " + update + " or run: " + plain,

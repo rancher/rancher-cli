@@ -42,6 +42,6 @@ func TestRemedyTextsPutDoubleDashBeforeADashedName(t *testing.T) {
 	assert.Equal(t, ", or keep its credential in a plaintext file on purpose with: "+clierr.RancherOwnProfile+" auth login --credential-store file -- '-x'",
 		fileStoreAlternative(&Config{Profiles: map[string]Server{"-x": {URL: "https://x.example.com"}}}, "-x"))
 	cfg := &Config{DefaultProfile: "-x", Profiles: map[string]Server{"-x": {URL: "https://x.example.com"}}}
-	assert.Equal(t, "; <file> is a file that holds the server's CA certificate; save it for the profiles at this server with: "+
+	assert.Equal(t, "; <file> is a file that has the server's CA certificate; save it for the profiles at this server with: "+
 		clierr.RancherOwnProfile+" "+string(SetServerCAWords)+" --cacert <file> -- '-x'", cfg.EffectiveConnection().TLSRemedy.CA)
 }

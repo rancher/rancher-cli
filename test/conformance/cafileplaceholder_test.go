@@ -19,9 +19,12 @@ import (
 
 const (
 	caFileHelperPath = "internal/config/cafile.go"
-	caFileMeaningTxt = "holds the server's CA certificate"
-	caFileArgTail    = " <file>"
-	caFileFlagText   = " --cacert <file>"
+	caFileMeaningTxt = "has the server's CA certificate"
+	// caFileOtherVerbTxt is the phrase with "holds" in place of "has".
+	// A literal that writes it is refused like one that writes caFileMeaningTxt.
+	caFileOtherVerbTxt = "holds the server's CA certificate"
+	caFileArgTail      = " <file>"
+	caFileFlagText     = " --cacert <file>"
 )
 
 // caFlagPlaceholder matches a placeholder in angle brackets after a CA flag
@@ -30,12 +33,12 @@ const (
 var caFlagPlaceholder = regexp.MustCompile("--cacerts?(\\s+|=)['\"`]?<")
 
 // caFileLiteralIsHandWritten reports whether a string literal writes a CA
-// flag with a placeholder, the meaning of the placeholder, or a text that
-// starts with the placeholder the argument helper writes (" <file>" or
-// "<file>"), which a flag built from two literals ends with: the helpers in
-// internal/config/cafile.go are the only place that may.
+// flag with a placeholder, the meaning of the placeholder with either verb,
+// or a text that starts with the placeholder the argument helper writes
+// (" <file>" or "<file>"), which a flag built from two literals ends with: the
+// helpers in internal/config/cafile.go are the only place that may.
 func caFileLiteralIsHandWritten(text string) bool {
-	if caFlagPlaceholder.MatchString(text) || strings.Contains(text, "<file with") || strings.Contains(text, caFileMeaningTxt) {
+	if caFlagPlaceholder.MatchString(text) || strings.Contains(text, "<file with") || strings.Contains(text, caFileMeaningTxt) || strings.Contains(text, caFileOtherVerbTxt) {
 		return true
 	}
 	return strings.HasPrefix(text, caFileArgTail) || strings.HasPrefix(text, "<file>")
@@ -89,7 +92,9 @@ func caFileReferences(f *ast.File, path string) (meaning, arg int) {
 //  3. the helper file writes the meaning once, the argument once and the flag
 //     text of a command builder once.
 //
-// The scan reads string literals, so comments never count.
+// The scan reads string literals; comments never count. It reads one
+// literal at a time; a sentence split across literals joined with + is not
+// seen.
 func TestEveryCACertFilePlaceholderSaysWhatTheFileIs(t *testing.T) {
 	t.Parallel()
 	tree := parseSourceTree()
@@ -165,7 +170,8 @@ func TestCAFileLiteralMatcherSeesEveryWayToWriteTheFlagByHand(t *testing.T) {
 		{"pass --cacert '<file>' to log in", true},
 		{"pass --cacert \"<file>\" to log in", true},
 		{"add <file with the CA>", true},
-		{"<file> is a file that holds the server's CA certificate", true},
+		{"<file> is a file that has the server's CA certificate", true},
+		{"; <file> is a file that holds the server's CA certificate", true},
 		{" <file>", true},
 		{" <file> to log in", true},
 		{"<file> reads the manifest", true},

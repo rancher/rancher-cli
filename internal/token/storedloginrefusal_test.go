@@ -27,8 +27,8 @@ func TestStoredLoginRefusalNamesTheEntryAndTheRemedyOfEachCASource(t *testing.T)
 		wantLead     = "the stored login of profile 'prod' is sent only over a connection that verifies the server, and --skip-verify does not change that; "
 		flagBase     = " and pass it with --cacerts"
 		variableBase = "; the CA came from RANCHER_CLI_CACERT - pass --cacerts <file>, or unset RANCHER_CLI_CACERT, or set it to the server's CA; " +
-			"<file> is a file that holds the server's CA certificate"
-		meaning      = "; <file> is a file that holds the server's CA certificate"
+			"<file> is a file that has the server's CA certificate"
+		meaning      = "; <file> is a file that has the server's CA certificate"
 		removeClause = "; or remove kubectl login 'prod' with: "
 		signInAgain  = "; then run kubectl again to sign in with --skip-verify"
 	)
@@ -130,8 +130,8 @@ func TestStoredLoginRefusalLeavesOutTheClauseOfAnEntryNameThatCannotBeQuoted(t *
 		unquotable = "it's"
 		flagTxt    = " and pass it with --cacerts"
 		varTxt     = "; the CA came from RANCHER_CLI_CACERT - pass --cacerts <file>, or unset RANCHER_CLI_CACERT, or set it to the server's CA; " +
-			"<file> is a file that holds the server's CA certificate"
-		meaning = "; <file> is a file that holds the server's CA certificate"
+			"<file> is a file that has the server's CA certificate"
+		meaning = "; <file> is a file that has the server's CA certificate"
 		note    = "; " + clierr.LeftOutNote
 	)
 	saveOther := plainSaveServerCACommand("other")

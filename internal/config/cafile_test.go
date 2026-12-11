@@ -16,7 +16,7 @@ func TestCAFileHelpersWriteThePlaceholderAndItsMeaning(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "--cacert <file>", CAFileArg("--cacert"))
 	assert.Equal(t, "--cacerts <file>", CAFileArg("--cacerts"))
-	assert.Equal(t, "<file> is a file that holds the server's CA certificate", CAFileMeaning)
+	assert.Equal(t, "<file> is a file that has the server's CA certificate", CAFileMeaning)
 }
 
 // TestCAFileMeaningComesOnceBeforeTheCommandInTheMessagesOfConfig asserts the

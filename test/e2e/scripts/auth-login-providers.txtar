@@ -15,7 +15,7 @@
 ! exec rancher auth login gh1 --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider github --no-input -o json
 jsonquery stderr data.error.code CAPABILITY_UNSUPPORTED
 jsonget stderr data.error.message msg.txt
-grep '^--auth-provider github names an auth config this CLI cannot sign in with: github \(githubProvider\); advertised by the server but not supported by this CLI: githubProvider \(server change requested: rancher/rancher#57034\); to sign in as a user of one of them, create an API token in the Rancher UI and log in with it using auth login --token-stdin; the --cacert of this login carries the CA inline and --cacert needs a file; <file> is a file that holds the server''s CA certificate; to log in with an API token, pipe it to: .*auth login ''gh1'' --url ''https?://[^'']+'' --cacert <file> --token-stdin$' msg.txt
+grep '^--auth-provider github names an auth config this CLI cannot sign in with: github \(githubProvider\); advertised by the server but not supported by this CLI: githubProvider \(server change requested: rancher/rancher#57034\); to sign in as a user of one of them, create an API token in the Rancher UI and log in with it using auth login --token-stdin; the --cacert of this login carries the CA inline and --cacert needs a file; <file> is a file that has the server''s CA certificate; to log in with an API token, pipe it to: .*auth login ''gh1'' --url ''https?://[^'']+'' --cacert <file> --token-stdin$' msg.txt
 jsonquery stderr 'data.error.candidates.#(id=="local").id' local
 # no hint: the login command names <file>, which is not valid as printed
 jsonquery stderr data.error.hint ''
@@ -41,5 +41,5 @@ jsonquery stderr 'data.error.candidates.#(id=="local").id' local
 ! exec rancher auth login loc --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider local --no-input -o json
 jsonquery stderr data.error.code AUTH
 jsonget stderr data.error.message msg.txt
-grep '^interactive login required for auth config local; the --cacert of this login carries the CA inline and --cacert needs a file; <file> is a file that holds the server''s CA certificate; run without --no-input, or to log in with an API token, pipe it to: .*auth login ''loc'' --url ''https?://[^'']+'' --cacert <file> --token-stdin$' msg.txt
+grep '^interactive login required for auth config local; the --cacert of this login carries the CA inline and --cacert needs a file; <file> is a file that has the server''s CA certificate; run without --no-input, or to log in with an API token, pipe it to: .*auth login ''loc'' --url ''https?://[^'']+'' --cacert <file> --token-stdin$' msg.txt
 jsonquery stderr data.error.hint ''

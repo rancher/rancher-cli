@@ -13,11 +13,11 @@ import (
 
 // assertCAFileMeaningOnce asserts msg names flag with the <file> placeholder
 // and says what <file> is once: before the command that holds the
-// placeholder when commandHoldsFile is set, after the clause that names it
+// placeholder when commandHasFile is set, after the clause that names it
 // otherwise.
-func assertCAFileMeaningOnce(t *testing.T, msg, flag string, commandHoldsFile bool) {
+func assertCAFileMeaningOnce(t *testing.T, msg, flag string, commandHasFile bool) {
 	t.Helper()
-	remedytest.AssertClauseOnce(t, msg, config.CAFileMeaning, config.CAFileArg(flag), commandHoldsFile)
+	remedytest.AssertClauseOnce(t, msg, config.CAFileMeaning, config.CAFileArg(flag), commandHasFile)
 }
 
 // TestGetTokenTLSRemedyWithTheVariableSaysWhatTheFileIs asserts the clause of

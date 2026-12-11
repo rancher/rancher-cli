@@ -30,7 +30,7 @@ var cutFacts = []cutRule{
 	{"Deletion.nextLoginText", "", "the next login of"},
 	{"Deletion.revokeTLSRemedy", "; a Rancher administrator who deletes the token needs", "a Rancher administrator who deletes the token needs"},
 	{"Deletion.revokeTLSRemedy", "; to save a CA for the profiles at the server of", "the CA came from"},
-	{"Deletion.revokeTLSRemedy", "; save it for the profiles at the server of", "holds the server's CA certificate"},
+	{"Deletion.revokeTLSRemedy", "; save it for the profiles at the server of", "has the server's CA certificate"},
 	{"Deletion.revokeTLSRemedy", "keeps the CA it signed in with", "keeps the CA it signed in with"},
 	{"NoTerminalLogin", "this exec block carries the CA inline", "carries the CA inline"},
 	{"NoTerminalLogin", "stands for a name of your choice", "stands for a name of your choice"},
