@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/rancher/rancher-cli/internal/client/kube"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
@@ -244,6 +245,11 @@ func (c createMachineConfigCmd) Plan(ctx context.Context, in runtime.Input) (saf
 	}
 	if w := prunedKeyWarning(obj.Object, dryRun.Object); w != "" {
 		eff.Warnings = append(eff.Warnings, w)
+		// The API server warns about each field it removes in its own words;
+		// the warning above names the same fields and says what to check.
+		for _, key := range prunedKeys(obj.Object, dryRun.Object) {
+			kube.ReportedByCommand(ctx, fmt.Sprintf("unknown field %q", key))
+		}
 	}
 	if w := fallthroughWarning(k.Name, in); w != "" {
 		eff.Warnings = append(eff.Warnings, w)
@@ -260,6 +266,16 @@ func (c createMachineConfigCmd) Plan(ctx context.Context, in runtime.Input) (saf
 // value that vanishes server-side is pruned like any other. Returns ""
 // when nothing was pruned.
 func prunedKeyWarning(submitted, dryRun map[string]any) string {
+	pruned := prunedKeys(submitted, dryRun)
+	if len(pruned) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("the server removed these fields, possibly because it does not recognize them: %s; check the field names", strings.Join(pruned, ", "))
+}
+
+// prunedKeys returns, sorted, the submitted top-level driver keys the
+// dry-run response lacks.
+func prunedKeys(submitted, dryRun map[string]any) []string {
 	envelope := map[string]bool{"apiVersion": true, "kind": true, "metadata": true, "status": true}
 	var pruned []string
 	for key := range submitted {
@@ -270,11 +286,8 @@ func prunedKeyWarning(submitted, dryRun map[string]any) string {
 			pruned = append(pruned, key)
 		}
 	}
-	if len(pruned) == 0 {
-		return ""
-	}
 	sort.Strings(pruned)
-	return fmt.Sprintf("the server removed these fields, possibly because it does not recognize them: %s; check the field names", strings.Join(pruned, ", "))
+	return pruned
 }
 
 // fallthroughWarning returns a warning when the kind has curated VALUE fields

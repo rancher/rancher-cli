@@ -2,9 +2,11 @@ package kube
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -437,4 +439,112 @@ func TestClientConstructorScanFindsAUseWithoutTheHandler(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, parse(tc.src), tc.name)
 	}
+}
+
+// TestServerWarningsReportedByTheCommandAreDropped asserts a text a command
+// reported in its own words is dropped whether the server sent it before or
+// sends it after the call, only a text equal to it drops (neither a longer
+// text that contains it nor a different text), a text drained before the
+// call stays shown, and a call on a context without a run does nothing.
+func TestServerWarningsReportedByTheCommandAreDropped(t *testing.T) {
+	t.Parallel()
+	w := &ServerWarnings{}
+	ctx := WithServerWarnings(t.Context(), w)
+	h := serverWarningHandler{}
+	send := func(text string) { h.HandleWarningHeaderWithContext(ctx, 299, "-", text) }
+	send("shown before")
+	assert.Equal(t, []string{ServerWarningPrefix + "shown before"}, w.DrainNotices())
+	send("unknown field \"a\"")
+	send("unknown field \"a\" and more")
+	send("another warning")
+	ReportedByCommand(ctx, "unknown field \"a\"")
+	ReportedByCommand(ctx, "unknown field \"b\"")
+	send("unknown field \"a\"")
+	send("unknown field \"b\"")
+	send("unknown field")
+	send("shown before")
+	assert.Equal(t, []string{
+		ServerWarningPrefix + "unknown field \"a\" and more",
+		ServerWarningPrefix + "another warning",
+		ServerWarningPrefix + "unknown field",
+	}, w.DrainNotices())
+	assert.NotPanics(t, func() { ReportedByCommand(t.Context(), "text") })
+}
+
+// TestServerWarningsOfOneRunComeFromManyGoroutines asserts requests sent
+// from many goroutines with the context of one run, each draining the run's
+// warnings between requests, keep every text exactly once. Run with the race
+// detector, it fails when the collector has no lock.
+func TestServerWarningsOfOneRunComeFromManyGoroutines(t *testing.T) {
+	t.Parallel()
+	var texts []string
+	for i := range 20 {
+		texts = append(texts, fmt.Sprintf("warning %d", i))
+	}
+	srv := warningServer(t, texts...)
+	rc := restConfigFor(t, srv)
+	w := &ServerWarnings{}
+	ctx := WithServerWarnings(t.Context(), w)
+	var mu sync.Mutex
+	var got []string
+	var wg sync.WaitGroup
+	for range 64 {
+		wg.Go(func() {
+			c, err := Dynamic(rc)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = c.Resource(configMaps).Namespace("d").Get(ctx, "x", metav1.GetOptions{})
+			d, err := Discovery(rc)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = d.RESTClient().Get().AbsPath("/apis").Do(ctx).Raw()
+			mu.Lock()
+			got = append(got, w.DrainNotices()...)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	got = append(got, w.DrainNotices()...)
+	var want []string
+	for _, text := range texts {
+		want = append(want, ServerWarningPrefix+text)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	assert.Equal(t, want, got)
+}
+
+// TestServerWarningsAreNotLogged asserts no client of this package writes a
+// server warning to the process's standard error, where client-go's logger
+// writes it, with a run and without one, through the client's own handler
+// and through the process-wide default. Not parallel: it replaces the
+// standard error and the process-wide default handler.
+func TestServerWarningsAreNotLogged(t *testing.T) {
+	SetDefaultWarningHandler()
+	t.Cleanup(func() { rest.SetDefaultWarningHandlerWithContext(rest.WarningLogger{}) })
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	original := os.Stderr
+	os.Stderr = writer
+	t.Cleanup(func() { os.Stderr = original })
+	logged := make(chan string)
+	go func() {
+		out, _ := io.ReadAll(reader)
+		logged <- string(out)
+	}()
+	srv := warningServer(t, "batch/v1beta1 CronJob is deprecated")
+	eachKubeClientRequest(func(_ string, send func(t *testing.T, ctx context.Context, rc *rest.Config)) {
+		for _, ctx := range []context.Context{t.Context(), WithServerWarnings(t.Context(), &ServerWarnings{})} {
+			send(t, ctx, &rest.Config{Host: srv.URL, Transport: srv.Client().Transport})
+			send(t, ctx, restConfigFor(t, srv))
+		}
+	})
+	os.Stderr = original
+	require.NoError(t, writer.Close())
+	assert.Empty(t, <-logged)
+	require.NoError(t, reader.Close())
 }

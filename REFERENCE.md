@@ -4326,7 +4326,11 @@ under every other format, as `from the server: <text>` with the server's
 text. A `# warning:` line whose text has an invisible format character is
 written as a double-quoted string with escapes, and a text with a control
 character is dropped. A text the server sends more than once in a run is
-shown once. A warning sent during a wait is shown when the command ends,
+shown once. The server's warnings come after the command's own, so a
+warning of the command keeps its position in `warnings`. When a command
+reports in its own warning what the server also warns about, only the
+command's warning is shown: `create machine-config` does so for a field the
+server removed. A warning sent during a wait is shown when the command ends,
 with its result or its error.
 
 Every text format - the text of composites and

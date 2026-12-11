@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"k8s.io/client-go/rest"
@@ -15,19 +16,22 @@ const ServerWarningPrefix = "from the server: "
 // ServerWarnings keeps the warnings the server sent in the Warning headers of
 // its responses during one run, each text once, in the order they first
 // came, each after ServerWarningPrefix. The run drains them with its other
-// notices: they go into the envelope's warnings, or the "# warning:" lines
-// of text output, beside the CLI's own. The zero value is ready to use.
+// notices, after the command's own warnings: they go into the envelope's
+// warnings, or the "# warning:" lines of text output. The zero value is
+// ready to use.
 type ServerWarnings struct {
-	mu    sync.Mutex
-	seen  map[string]bool
-	texts []string
+	mu       sync.Mutex
+	seen     map[string]bool
+	reported map[string]bool
+	texts    []string
 }
 
-// add keeps text unless the run has had it before.
+// add keeps text unless the run has had it before or a command reported it
+// in its own words.
 func (w *ServerWarnings) add(text string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.seen[text] {
+	if w.seen[text] || w.reported[text] {
 		return
 	}
 	if w.seen == nil {
@@ -48,7 +52,29 @@ func (w *ServerWarnings) DrainNotices() []string {
 	return out
 }
 
+// report drops text from the warnings kept, and any later arrival of it.
+func (w *ServerWarnings) report(text string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.reported == nil {
+		w.reported = map[string]bool{}
+	}
+	w.reported[text] = true
+	w.texts = slices.DeleteFunc(w.texts, func(kept string) bool { return kept == text })
+}
+
 type serverWarningsKey struct{}
+
+// ReportedByCommand tells the run that the command already reports the
+// server's warning text in its own warning: the run does not show text, as
+// the server sent it, whether the server sent it before this call or sends
+// it after. Only a text equal to text drops; any other warning of the server
+// stays. A context of a run that keeps no server warnings does nothing.
+func ReportedByCommand(ctx context.Context, text string) {
+	if w, _ := ctx.Value(serverWarningsKey{}).(*ServerWarnings); w != nil {
+		w.report(ServerWarningPrefix + text)
+	}
+}
 
 // WithServerWarnings returns ctx carrying w: every request sent with ctx, or
 // with a context made from it, keeps the server's warnings in w.

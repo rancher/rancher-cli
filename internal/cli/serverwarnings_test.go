@@ -166,3 +166,78 @@ func TestServerWarningsGoIntoTheWarningsOfTheRun(t *testing.T) {
 	defer logged.mu.Unlock()
 	assert.Empty(t, logged.texts, "a server warning reached client-go's default handler")
 }
+
+// machineConfigWarningServer is a cluster proxy that answers a create with
+// the object sent minus the field "regoin", as a server that removes an
+// unknown field does, and sends a Warning header for the removed field and
+// one for something else with every response.
+func machineConfigWarningServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Warning", "299 - "+strconv.Quote(`unknown field "regoin"`))
+		w.Header().Add("Warning", "299 - "+strconv.Quote(otherWarningText))
+		if r.Method != http.MethodPost {
+			writeKubeJSON(w, http.StatusNotFound, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404,"message":"not found"}`)
+			return
+		}
+		var obj map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&obj); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		delete(obj, "regoin")
+		body, err := json.Marshal(obj)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeKubeJSON(w, http.StatusCreated, string(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const otherWarningText = "the server warns about something else"
+
+// TestServerWarningTheCommandReportsIsShownOnce asserts a preview of create
+// machine-config shows the command's own warning about a field the server
+// removed, first, and not the server's warning for the same field, whether
+// the envelope of -o json or the "# warning:" lines of the default format
+// carry it, and that a different warning of the server in the same run still
+// comes after it. Not parallel: it sets environment variables and replaces
+// the process-wide default handler.
+func TestServerWarningTheCommandReportsIsShownOnce(t *testing.T) {
+	rest.SetDefaultWarningHandlerWithContext(&defaultWarnings{})
+	t.Cleanup(func() { rest.SetDefaultWarningHandlerWithContext(rest.WarningLogger{}) })
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
+	t.Setenv(config.EnvToken, "id:secret")
+	srv := machineConfigWarningServer(t)
+	t.Setenv(config.EnvConfigDir, t.TempDir())
+	t.Setenv(config.EnvURL, srv.URL)
+	t.Setenv(config.EnvCACert, string(pemFromServer(t, srv)))
+	args := []string{"create", "machine-config", "amazonec2config", "web-pool", "--set", "region=us-east-1", "--set", "regoin=typo", "--dry-run"}
+	own := "the server removed these fields, possibly because it does not recognize them: regoin; check the field names"
+	other := kube.ServerWarningPrefix + otherWarningText
+
+	stdout, stderr, code := runWithStdin(t, append(args, "-o", "json"), "")
+	require.Zero(t, code, stderr)
+	var env struct {
+		Warnings []string `json:"warnings"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &env), stdout)
+	assert.Equal(t, []string{own, other}, env.Warnings)
+
+	_, stderr, code = runWithStdin(t, args, "")
+	require.Zero(t, code, stderr)
+	var lines []string
+	for line := range strings.Lines(stderr) {
+		if text, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "# warning: "); ok {
+			lines = append(lines, text)
+		}
+	}
+	assert.Equal(t, []string{own, other}, lines, stderr)
+}

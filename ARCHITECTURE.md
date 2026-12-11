@@ -389,6 +389,7 @@ graph TD
     provisioning --> runtime
     provisioning --> safety
     provisioning --> clierr
+    provisioning --> kube
     provisioning --> secret
     provisioning --> config
     provisioning --> provisioningcomplete

@@ -75,6 +75,15 @@ type IO struct {
 	// exactly once, feeding the one render they own.
 	Notices NoticeSource
 
+	// TrailingNotices drains advisories recorded outside any Result that
+	// belong after the command's own warnings: the warnings the server sent
+	// with its responses, wired by the CLI layer. nil when a command has
+	// none. The renderers drain it where they drain Notices, once, and write
+	// what it returns after the Result's, the Effect's or the error's own
+	// warnings, so the position of a command's own warning in the output
+	// does not depend on what the server sent.
+	TrailingNotices NoticeSource
+
 	// RemedyDir is the config directory every remedy command this
 	// invocation prints names with --config, absolute where it can be made
 	// so; "" for a run whose remedies name none. Set by the CLI layer
@@ -133,6 +142,15 @@ func drainNotices(streams IO) []string {
 		return nil
 	}
 	return streams.Notices.DrainNotices()
+}
+
+// drainTrailingNotices drains streams.TrailingNotices, or reports none when
+// the invocation carries none.
+func drainTrailingNotices(streams IO) []string {
+	if streams.TrailingNotices == nil {
+		return nil
+	}
+	return streams.TrailingNotices.DrainNotices()
 }
 
 // Run executes one command through the single middleware path. b is the
@@ -1085,10 +1103,11 @@ func writeFilterNote(streams IO, d Descriptor, s style.Style) {
 // act on it.
 func renderResult(streams IO, d Descriptor, res Result) ([]string, *clierr.Error) {
 	outStyle, errStyle := stylesFor(streams)
-	rawNotices := drainNotices(streams)
-	notices := streams.expandAll(rawNotices)
-	rawWarnings := append(append([]string{}, rawNotices...), res.Warnings...)
-	res.Warnings = append(append([]string{}, notices...), streams.expandAll(res.Warnings)...)
+	leading := drainNotices(streams)
+	trailing := drainTrailingNotices(streams)
+	rawNotices := append(append([]string{}, leading...), trailing...)
+	rawWarnings := append(append(append([]string{}, leading...), res.Warnings...), trailing...)
+	res.Warnings = append(streams.expandAll(slices.Clone(leading)), streams.expandAll(append(slices.Clone(res.Warnings), trailing...))...)
 
 	expandWarning := streams.ExpandText
 
@@ -1241,7 +1260,7 @@ func renderEffect(streams IO, eff safety.Effect) *clierr.Error {
 	// (reading the current server's CA, say); drain ahead of eff.Warnings
 	// so that notice is not silently stranded in the source until whatever
 	// later invocation happens to drain it.
-	rawWarnings := append(drainNotices(streams), eff.Warnings...)
+	rawWarnings := append(append(drainNotices(streams), eff.Warnings...), drainTrailingNotices(streams)...)
 	eff.Warnings = streams.expandAll(rawWarnings)
 	if textRenderFormat(streams.Format) {
 		if _, err := streams.Out.Write([]byte(streams.ExpandLines(output.PrintableLines(dryRunText(eff, streams.Profile.forPreviewText()))))); err != nil {
@@ -1339,9 +1358,17 @@ func diffValueText(v any) string {
 // invocation (e.g. a lazy store's loose-permission finding surfacing on the
 // failure path) leads ce's own error-carried warnings - RenderError's notices
 // parameter is documented as recorded-earliest-first for exactly this call.
+// The trailing notices (the server's warnings) come after ce's own warnings.
 func renderErr(streams IO, ce *clierr.Error) *clierr.Error {
 	_, errStyle := stylesFor(streams)
-	return renderErrDrained(streams, ce, errStyle, drainNotices(streams))
+	notices := drainNotices(streams)
+	shown := ce
+	if trailing := drainTrailingNotices(streams); len(trailing) > 0 {
+		// A copy: ce is the caller's error, which other renders may read.
+		shown = ce.WithMessage(ce.Message).WithWarnings(trailing...)
+	}
+	_ = renderErrDrained(streams, shown, errStyle, notices)
+	return ce
 }
 
 // renderErrDrained is renderErr for a caller that has already drained the
@@ -1624,7 +1651,7 @@ func finishOnceOnlyResult(streams IO, d Descriptor, res Result) (int, *clierr.Er
 	if res.CommittedContext == nil {
 		return 0, renderErrDrained(streams, clierr.New(clierr.CodeGeneric,
 			fmt.Sprintf("internal error: %s is DeliveryOnceOnly but returned no CommittedContext", d.Name)).
-			WithWarnings(drainNotices(streams)...), errStyle, nil)
+			WithWarnings(append(drainNotices(streams), drainTrailingNotices(streams)...)...), errStyle, nil)
 	}
 	buffered := streams
 	var buf bytes.Buffer
