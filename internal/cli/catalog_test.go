@@ -21,7 +21,8 @@ import (
 // TestDeleteHintNamesTheReasonForEveryTypedName asserts that `delete` of a
 // row whose delete is refused with a reason of its own, typed as the kind
 // name or as a plural alias, fails with a message that contains the kind's
-// NoDeleteReason. Not parallel: it sets the process environment and the
+// NoDeleteReason and with the kind card (`rancher schema --kind <name>`) as
+// the hint. Not parallel: it sets the process environment and the
 // captured command line.
 func TestDeleteHintNamesTheReasonForEveryTypedName(t *testing.T) {
 	exitEnv(t)
@@ -48,7 +49,9 @@ func TestDeleteHintNamesTheReasonForEveryTypedName(t *testing.T) {
 			assert.Equal(t, clierr.CodeValidation, env.Data.Error.Code)
 			decoded := clierr.New(env.Data.Error.Code, env.Data.Error.Message)
 			require.ErrorContains(t, decoded, want)
-			assert.Equal(t, "rancher schema", env.Data.Error.Hint, "the generic hint stays")
+			k, ok := kinds.Lookup(typed)
+			require.True(t, ok)
+			assert.Equal(t, "rancher schema --kind "+k.Name, env.Data.Error.Hint, "the hint is the kind card")
 		})
 	}
 }

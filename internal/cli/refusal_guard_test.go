@@ -69,10 +69,6 @@ func manifestOf(apiVersion, kind string, namespaced bool) string {
 	return m
 }
 
-func unknownDelete(name string) string {
-	return `unknown command "` + name + `"`
-}
-
 // refusalCases lists every refused verb of every row, by key. Each entry uses
 // the row's Name, the name the command line takes for the kind, and holds the
 // whole expected message written out in full, never built from the row's
@@ -184,25 +180,43 @@ func refusalCases() []refusalCase {
 			"cannot create a kubeconfig from a manifest; create kubeconfigs with '"+clierr.Rancher+" create kubeconfig --dry-run' and add --apply --yes after reading the preview (the kubeconfig is printed once)"),
 
 		deleteRefusal("managementcluster", "cluster",
-			`unknown command "cluster"; management clusters cannot be deleted directly; to delete a provisioning cluster (<name> is its name), run this and add --apply --yes after reading the preview: `+clierr.Rancher+` delete provisioning-cluster <name> --dry-run`),
-		deleteRefusal("node", "node", unknownDelete("node")),
-		deleteRefusal("persistentvolume", "persistentvolume", unknownDelete("persistentvolume")),
-		deleteRefusal("event", "event", unknownDelete("event")),
-		deleteRefusal("bundle", "bundle", unknownDelete("bundle")),
-		deleteRefusal("bundledeployment", "bundledeployment", unknownDelete("bundledeployment")),
-		deleteRefusal("clustergroup", "clustergroup", unknownDelete("clustergroup")),
-		deleteRefusal("fleetcluster", "fleet-cluster", unknownDelete("fleet-cluster")),
-		deleteRefusal("fleetworkspace", "fleet-workspace", unknownDelete("fleet-workspace")),
-		deleteRefusal("setting", "setting", unknownDelete("setting")),
-		deleteRefusal("feature", "feature", unknownDelete("feature")),
-		deleteRefusal("roletemplate", "roletemplate", unknownDelete("roletemplate")),
-		deleteRefusal("globalrole", "globalrole", unknownDelete("globalrole")),
-		deleteRefusal("capicluster", "capi-cluster", unknownDelete("capi-cluster")),
-		deleteRefusal("capimachine", "machine", unknownDelete("machine")),
-		deleteRefusal("capimachineset", "machineset", unknownDelete("machineset")),
-		deleteRefusal("capimachinedeployment", "machinedeployment", unknownDelete("machinedeployment")),
-		deleteRefusal("nodedriver", "nodedriver", unknownDelete("nodedriver")),
-		deleteRefusal("clusterregistrationtoken", "clusterregistrationtoken", unknownDelete("clusterregistrationtoken")),
+			"unknown command \"cluster\"; a management cluster cannot be deleted - to delete a provisioning cluster (<name> is its name), run `rancher delete provisioning-cluster <name> --dry-run` and add --apply --yes after reading the preview"),
+		deleteRefusal("node", "node",
+			"unknown command \"node\"; node cannot be deleted - nodes are created and deleted by the machine pools of a cluster that has them (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes; change a machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview), or outside Rancher for an imported, custom or local cluster"),
+		deleteRefusal("persistentvolume", "persistentvolume",
+			"unknown command \"persistentvolume\"; persistentvolume cannot be deleted - a persistent volume is released when its claim is deleted; delete the persistentvolumeclaim instead"),
+		deleteRefusal("event", "event",
+			"unknown command \"event\"; event cannot be deleted - an event is deleted when its TTL runs out"),
+		deleteRefusal("bundle", "bundle",
+			"unknown command \"bundle\"; bundle cannot be deleted - this CLI does not delete bundles; deleting a GitRepo deletes the bundles Fleet created from it"),
+		deleteRefusal("bundledeployment", "bundledeployment",
+			"unknown command \"bundledeployment\"; bundledeployment cannot be deleted - Fleet creates and manages it from a bundle; deleting a GitRepo deletes its bundles and their bundle deployments"),
+		deleteRefusal("clustergroup", "clustergroup",
+			"unknown command \"clustergroup\"; clustergroup cannot be deleted - this CLI does not delete cluster groups"),
+		deleteRefusal("fleetcluster", "fleet-cluster",
+			"unknown command \"fleet-cluster\"; fleet-cluster cannot be deleted - a controller creates and manages it; delete the object it was created from"),
+		deleteRefusal("fleetworkspace", "fleet-workspace",
+			"unknown command \"fleet-workspace\"; fleet-workspace cannot be deleted - this CLI does not delete Fleet workspaces; deleting one deletes its namespace and every Fleet and provisioning object in it; a workspace with the annotation provisioning.cattle.io/managed: \"false\" is the exception"),
+		deleteRefusal("setting", "setting",
+			"unknown command \"setting\"; setting cannot be deleted - a Rancher setting or feature flag is changed with patch, not deleted"),
+		deleteRefusal("feature", "feature",
+			"unknown command \"feature\"; feature cannot be deleted - a Rancher setting or feature flag is changed with patch, not deleted"),
+		deleteRefusal("roletemplate", "roletemplate",
+			"unknown command \"roletemplate\"; roletemplate cannot be deleted - role templates and global roles are the roles that grant gives and revoke takes away"),
+		deleteRefusal("globalrole", "globalrole",
+			"unknown command \"globalrole\"; globalrole cannot be deleted - role templates and global roles are the roles that grant gives and revoke takes away"),
+		deleteRefusal("capicluster", "capi-cluster",
+			"unknown command \"capi-cluster\"; capi-cluster cannot be deleted - a controller creates and manages it; delete the object it was created from"),
+		deleteRefusal("capimachine", "machine",
+			"unknown command \"machine\"; machine cannot be deleted - a controller creates and manages it; to delete a machine of a machine pool (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes), change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview"),
+		deleteRefusal("capimachineset", "machineset",
+			"unknown command \"machineset\"; machineset cannot be deleted - a controller creates and manages it from a machine pool of a provisioning cluster (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes); change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview"),
+		deleteRefusal("capimachinedeployment", "machinedeployment",
+			"unknown command \"machinedeployment\"; machinedeployment cannot be deleted - a controller creates and manages it from a machine pool of a provisioning cluster (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes); change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview"),
+		deleteRefusal("nodedriver", "nodedriver",
+			"unknown command \"nodedriver\"; nodedriver cannot be deleted - a node driver is deactivated by setting spec.active to false, not deleted; Rancher manages the built-in drivers"),
+		deleteRefusal("clusterregistrationtoken", "clusterregistrationtoken",
+			"unknown command \"clusterregistrationtoken\"; clusterregistrationtoken cannot be deleted - this CLI does not delete cluster registration tokens"),
 	}
 }
 
@@ -248,9 +262,10 @@ func TestRefusalListMatchesTheTables(t *testing.T) {
 
 // TestEveryRefusedVerbIsATypedValidationError asserts that each refused verb of
 // each row, run as a complete command line, ends with a VALIDATION error whose
-// message equals the entry's expected message, and that no request reaches the
-// server. Not parallel: run sets the captured command line and the test sets
-// the process environment.
+// message equals the entry's expected message and contains the note the schema
+// manifest has for that kind and verb, and that no request reaches the server.
+// Not parallel: run sets the captured command line and the test sets the
+// process environment.
 func TestEveryRefusedVerbIsATypedValidationError(t *testing.T) {
 	exitEnv(t)
 	var requests atomic.Int64
@@ -260,6 +275,12 @@ func TestEveryRefusedVerbIsATypedValidationError(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := grConfigDir(t, srv)
+	notes := map[string]string{}
+	for _, k := range schemaManifest(t).Kinds {
+		for verb, vs := range k.Verbs {
+			notes[k.Key+" "+verb] = vs.Note
+		}
+	}
 
 	for _, c := range refusalCases() {
 		t.Run(c.key+" "+c.verb, func(t *testing.T) {
@@ -280,6 +301,7 @@ func TestEveryRefusedVerbIsATypedValidationError(t *testing.T) {
 			require.NotNil(t, got.err, "stderr: %s", errOut.String())
 			assert.Equal(t, clierr.CodeValidation, got.err.Code)
 			assert.Equal(t, c.want, got.err.Message)
+			assert.Contains(t, got.err.Message, notes[c.key+" "+c.verb], "the refusal has the note of the schema manifest")
 			assert.Equal(t, before, requests.Load(), "the refusal must come before any request")
 		})
 	}

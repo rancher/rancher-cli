@@ -191,6 +191,14 @@ type Kind struct {
 	// controller does once the object exists, which the dry-run cannot show.
 	// Advisory only, never a gate.
 	CreateWarning string
+	// CreatedBy, when non-empty, says what creates the objects of this kind
+	// (a Kubernetes, Rancher, Fleet or Cluster API component) and, for a
+	// setting or feature flag, that patch changes one: the note of the
+	// kind's create entry in the schema manifest starts with it, before the
+	// command that creates one from a manifest. A row with
+	// NoCreateViaManifest cannot set it: its refusal says what creates the
+	// objects.
+	CreatedBy string
 	// CreateNotReversible, when true, makes `create resource` report the
 	// create as not reversible: deleting the object it creates does not undo
 	// what its controller does once the object exists. A row with
@@ -654,6 +662,7 @@ var table = []Kind{
 		GVR:    schema.GroupVersionResource{Group: "", Version: "v1", Resource: "nodes"},
 		Policy: NSNone, K8sKind: "Node", Scope: Downstream, Deletable: false, WaitDefault: "condition=Ready",
 		NoDeleteReason: "nodes are created and deleted by the machine pools of a cluster that has them (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes; change a machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview), or outside Rancher for an imported, custom or local cluster",
+		CreatedBy:      "the kubelet of each node registers the node with the cluster's API server",
 		Completable:    true,
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 		ServerTable:    true,
@@ -803,6 +812,7 @@ var table = []Kind{
 		GVR:    schema.GroupVersionResource{Group: "", Version: "v1", Resource: "events"},
 		Policy: NSPlain, K8sKind: "Event", Scope: Downstream, Deletable: false,
 		NoDeleteReason: "an event is deleted when its TTL runs out",
+		CreatedBy:      "Kubernetes components and controllers create events about the objects they act on",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 		ServerTable:    true,
 	},
@@ -924,6 +934,7 @@ var table = []Kind{
 		Policy: NSWorkspace, DefaultNamespace: "fleet-default", K8sKind: "Bundle", Scope: Management, Deletable: false, WaitDefault: "condition=Ready",
 		WaitFailsOnStalled: true,
 		NoDeleteReason:     "this CLI does not delete bundles; deleting a GitRepo deletes the bundles Fleet created from it",
+		CreatedBy:          "Fleet creates bundles from GitRepos and HelmOps and for its own operation, and Rancher creates one for each ManagedChart",
 		RedactPaths: [][]string{
 			{"spec", "helm", "values"}, {"spec", "helm", "templateValues"},
 			{"spec", "targets", "*", "helm", "values"}, {"spec", "targets", "*", "helm", "templateValues"},
@@ -936,6 +947,7 @@ var table = []Kind{
 		Policy: NSWorkspace, DefaultNamespace: "fleet-default", K8sKind: "BundleDeployment", Scope: Management, Deletable: false,
 		NamespaceDesc:  "cluster namespace of a Fleet cluster (`namespace`): its status.namespace, such as cluster-fleet-...",
 		NoDeleteReason: "Fleet creates and manages it from a bundle; deleting a GitRepo deletes its bundles and their bundle deployments",
+		CreatedBy:      "Fleet creates a bundle deployment for each bundle and each cluster the bundle targets",
 		RedactPaths: [][]string{
 			{"spec", "options", "helm", "values"}, {"spec", "options", "helm", "templateValues"},
 			{"spec", "stagedOptions", "helm", "values"}, {"spec", "stagedOptions", "helm", "templateValues"},
@@ -957,6 +969,7 @@ var table = []Kind{
 		Policy: NSWorkspace, DefaultNamespace: "fleet-default", K8sKind: "Cluster", Scope: Management, Deletable: false, Sensitive: true, WaitDefault: "condition=Ready",
 		WaitFailsOnStalled: true,
 		NoDeleteReason:     "a controller creates and manages it; delete the object it was created from",
+		CreatedBy:          "Rancher creates a Fleet cluster for each management cluster that has a Fleet workspace",
 		Binding:            safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 		Columns:            []Column{{Header: "LAST-SEEN", Path: []string{"status", "agent", "lastSeen"}}},
 	},
@@ -1009,6 +1022,7 @@ var table = []Kind{
 		GVR:    schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "settings"},
 		Policy: NSNone, K8sKind: "Setting", Scope: Management, Deletable: false, Sensitive: true,
 		NoDeleteReason: "a Rancher setting or feature flag is changed with patch, not deleted",
+		CreatedBy:      "Rancher creates each of its settings when it starts; to change one, use patch",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 		Columns: []Column{
 			{Header: "CUSTOMIZED", Path: []string{"customized"}},
@@ -1028,6 +1042,7 @@ var table = []Kind{
 		GVR:    schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "features"},
 		Policy: NSNone, K8sKind: "Feature", Scope: Management, Deletable: false, Sensitive: true,
 		NoDeleteReason: "a Rancher setting or feature flag is changed with patch, not deleted",
+		CreatedBy:      "Rancher creates most of its feature flags when it starts; to change one, use patch",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 		Columns: []Column{
 			// VALUE is the merged effective value: spec.value (*bool,
@@ -1252,6 +1267,7 @@ var table = []Kind{
 		Policy: NSWorkspace, DefaultNamespace: "fleet-default", K8sKind: "Cluster", Scope: Management, Deletable: false, WaitDefault: "condition=Ready",
 		NamespaceDesc:  "`namespace` of the CAPI cluster: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the namespace it was created in",
 		NoDeleteReason: "a controller creates and manages it; delete the object it was created from",
+		CreatedBy:      "Rancher creates a CAPI cluster for each provisioning cluster that has spec.rkeConfig",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 	},
 	{
@@ -1260,6 +1276,7 @@ var table = []Kind{
 		Policy: NSWorkspace, DefaultNamespace: "fleet-default", K8sKind: "Machine", Scope: Management, Deletable: false, WaitDefault: "condition=Ready",
 		NamespaceDesc:  "`namespace` of the CAPI object: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the namespace the CAPI cluster was created in",
 		NoDeleteReason: "a controller creates and manages it; to delete a machine of a machine pool (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes), change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview",
+		CreatedBy:      "the CAPI MachineSet controller and the CAPI control plane providers create machines, and Rancher creates one for each node that joins a custom cluster",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 	},
 	{
@@ -1268,6 +1285,7 @@ var table = []Kind{
 		Policy: NSWorkspace, DefaultNamespace: "fleet-default", K8sKind: "MachineSet", Scope: Management, Deletable: false, WaitDefault: "condition=Ready",
 		NamespaceDesc:  "`namespace` of the CAPI object: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the namespace the CAPI cluster was created in",
 		NoDeleteReason: "a controller creates and manages it from a machine pool of a provisioning cluster (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes); change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview",
+		CreatedBy:      "the CAPI MachineDeployment controller creates the machine sets of each machine deployment",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 	},
 	{
@@ -1276,6 +1294,7 @@ var table = []Kind{
 		Policy: NSWorkspace, DefaultNamespace: "fleet-default", K8sKind: "MachineDeployment", Scope: Management, Deletable: false, WaitDefault: "condition=Ready",
 		NamespaceDesc:  "`namespace` of the CAPI object: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the namespace the CAPI cluster was created in",
 		NoDeleteReason: "a controller creates and manages it from a machine pool of a provisioning cluster (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes); change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview",
+		CreatedBy:      "Rancher creates a machine deployment for each machine pool of a provisioning cluster",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 	},
 	{
@@ -1615,6 +1634,7 @@ var table = []Kind{
 		ArgDesc: "node driver id (the NAME column of `rancher get nodedrivers`), not the display name",
 
 		NoDeleteReason: "a node driver is deactivated by setting spec.active to false, not deleted; Rancher manages the built-in drivers",
+		CreatedBy:      "Rancher creates the node drivers it ships with when it starts",
 		Completable:    true,
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 		Columns: []Column{
@@ -1634,7 +1654,8 @@ var table = []Kind{
 		GVR:    schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "clusterregistrationtokens"},
 		Policy: NSPlain, K8sKind: "ClusterRegistrationToken", Scope: Management, Deletable: false,
 		NoDeleteReason: "this CLI does not delete cluster registration tokens",
-		NamespaceDesc:  "cluster `id` (c-...), the namespace of its cluster registration tokens",
+		CreatedBy:      "Rancher creates a cluster registration token named default-token for each cluster, and one named system when it deploys the cluster agent",
+		NamespaceDesc:  "the cluster's `id` (c-...), the namespace of its cluster registration tokens",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
 		Columns:        []Column{{Header: "CLUSTER", Path: []string{"spec", "clusterName"}}},
 	},
@@ -1819,6 +1840,9 @@ func validateKinds(ts []Kind) error {
 		}
 		if k.RedactReferences && (k.NoPatchReason == "" || k.NoCreateViaManifest == "") {
 			return fmt.Errorf("kind %q sets RedactReferences and must also set NoPatchReason and NoCreateViaManifest (the diff in a write preview does not hide references)", k.Key)
+		}
+		if k.CreatedBy != "" && k.NoCreateViaManifest != "" {
+			return fmt.Errorf("kind %q sets CreatedBy together with NoCreateViaManifest (a refused create says what creates the objects)", k.Key)
 		}
 		if k.CreateWarning != "" && k.NoCreateViaManifest != "" {
 			return fmt.Errorf("kind %q sets CreateWarning together with NoCreateViaManifest (a refused create shows no warning)", k.Key)

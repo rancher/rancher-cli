@@ -35,6 +35,7 @@ func (s *schemaCmd) Describe() Descriptor {
 		Args: []ArgSpec{
 			{Name: "command", Type: "string"},
 			{Name: "subcommand", Type: "string", Desc: "the second word of a two-word command name"},
+			{Name: "subcommand-after-get", Type: "string", Desc: "used only after get: the subcommand of the command typed after get, as in `get create namespace`; the error gives the command to look up (`rancher schema create namespace`)"},
 		},
 		Flags: []ArgSpec{
 			{Name: "all", Type: "bool",
@@ -67,7 +68,7 @@ func (s *schemaCmd) Describe() Descriptor {
 		},
 		CommandType:  ReadOnly,
 		ServerAccess: ServerAccessNone,
-		Examples:     []string{"rancher schema -o json", "rancher schema get pod -o json"},
+		Examples:     []string{"rancher schema -o json", "rancher schema create namespace -o json"},
 		Shape:        ShapeText,
 	}
 }
@@ -83,6 +84,9 @@ func (s *schemaCmd) Describe() Descriptor {
 // wins a collision, a kind identifier falls through to the kind view.
 // `schema <word> <TAB>` offers the second words of the two-word selectors
 // that begin with word, so the two arguments, joined, are one of them.
+// Nothing is offered after two arguments: the third argument only lets
+// `get <command>` fail with the command to look up, no value of it makes a
+// lookup succeed, and a candidate must be a value the command accepts.
 func (s *schemaCmd) CompleteArgs(_ context.Context, _ ConfigView, args []string) []string {
 	switch len(args) {
 	case 0:
@@ -240,6 +244,11 @@ func (s *schemaCmd) Execute(ctx context.Context, in Input, _ Prompter) (Result, 
 				StyledText: func(s style.Style) string {
 					return styleSchemaGroupCard(text, len(gv.bespoke) > 0 || gv.generatedCount > 0, gv.prime, gv.bespoke, s)
 				}}, nil
+		}
+	}
+	if !asKind {
+		if err := commandWordsError(m, want); err != nil {
+			return Result{}, err
 		}
 	}
 	if k, ok := lookupKind(m.Kinds, want); ok {
@@ -449,6 +458,48 @@ func lookupGroup(gs []SchemaGroup, want string) (SchemaGroup, bool) {
 		}
 	}
 	return SchemaGroup{}, false
+}
+
+// commandWordsError returns the VALIDATION error for arguments that are no
+// command but say which command or kind card to look up, or nil:
+//
+//   - `create <kind>` or `delete <kind>` for a spelling of a kind that has
+//     no such command: the message adds the kind's NoCommandDetail for that
+//     verb (how to create one, or why it cannot be deleted) and the hint is
+//     its HintCommand;
+//   - `get <command>` or `get <group>`, where `get` is typed before a
+//     command or a named group: the hint is the schema lookup of that command
+//     or group.
+func commandWordsError(m Manifest, want string) error {
+	words := strings.Fields(want)
+	if len(words) == 2 && (words[0] == "create" || words[0] == "delete") {
+		if k, ok := lookupKind(m.Kinds, words[1]); ok {
+			if vs := k.Verbs[words[0]]; vs.NoCommandDetail != "" {
+				ce := clierr.New(clierr.CodeValidation, fmt.Sprintf("unknown command %q; %s", want, vs.NoCommandDetail))
+				if vs.HintCommand != "" {
+					ce = ce.WithHint(vs.HintCommand)
+				}
+				return ce
+			}
+		}
+	}
+	if len(words) < 2 || words[0] != "get" {
+		return nil
+	}
+	rest := strings.Join(words[1:], " ")
+	for _, c := range m.Commands {
+		if c.Name == rest || matchesAlias(c, rest) {
+			return clierr.New(clierr.CodeValidation,
+				fmt.Sprintf("unknown command %q; %s is a command: to see it, run: rancher schema %s", want, c.Name, c.Name)).
+				WithHint("rancher schema " + c.Name)
+		}
+	}
+	if g, ok := lookupGroup(m.Groups, rest); ok {
+		return clierr.New(clierr.CodeValidation,
+			fmt.Sprintf("unknown command %q; %s is a command group: to see it, run: rancher schema %s", want, g.Name, g.Name)).
+			WithHint("rancher schema " + g.Name)
+	}
+	return nil
 }
 
 // commandListCmd and kindsArrayCmd are the two paste-valid pointers to the

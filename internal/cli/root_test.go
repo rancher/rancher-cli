@@ -188,8 +188,8 @@ func TestSchemaContractEnumMatchesCommandContracts(t *testing.T) {
 
 // TestSchemaDisclosureSizes asserts the point of progressive disclosure:
 // the bare TOC and a narrowed card stay small (TOC
-// < 24KB, card < 3KB). A regression here means a view regrew a
-// full-manifest section.
+// < 24KB, a command card and the card of every kind < 3KB). A regression
+// here means a view regrew a full-manifest section.
 func TestSchemaDisclosureSizes(t *testing.T) {
 	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
 	dir := t.TempDir()
@@ -204,6 +204,9 @@ func TestSchemaDisclosureSizes(t *testing.T) {
 	}
 	assert.Less(t, run("schema", "-o", "json"), 24*1024, "bare TOC JSON")
 	assert.Less(t, run("schema", "get", "pod", "-o", "json"), 3*1024, "command card JSON")
+	for _, k := range schemaManifest(t).Kinds {
+		assert.Less(t, run("schema", "--kind", k.Name, "-o", "json"), 3*1024, "kind card JSON of %s", k.Name)
+	}
 }
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -1335,11 +1338,11 @@ func TestUnknownVersionCommandHintsAtFlag(t *testing.T) {
 	assert.NotContains(t, env2.Data.Error.Hint, "--version")
 }
 
-// "delete cluster" must hint at provisioning-cluster, not the generic schema
-// hint, because management clusters are not deletable via the delete group.
-// Only the literal tokens "cluster" / "clusters" under "delete" get the
-// targeted hint; other unknown tokens under delete keep the generic hint.
-func TestDeleteClusterHintsAtProvisioningCluster(t *testing.T) {
+// TestDeleteClusterSaysHowToDeleteAProvisioningCluster asserts that "delete cluster"
+// and "delete clusters" give the note of the management cluster kind, which
+// says how to delete a provisioning cluster, with the kind card as the hint,
+// and that another unknown argument under delete keeps the generic message.
+func TestDeleteClusterSaysHowToDeleteAProvisioningCluster(t *testing.T) {
 	orig := rawArgv
 	origW, origP := rawCurrentWord, rawCompleting
 	t.Cleanup(func() { rawArgv = orig; rawCurrentWord = origW; rawCompleting = origP })
@@ -1356,9 +1359,8 @@ func TestDeleteClusterHintsAtProvisioningCluster(t *testing.T) {
 	var env errEnvelope
 	require.NoError(t, json.Unmarshal(errOut.Bytes(), &env))
 	assert.Equal(t, "VALIDATION", env.Data.Error.Code)
-	assert.Equal(t, "unknown command \"cluster\"; management clusters cannot be deleted directly; to delete a provisioning cluster (<name> is its name), run this and add --apply --yes after reading the preview: rancher delete provisioning-cluster <name> --dry-run", env.Data.Error.Message)
-	assert.Equal(t, "rancher schema", env.Data.Error.Hint,
-		"no single concrete command names both provisioning-cluster and the missing name - the hint stays generic")
+	assert.Equal(t, "unknown command \"cluster\"; a management cluster cannot be deleted - to delete a provisioning cluster (<name> is its name), run `rancher delete provisioning-cluster <name> --dry-run` and add --apply --yes after reading the preview", env.Data.Error.Message)
+	assert.Equal(t, "rancher schema --kind cluster", env.Data.Error.Hint)
 
 	// "clusters" under delete → same targeted detail.
 	errOut.Reset()
@@ -1367,7 +1369,7 @@ func TestDeleteClusterHintsAtProvisioningCluster(t *testing.T) {
 	var env2 errEnvelope
 	require.NoError(t, json.Unmarshal(errOut.Bytes(), &env2))
 	assert.Equal(t, "VALIDATION", env2.Data.Error.Code)
-	assert.Equal(t, "unknown command \"clusters\"; management clusters cannot be deleted directly; to delete a provisioning cluster (<name> is its name), run this and add --apply --yes after reading the preview: rancher delete provisioning-cluster <name> --dry-run", env2.Data.Error.Message)
+	assert.Equal(t, "unknown command \"clusters\"; a management cluster cannot be deleted - to delete a provisioning cluster (<name> is its name), run `rancher delete provisioning-cluster <name> --dry-run` and add --apply --yes after reading the preview", env2.Data.Error.Message)
 
 	// unknown token under delete → generic message, not the cluster-specific one.
 	errOut.Reset()
@@ -1405,7 +1407,7 @@ func TestUnknownFlagIsValidationEnvelope(t *testing.T) {
 // --namespace is omitted, except for a kind with a default namespace), so the
 // hint must say so directly instead of pointing at rancher schema. A
 // genuinely unknown flag must still get the generic hint.
-// Mirrors TestDeleteClusterHintsAtProvisioningCluster one seam over.
+// Mirrors TestDeleteClusterSaysHowToDeleteAProvisioningCluster one seam over.
 func TestAllNamespacesHintTargeted(t *testing.T) {
 	orig := rawArgv
 	origW, origP := rawCurrentWord, rawCompleting

@@ -2059,6 +2059,7 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
+      "desc": "To set labels, annotations or other fields these flags do not cover, create the namespace from a manifest; to see the command for a manifest, run: `rancher schema --kind namespace`.",
       "destructive": "false",
       "examples": [
         "rancher create namespace team-a --project p-x --cluster c-x --apply"
@@ -2211,7 +2212,7 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "public",
-      "desc": "With an id, the project's metadata.name is that id, and --display-name defaults to it. The id must be a DNS-1123 label (lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters), because Rancher names the project's backing namespace after it; an id that is not valid is refused before any request. Rancher refuses an id that a project in the cluster already has, and the dry-run fails for it too. It also refuses an id whose backing namespace <cluster>-<id> already exists, but only the real create checks that; the dry-run passes. Without an id the command sends metadata.generateName p- and requires --display-name: Rancher generates the id. The real create generates a different id from the dry-run, which is why the preview shows p-* in place of the id; the --apply result shows the generated id. --container-default-resource-limit sets spec.containerDefaultResourceLimit, the default CPU and memory requests and limits for each container in the project's namespaces, as comma-separated key=value pairs; keys: limitsCpu, limitsMemory, requestsCpu, requestsMemory; e.g. limitsCpu=500m,limitsMemory=512Mi. Each key may appear once. Before the dry-run the command gets your user ID with a SelfUser request (ext.cattle.io) and sets the field.cattle.io/creatorId annotation to it; Rancher then gives you the project's creator default roles (Project Owner unless an administrator changed them) shortly after the create. The preview lists the annotation. If the command cannot get your user ID, it warns \"creatorId annotation not set\" and continues without the annotation, and Rancher then adds no owner binding for you.",
+      "desc": "With an id, the project's metadata.name is that id, and --display-name defaults to it. The id must be a DNS-1123 label (lowercase letters, digits and '-', starting and ending with a letter or digit, at most 63 characters), because Rancher names the project's backing namespace after it; an id that is not valid is refused before any request. Rancher refuses an id that a project in the cluster already has, and the dry-run fails for it too. It also refuses an id whose backing namespace <cluster>-<id> already exists, but only the real create checks that; the dry-run passes. Without an id the command sends metadata.generateName p- and requires --display-name: Rancher generates the id. The real create generates a different id from the dry-run, which is why the preview shows p-* in place of the id; the --apply result shows the generated id. --container-default-resource-limit sets spec.containerDefaultResourceLimit, the default CPU and memory requests and limits for each container in the project's namespaces, as comma-separated key=value pairs; keys: limitsCpu, limitsMemory, requestsCpu, requestsMemory; e.g. limitsCpu=500m,limitsMemory=512Mi. Each key may appear once. Before the dry-run the command gets your user ID with a SelfUser request (ext.cattle.io) and sets the field.cattle.io/creatorId annotation to it; Rancher then gives you the project's creator default roles (Project Owner unless an administrator changed them) shortly after the create. The preview lists the annotation. If the command cannot get your user ID, it warns \"creatorId annotation not set\" and continues without the annotation, and Rancher then adds no owner binding for you. To set labels, annotations or other fields these flags do not cover, create the project from a manifest; to see the command for a manifest, run: `rancher schema --kind project`.",
       "destructive": "false",
       "examples": [
         "rancher create project --cluster c-x --display-name 'Web tier' --dry-run",
@@ -2323,7 +2324,7 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
-      "desc": "Creates a Secret in --namespace, or a project-scoped Secret in the backing namespace of --project. --from-literal gives key=value pairs on the command line, separated by commas; a value with a comma is refused. --from-file [key=]path reads a value from a file and can be repeated. As in kubectl create secret generic, the key is the last element of the path when left out, a key and a path cannot contain \"=\" and the Secret keeps the bytes of the file as they are in data; unlike kubectl, a directory is refused and a comma is part of a path. --from-file key=- reads stdin, once, with every UTF-8 byte order mark at its start dropped and a UTF-16 mark kept; stdin must not be a terminal or empty, and a path that names stdin, such as /dev/stdin, is read the same way. The preview warns of a file that starts with a UTF-8 or a UTF-16 byte order mark, and of stdin that starts with a UTF-16 mark. A file that is a terminal is refused, and so is a value of more than 1 MiB, the size limit of a Secret. --from-env-file path reads KEY=value lines as kubectl create secret generic does: a line is split at its first \"=\", the value keeps its quotes and trailing white space, and a blank line and a line that starts with # are skipped; it can be repeated, a key given twice is refused, and it cannot be combined with --from-file or --from-literal. Unlike kubectl, --from-env-file with a path of - reads stdin, once, with every UTF-8 byte order mark at its start dropped; a line with no \"=\" is refused, where kubectl reads the environment variable of that name; and a line of more than 64 KiB is read. The preview warns of a value in quotes, and of a file with no KEY=value line. A refusal says which --from-file or --from-env-file argument it is about by its position, and which line of an env file by its number, and never repeats their text: a pasted secret stays out of the error; a refusal of the server is shown as the server wrote it. The preview hides every value.",
+      "desc": "Creates a Secret in --namespace, or a project-scoped Secret in the backing namespace of --project. --from-literal gives key=value pairs on the command line, separated by commas; a value with a comma is refused. --from-file [key=]path reads a value from a file and can be repeated. As in kubectl create secret generic, the key is the last element of the path when left out, a key and a path cannot contain \"=\" and the Secret keeps the bytes of the file as they are in data; unlike kubectl, a directory is refused and a comma is part of a path. --from-file key=- reads stdin, once, with every UTF-8 byte order mark at its start dropped and a UTF-16 mark kept; stdin must not be a terminal or empty, and a path that names stdin, such as /dev/stdin, is read the same way. The preview warns of a file that starts with a UTF-8 or a UTF-16 byte order mark, and of stdin that starts with a UTF-16 mark. A file that is a terminal is refused, and so is a value of more than 1 MiB, the size limit of a Secret. --from-env-file path reads KEY=value lines as kubectl create secret generic does: a line is split at its first \"=\", the value keeps its quotes and trailing white space, and a blank line and a line that starts with # are skipped; it can be repeated, a key given twice is refused, and it cannot be combined with --from-file or --from-literal. Unlike kubectl, --from-env-file with a path of - reads stdin, once, with every UTF-8 byte order mark at its start dropped; a line with no \"=\" is refused, where kubectl reads the environment variable of that name; and a line of more than 64 KiB is read. The preview warns of a value in quotes, and of a file with no KEY=value line. A refusal says which --from-file or --from-env-file argument it is about by its position, and which line of an env file by its number, and never repeats their text: a pasted secret stays out of the error; a refusal of the server is shown as the server wrote it. The preview hides every value. To set labels, annotations or other fields these flags do not cover, create the Secret from a manifest; to see the command for a manifest, run: `rancher schema --kind secret`.",
       "destructive": "true",
       "examples": [
         "rancher create secret app-secret --namespace team-a --cluster c-x --from-literal key=v1,other=v2 --apply --yes",
@@ -5594,7 +5595,7 @@
           "aliases": [
             "n"
           ],
-          "desc": "cluster `id` (c-...), the namespace of its cluster registration tokens",
+          "desc": "the cluster's `id` (c-...), the namespace of its cluster registration tokens",
           "name": "namespace",
           "type": "string"
         },
@@ -10512,7 +10513,7 @@
           "aliases": [
             "n"
           ],
-          "desc": "cluster `id` (c-...), the namespace of its cluster registration tokens",
+          "desc": "the cluster's `id` (c-...), the namespace of its cluster registration tokens",
           "name": "namespace",
           "required": true,
           "type": "string"
@@ -14580,6 +14581,11 @@
           "desc": "the second word of a two-word command name",
           "name": "subcommand",
           "type": "string"
+        },
+        {
+          "desc": "used only after get: the subcommand of the command typed after get, as in `get create namespace`; the error gives the command to look up (`rancher schema create namespace`)",
+          "name": "subcommand-after-get",
+          "type": "string"
         }
       ],
       "auth": false,
@@ -14587,7 +14593,7 @@
       "desc": "A command name of two words (\"get pod\") can be given unquoted or as one quoted argument. Use --search <text> to search all commands by name, alias, usage, or description. Use --common for the error codes, global flags, environment variables, telemetry, experiments and the shells that completion supports; each global flag says which commands it applies to.",
       "examples": [
         "rancher schema -o json",
-        "rancher schema get pod -o json"
+        "rancher schema create namespace -o json"
       ],
       "flags": [
         {
@@ -15863,6 +15869,12 @@
       "resource": "clusters",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "to delete a provisioning cluster (<name> is its name), run `rancher delete provisioning-cluster <name> --dry-run` and add --apply --yes after reading the preview",
           "state": "absent"
@@ -15893,6 +15905,12 @@
       "resource": "projects",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "public",
+          "note": "use `rancher create project` (to see its arguments and flags, run: `rancher schema create project`), or a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name): run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply after reading the preview",
+          "stability": "stable",
+          "state": "available"
+        },
         "delete": {
           "contract": "public",
           "stability": "stable",
@@ -15922,6 +15940,12 @@
       "resource": "nodes",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "the kubelet of each node registers the node with the cluster's API server; to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "nodes are created and deleted by the machine pools of a cluster that has them (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes; change a machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview), or outside Rancher for an imported, custom or local cluster",
           "state": "absent"
@@ -15990,6 +16014,12 @@
       "resource": "namespaces",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create namespace` (to see its arguments and flags, run: `rancher schema create namespace`), or a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name): run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16020,6 +16050,12 @@
       "resource": "pods",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16052,6 +16088,12 @@
       "resource": "deployments",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16082,6 +16124,12 @@
       "resource": "services",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16111,6 +16159,12 @@
       "resource": "configmaps",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16140,6 +16194,12 @@
       "scope": "downstream",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create secret` (to see its arguments and flags, run: `rancher schema create secret`), or a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace): run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16170,6 +16230,12 @@
       "resource": "statefulsets",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16200,6 +16266,12 @@
       "resource": "daemonsets",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16230,6 +16302,12 @@
       "resource": "replicasets",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16259,6 +16337,12 @@
       "resource": "jobs",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16289,6 +16373,12 @@
       "resource": "cronjobs",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16319,6 +16409,12 @@
       "resource": "ingresses",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16348,6 +16444,12 @@
       "resource": "persistentvolumes",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a persistent volume is released when its claim is deleted; delete the persistentvolumeclaim instead",
           "state": "absent"
@@ -16376,6 +16478,12 @@
       "resource": "persistentvolumeclaims",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16405,6 +16513,12 @@
       "resource": "serviceaccounts",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16434,6 +16548,12 @@
       "resource": "events",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Kubernetes components and controllers create events about the objects they act on; to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "an event is deleted when its TTL runs out",
           "state": "absent"
@@ -16463,6 +16583,12 @@
       "resource": "horizontalpodautoscalers",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16492,6 +16618,12 @@
       "resource": "limitranges",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16523,6 +16655,12 @@
       "scope": "downstream",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16553,6 +16691,12 @@
       "resource": "poddisruptionbudgets",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16583,6 +16727,12 @@
       "scope": "downstream",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16614,6 +16764,12 @@
       "scope": "downstream",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16792,6 +16948,12 @@
       "resource": "gitrepos",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16823,6 +16985,12 @@
       "resource": "helmops",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -16854,6 +17022,12 @@
       "resource": "bundles",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Fleet creates bundles from GitRepos and HelmOps and for its own operation, and Rancher creates one for each ManagedChart; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "this CLI does not delete bundles; deleting a GitRepo deletes the bundles Fleet created from it",
           "state": "absent"
@@ -16884,6 +17058,12 @@
       "resource": "bundledeployments",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Fleet creates a bundle deployment for each bundle and each cluster the bundle targets; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "Fleet creates and manages it from a bundle; deleting a GitRepo deletes its bundles and their bundle deployments",
           "state": "absent"
@@ -16913,6 +17093,12 @@
       "resource": "clustergroups",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "this CLI does not delete cluster groups",
           "state": "absent"
@@ -16944,6 +17130,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Rancher creates a Fleet cluster for each management cluster that has a Fleet workspace; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a controller creates and manages it; delete the object it was created from",
           "state": "absent"
@@ -16975,6 +17167,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "this CLI does not delete Fleet workspaces; deleting one deletes its namespace and every Fleet and provisioning object in it; a workspace with the annotation provisioning.cattle.io/managed: \"false\" is the exception",
           "state": "absent"
@@ -17008,7 +17206,7 @@
       "verbs": {
         "create": {
           "contract": "internal",
-          "note": "Rancher installs the chart from the ClusterRepo whose name is in spec.repoName, through Fleet, on every target cluster: a cluster that spec.targets matches, except one whose first matching target has doNotDeploy: true",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview; Rancher installs the chart from the ClusterRepo whose name is in spec.repoName, through Fleet, on every target cluster: a cluster that spec.targets matches, except one whose first matching target has doNotDeploy: true",
           "stability": "beta",
           "state": "available"
         },
@@ -17043,6 +17241,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Rancher creates each of its settings when it starts; to change one, use patch; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a Rancher setting or feature flag is changed with patch, not deleted",
           "state": "absent"
@@ -17072,6 +17276,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Rancher creates most of its feature flags when it starts; to change one, use patch; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a Rancher setting or feature flag is changed with patch, not deleted",
           "state": "absent"
@@ -17102,6 +17312,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "public",
+          "note": "use `rancher create user` (to see its arguments and flags, run: `rancher schema create user`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview; a manifest creates only the User, while the command also creates a same-named Secret with the password in cattle-local-user-passwords and a GlobalRoleBinding for each global role it binds",
+          "stability": "stable",
+          "state": "available"
+        },
         "delete": {
           "contract": "public",
           "stability": "stable",
@@ -17170,6 +17386,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "public",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "stable",
+          "state": "available"
+        },
         "delete": {
           "note": "role templates and global roles are the roles that grant gives and revoke takes away",
           "state": "absent"
@@ -17200,6 +17422,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "public",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "stable",
+          "state": "available"
+        },
         "delete": {
           "note": "role templates and global roles are the roles that grant gives and revoke takes away",
           "state": "absent"
@@ -17229,6 +17457,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "public",
+          "note": "use `rancher grant` (to see its arguments and flags, run: `rancher schema grant`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "stable",
+          "state": "available"
+        },
         "delete": {
           "contract": "public",
           "stability": "stable",
@@ -17260,6 +17494,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "public",
+          "note": "use `rancher grant` (to see its arguments and flags, run: `rancher schema grant`), or a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name): run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "stable",
+          "state": "available"
+        },
         "delete": {
           "contract": "public",
           "stability": "stable",
@@ -17291,6 +17531,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "public",
+          "note": "use `rancher grant` (to see its arguments and flags, run: `rancher schema grant`), or a manifest (<file> is the manifest file, or - for stdin; <namespace> is the project's backing namespace on the local cluster; --namespace can be left out when the manifest sets metadata.namespace): run `rancher create resource -f <file> --namespace <namespace> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "stable",
+          "state": "available"
+        },
         "delete": {
           "contract": "public",
           "stability": "stable",
@@ -17323,6 +17569,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create oidc-client` (to see its arguments and flags, run: `rancher schema create oidc-client`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview; a manifest creates only the OIDCClient, while the command also waits for the server to provision the client, reads its initial client secret once and prints the clientID, clientSecret, issuer and endpoints",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -17356,6 +17608,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create cluster` (to see its arguments and flags, run: `rancher schema create cluster`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -17388,6 +17646,12 @@
       "resource": "clusters",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Rancher creates a CAPI cluster for each provisioning cluster that has spec.rkeConfig; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a controller creates and manages it; delete the object it was created from",
           "state": "absent"
@@ -17417,6 +17681,12 @@
       "resource": "machines",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "the CAPI MachineSet controller and the CAPI control plane providers create machines, and Rancher creates one for each node that joins a custom cluster; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a controller creates and manages it; to delete a machine of a machine pool (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes), change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview",
           "state": "absent"
@@ -17446,6 +17716,12 @@
       "resource": "machinesets",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "the CAPI MachineDeployment controller creates the machine sets of each machine deployment; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a controller creates and manages it from a machine pool of a provisioning cluster (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes); change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview",
           "state": "absent"
@@ -17475,6 +17751,12 @@
       "resource": "machinedeployments",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Rancher creates a machine deployment for each machine pool of a provisioning cluster; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a controller creates and manages it from a machine pool of a provisioning cluster (<cluster> is the cluster, <pool> its machine pool and <nodes> the number of nodes); change the machine pool's number of nodes with `rancher cluster scale <cluster> --pool <pool> --nodes <nodes> --dry-run` and add --apply --yes after reading the preview",
           "state": "absent"
@@ -17544,7 +17826,7 @@
       "verbs": {
         "create": {
           "contract": "internal",
-          "note": "Rancher takes an etcd snapshot on every etcd node of the cluster, then restarts the Kubernetes server on each etcd node, one node at a time; each snapshot appears as an etcd-snapshot object in the cluster's namespace once Rancher reads it from the cluster",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply after reading the preview; Rancher takes an etcd snapshot on every etcd node of the cluster, then restarts the Kubernetes server on each etcd node, one node at a time; each snapshot appears as an etcd-snapshot object in the cluster's namespace once Rancher reads it from the cluster",
           "stability": "beta",
           "state": "available"
         },
@@ -17582,7 +17864,7 @@
       "verbs": {
         "create": {
           "contract": "internal",
-          "note": "Rancher stops Kubernetes on every node of the cluster (its API server is down until the restore ends), removes the server certificate and credential directories (server/tls, server/cred) on the etcd and control plane nodes, replaces the cluster's etcd data with the snapshot in spec.args.name, then starts the nodes again one at a time: every Kubernetes object created or changed after the snapshot was taken is lost, objects deleted since then come back, workloads run again from the restored objects, and Rancher deletes the Node objects of nodes that are no longer part of the cluster; deleting this object does not undo the restore, and a restore that fails can leave the cluster stopped",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply --yes after reading the preview; Rancher stops Kubernetes on every node of the cluster (its API server is down until the restore ends), removes the server certificate and credential directories (server/tls, server/cred) on the etcd and control plane nodes, replaces the cluster's etcd data with the snapshot in spec.args.name, then starts the nodes again one at a time: every Kubernetes object created or changed after the snapshot was taken is lost, objects deleted since then come back, workloads run again from the restored objects, and Rancher deletes the Node objects of nodes that are no longer part of the cluster; deleting this object does not undo the restore, and a restore that fails can leave the cluster stopped",
           "stability": "beta",
           "state": "available"
         },
@@ -17620,7 +17902,7 @@
       "verbs": {
         "create": {
           "contract": "internal",
-          "note": "Rancher creates a new secrets encryption key for the cluster and re-encrypts every Secret with it, then restarts the Kubernetes server on each etcd and control plane node, one node at a time; deleting this object does not undo the rotation, and Rancher asks for an etcd restore when a rotation fails: changes made after the newest etcd snapshot cannot be restored then",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply --yes after reading the preview; Rancher creates a new secrets encryption key for the cluster and re-encrypts every Secret with it, then restarts the Kubernetes server on each etcd and control plane node, one node at a time; deleting this object does not undo the rotation, and Rancher asks for an etcd restore when a rotation fails: changes made after the newest etcd snapshot cannot be restored then",
           "stability": "beta",
           "state": "available"
         },
@@ -17658,7 +17940,7 @@
       "verbs": {
         "create": {
           "contract": "internal",
-          "note": "Rancher issues new certificates for the services in spec.args.services, every service when it is empty, and restarts those services one node at a time; deleting this object does not undo the rotation",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply --yes after reading the preview; Rancher issues new certificates for the services in spec.args.services, every service when it is empty, and restarts those services one node at a time; deleting this object does not undo the rotation",
           "stability": "beta",
           "state": "available"
         },
@@ -17693,6 +17975,12 @@
       "resource": "clusters",
       "scope": "downstream",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -17979,6 +18267,12 @@
       "resource": "amazonec2configs",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create machine-config` (to see its arguments and flags, run: `rancher schema create machine-config`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -18009,6 +18303,12 @@
       "resource": "azureconfigs",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create machine-config` (to see its arguments and flags, run: `rancher schema create machine-config`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -18039,6 +18339,12 @@
       "resource": "digitaloceanconfigs",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create machine-config` (to see its arguments and flags, run: `rancher schema create machine-config`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -18069,6 +18375,12 @@
       "resource": "harvesterconfigs",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create machine-config` (to see its arguments and flags, run: `rancher schema create machine-config`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -18099,6 +18411,12 @@
       "resource": "vmwarevsphereconfigs",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "use `rancher create machine-config` (to see its arguments and flags, run: `rancher schema create machine-config`), or a manifest (<file> is the manifest file, or - for stdin): run `rancher create resource -f <file> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "contract": "internal",
           "stability": "beta",
@@ -18130,6 +18448,12 @@
       "scope": "management",
       "sensitive": true,
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Rancher creates the node drivers it ships with when it starts; to create one from a manifest (<file> is the manifest file, or - for stdin), run `rancher create resource -f <file> --dry-run` and add --apply --yes after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "a node driver is deactivated by setting spec.active to false, not deleted; Rancher manages the built-in drivers",
           "state": "absent"
@@ -18159,6 +18483,12 @@
       "resource": "clusterregistrationtokens",
       "scope": "management",
       "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "Rancher creates a cluster registration token named default-token for each cluster, and one named system when it deploys the cluster agent; to create one from a manifest (<file> is the manifest file, or - for stdin; <namespace> is the cluster's id (c-...), the namespace of its cluster registration tokens; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "stability": "beta",
+          "state": "available"
+        },
         "delete": {
           "note": "this CLI does not delete cluster registration tokens",
           "state": "absent"
@@ -18170,7 +18500,7 @@
         },
         "patch": {
           "contract": "internal",
-          "note": "read-only: the CLI only reads it, never edits it",
+          "note": "patching a cluster registration token is not supported; create a new one instead",
           "stability": "beta",
           "state": "refused"
         }

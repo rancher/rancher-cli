@@ -157,8 +157,7 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 		return safety.Effect{}, nil, err
 	}
 	if k.NoCreateViaManifest != "" {
-		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("cannot create %s %s from a manifest; %s", createArticle(k), k.Name, k.NoCreateViaManifest))
+		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, CreateRefusal(k))
 	}
 
 	overrides, err := c.reconcile(ctx, k, in, obj.GetNamespace())
@@ -242,6 +241,13 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 // row takes "a". A row
 // whose name starts with a vowel sound adds its key here.
 var anArticleKeys = map[string]bool{"app": true, "operation": true, "etcdsnapshot": true, "authconfig": true}
+
+// CreateRefusal is the message of the refusal of a manifest of k, a row
+// that sets NoCreateViaManifest. The unknown-command error of a create of
+// such a kind gives the same text.
+func CreateRefusal(k kinds.Kind) string {
+	return fmt.Sprintf("cannot create %s %s from a manifest; %s", createArticle(k), k.Name, k.NoCreateViaManifest)
+}
 
 // createArticle returns the article the refusal message puts before k's name.
 func createArticle(k kinds.Kind) string {

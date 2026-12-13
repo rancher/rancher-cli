@@ -1699,10 +1699,22 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
 
 `rancher schema <kind>` shows the verbs of one kind: available (with contract
 and stability), refused (with the reason), or not available (with the reason).
-In JSON, a kind whose `create resource` preview carries a warning also has a
-`create` verb with state `available`. That verb describes `create resource -f`
-and does not mean that a `create <kind>` command exists (there is no `create
-managedchart`); its note is the warning.
+Every kind has a `create` verb. When it is `available`, its note says how to
+create an object of the kind: the dedicated commands that create one, when
+there are any, then the `create resource -f` command for a manifest, with the
+flags the kind needs. For a kind whose objects Rancher, Fleet, Kubernetes or
+Cluster API create, the note starts with what creates them; for a kind whose
+`create resource` preview carries a warning, the note ends with the warning.
+An `available` `create` verb does not mean that a `create <kind>` command
+exists (there is no `create deployment`). When it is `refused`, `create
+resource` refuses a manifest of the kind and the note says what to use
+instead. `rancher schema create <kind>` and `rancher create <kind>`, for a
+kind with no such command, fail with `VALIDATION`; the message has the note of
+the kind's `create` verb and the hint is the `rancher schema` command to read
+next. `rancher schema delete <kind>` and `rancher delete <kind>`, for a kind
+that cannot be deleted, fail the same way with the note of its `delete` verb.
+`rancher schema get <command>` (`schema get grant`, `schema get create
+namespace`) fails the same way, with `rancher schema <command>` as the hint.
 
 `feature` (Rancher's `management.cattle.io/v3` Feature flags) is one of those
 generated kinds - not deletable, sensitive (`patch feature` flips a flag and

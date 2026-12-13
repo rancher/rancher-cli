@@ -20,6 +20,30 @@
   them in `data.gates`. Run the same command again without `--dry-run`, with
   those gate flags and no other gate flags.
 
+- To create an object with fields no dedicated command sets (labels on
+  a Secret) or of a kind that has no create command (a Deployment),
+  give `create resource` a manifest; the kind's card
+  (`rancher schema --kind <kind>`) says which flags it needs. A Secret
+  is a sensitive kind: its apply needs `--yes` too.
+
+  ```
+  rancher create resource -f - --cluster <c> --dry-run <<'EOF'
+  apiVersion: v1
+  kind: Secret
+  metadata:
+    name: app-config
+    namespace: team-a
+    labels:
+      app: web
+  stringData:
+    mode: prod
+  EOF
+  ```
+
+  Read the preview, then run the same command with `--apply --yes` in place
+  of `--dry-run`. In PowerShell, write the manifest to a file and pass
+  `-f <file>`.
+
 - Patch and create previews include a field-level diff (`data.diff`) - show
   it. Its `path` is an RFC 6901 pointer (`~1` for `/`, `~0` for `~`), usable
   verbatim as the `path` of an operation in a `--patch` JSON Patch. A

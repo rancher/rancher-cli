@@ -2,7 +2,7 @@ NAME:
    rancher schema - Print the schema manifest, optionally filtered to one command
 
 USAGE:
-   rancher schema [flags] [command] [subcommand]
+   rancher schema [flags] [command] [subcommand] [subcommand-after-get]
 
 FLAGS:
    --all              print the complete schema manifest in structured output (table output still shows the table of contents)

@@ -6,7 +6,7 @@ USAGE:
 
 FLAGS:
    --help, -h                        show help
-   --namespace id, -n id             cluster id (c-...), the namespace of its cluster registration tokens
+   --namespace id, -n id             the cluster's id (c-...), the namespace of its cluster registration tokens
    --selector selector, -l selector  filter a list by Kubernetes label selector, e.g. app=web,tier!=cache (kubectl's -l)
 
 GLOBAL FLAGS:

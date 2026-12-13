@@ -580,14 +580,14 @@ func TestSchemaUnknownSelectionNearestMatch(t *testing.T) {
 		assert.Empty(t, ce.Hint, "the dual tier's guidance already names both commands in the message")
 	})
 
-	t.Run("get before a command name is an unknown command", func(t *testing.T) {
+	t.Run("get before a command name gives the command", func(t *testing.T) {
 		t.Parallel()
 		_, err := cmd.(ReadCommand).Execute(t.Context(), tin{a: []string{"get get pod"}}, nil)
 		var ce *clierr.Error
 		require.ErrorAs(t, err, &ce)
 		assert.Equal(t, clierr.CodeValidation, ce.Code)
-		assert.Equal(t, `unknown command "get get pod"; see the full command list: rancher schema -o name`, ce.Message)
-		assert.Equal(t, "rancher schema -o name", ce.Hint)
+		assert.Equal(t, `unknown command "get get pod"; get pod is a command: to see it, run: rancher schema get pod`, ce.Message)
+		assert.Equal(t, "rancher schema get pod", ce.Hint)
 	})
 
 	t.Run("multi-token miss is command-shaped: single -o name hint, no kinds noise", func(t *testing.T) {
@@ -1407,7 +1407,8 @@ func TestSchemaResultStyledTextWiring(t *testing.T) {
 // second word offered, typed after it, resolves through Execute to the
 // command whose name or alias is the two words; a first word that begins
 // no two-word selector gets nothing, and nothing is offered after two
-// words. Run against every registry fixture.
+// arguments: no third argument makes a lookup succeed, and a candidate must be a
+// value the command accepts. Run against every registry fixture.
 func TestSchemaSecondArgumentCompletionCandidatesResolve(t *testing.T) {
 	t.Parallel()
 	regs := map[string]*Registry{
@@ -1447,7 +1448,7 @@ func TestSchemaSecondArgumentCompletionCandidatesResolve(t *testing.T) {
 					assert.True(t, cv.cmd.Name == w+" "+cand || matchesAlias(cv.cmd, w+" "+cand),
 						"schema %s %s resolved to %q", w, cand, cv.cmd.Name)
 				}
-				assert.Empty(t, sc.CompleteArgs(t.Context(), nil, []string{w, cands[0]}), "nothing after two words")
+				assert.Empty(t, sc.CompleteArgs(t.Context(), nil, []string{w, cands[0]}), "nothing after two arguments: no third argument makes a lookup succeed")
 			}
 			assert.Positive(t, offered, "the fixture has a two-word selector")
 		})

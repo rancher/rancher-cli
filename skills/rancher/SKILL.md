@@ -40,10 +40,10 @@ stores, the kinds of token and the login errors are in the topic `auth`;
 ### 2. Discover, don't guess
 
 ```
-rancher schema -o json              # overview: groups with counts, commands in no group, kinds, exit codes
-rancher schema get pod -o json      # one command's full contract: args, flags, gates
-rancher schema --common -o json     # error codes, global flags, environment variables
-rancher schema --all -o json        # the complete manifest in one document (bulk extraction only)
+rancher schema -o json                   # overview: groups with counts, commands in no group, kinds, exit codes
+rancher schema create namespace -o json  # one command's full contract: args, flags, gates
+rancher schema --common -o json          # error codes, global flags, environment variables
+rancher schema --all -o json             # the complete manifest in one document (bulk extraction only)
 ```
 
 A group's commands: `rancher schema <group>`. The full manifest is for bulk extraction.
@@ -57,18 +57,20 @@ constructing a call. Command and kind names are dashed (`cloud-credential`,
 
 | You want | Call |
 |---|---|
-| a command's flags and gates | `rancher schema <command> -o json`, e.g. `schema grant`, `schema create project`, `schema get pod` |
+| a command's flags and gates | `rancher schema <command> -o json`, e.g. `schema grant`, `schema create project` |
 | what a kind is and which verbs it has | `rancher schema --kind <kind> -o json` |
+| how to create or delete an object of a kind | the `create` and `delete` entries of `rancher schema --kind <kind> -o json` |
 | a command or kind by topic | `rancher schema --search <term>` |
 
-`schema <verb> <kind>` works only when that command exists. A kind whose `-o json` card
-has no `create` entry is created from a manifest with `rancher create resource -f <file>`
-(deployments and the other Kubernetes kinds), or by a dedicated command when one exists
-(`create machine-config <kind>`). A `create` entry with state `refused` means
-`create resource` refuses that kind; its `note` names the command to use instead, when
-there is one. A kind whose only available verb is `get` cannot be changed with `patch`
-or `delete`. `schema get grant` fails because `get grant` is not a command: for the
-command `grant`, call `schema grant`.
+Every kind's `create` entry has a `note` that says what to run: a dedicated command
+when one exists, then `rancher create resource -f <file>` with the flags the kind needs.
+`refused` or `absent` means that verb's command does not do it; the `note` says what
+does. `schema <verb> <kind>` with no such command fails, and its hint is the
+`rancher schema` command to read next: the card of the command that creates objects
+of the kind, or the kind's card. `schema get grant` fails because `get grant` is not
+a command: for the command `grant`, call `schema grant`. Before you tell the user the
+CLI cannot do something, read the kind's card; a search that finds nothing proves
+nothing.
 To find a command or kind by topic, use
 `rancher schema --search <term>` (case-insensitive, spans names, aliases,
 usage, and descriptions); do not pull `schema --all` to find a command

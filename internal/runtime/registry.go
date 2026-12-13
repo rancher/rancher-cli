@@ -207,7 +207,9 @@ type SchemaCommand struct {
 // Verb states for SchemaKind.Verbs: available and refused verbs are
 // both registered commands (a refusal declines at Plan); an absent verb has
 // no registered command. The exception is a kind's create verb in any state:
-// it describes `create resource` for the kind and is not a registered command.
+// it says how an object of the kind is created (the commands that create one,
+// then `create resource`), and `create <kind>` is not a registered command
+// unless a dedicated command has that name.
 const (
 	VerbAvailable = "available"
 	VerbRefused   = "refused"
@@ -217,13 +219,22 @@ const (
 // VerbState is one generated verb's effective availability on a kind.
 // Contract/Stability are set for registered verbs (available, refused) and for
 // a kind's create verb, which is not a registered command; Note
-// carries a refusal's wording, an absence's reviewed reason or the warning of
-// an available create.
+// carries a refusal's wording, an absence's reviewed reason or, for an
+// available create, the commands that create an object of the kind.
+//
+// NoCommandDetail and HintCommand are set on the create and delete verbs of
+// every kind and stay out of the manifest's JSON: when `<verb> <kind>` is no
+// command for a spelling of the kind, the unknown-command error of
+// `rancher schema <verb> <kind>` and of `rancher <verb> <kind>` adds
+// NoCommandDetail to its message and gives HintCommand, a schema command, as
+// its hint.
 type VerbState struct {
-	State     string `json:"state"`
-	Contract  string `json:"contract,omitempty"`
-	Stability string `json:"stability,omitempty"`
-	Note      string `json:"note,omitempty"`
+	State           string `json:"state"`
+	Contract        string `json:"contract,omitempty"`
+	Stability       string `json:"stability,omitempty"`
+	Note            string `json:"note,omitempty"`
+	NoCommandDetail string `json:"-"`
+	HintCommand     string `json:"-"`
 }
 
 // SchemaKind is one kind row in the manifest: identity, routing, and

@@ -234,7 +234,14 @@ word (`fleet-workspace`, `etcd-snapshot`). Every kind accepts its singular, plur
 unhyphenated, in any case. A command with a verb that a kind does not support prints the note the schema manifest has
 for that kind and verb.
 
-Not checked yet: a test is added with the change that makes every kind accept every spelling.
+Checked by: `TestEveryKindVerbWithoutACommandPrintsItsNote` (internal/cli/kindcreate_test.go)
+
+Checked by: `TestEveryRefusedVerbIsATypedValidationError` (internal/cli/refusal_guard_test.go)
+
+Not checked yet: the sentence that says every kind accepts its names in any case, with or without hyphens. Today a
+kind is found only by its name, key and aliases as written: a command with another case or hyphenation
+(`rancher create Deployment`, `rancher delete cluster-role-binding`) fails with only `unknown command`. A test is
+added with the change that makes every kind accept every spelling.
 
 ## 14. Gate and mode flags only where they apply
 

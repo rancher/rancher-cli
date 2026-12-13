@@ -233,7 +233,7 @@ func renderKindCard(m Manifest, k SchemaKind) string {
 		b.WriteString("properties: " + strings.Join(traits, " · ") + "\n")
 	}
 	b.WriteString("\nverbs:\n")
-	for _, verb := range []string{"get", "patch", "delete"} {
+	for _, verb := range []string{"create", "get", "patch", "delete"} {
 		if vs, ok := k.Verbs[verb]; ok {
 			b.WriteString("  " + verbLine(verb, vs) + "\n")
 		}
@@ -266,10 +266,11 @@ func kindNamespaceLine(k SchemaKind) string {
 }
 
 // verbLine renders one verb of the kind card's verb table in one of these
-// forms: `available (contract · stability)` | `refused - <note>` |
-// `not available - <reason>` | `not available`. The degenerate shapes
-// (available without a binding, refused without a note) drop the empty
-// segment rather than rendering stray punctuation.
+// forms: `available (contract · stability)`, followed by ` - <note>` when the
+// entry has a note (the create entry says how to create an object of the
+// kind) | `refused - <note>` | `not available - <reason>` | `not available`.
+// The degenerate shapes (available without a binding, refused without a note)
+// drop the empty segment rather than rendering stray punctuation.
 func verbLine(verb string, vs VerbState) string {
 	switch vs.State {
 	case VerbAvailable:
@@ -280,10 +281,14 @@ func verbLine(verb string, vs VerbState) string {
 		if vs.Stability != "" {
 			meta = append(meta, vs.Stability)
 		}
+		line := verb + ": available"
 		if len(meta) > 0 {
-			return verb + ": available (" + strings.Join(meta, " · ") + ")"
+			line += " (" + strings.Join(meta, " · ") + ")"
 		}
-		return verb + ": available"
+		if vs.Note != "" {
+			line += " - " + vs.Note
+		}
+		return line
 	case VerbRefused:
 		if vs.Note != "" {
 			return verb + ": refused - " + vs.Note

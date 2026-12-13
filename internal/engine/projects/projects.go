@@ -210,7 +210,8 @@ func (createCmd) Describe() runtime.Descriptor {
 			"field.cattle.io/creatorId annotation to it; Rancher then gives you the project's creator default roles " +
 			"(Project Owner unless an administrator changed them) shortly after the create. The preview lists the " +
 			"annotation. If the command cannot get your user ID, it warns \"creatorId annotation not set\" and " +
-			"continues without the annotation, and Rancher then adds no owner binding for you.",
+			"continues without the annotation, and Rancher then adds no owner binding for you. " +
+			"To set labels, annotations or other fields these flags do not cover, create the project from a manifest; to see the command for a manifest, run: `rancher schema --kind project`.",
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{{Name: "id", Type: "string", Desc: "project `id` (lowercase letters, digits and '-', at most 63 characters); leave it out and pass --display-name, and Rancher generates an id that starts with p-"}},
 		Flags: []runtime.ArgSpec{

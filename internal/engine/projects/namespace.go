@@ -30,6 +30,7 @@ func (createNamespaceCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:        "create namespace",
 		Usage:       "Create a namespace, optionally inside a project",
+		Desc:        "To set labels, annotations or other fields these flags do not cover, create the namespace from a manifest; to see the command for a manifest, run: `rancher schema --kind namespace`.",
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{{Name: "name", Type: "string", Required: true}},
 		Flags: []runtime.ArgSpec{

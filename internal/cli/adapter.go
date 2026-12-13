@@ -514,22 +514,21 @@ var notFoundHints = []hintEntry[notFoundInput]{
 		hint:   constText[notFoundInput]("rancher --version"),
 	},
 	{
+		// `create` or `delete` of a kind, by any of its spellings, that is
+		// no command: the message and the hint are those of the
+		// `rancher schema <verb> <kind>` lookup, from the kind's entry for
+		// that verb in the schema manifest.
 		match: func(in notFoundInput) bool {
-			return in.c.Name == "delete" && (in.name == "cluster" || in.name == "clusters")
-		},
-		detail: constText[notFoundInput]("management clusters cannot be deleted directly; to delete a provisioning cluster (<name> is its name), run this and add --apply --yes after reading the preview: " + clierr.Rancher + " delete provisioning-cluster <name> --dry-run"),
-	},
-	{
-		// For `delete` of a row whose delete is refused with a reason of its
-		// own, the message gives the row's NoDeleteReason; the typed name may
-		// be the kind name or a plural alias.
-		match: func(in notFoundInput) bool {
-			k, ok := refusedDeleteRow(in)
-			return ok && k.NoDeleteReason != ""
+			_, ok := kindVerbWithoutCommand(in)
+			return ok
 		},
 		detail: func(in notFoundInput) string {
-			k, _ := refusedDeleteRow(in)
-			return k.Name + " cannot be deleted - " + k.NoDeleteReason
+			vs, _ := kindVerbWithoutCommand(in)
+			return vs.NoCommandDetail
+		},
+		hint: func(in notFoundInput) string {
+			vs, _ := kindVerbWithoutCommand(in)
+			return vs.HintCommand
 		},
 	},
 	{
@@ -541,18 +540,19 @@ var notFoundHints = []hintEntry[notFoundInput]{
 	},
 }
 
-// refusedDeleteRow returns the clusterrepo, app, operation, etcdsnapshot,
-// authconfig, role, rolebinding, clusterrole, clusterrolebinding,
-// managementnode or uiplugin row that the name typed after `delete` resolves to.
-func refusedDeleteRow(in notFoundInput) (kinds.Kind, bool) {
-	if in.c.Name != "delete" {
-		return kinds.Kind{}, false
+// kindVerbWithoutCommand returns the create or delete entry, in the schema
+// manifest, of the kind row that the name typed after `create` or `delete`
+// resolves to. It is only reached when that name is no command.
+func kindVerbWithoutCommand(in notFoundInput) (runtime.VerbState, bool) {
+	if in.c.Name != "create" && in.c.Name != "delete" {
+		return runtime.VerbState{}, false
 	}
 	k, ok := kinds.Lookup(in.name)
-	if !ok || !slices.Contains([]string{"clusterrepo", "app", "operation", "etcdsnapshot", "authconfig", "role", "rolebinding", "clusterrole", "clusterrolebinding", "managementnode", "uiplugin"}, k.Key) {
-		return kinds.Kind{}, false
+	if !ok {
+		return runtime.VerbState{}, false
 	}
-	return k, true
+	vs := kindVerbs(k, kindOverrides()[k.Key])[in.c.Name]
+	return vs, vs.NoCommandDetail != ""
 }
 
 // helpHint returns the runnable `--help` command for a mistyped `help` (or

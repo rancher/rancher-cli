@@ -334,7 +334,7 @@ var kindOverrideTable = map[string]kindOverride{
 	"clusterregistrationtoken": {
 		get:      func(k kinds.Kind, d runDeps) runtime.Command { return provisioning.NewGetCRT(k, d.roots) },
 		patch:    func(k kinds.Kind, d runDeps) runtime.Command { return provisioning.NewRefuseCRTPatch(k) },
-		refusals: map[string]string{"patch": "read-only: the CLI only reads it, never edits it"},
+		refusals: map[string]string{"patch": "patching a cluster registration token is not supported; create a new one instead"},
 	},
 	// managementtoken: patch is refused - Rancher sets the key, the TTL and the
 	// user of a token itself; the CLI does not change them. Delete is guarded
@@ -417,41 +417,14 @@ func kindOverrides() map[string]kindOverride {
 // "available" (the provisioningcluster case); a delete neither the row nor
 // an override generates is "absent", carrying the row's NoDeleteReason.
 //
-// "create" verb state: only kinds with NoCreateViaManifest or CreateWarning
-// set carry a "create" entry. NoCreateViaManifest gives state=refused with the
-// restriction message as the note; CreateWarning gives state=available with
-// the warning as the note (the two are exclusive). Kinds with neither field
-// are omitted from "create" - absence means no reviewed restriction or
-// warning is recorded, not that create-resource is guaranteed to accept the
-// kind. Either entry describes `create resource`, not a dedicated command.
+// Every row has a "create" entry (kindVerbs): refused with the row's
+// NoCreateViaManifest as the note, or available with a note that says how to
+// create an object of the kind. The entry describes the commands that create
+// one, not a command `create <kind>`.
 func schemaKinds(rows []kinds.Kind, overrides map[string]kindOverride) []runtime.SchemaKind {
 	out := make([]runtime.SchemaKind, 0, len(rows))
 	for _, k := range rows {
-		ov := overrides[k.Key]
-		verbs := map[string]runtime.VerbState{
-			"get":   registeredVerbState(k, "get", ov),
-			"patch": registeredVerbState(k, "patch", ov),
-		}
-		if k.Deletable || delOverrideOnNonDeletable(k, ov) {
-			verbs["delete"] = registeredVerbState(k, "delete", ov)
-		} else {
-			verbs["delete"] = runtime.VerbState{State: runtime.VerbAbsent, Note: k.NoDeleteReason}
-		}
-		if k.NoCreateViaManifest != "" {
-			verbs["create"] = runtime.VerbState{
-				State:     runtime.VerbRefused,
-				Contract:  string(k.Binding.Contract),
-				Stability: string(k.Binding.Stability),
-				Note:      k.NoCreateViaManifest,
-			}
-		} else if k.CreateWarning != "" {
-			verbs["create"] = runtime.VerbState{
-				State:     runtime.VerbAvailable,
-				Contract:  string(k.Binding.Contract),
-				Stability: string(k.Binding.Stability),
-				Note:      k.CreateWarning,
-			}
-		}
+		verbs := kindVerbs(k, overrides[k.Key])
 		out = append(out, runtime.SchemaKind{
 			Name:             k.Name,
 			Aliases:          k.Aliases,

@@ -743,11 +743,14 @@ value makes the generated patch a refusal that keeps its flags, says in its usag
 description that it is refused, and offers no candidates when completing),
 `NoCreateViaManifest` (a non-empty value makes `create resource` refuse a manifest of the
 kind, with this text as the reason), `CreateWarning` (a non-empty value is a warning
-`create resource` adds to a successful preview of the kind; the schema shows it as the
-note of the kind's `create` verb (state `available`; the verb describes
-`create resource`); a row cannot set it together with
-`NoCreateViaManifest`), `CreateNotReversible` (`create resource` reports the create of
-the kind as not reversible; a row with `NoCreateViaManifest` cannot set it),
+`create resource` adds to a successful preview of the kind; the schema's note of the
+kind's `create` verb (state `available`) ends with it, after the commands that create
+one; a row cannot set it together with `NoCreateViaManifest`), `CreatedBy` (a non-empty
+value says what creates the objects of the kind - a Kubernetes, Rancher, Fleet or
+Cluster API component - and, for a setting or feature flag, that `patch` changes one;
+the note of the kind's `create` verb starts with it; a row cannot set it together
+with `NoCreateViaManifest`), `CreateNotReversible` (`create resource` reports the
+create of the kind as not reversible; a row with `NoCreateViaManifest` cannot set it),
 `ObjectChecks` (functions of the object alone, each returning a refusal and warnings:
 `Create` after the manifest's namespace is routed and before the dry-run, `Patch` on the
 fetched and the patched object before the dry-run, `Delete` on the fetched object; the

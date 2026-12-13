@@ -69,11 +69,37 @@ jsonquery one.json 'data.commands.#' ''
 exec rancher schema 'get pod' -o json
 jsonquery stdout data.name 'get pod'
 
-# schema takes at most two words: a third is refused before any lookup
+# get typed before a command name: the error gives the command to look up
 ! exec rancher schema get auth login -o json
 jsonquery stderr data.error.code VALIDATION
-jsonquery stderr data.error.message 'schema takes at most 2 arguments ([command] [subcommand]); unexpected argument ''login'''
+jsonquery stderr data.error.message 'unknown command "get auth login"; auth login is a command: to see it, run: rancher schema auth login'
+jsonquery stderr data.error.hint 'rancher schema auth login'
+
+! exec rancher schema get grant -o json
+jsonquery stderr data.error.code VALIDATION
+jsonquery stderr data.error.hint 'rancher schema grant'
+
+# schema takes at most three arguments: a fourth is refused before any lookup
+! exec rancher schema get auth login now -o json
+jsonquery stderr data.error.code VALIDATION
+jsonquery stderr data.error.message 'schema takes at most 3 arguments ([command] [subcommand] [subcommand-after-get]); unexpected argument ''now'''
 jsonquery stderr data.error.hint 'rancher schema --help'
+
+# create or delete of a kind with no such command gives the note of the
+# kind's entry for that verb, and a schema command as the hint
+! exec rancher schema create deployment -o json
+jsonquery stderr data.error.code VALIDATION
+jsonquery stderr data.error.hint 'rancher schema create resource'
+stderr 'deployment has no create command - to create one from a manifest'
+
+! exec rancher schema delete clusterrolebinding -o json
+jsonquery stderr data.error.code VALIDATION
+jsonquery stderr data.error.hint 'rancher schema --kind clusterrolebinding'
+stderr 'clusterrolebinding cannot be deleted - this CLI does not delete Kubernetes RBAC objects yet'
+
+# every kind card has a create entry
+exec rancher schema --kind deployment -o json
+jsonquery stdout data.verbs.create.state available
 
 ! exec rancher schema get nonsense -o json
 jsonquery stderr data.error.code VALIDATION

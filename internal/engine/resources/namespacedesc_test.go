@@ -158,7 +158,7 @@ func TestManagementRowNamespaceDescriptions(t *testing.T) {
 		want     string
 		required map[string]bool
 	}{
-		{"clusterregistrationtoken", "cluster `id` (c-...), the namespace of its cluster registration tokens", map[string]bool{"get": false, "patch": true}},
+		{"clusterregistrationtoken", "the cluster's `id` (c-...), the namespace of its cluster registration tokens", map[string]bool{"get": false, "patch": true}},
 		{"bundledeployment", "cluster namespace of a Fleet cluster (`namespace`): its status.namespace, such as cluster-fleet-...", map[string]bool{"get": false, "patch": false}},
 		{"etcdsnapshot", "`namespace` of the cluster's snapshots: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the cluster's id (c-...)", map[string]bool{"get": false, "patch": false}},
 		{"capimachine", "`namespace` of the CAPI object: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the namespace the CAPI cluster was created in", map[string]bool{"get": false, "patch": false}},

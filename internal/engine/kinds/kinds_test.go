@@ -449,7 +449,7 @@ func TestNamespaceDescOfManagementRows(t *testing.T) {
 	t.Parallel()
 	for key, want := range map[string]string{
 		"projectroletemplatebinding": "the project's backing `namespace` on the local cluster; or pass --project with --cluster",
-		"clusterregistrationtoken":   "cluster `id` (c-...), the namespace of its cluster registration tokens",
+		"clusterregistrationtoken":   "the cluster's `id` (c-...), the namespace of its cluster registration tokens",
 		"bundledeployment":           "cluster namespace of a Fleet cluster (`namespace`): its status.namespace, such as cluster-fleet-...",
 		"etcdsnapshot":               "`namespace` of the cluster's snapshots: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the cluster's id (c-...)",
 		"capicluster":                "`namespace` of the CAPI cluster: for a cluster Rancher provisions, the namespace of its provisioning cluster (default: fleet-default); otherwise the namespace it was created in",

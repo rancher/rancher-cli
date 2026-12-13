@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
@@ -10,10 +11,10 @@ import (
 )
 
 // TestSchemaCreateStateFollowsTheRow asserts the schema's create verb state
-// for every row: a row with a CreateWarning has an available create with the
-// row's contract and stability and the warning as its note, a row with
-// NoCreateViaManifest keeps a refused one, and every other row has none. It
-// also asserts the managedchart row has a CreateWarning.
+// for every row: a row with NoCreateViaManifest has a refused create with that
+// note, and every other row has an available create with the row's contract
+// and stability, whose note ends with the row's CreateWarning when it has one.
+// It also asserts the managedchart row has a CreateWarning.
 func TestSchemaCreateStateFollowsTheRow(t *testing.T) {
 	t.Parallel()
 	m := schemaManifest(t)
@@ -26,20 +27,18 @@ func TestSchemaCreateStateFollowsTheRow(t *testing.T) {
 		sk, ok := byKey[row.Key]
 		require.True(t, ok, row.Key)
 		create, has := sk.Verbs["create"]
-		switch {
-		case row.CreateWarning != "":
-			warned++
-			require.True(t, has, "%s has a CreateWarning but no create state", row.Key)
-			assert.Equal(t, runtime.VerbAvailable, create.State, row.Key)
-			assert.Equal(t, string(row.Binding.Contract), create.Contract, row.Key)
-			assert.Equal(t, string(row.Binding.Stability), create.Stability, row.Key)
-			assert.Equal(t, row.CreateWarning, create.Note, row.Key)
-		case row.NoCreateViaManifest != "":
-			require.True(t, has, "%s refuses create but has no create state", row.Key)
+		require.True(t, has, "%s has a create state", row.Key)
+		assert.Equal(t, string(row.Binding.Contract), create.Contract, row.Key)
+		assert.Equal(t, string(row.Binding.Stability), create.Stability, row.Key)
+		if row.NoCreateViaManifest != "" {
 			assert.Equal(t, runtime.VerbRefused, create.State, row.Key)
 			assert.Equal(t, row.NoCreateViaManifest, create.Note, row.Key)
-		default:
-			assert.False(t, has, "%s has a create state but sets neither CreateWarning nor NoCreateViaManifest", row.Key)
+			continue
+		}
+		assert.Equal(t, runtime.VerbAvailable, create.State, row.Key)
+		if row.CreateWarning != "" {
+			warned++
+			assert.True(t, strings.HasSuffix(create.Note, "; "+row.CreateWarning), row.Key)
 		}
 	}
 	assert.Positive(t, warned)

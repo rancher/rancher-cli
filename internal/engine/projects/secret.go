@@ -65,7 +65,8 @@ func (createSecretCmd) Describe() runtime.Descriptor {
 			"Unlike kubectl, --from-env-file with a path of - reads stdin, once, with every UTF-8 byte order mark at its start dropped; a line with no \"=\" is refused, where kubectl reads the environment variable of that name; and a line of more than 64 KiB is read. " +
 			"The preview warns of a value in quotes, and of a file with no KEY=value line. " +
 			"A refusal says which --from-file or --from-env-file argument it is about by its position, and which line of an env file by its number, and never repeats their text: a pasted secret stays out of the error; a refusal of the server is shown as the server wrote it. " +
-			"The preview hides every value.",
+			"The preview hides every value. " +
+			"To set labels, annotations or other fields these flags do not cover, create the Secret from a manifest; to see the command for a manifest, run: `rancher schema --kind secret`.",
 		Args: []runtime.ArgSpec{{Name: "name", Type: "string", Required: true}},
 		Flags: []runtime.ArgSpec{
 			namespace,

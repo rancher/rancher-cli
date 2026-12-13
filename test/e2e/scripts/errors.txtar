@@ -28,10 +28,18 @@ stderr 'rancher schema'
 jsonquery stderr data.error.code VALIDATION
 stderr 'rancher schema'
 
-# VALIDATION: an unknown command name is reported before the flags after it
+# VALIDATION: an unknown command name is reported before the flags after it;
+# for a kind with no create command, the error says how to create one
 ! exec rancher create roletemplate test-rt --context cluster -o json
 jsonquery stderr data.error.code VALIDATION
-jsonquery stderr data.error.message 'unknown command "roletemplate"'
+jsonquery stderr data.error.hint 'rancher schema create resource'
+stderr 'roletemplate has no create command - to create one from a manifest'
+
+# VALIDATION: delete of a kind that cannot be deleted says why
+! exec rancher delete bundle x -o json
+jsonquery stderr data.error.code VALIDATION
+jsonquery stderr data.error.hint 'rancher schema --kind bundle'
+stderr 'bundle cannot be deleted - this CLI does not delete bundles'
 
 # -o yaml renders the same structured error envelope as -o json, serialized
 # as YAML - not JSON dressed up as one.
