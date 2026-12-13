@@ -27,15 +27,14 @@ var errServerTooOldForReuse = errors.New("this Rancher serves neither ext.cattle
 // Norman route with bearer as the credential. The response must carry a
 // non-empty token and echo clusterId; an empty expiresAt is filled in from
 // its createdTS and ttl; the status is classified as every
-// create is (a deterministic 4xx proves absence, 5xx and transport failures
-// may follow a committed create).
+// create is (classifyCreate).
 func createV3ClusterToken(ctx context.Context, client *http.Client, base, bearer, clusterID, description string) (CreateResult, error) {
 	body := map[string]any{"type": "token", "description": description, "clusterId": clusterID}
 	verb := "creating cluster token"
 	if clusterID == "" {
 		verb = "creating token"
 	}
-	r, resp, err := postTokenCreate(ctx, client, http.NewRequestWithContext, base+normanTokensPath, bearer, body, TokenKindV3, description, verb)
+	r, resp, err := postTokenCreate(ctx, client, base+normanTokensPath, bearer, body, TokenKindV3, description, verb)
 	if err != nil {
 		return r, err
 	}

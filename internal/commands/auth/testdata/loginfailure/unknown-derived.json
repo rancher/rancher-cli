@@ -14,7 +14,7 @@
           "retryable": false
         },
         "stage": "authentication",
-        "operationMarker": "efb0f7554384",
+        "operationMarker": "8063de641a0c",
         "sessionToken": {
           "outcome": "known",
           "kind": "v3",
@@ -23,7 +23,7 @@
             "name": "fac-token-1"
           },
           "marked": true,
-          "createdAt": "2026-11-02T02:21:16Z",
+          "createdAt": "2026-12-10T23:51:08Z",
           "cleanup": {
             "ref": {
               "kind": "v3",
@@ -36,13 +36,14 @@
           "outcome": "unknown",
           "kind": "ext",
           "marked": true,
-          "createdAt": "2026-11-02T02:21:16Z",
+          "createdAt": "2026-12-10T23:51:08Z",
           "cleanup": {
             "result": "notAttempted"
           }
         },
-        "recovery": "no credential was stored; log in again with: rancher auth login 'prod'; then list tokens with: rancher get tokens; a leftover token created by this login carries \"[op:efb0f7554384]\" in its description; revoke it with the found name"
-      }
+        "recovery": "no credential was stored; log in again with: rancher auth login 'prod'; then list tokens with: rancher get tokens; a leftover token created by this login carries \"[op:8063de641a0c]\" in its description; revoke it with the found name"
+      },
+      "outcomeUnknown": true
     }
   }
 }

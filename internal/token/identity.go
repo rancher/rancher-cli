@@ -35,6 +35,7 @@ const (
 	ResultFailed        = clierr.ResultFailed
 	ResultNotAttempted  = clierr.ResultNotAttempted
 	ResultNotApplicable = clierr.ResultNotApplicable
+	ResultUnknown       = clierr.ResultUnknown
 
 	ProvenanceDerived       = clierr.ProvenanceDerived
 	ProvenanceLegacySession = clierr.ProvenanceLegacySession
@@ -135,29 +136,57 @@ type CreateResult struct {
 	// from these two fields. The login path never reads them.
 	CreatedTS int64
 	TTL       int64
+	// Sent is true when the create request was sent whole, as
+	// httpx.TraceWrite reports it.
+	Sent bool
 }
 
-// deterministicNotCreated lists the statuses that prove the server did not
-// create anything. Every other non-2xx status, including 5xx, may follow a
-// committed create.
-var deterministicNotCreated = map[int]bool{400: true, 401: true, 403: true, 404: true, 409: true, 422: true}
+// mayHaveApplied reports whether a response with status and body, to a write
+// request the CLI sent whole, leaves open whether the server applied it: a
+// 502 or a 504 with any body, or a 500 or a 503 whose body is not a
+// Kubernetes Status. A proxy in front of Rancher or Kubernetes sends such a
+// response when the request may have reached the server. Rancher's own
+// /v1-public/login, /v1/logout and /v3/tokens never respond with a Kubernetes
+// Status: every 500 or 503 from them reads as unknown, a logout refused by a
+// provider set to forced single logout included. Every other status is the
+// server's own response and says what it did. These are the responses the
+// cluster client reads as an unknown result of a write.
+func mayHaveApplied(method string, status int, body []byte) bool {
+	switch status {
+	case http.StatusBadGateway, http.StatusGatewayTimeout:
+		return true
+	case http.StatusInternalServerError, http.StatusServiceUnavailable:
+		return clierr.NotAKubernetesStatus(clierr.ResponseError(method, status, body))
+	}
+	return false
+}
 
 // classifyCreate applies only to the POST requests that perform a token
 // create (the login body for basic and OAuth, and the ext derived token create); the SAML
-// authtokens flow has no create response and takes a different path.
-func classifyCreate(resp *http.Response, body []byte, err error, createdAt string, marked bool, kind TokenKind) CreateResult {
-	r := CreateResult{Outcome: CreateUnknown, Kind: kind, Marked: marked, CreatedAt: createdAt}
-	if err != nil || resp == nil {
+// authtokens flow has no create response and takes a different path. sent
+// is whether the request was sent whole: a request that was not sent whole
+// left nothing on the server. A status that arrived decides, whether or not its
+// body could be read (err then says why it could not).
+func classifyCreate(resp *http.Response, body []byte, err error, sent bool, createdAt string, marked bool, kind TokenKind) CreateResult {
+	r := CreateResult{Outcome: CreateUnknown, Kind: kind, Marked: marked, CreatedAt: createdAt, Sent: sent}
+	if resp == nil {
+		if !sent {
+			r.Outcome = CreateNotAttempted
+		}
 		return r
 	}
 	// The status is classified before the shape: an error body establishes
-	// no token shape, and a deterministic 4xx proves absence whatever the
-	// body or kind. A 5xx with no shape stays unknown, of unknown kind.
+	// no token shape. A status that leaves open whether the server created
+	// the token stays unknown, of unknown kind; any other non-2xx status says
+	// it created none, whatever the body or kind.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		if deterministicNotCreated[resp.StatusCode] {
+		if !mayHaveApplied(http.MethodPost, resp.StatusCode, body) {
 			r.Outcome = CreateNotCreated
 		}
 		return r
+	}
+	if err != nil {
+		return r // a 2xx whose body could not be read: no name to read
 	}
 	if kind == "" {
 		return r // a 2xx that established no shape: unknown, of unknown kind, no bearer to read

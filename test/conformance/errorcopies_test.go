@@ -62,7 +62,7 @@ var errorCopies = []struct {
 	{"internal/engine/access/explain.go", "groupsUnavailableChainIssue", fieldsInLiteral, "drops OutcomeUnknown: the chain issue has no such field; it copies the error of a read of the user's groups, never a write"},
 	{"internal/token/noterminal.go", "tokenCmd.unsupportedConfigRemedy", rebuiltError, "drops OutcomeUnknown; it rebuilds an error of the exec plugin's sign-in, which sends no write of the cluster client"},
 	{"internal/token/failure.go", "primaryOf", fieldsInLiteral, "drops OutcomeUnknown: clierr.PrimaryFailure has no such field; the login errors it projects come from the token POST, which sends no write of the cluster client"},
-	{"internal/token/failure.go", "compose", rebuiltError, "drops OutcomeUnknown; the login errors it composes come from the token POST, which sends no write of the cluster client"},
+	{"internal/token/failure.go", "compose", rebuiltError, "sets OutcomeUnknown from its parameter, never from the primary error: the login errors it composes come from the sign-in and token create POSTs, whose errors never carry the field, and the caller passes true when a create it reports has an unknown result"},
 	{"internal/token/signin.go", "createRefusal", rebuiltError, "drops OutcomeUnknown; it follows a 400 or 403 of the token create, responses that say the server did not apply it"},
 	{"internal/token/signin.go", "unscopedCreateRefusal", rebuiltError, "drops OutcomeUnknown; it follows a 400 or 403 of the token create, responses that say the server did not apply it"},
 	{"internal/token/owner.go", "userCheck.checkSignInOwner", fieldsAssigned, "drops OutcomeUnknown; it copies the error of the SelfSubjectReview the sign-in check posts, which stores nothing"},

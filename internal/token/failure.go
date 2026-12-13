@@ -171,13 +171,26 @@ func primaryOf(err error) (*clierr.Error, clierr.PrimaryFailure) {
 
 // compose builds the outer error: the primary's code, message, hint,
 // retryability, candidates, and warnings copied once; the details are the
-// LoginFailureDetails around the primary.
-func compose(primary *clierr.Error, d clierr.LoginFailureDetails) *clierr.Error {
+// LoginFailureDetails around the primary. outcomeUnknown sets OutcomeUnknown
+// on the outer error, before its retryability, makes the primary's copy in
+// the details not retryable too, and drops from the message of both the retry
+// ending clierr gives a server error, any one of retryEndings (" - retrying
+// may succeed", "; retrying may succeed", " - retry later", " - retry once the
+// cluster reconnects" and " - its agent may not be registered yet; retry once
+// the cluster is active"): the error and its copy then agree that the error
+// is not retryable.
+func compose(primary *clierr.Error, d clierr.LoginFailureDetails, outcomeUnknown bool) *clierr.Error {
 	// The primary stays the cause so errors.Is/As through the composed
 	// error still reach context.Canceled, store sentinels, and the
 	// classified primary itself; the serialized projection is d.Primary.
-	out := clierr.New(primary.Code, primary.Message).WithCause(primary).
-		WithRetryable(primary.Retryable).WithCandidates(primary.Candidates).WithDetails(d)
+	out := clierr.New(primary.Code, primary.Message).WithCause(primary)
+	if outcomeUnknown {
+		out.OutcomeUnknown = true
+		out.Message = withoutRetryEnding(out.Message)
+		d.Primary.Retryable = false
+		d.Primary.Message = withoutRetryEnding(d.Primary.Message)
+	}
+	out = out.WithRetryable(primary.Retryable).WithCandidates(primary.Candidates).WithDetails(d)
 	if primary.Hint != "" {
 		out = out.WithHint(primary.Hint)
 	}
@@ -185,6 +198,29 @@ func compose(primary *clierr.Error, d clierr.LoginFailureDetails) *clierr.Error 
 		out = out.WithWarnings(w...)
 	}
 	return out
+}
+
+// retryEndings are the endings clierr's status mapping gives the message of a
+// server error that a retry may get past: a 5xx, a 5xx through a downstream
+// cluster's proxy, a body that says the cluster agent disconnected, and a 429.
+// "; retrying may succeed" ends the proxy-path clause, which stays.
+var retryEndings = []string{
+	" - retrying may succeed",
+	"; retrying may succeed",
+	" - retry later",
+	" - retry once the cluster reconnects",
+	" - its agent may not be registered yet; retry once the cluster is active",
+}
+
+// withoutRetryEnding is msg without its retry ending, for an error whose
+// request the server may have applied.
+func withoutRetryEnding(msg string) string {
+	for _, e := range retryEndings {
+		if s, ok := strings.CutSuffix(msg, e); ok {
+			return s
+		}
+	}
+	return msg
 }
 
 // tokenFatesFrom projects a credential's tokens onto their fates given the
@@ -240,7 +276,7 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 	if !st.NoLoginAgain || !leavesNothing(d) {
 		d.Recovery = recoveryText(d, server, persisted, again)
 	}
-	out := compose(ce, d)
+	out := compose(ce, d, false)
 	if h, ok := recoveryHint(d, server, persisted, again); ok {
 		out = out.WithHintCommand(h)
 	}
@@ -252,14 +288,24 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 
 // FailAcquire reports a failure that happened while the credential was
 // still being acquired: the token fates are the ones acquisition recorded,
-// and no persistence system was reached.
+// and no persistence system was reached. The exec plugin's login reports
+// with it; its error does not set OutcomeUnknown.
 func FailAcquire(ae *AcquireError, server string) error {
-	return FailAcquireAgain(ae, server, clierr.Command{})
+	return failAcquire(ae, server, clierr.Command{}, false)
 }
 
 // FailAcquireAgain is FailAcquire for a login whose recovery names again to
 // log in again (LoginStates.Again); a zero again names the login of server.
+// auth login reports with it: its error sets OutcomeUnknown when the
+// session token or the derived token create has an unknown result.
 func FailAcquireAgain(ae *AcquireError, server string, again clierr.Command) error {
+	unknown := ae.SessionTokenOutcome == CreateUnknown || ae.DerivedCreateOutcome == CreateUnknown
+	return failAcquire(ae, server, again, unknown)
+}
+
+// failAcquire is the error of FailAcquire and FailAcquireAgain; outcomeUnknown
+// goes to compose.
+func failAcquire(ae *AcquireError, server string, again clierr.Command, outcomeUnknown bool) error {
 	ce, pf := primaryOf(ae.Err)
 	d := clierr.LoginFailureDetails{Primary: pf, Stage: clierr.StageAuthentication, OperationMarker: ae.Marker,
 		SessionToken: shownFate(FateOf(ae.SessionTokenOutcome, ae.SessionTokenKind, ae.SessionTokenRef, !ae.SessionTokenUnmarked,
@@ -271,7 +317,7 @@ func FailAcquireAgain(ae *AcquireError, server string, again clierr.Command) err
 	if errors.Is(ae.Err, errCredentialForbidden) {
 		d.Recovery = withTokenPermission(ae.SessionUserID, d.Recovery, server)
 	}
-	out := compose(ce, d)
+	out := compose(ce, d, outcomeUnknown)
 	if h, ok := recoveryHint(d, server, false, loginAgain{command: again}); ok {
 		out = out.WithHintCommand(h)
 	}

@@ -328,6 +328,11 @@ func directWaitCancelled(cause error, fresh *freshToken, cleanup RevokeOutcome) 
 		msg += "; the token it created was revoked"
 	case ResultNotAttempted:
 		msg += "; the create outcome is unknown, nothing was revoked"
+	case ResultUnknown:
+		msg += "; the result of the revoke of the token it created is unknown"
+		if leftover := fresh.leftover(); leftover != "" {
+			msg += "; " + leftover
+		}
 	default:
 		msg += "; the token it created could not be revoked"
 		if leftover := fresh.leftover(); leftover != "" {

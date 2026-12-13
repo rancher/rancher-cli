@@ -746,7 +746,7 @@ func TestSignInSharesOneCleanupBoundBetweenTheTwoDeletes(t *testing.T) {
 		_, err := signInForClusterToken(t.Context(), rt.client(), input, "c-test", localPrompter())
 		_, d := failureOf(t, err)
 		assert.Equal(t, ResultRevoked, clusterCleanup(t, d))
-		assert.Equal(t, ResultFailed, sessionCleanup(t, d), "the login token's delete ran out of the shared bound")
+		assert.Equal(t, ResultUnknown, sessionCleanup(t, d), "the login token's logout got no response in the shared bound, and its delete was not sent: the logout may have deleted the token")
 		assert.Equal(t, cleanupTimeout, time.Since(start), "one bound, not one per delete")
 		assert.Len(t, f.DeleteRequests(), 1, "the logout was attempted, and answered after the client gave up")
 	})

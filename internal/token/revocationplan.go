@@ -27,6 +27,7 @@ const (
 // Why a token is not revoked.
 const (
 	reasonFailed       = "failed"
+	reasonUnknown      = "unknown"
 	reasonUnconfirmed  = "unconfirmed"
 	reasonBudget       = "budget"
 	reasonCancelled    = "cancelled"
@@ -108,12 +109,28 @@ func MapLiveTokens(list []NotRevokedToken, errorFn, recoveryFn func(string) stri
 // still be live.
 func (n NotRevokedToken) TextLine() clierr.DetailLine {
 	var parts []clierr.DetailPart
-	if n.Ref != nil {
-		parts = clierr.TokenRefParts("not revoked: ", *n.Ref)
-	} else {
-		parts = []clierr.DetailPart{clierr.ValuePart("not revoked: ", n.Source), clierr.LabelPart(" token")}
+	lead := "not revoked: "
+	if n.Reason == reasonUnknown {
+		// The delete may have been applied: "not revoked" would say more than
+		// the CLI knows.
+		lead = "revoke result unknown: "
 	}
-	parts = append(parts, clierr.ValuePart(" on ", n.Server), clierr.ValuePart(" (", n.Reason))
+	if n.Ref != nil {
+		parts = clierr.TokenRefParts(lead, *n.Ref)
+	} else {
+		parts = []clierr.DetailPart{clierr.ValuePart(lead, n.Source), clierr.LabelPart(" token")}
+	}
+	parts = append(parts, clierr.ValuePart(" on ", n.Server))
+	if n.Reason == reasonUnknown {
+		// The lead already says the result is unknown.
+		if n.Code != "" {
+			parts = append(parts, clierr.ValuePart(" (", n.Code), clierr.ValuePart(", retry ", n.Retry))
+		} else {
+			parts = append(parts, clierr.ValuePart(" (retry ", n.Retry))
+		}
+		return clierr.Line(append(parts, clierr.LabelPart(")"))...)
+	}
+	parts = append(parts, clierr.ValuePart(" (", n.Reason))
 	if n.Code != "" {
 		parts = append(parts, clierr.ValuePart(", ", n.Code))
 	}
@@ -255,10 +272,11 @@ type revocationItem struct {
 	revoked bool
 }
 
-// judge maps one answer onto the item: with its own bearer only 200/204
+// judge maps one response onto the item: with its own bearer only 200/204
 // confirms, 404 and 401 leave it unconfirmed and 403 is forbidden; with
-// another bearer 404 confirms too and every other answer is failed. A v3
-// token with its own bearer is judged by both of its answers instead.
+// another bearer 404 confirms too. A delete whose result is unknown is
+// reason unknown, and every other response is failed. A v3 token with its
+// own bearer is judged by the responses to both of its requests instead.
 func (it *revocationItem) judge(out RevokeOutcome) {
 	if it.self && it.ref != nil && it.ref.Kind == TokenKindV3 {
 		it.judgeV3(out)
@@ -273,6 +291,8 @@ func (it *revocationItem) judge(out RevokeOutcome) {
 		it.reason = reasonUnconfirmed
 	case it.self && out.Status == http.StatusForbidden:
 		it.reason = reasonForbidden
+	case out.Result == ResultUnknown:
+		it.reason, it.errText = reasonUnknown, out.Error
 	default:
 		it.reason, it.errText = reasonFailed, out.Error
 		it.noteCertificateFailure(out)
@@ -291,21 +311,25 @@ func (it *revocationItem) noteCertificateFailure(out RevokeOutcome) {
 	}
 }
 
-// judgeV3 maps the logout and delete answers for a v3 token revoked with
+// judgeV3 maps the logout and delete responses for a v3 token revoked with
 // its own bearer onto the item, in this order: a 200 or 204 from either
 // request confirms; a 404 to the delete is unconfirmed; a 401 from logout
 // means the bearer no longer authenticates (the token is deleted, expired
-// or disabled, and the CLI cannot tell which), so it is unconfirmed too;
-// anything else is failed. The delete's 403 says nothing about the token
-// for a standard user, so a v3 item is never forbidden, and a forbidden
-// item's record is removed.
+// or disabled, and the CLI cannot tell which): it is unconfirmed too, as is
+// a 401 to the delete after a logout whose result is unknown; a delete whose
+// result is unknown is reason unknown; anything else is failed. The delete's
+// 403 says nothing about the token for a standard user: a v3 item is never
+// forbidden, and a forbidden item's record is removed.
 func (it *revocationItem) judgeV3(out RevokeOutcome) {
 	switch {
 	case out.LogoutStatus == http.StatusOK || out.LogoutStatus == http.StatusNoContent,
 		out.Status == http.StatusOK || out.Status == http.StatusNoContent:
 		it.revoked = true
-	case out.Status == http.StatusNotFound, out.LogoutStatus == http.StatusUnauthorized:
+	case out.Status == http.StatusNotFound, out.LogoutStatus == http.StatusUnauthorized,
+		out.LogoutUnknown && out.Status == http.StatusUnauthorized:
 		it.reason = reasonUnconfirmed
+	case out.Result == ResultUnknown:
+		it.reason, it.errText = reasonUnknown, out.Error
 	default:
 		it.reason, it.errText = reasonFailed, out.Error
 		it.noteCertificateFailure(out)
@@ -1004,12 +1028,17 @@ func (d *Deletion) manualWarning(it *revocationItem) string {
 	case reasonV3:
 		return fmt.Sprintf("the %s was not revoked: %s", what, v3Remedy(*it.ref, it.expiresAt))
 	}
+	verb := " was not revoked"
+	if it.reason == reasonUnknown {
+		verb = ": the result of its revoke is unknown"
+	}
+	why := reasonClause(it)
 	if it.ref != nil && it.ref.Kind == TokenKindV3 {
-		return fmt.Sprintf("the %s was not revoked (%s); %s", what, reasonText(it), v3AdminRemedy(*it.ref, it.expiresAt))
+		return fmt.Sprintf("the %s%s%s; %s", what, verb, why, v3AdminRemedy(*it.ref, it.expiresAt))
 	}
 	advice := d.advise(it)
 	if advice.Text != "" {
-		text := fmt.Sprintf("the %s was not revoked (%s); %s", what, reasonText(it), advice.Text)
+		text := fmt.Sprintf("the %s%s%s; %s", what, verb, why, advice.Text)
 		if site := d.site(it); site.Entry != "" && config.CheckServerURL(site.EntryURL) != nil && it.ref != nil {
 			// A login of the entry the token is recorded on is refused while its
 			// URL cannot be used, so none revokes the token now: it is deleted
@@ -1026,10 +1055,10 @@ func (d *Deletion) manualWarning(it *revocationItem) string {
 		who = "user " + clierr.ShellQuote(clierr.IDText(advice.LoginAs))
 	}
 	if !advice.Sequence.OK() {
-		return clierr.Text(fmt.Sprintf("the %s was not revoked (%s); revoke it as %s", what, reasonText(it), who),
+		return clierr.Text(fmt.Sprintf("the %s%s%s; revoke it as %s", what, verb, why, who),
 			clierr.Lead(" with: "), advice.Sequence)
 	}
-	text := clierr.Text(fmt.Sprintf("the %s was not revoked (%s); the sequence %s; revoke it as %s", what, reasonText(it), clierr.RecoverySequenceAssumption, who),
+	text := clierr.Text(fmt.Sprintf("the %s%s%s; the sequence %s; revoke it as %s", what, verb, why, clierr.RecoverySequenceAssumption, who),
 		clierr.Lead(" with: "), advice.Sequence)
 	switch {
 	case it.reason == reasonNoEntry:
@@ -1092,7 +1121,16 @@ func cacheTokenText(it *revocationItem) string {
 	return "cluster token"
 }
 
+// reasonText is the reason and what is known of its cause. For reason
+// unknown it is the cause alone, because the words around it already say the
+// result is unknown, and it is empty when nothing is known of the cause.
 func reasonText(it *revocationItem) string {
+	if it.reason == reasonUnknown {
+		if it.tlsErr != nil {
+			return clierr.CodeTLSTrust
+		}
+		return it.errText
+	}
 	if it.tlsErr != nil {
 		return it.reason + ", " + clierr.CodeTLSTrust
 	}
@@ -1100,6 +1138,15 @@ func reasonText(it *revocationItem) string {
 		return it.reason + ": " + it.errText
 	}
 	return it.reason
+}
+
+// reasonClause is reasonText in parentheses after a space, or nothing when
+// reasonText is empty.
+func reasonClause(it *revocationItem) string {
+	if text := reasonText(it); text != "" {
+		return " (" + text + ")"
+	}
+	return ""
 }
 
 // TextLines renders the report under each server: one line per token.
@@ -1149,10 +1196,20 @@ func (d *Deletion) textLine(it *revocationItem) string {
 	}
 	detail := runtime.PrintableRemedies(reasonText(it))
 	if e := d.reportedEntry(it); e != "" {
-		detail += "; recorded on " + e
+		if detail != "" {
+			detail += "; "
+		}
+		detail += "recorded on " + e
 		if d.retry(it) == retryNextLogin {
 			detail += ": " + runtime.PrintableRemedies(d.nextLoginText(e, false, successTextID)) + " revokes it"
 		}
 	}
-	return fmt.Sprintf("not revoked %s (%s)", name, detail)
+	lead := "not revoked"
+	if it.reason == reasonUnknown {
+		lead = "revoke result unknown"
+	}
+	if detail == "" {
+		return lead + " " + name
+	}
+	return fmt.Sprintf("%s %s (%s)", lead, name, detail)
 }

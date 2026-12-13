@@ -136,7 +136,7 @@ func TestTheWarningOfALoginThatCouldNotDeleteItsSessionTokenShowsItCut(t *testin
 				assert.Nil(t, residual[0].Ref)
 				require.NotNil(t, residual[0].Cleanup)
 				assert.Nil(t, residual[0].Cleanup.Ref)
-				assert.Equal(t, clierr.ResultFailed, residual[0].Cleanup.Result)
+				assert.Equal(t, clierr.ResultUnknown, residual[0].Cleanup.Result, "a delete with no response may have been applied")
 			}
 		})
 	}
