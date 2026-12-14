@@ -21,7 +21,7 @@ import (
 // a CA for a server other profiles already use sets that CA on every profile
 // there, however its URL is spelled, and leaves one CA at the server: an auth
 // login --url --cacert that creates a profile, at a server whose profiles
-// hold another CA and at one whose profiles hold none. A profile at another
+// have another CA and at one whose profiles have none. A profile at another
 // server keeps its CA. An auth login --url --cacert to an existing profile
 // whose saved CA is another is refused with CONFLICT and changes no CA. A
 // login never offers the trust prompt for a server a profile uses
@@ -30,7 +30,7 @@ func TestALoginNeverStoresASecondCAAtOneServer(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// seededCA is the CA prod and staging hold before the login.
+		// seededCA is the CA prod and staging have before the login.
 		seededCA string
 		in       func(url, caPath string) cmdtest.Input
 		answers  []string
@@ -67,8 +67,8 @@ func TestALoginNeverStoresASecondCAAtOneServer(t *testing.T) {
 			assert.NotEqual(t, tc.seededCA, want.CA, "the login saved its CA")
 			for _, name := range at {
 				got := cfg.Entry(name)
-				assert.Equal(t, want.CA, got.CA, "%s holds the server's CA", name)
-				assert.Equal(t, want.CAFingerprint, got.CAFingerprint, "%s holds the server's fingerprint", name)
+				assert.Equal(t, want.CA, got.CA, "%s has the server's CA", name)
+				assert.Equal(t, want.CAFingerprint, got.CAFingerprint, "%s has the server's fingerprint", name)
 				require.NoError(t, cfg.CheckServerCA(name), "one CA at the server")
 			}
 			assert.Equal(t, cmdtest.CAPem2, cfg.Entry("other").CA, "a profile at another server keeps its CA")
@@ -99,7 +99,7 @@ func TestALoginNeverStoresASecondCAAtOneServer(t *testing.T) {
 // login --url --cacert that would create a profile at a server other profiles
 // use, and whose credential cannot be stored, writes no profile and leaves
 // the CA of the other profiles at that server as it was: at a server whose
-// profiles hold another CA and at one whose profiles hold none.
+// profiles have another CA and at one whose profiles have none.
 func TestAFailedCreateWithCACertLeavesTheOtherProfilesCA(t *testing.T) {
 	t.Parallel()
 	for _, seededCA := range []string{cmdtest.CAPem2, ""} {

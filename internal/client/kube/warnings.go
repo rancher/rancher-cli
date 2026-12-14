@@ -68,8 +68,9 @@ type serverWarningsKey struct{}
 // ReportedByCommand tells the run that the command already reports the
 // server's warning text in its own warning: the run does not show text, as
 // the server sent it, whether the server sent it before this call or sends
-// it after. Only a text equal to text is dropped; any other warning of the
-// server stays. A context of a run that keeps no server warnings does nothing.
+// it after. Only a warning whose text equals text is dropped; any other
+// warning of the server stays. A context of a run that keeps no server
+// warnings does nothing.
 func ReportedByCommand(ctx context.Context, text string) {
 	if w, _ := ctx.Value(serverWarningsKey{}).(*ServerWarnings); w != nil {
 		w.report(ServerWarningPrefix + text)

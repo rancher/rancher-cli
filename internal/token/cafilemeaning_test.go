@@ -12,7 +12,7 @@ import (
 )
 
 // assertCAFileMeaningOnce asserts msg names flag with the <file> placeholder
-// and says what <file> is once: before the command that holds the
+// and says what <file> is once: before the command that has the
 // placeholder when commandHasFile is set, after the clause that names it
 // otherwise.
 func assertCAFileMeaningOnce(t *testing.T, msg, flag string, commandHasFile bool) {
@@ -33,8 +33,8 @@ func TestGetTokenTLSRemedyWithTheVariableSaysWhatTheFileIs(t *testing.T) {
 
 // TestLoginRemedyPrintsItsFactsWithItsCommand asserts a print of a
 // LoginRemedy value (%v, %+v, %s) is its instruction with no lead: the clause
-// that says what <file> is comes once, before the command that holds it, for
-// a login whose CA is inline, and the text holds no field of the struct.
+// that says what <file> is comes once, before the command that has it, for
+// a login whose CA is inline, and the text has no field of the struct.
 func TestLoginRemedyPrintsItsFactsWithItsCommand(t *testing.T) {
 	t.Parallel()
 	const pem = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"

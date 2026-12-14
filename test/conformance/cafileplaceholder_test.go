@@ -303,7 +303,7 @@ var loginRemedyPackages = sync.OnceValues(func() (map[string][]*packages.Package
 // internal/token/noterminal.go takes the command of a LoginRemedy without its
 // facts, in any form (Text, signIn, pipedLogin and the field command, called,
 // held as a value, or named by a method expression), and that no struct
-// embeds LoginRemedy: the command of a login with an inline CA holds
+// embeds LoginRemedy: the command of a login with an inline CA has
 // --cacert <file>, and Facts says what <file> is. Every message reaches the
 // command through Instruction, or through String, which is Instruction, so a
 // %v print of the value carries the facts too. The scan runs over the host's

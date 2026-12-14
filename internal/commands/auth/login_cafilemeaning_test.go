@@ -13,7 +13,7 @@ import (
 )
 
 // assertCAFileMeaningOnce asserts msg names --cacert <file> and says what
-// <file> is once: before the command that holds the placeholder when
+// <file> is once: before the command that has the placeholder when
 // commandHasFile is set, after the clause that names it otherwise.
 func assertCAFileMeaningOnce(t *testing.T, msg string, commandHasFile bool) {
 	t.Helper()
