@@ -43,6 +43,27 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// jsonDocument returns doc from the first line that opens a JSON object or
+// array, or doc itself when it already starts with one or has none. A command
+// run under a pty writes its prompts to stderr before the JSON envelope, and
+// gjson does not skip text before the first value. When both an object and an
+// array open a line, the earlier one wins.
+func jsonDocument(doc string) string {
+	if t := strings.TrimLeft(doc, " \t\r\n"); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+		return doc
+	}
+	start := -1
+	for _, open := range []string{"\n{", "\n["} {
+		if i := strings.Index(doc, open); i >= 0 && (start < 0 || i < start) {
+			start = i
+		}
+	}
+	if start < 0 {
+		return doc
+	}
+	return doc[start+1:]
+}
+
 // cmdJSONQuery asserts a gjson path inside a JSON (or, with -yaml, YAML)
 // document equals the expected value: jsonquery [-yaml] <file> <path> <want>.
 func cmdJSONQuery(ts *testscript.TestScript, neg bool, args []string) {
@@ -63,6 +84,10 @@ func cmdJSONQuery(ts *testscript.TestScript, neg bool, args []string) {
 			ts.Fatalf("jsonquery: converting %s from YAML: %v", file, err)
 		}
 		doc = string(j)
+	}
+
+	if !asYAML {
+		doc = jsonDocument(doc)
 	}
 
 	got := gjson.Get(doc, path).String()
@@ -101,7 +126,7 @@ func cmdJSONSame(ts *testscript.TestScript, neg bool, args []string) {
 		}
 	}
 	for _, path := range args[2:] {
-		first, second := gjson.Get(docs[0], path), gjson.Get(docs[1], path)
+		first, second := gjson.Get(jsonDocument(docs[0]), path), gjson.Get(jsonDocument(docs[1]), path)
 		if !first.Exists() {
 			ts.Fatalf("jsonsame %q: selects nothing in %s", path, args[0])
 		}
@@ -206,7 +231,7 @@ func cmdJSONGet(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("usage: jsonget <file> <gjson-path> <output-file>")
 	}
 	file, path, out := args[0], args[1], args[2]
-	res := gjson.Get(ts.ReadFile(file), path)
+	res := gjson.Get(jsonDocument(ts.ReadFile(file)), path)
 	if !res.Exists() {
 		ts.Fatalf("jsonget %s %q: path selects nothing", file, path)
 	}
@@ -1211,6 +1236,33 @@ func TestSingleJSONValue(t *testing.T) {
 	require.Error(t, singleJSONValue("warning: x\n{\"a\":1}"), "text before")
 	require.Error(t, singleJSONValue("{\"a\":1}\nwarning: x"), "text after")
 	require.Error(t, singleJSONValue(""), "empty")
+}
+
+// TestJSONDocument asserts that the text before the first line that opens a
+// JSON value is dropped, and that a document with no such text, or with no
+// JSON at all, comes back unchanged.
+func TestJSONDocument(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{"prompt prefix", "Enter username: Enter password: \n{\"a\":1}\n", "{\"a\":1}\n"},
+		{"clean object", "{\"a\":1}\n", "{\"a\":1}\n"},
+		{"clean array", "[1,2]\n", "[1,2]\n"},
+		{"leading white space", "\n  {\"a\":1}", "\n  {\"a\":1}"},
+		{"array before object", "prompt: \n[1]\n{\"a\":1}", "[1]\n{\"a\":1}"},
+		{"object before array", "prompt: \n{\"a\":1}\n[1]", "{\"a\":1}\n[1]"},
+		{"no json", "Enter username: ", "Enter username: "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, jsonDocument(tc.doc))
+		})
+	}
+	assert.Equal(t, "AUTH", gjson.Get(jsonDocument("Enter username: \n{\"data\":{\"code\":\"AUTH\"}}"), "data.code").String())
 }
 
 // TestWaitRequestViolation asserts the rules of the shim's request hook for a
