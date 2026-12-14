@@ -1753,6 +1753,39 @@ func TestRunRawBytesAndExecJSONWarningsMirrorUnderEveryFormat(t *testing.T) {
 	}
 }
 
+// TestRunExecJSONResultWritesNoticesToStderr asserts that a notice drained
+// in the run of auth get-token (a warning the server sent, say) goes to
+// stderr as a "# warning:" line under every format, its control and format
+// characters written as escapes, and that stdout is one bare JSON object
+// with no warnings key: kubectl reads the plugin's stdout as one
+// ExecCredential.
+func TestRunExecJSONResultWritesNoticesToStderr(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"", "table", "json", "yaml"} {
+		t.Run("format="+format, func(t *testing.T) {
+			t.Parallel()
+			notices := &stubNoticeSource{notices: []string{"from the server: a\x1b[2Jb\rc\u2063d"}}
+			cmd := fakeRead{
+				d:   Descriptor{Name: "auth get-token", CommandType: Local, Shape: ShapeExecJSON},
+				res: Result{Raw: true, Kind: "ExecCredential", Data: map[string]string{"token": "t"}},
+			}
+			var out, errBuf bytes.Buffer
+			_, ce := Run(t.Context(), cmd, mapInput{}, IO{Out: &out, Err: &errBuf, Format: format, Notices: notices}, safety.Binding{})
+			require.Nil(t, ce)
+			dec := json.NewDecoder(&out)
+			var credential map[string]any
+			require.NoError(t, dec.Decode(&credential))
+			assert.False(t, dec.More(), "stdout has more than one JSON value")
+			assert.Equal(t, map[string]any{"token": "t"}, credential)
+			assert.Equal(t, `# warning: "from the server: a\x1b[2Jb\rc\u2063d"`+"\n", errBuf.String())
+			for _, c := range []string{"\x1b", "\r", "\u2063"} {
+				assert.NotContains(t, errBuf.String(), c)
+			}
+			assert.Empty(t, notices.notices)
+		})
+	}
+}
+
 // TestValidateInputMissingRequiredFlagUsesDeclaredMessage asserts that a
 // required flag which declares MissingMessage and MissingHint is refused
 // with exactly those, hint included, while a flag without them keeps the
@@ -2337,6 +2370,89 @@ func TestValidCapabilityShapeReturnsTheBareMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tc.want, ValidCapabilityShape(tc.req, "get widget"))
+		})
+	}
+}
+
+// TestRunTrailingNoticesComeAfterTheCommandsOwnWarnings asserts the notices
+// of IO.TrailingNotices are written after the warnings of a result, a
+// preview and an error, and after the notices of IO.Notices, in the
+// envelope of -o json and as "# warning:" lines of the default format, each
+// drained once, and that two runs of one command that returns the same error
+// leave the warnings of that error as they were.
+func TestRunTrailingNoticesComeAfterTheCommandsOwnWarnings(t *testing.T) {
+	t.Parallel()
+	want := []string{"leading", "own", "trailing"}
+	newIO := func(out, errBuf *bytes.Buffer, format string) (IO, *stubNoticeSource, *stubNoticeSource) {
+		leading := &stubNoticeSource{notices: []string{"leading"}}
+		trailing := &stubNoticeSource{notices: []string{"trailing"}}
+		return IO{Out: out, Err: errBuf, Format: format, Notices: leading, TrailingNotices: trailing}, leading, trailing
+	}
+	read := fakeRead{
+		d:   Descriptor{Name: "get thing", CommandType: ReadOnly, Shape: ShapeText},
+		res: Result{Kind: "Thing", Text: "thing\n", Warnings: []string{"own"}},
+	}
+	preview := fakeMutating{
+		d:    mutatingDesc(),
+		eff:  safety.Effect{PreviewSource: safety.PreviewServerDryRun, Action: safety.ActionUpdate, Target: "x", DisplayKind: "widget", DisplayName: "x", Warnings: []string{"own"}},
+		exec: unusedExec(t),
+	}
+	// shared is the one error the failing command returns in every run: a run
+	// leaves the warnings the caller's error carries as they were.
+	shared := clierr.New(clierr.CodeGeneric, "boom").WithWarnings("own")
+	failing := func() Command {
+		return fakeRead{
+			d:   Descriptor{Name: "get thing", CommandType: ReadOnly, Shape: ShapeText},
+			err: shared,
+		}
+	}
+	binding := safety.Binding{Contract: safety.ContractPublic, Stability: safety.Stable}
+	for _, tc := range []struct {
+		name string
+		cmd  func() Command
+		dry  bool
+		// stream is the stream that carries the envelope of -o json.
+		stream func(out, errBuf *bytes.Buffer) *bytes.Buffer
+		// carried is the error the command returns in every run, nil when it
+		// returns none.
+		carried *clierr.Error
+	}{
+		{"a result", func() Command { return read }, false, func(out, _ *bytes.Buffer) *bytes.Buffer { return out }, nil},
+		{"a preview", func() Command { return preview }, true, func(out, _ *bytes.Buffer) *bytes.Buffer { return out }, nil},
+		{"an error", failing, false, func(_, errBuf *bytes.Buffer) *bytes.Buffer { return errBuf }, shared},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out, errBuf bytes.Buffer
+			streams, leading, trailing := newIO(&out, &errBuf, "json")
+			streams.DryRun = tc.dry
+			_, _ = Run(t.Context(), tc.cmd(), mapInput{}, streams, binding)
+			var env struct {
+				Warnings []string `json:"warnings"`
+			}
+			require.NoError(t, json.Unmarshal(tc.stream(&out, &errBuf).Bytes(), &env))
+			assert.Equal(t, want, env.Warnings)
+			assert.Empty(t, leading.notices)
+			assert.Empty(t, trailing.notices)
+			if tc.carried != nil {
+				assert.Equal(t, []string{"own"}, tc.carried.Warnings(), "the error after the first run")
+			}
+
+			out.Reset()
+			errBuf.Reset()
+			streams, _, _ = newIO(&out, &errBuf, "")
+			streams.DryRun = tc.dry
+			_, _ = Run(t.Context(), tc.cmd(), mapInput{}, streams, binding)
+			var lines []string
+			for line := range strings.Lines(errBuf.String()) {
+				if text, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "# warning: "); ok {
+					lines = append(lines, text)
+				}
+			}
+			assert.Equal(t, want, lines, errBuf.String())
+			if tc.carried != nil {
+				assert.Equal(t, []string{"own"}, tc.carried.Warnings(), "the error after the second run")
+			}
 		})
 	}
 }

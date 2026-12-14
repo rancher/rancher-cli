@@ -45,9 +45,10 @@ var restConfigSkipped = []string{
 // restConfigAllowed maps "<file>:<function>" to the places that make or copy
 // a client-go config and why the config needs no recorded transport.
 var restConfigAllowed = map[string]requestAllowance{
-	"internal/client/kube/restconfig.go:RESTConfig":  {1, "the builder every Rancher config comes from: it adds the recorded transport"},
-	"internal/client/kube/restconfig.go:TableClient": {1, "a copy of a config that came from kube.RESTConfig, with a content type for the table reads"},
-	"internal/token/directwait.go:loadExecCluster":   {1, "the direct endpoint of a kubeconfig's exec entry: not the Rancher server, so it keeps no Rancher transport on purpose"},
+	"internal/client/kube/restconfig.go:RESTConfig":       {1, "the builder every Rancher config comes from: it adds the recorded transport"},
+	"internal/client/kube/restconfig.go:TableClient":      {1, "a copy of a config that came from kube.RESTConfig, with a content type for the table reads"},
+	"internal/client/kube/warnings.go:withServerWarnings": {1, "a copy of a config that came from kube.RESTConfig, with the handler that keeps the server's warnings in the run"},
+	"internal/token/directwait.go:loadExecCluster":        {1, "the direct endpoint of a kubeconfig's exec entry: not the Rancher server, so it keeps no Rancher transport on purpose"},
 }
 
 // restConfigMatches returns one match per place pkg's production files make
