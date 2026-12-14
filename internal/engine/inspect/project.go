@@ -3,6 +3,9 @@ package inspect
 import (
 	"context"
 	"fmt"
+	"maps"
+	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +21,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 type projectCmd struct {
@@ -175,10 +179,7 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 		}
 		return nil, nil, nil
 	}
-	namespaces := make([]string, 0, len(members))
-	for ns := range members {
-		namespaces = append(namespaces, ns)
-	}
+	namespaces := slices.Sorted(maps.Keys(members))
 	if len(namespaces) == 0 {
 		return []projectNamespace{}, nil, nil
 	}
@@ -186,19 +187,22 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 	podKind, _ := kinds.Lookup("pod")
 	depKind, _ := kinds.Lookup("deployment")
 
-	// ONE cluster-wide List per kind, filtered client-side by membership -
-	// N per-namespace List pairs would cost 2N round trips for no reason.
-	// The two lists are independent reads feeding disjoint outputs, so they
-	// run concurrently (the errgroup/WaitGroup pattern inspect cluster uses);
-	// the degrade DECISIONS stay sequential after the join - recording both
-	// failures would hit the accumulator's duplicate-namespaces rule.
+	// One list across all namespaces per kind, kept to the project's
+	// namespaces on the client: one request per kind. When the Kubernetes API
+	// refuses that list (403), the kind is listed in each namespace of the
+	// project instead. The two kinds are independent reads feeding disjoint
+	// outputs. They run concurrently and share one limit on the lists of a
+	// single namespace. The degrade DECISIONS stay sequential after the join -
+	// recording both failures would hit the accumulator's duplicate-namespaces
+	// rule.
+	inFlight := make(chan struct{}, namespaceListLimit)
 	var (
-		podList, depList *unstructured.UnstructuredList
-		podErr, depErr   error
+		pods, deps     []unstructured.Unstructured
+		podErr, depErr error
 	)
 	var wg sync.WaitGroup
-	wg.Go(func() { podList, podErr = client.List(ctx, podKind.GVR, "", "") })
-	wg.Go(func() { depList, depErr = client.List(ctx, depKind.GVR, "", "") })
+	wg.Go(func() { pods, podErr = listInProject(ctx, client, podKind.GVR, namespaces, inFlight) })
+	wg.Go(func() { deps, depErr = listInProject(ctx, client, depKind.GVR, namespaces, inFlight) })
 	wg.Wait()
 	if podErr != nil {
 		if herr := sec.Unavailable(sectionNamespaces, podErr); herr != nil {
@@ -214,13 +218,13 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 	// Seed before the loop so aggregateUsage produces verified-zero totals when
 	// there are namespaces but no matching pods. append-to-nil is safe.
 	allPods[projectID] = nil
-	for i := range podList.Items {
-		ns := podList.Items[i].GetNamespace()
+	for i := range pods {
+		ns := pods[i].GetNamespace()
 		if !members[ns] {
 			continue
 		}
 		podCounts[ns]++
-		allPods[projectID] = append(allPods[projectID], podList.Items[i])
+		allPods[projectID] = append(allPods[projectID], pods[i])
 	}
 
 	var nsRows []projectNamespace
@@ -230,8 +234,8 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 		}
 	} else {
 		depCounts := map[string]int{}
-		for i := range depList.Items {
-			ns := depList.Items[i].GetNamespace()
+		for i := range deps {
+			ns := deps[i].GetNamespace()
 			if members[ns] {
 				depCounts[ns]++
 			}
@@ -246,7 +250,9 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 		sort.Slice(nsRows, func(i, j int) bool { return nsRows[i].Name < nsRows[j].Name })
 	}
 
-	rows, err := aggregateUsage(ctx, client, sec, allPods, namespaces)
+	rows, err := sumUsage(sec, allPods, func() (map[string]*unstructured.Unstructured, error) {
+		return projectPodMetrics(ctx, client, namespaces, inFlight)
+	})
 	if err != nil {
 		// A pod with a value this CLI cannot parse leaves the usage totals
 		// unknown: usage is recorded as unavailable, and the namespaces and
@@ -262,6 +268,80 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 		usage = &totals
 	}
 	return nsRows, usage, nil
+}
+
+// namespaceListLimit is the most lists of one namespace inspect project sends
+// at a time, for all kinds together, after the Kubernetes API refuses a list
+// across all namespaces.
+const namespaceListLimit = 5
+
+// listInProject lists gvr across all namespaces; the caller keeps the items of
+// the project's namespaces. When the Kubernetes API refuses that list (a 403
+// whose body is a Kubernetes Status), listInProject lists gvr in each of
+// namespaces instead. Each of those requests first waits for room in inFlight
+// and leaves it when it ends; at most cap(inFlight) of them run at a time. The
+// items are joined in the order of namespaces. Any other error of the list
+// across all namespaces, including a 403 with any other body, is returned as
+// it is, and no namespace is listed. When the list of a namespace fails for any
+// reason, the error of the first such namespace in the order of namespaces is
+// returned.
+func listInProject(ctx context.Context, client engine.ClusterClient, gvr schema.GroupVersionResource, namespaces []string, inFlight chan struct{}) ([]unstructured.Unstructured, error) {
+	list, err := client.List(ctx, gvr, "", "")
+	if err == nil {
+		return list.Items, nil
+	}
+	if !refusedByKubernetes(err) {
+		return nil, err
+	}
+	lists := make([]*unstructured.UnstructuredList, len(namespaces))
+	errs := make([]error, len(namespaces))
+	var wg sync.WaitGroup
+	for i, ns := range namespaces {
+		wg.Go(func() {
+			select {
+			case inFlight <- struct{}{}:
+			case <-ctx.Done():
+				errs[i] = ctx.Err()
+				return
+			}
+			defer func() { <-inFlight }()
+			lists[i], errs[i] = client.List(ctx, gvr, ns, "")
+		})
+	}
+	wg.Wait()
+	var items []unstructured.Unstructured
+	for i := range namespaces {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		items = append(items, lists[i].Items...)
+	}
+	return items, nil
+}
+
+// refusedByKubernetes reports whether err is the Kubernetes API's own refusal
+// of a request: a 403 whose body is a Kubernetes Status. The Status reason is
+// not checked; the code 403 is enough. A 403 from Rancher or a proxy, whose
+// body is not a Kubernetes Status, is not one.
+func refusedByKubernetes(err error) bool {
+	code, ok := clierr.HTTPStatus(err)
+	return ok && code == http.StatusForbidden && !clierr.NotAKubernetesStatus(err)
+}
+
+// projectPodMetrics reads the pod metrics of the project's namespaces. A
+// project with one namespace lists them in that namespace only, as
+// fetchPodMetrics does, and sends no list across all namespaces. A project with
+// more namespaces uses listInProject, which lists each namespace after the
+// Kubernetes API refuses the list across all namespaces.
+func projectPodMetrics(ctx context.Context, client engine.ClusterClient, namespaces []string, inFlight chan struct{}) (map[string]*unstructured.Unstructured, error) {
+	if len(namespaces) == 1 {
+		return fetchPodMetrics(ctx, client, namespaces)
+	}
+	items, err := listInProject(ctx, client, podMetricsGVR, namespaces, inFlight)
+	if err != nil {
+		return nil, err
+	}
+	return podMetricsByKey(items), nil
 }
 
 // projectMembers lists the project's prtbs from status.backingNamespace

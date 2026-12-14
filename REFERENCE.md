@@ -3794,7 +3794,20 @@ for that section and the other sections still show.
 `inspect project` prints text in sections (PROJECT, NAMESPACES, MEMBERS,
 RESOURCE QUOTA, USAGE); members are ProjectRoleTemplateBindings with display
 names resolved from Users/UserAttributes; if the members section cannot be
-read, it shows a warning and the other sections still show.
+read, it shows a warning and the other sections still show. The pod and
+deployment counts of NAMESPACES and the totals of USAGE come from lists of
+pods, deployments and pod metrics. When the Kubernetes API refuses a list of
+pods, deployments or pod metrics across all namespaces (a 403 whose body is a
+Kubernetes Status), `inspect project` lists that kind in each namespace of the
+project instead, at most 5 requests at a time. Any other error of a list across
+all namespaces, a 403 from Rancher or a proxy included, leads to no list of a
+namespace. When a list fails (a list across all namespaces with that other
+error, or the list of one namespace for any reason), the warning quotes its
+error, for the list of a namespace the error of the first failing namespace in
+alphabetical order. A failed list of pods makes NAMESPACES and USAGE
+unavailable, a failed list of deployments makes NAMESPACES unavailable, and a
+failed list of pod metrics leaves the CPU and memory usage totals out. A project
+with one namespace lists its pod metrics in that namespace only.
 
 `inspect user <id|username|principal>` answers who a user is and
 what role bindings they have at global, cluster and project level - never what

@@ -1,0 +1,94 @@
+{
+  "oracleImage": "rancher/rancher-server:v2.16.0@sha256:ae86dc8a452b95e96cf4c9eddac995d81d4a744212b08740074f9622340dd628",
+  "observations": [
+    {
+      "name": "whoami",
+      "status": 201,
+      "contentType": "application/json",
+      "body": {
+        "apiVersion": "authentication.k8s.io/v1",
+        "kind": "SelfSubjectReview",
+        "status": {
+          "userInfo": {
+            "extra": "\u003cextra\u003e",
+            "groups": [
+              "system:authenticated",
+              "system:cattle:authenticated"
+            ],
+            "username": "{userid}"
+          }
+        }
+      }
+    },
+    {
+      "name": "pods-across-all-namespaces",
+      "status": 403,
+      "contentType": "application/json",
+      "body": {
+        "apiVersion": "v1",
+        "code": 403,
+        "details": {
+          "kind": "pods"
+        },
+        "kind": "Status",
+        "message": "pods is forbidden: User \"{userid}\" cannot list resource \"pods\" in API group \"\" at the cluster scope",
+        "reason": "Forbidden",
+        "status": "Failure"
+      }
+    },
+    {
+      "name": "pods-in-own-namespace",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "apiVersion": "v1",
+        "items": "\u003citems\u003e",
+        "kind": "PodList"
+      }
+    },
+    {
+      "name": "deployments-across-all-namespaces",
+      "status": 403,
+      "contentType": "application/json",
+      "body": {
+        "apiVersion": "v1",
+        "code": 403,
+        "details": {
+          "group": "apps",
+          "kind": "deployments"
+        },
+        "kind": "Status",
+        "message": "deployments.apps is forbidden: User \"{userid}\" cannot list resource \"deployments\" in API group \"apps\" at the cluster scope",
+        "reason": "Forbidden",
+        "status": "Failure"
+      }
+    },
+    {
+      "name": "deployments-in-own-namespace",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "apiVersion": "apps/v1",
+        "items": "\u003citems\u003e",
+        "kind": "DeploymentList"
+      }
+    },
+    {
+      "name": "pod-metrics-across-all-namespaces",
+      "status": 403,
+      "contentType": "application/json",
+      "body": {
+        "apiVersion": "v1",
+        "code": 403,
+        "details": {
+          "group": "metrics.k8s.io",
+          "kind": "pods"
+        },
+        "kind": "Status",
+        "message": "pods.metrics.k8s.io is forbidden: User \"{userid}\" cannot list resource \"pods\" in API group \"metrics.k8s.io\" at the cluster scope",
+        "reason": "Forbidden",
+        "status": "Failure"
+      }
+    }
+  ]
+}

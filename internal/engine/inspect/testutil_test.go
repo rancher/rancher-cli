@@ -65,6 +65,7 @@ type fakeClient struct {
 	lists          map[schema.GroupVersionResource]*unstructured.UnstructuredList
 	listsByNS      map[objKey]*unstructured.UnstructuredList // key: {gvr, ns, ""} - takes precedence over lists
 	listErrs       map[schema.GroupVersionResource]error
+	listErrsByNS   map[objKey]error // key: {gvr, ns, ""} - takes precedence over listErrs
 	listSelectors  []string
 	listNamespaces []string                      // parallel to listSelectors: the ns each List call carried
 	listGVRs       []schema.GroupVersionResource // parallel to listSelectors: the kind each List call asked for
@@ -93,14 +94,15 @@ type reviewCall struct {
 
 func newFakeClient() *fakeClient {
 	return &fakeClient{
-		objects:   map[objKey]*unstructured.Unstructured{},
-		getErrs:   map[objKey]error{},
-		lists:     map[schema.GroupVersionResource]*unstructured.UnstructuredList{},
-		listsByNS: map[objKey]*unstructured.UnstructuredList{},
-		listErrs:  map[schema.GroupVersionResource]error{},
-		logs:      map[string]string{},
-		logErrs:   map[string]error{},
-		reviews:   map[engine.ReviewKind]reviewAnswer{},
+		objects:      map[objKey]*unstructured.Unstructured{},
+		getErrs:      map[objKey]error{},
+		lists:        map[schema.GroupVersionResource]*unstructured.UnstructuredList{},
+		listsByNS:    map[objKey]*unstructured.UnstructuredList{},
+		listErrs:     map[schema.GroupVersionResource]error{},
+		listErrsByNS: map[objKey]error{},
+		logs:         map[string]string{},
+		logErrs:      map[string]error{},
+		reviews:      map[engine.ReviewKind]reviewAnswer{},
 	}
 }
 
@@ -153,6 +155,13 @@ func (f *fakeClient) withListErr(gvr schema.GroupVersionResource, err error) *fa
 	return f
 }
 
+// withListErrNS makes the List of gvr in ns fail with err; the lists of the
+// other namespaces are not changed.
+func (f *fakeClient) withListErrNS(gvr schema.GroupVersionResource, ns string, err error) *fakeClient {
+	f.listErrsByNS[objKey{gvr, ns, ""}] = err
+	return f
+}
+
 func (f *fakeClient) withLog(container, out string) *fakeClient {
 	f.logs[container] = out
 	return f
@@ -183,6 +192,9 @@ func (f *fakeClient) List(_ context.Context, gvr schema.GroupVersionResource, ns
 	f.listNamespaces = append(f.listNamespaces, ns)
 	f.listGVRs = append(f.listGVRs, gvr)
 	f.mu.Unlock()
+	if err, ok := f.listErrsByNS[objKey{gvr, ns, ""}]; ok {
+		return nil, err
+	}
 	if err, ok := f.listErrs[gvr]; ok {
 		return nil, err
 	}

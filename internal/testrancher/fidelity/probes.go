@@ -55,6 +55,7 @@ func All() []Probe {
 	probes = append(probes, extensionProbes()...)
 	probes = append(probes, deleteCannotGetProbes()...)
 	probes = append(probes, namespaceProbes()...)
+	probes = append(probes, workloadListProbes()...)
 	return probes
 }
 

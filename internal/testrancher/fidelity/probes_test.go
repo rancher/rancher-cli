@@ -87,6 +87,7 @@ func TestExpectedProbeSet(t *testing.T) {
 		"delete/get-refused-at-the-cluster-scope", "delete/get-refused-for-a-namespace",
 		"delete/get-refused-in-a-named-group",
 		"namespaces-downstream/member-steve-namespaces",
+		"namespaces-downstream/member-workload-lists",
 	}
 	var got []string
 	for _, p := range All() {

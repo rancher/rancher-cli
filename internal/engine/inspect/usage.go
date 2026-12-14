@@ -302,29 +302,44 @@ func fetchPodMetrics(ctx context.Context, client engine.ClusterClient, namespace
 	if err != nil {
 		return nil, err
 	}
+	return podMetricsByKey(list.Items), nil
+}
+
+// podMetricsByKey indexes pod metrics by namespace and name, the key sumUsage
+// looks each pod up by.
+func podMetricsByKey(items []unstructured.Unstructured) map[string]*unstructured.Unstructured {
 	byKey := map[string]*unstructured.Unstructured{}
-	for i := range list.Items {
-		m := list.Items[i]
-		byKey[m.GetNamespace()+"/"+m.GetName()] = &list.Items[i]
+	for i := range items {
+		byKey[items[i].GetNamespace()+"/"+items[i].GetName()] = &items[i]
 	}
-	return byKey, nil
+	return byKey
 }
 
 // aggregateUsage sums CPU/memory requests, limits, and (when metrics.k8s.io
 // is reachable) usage per grouped key, degrading a metrics fetch failure to
 // a metrics section rather than a command error - request and limit totals
 // stay readable, so the usage section itself is never unavailable for this.
-// Shared by usage's own per-namespace/per-project modes and inspect
-// project's usage summary. sec MUST have sectionMetrics registered in its
-// vocabulary - the metrics degrade records against it, and an unregistered
-// section is the accumulator's programmer-error panic. One row is emitted
+// Shared by usage's own per-namespace/per-project modes; inspect project
+// reads its pod metrics itself and calls sumUsage. sec MUST have
+// sectionMetrics registered in its vocabulary - the metrics degrade records
+// against it, and an unregistered section is the accumulator's
+// programmer-error panic. One row is emitted
 // per key present in grouped, even for nil (empty) pod slices - callers
 // that need a guaranteed row for a scope with no pods must seed the key
 // first. A pod with a value this CLI cannot parse is returned as an error:
 // usage fails with it, and inspect project records its usage as unavailable.
 func aggregateUsage(ctx context.Context, client engine.ClusterClient, sec *sections, grouped map[string][]unstructured.Unstructured, namespaces []string) (usageRows, error) {
+	return sumUsage(sec, grouped, func() (map[string]*unstructured.Unstructured, error) {
+		return fetchPodMetrics(ctx, client, namespaces)
+	})
+}
+
+// sumUsage is aggregateUsage with the pod metrics read by podMetrics, indexed
+// by namespace and name as podMetricsByKey indexes them; inspect project
+// passes its own read.
+func sumUsage(sec *sections, grouped map[string][]unstructured.Unstructured, podMetrics func() (map[string]*unstructured.Unstructured, error)) (usageRows, error) {
 	metricsOK := true
-	metricsByKey, merr := fetchPodMetrics(ctx, client, namespaces)
+	metricsByKey, merr := podMetrics()
 	if merr != nil {
 		if cerr := sec.Unavailable(sectionMetrics, merr); cerr != nil {
 			return nil, cerr

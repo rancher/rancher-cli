@@ -35,7 +35,7 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/catalog/extensionlist.go:listUIPlugins":                 reasonAcrossTheCluster,
 	"internal/engine/inspect/images.go:imagesFor":                            reasonWholeCluster,
 	"internal/engine/inspect/images_workload.go:workloadImagesFor":           reasonWholeCluster,
-	"internal/engine/inspect/project.go:downstreamSections":                  reasonWholeCluster,
+	"internal/engine/inspect/project.go:listInProject":                       "lists the pods, deployments or pod metrics of the whole cluster for inspect project; after a 403 it lists each namespace of the project instead",
 	"internal/engine/inspect/usage.go:collectByNamespace":                    reasonWholeCluster,
 	"internal/engine/inspect/usage_node.go:collectByNode":                    reasonWholeCluster,
 	"internal/engine/inspect/usage_project.go:collectByProject":              "lists the namespaces of the cluster for usage --by project; a caller who cannot list them is refused",
