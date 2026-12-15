@@ -298,3 +298,184 @@ func TestTheRevokeResultScanFindsEveryRead(t *testing.T) {
 		})
 	}
 }
+
+// tokenCreateCallees are the functions of internal/token that send a sign-in
+// or a token create, or return the result of one that does.
+var tokenCreateCallees = []string{
+	"postTokenCreate", "CreateDerivedToken", "createClusterToken", "createV3ClusterToken",
+	"loginAndGenerateCred", "acquireLogin", "AcquireLoginCredential", "signInForClusterToken",
+}
+
+// tokenCreateCallerRows are the functions of internal/token and
+// internal/commands/auth that call one of tokenCreateCallees. Each has the
+// rows of TestALoginWhoseCreateIsUnknownSaysSo that send its create and assert
+// the error after a lost response, or passesTo: the functions it returns its
+// result and its error to, each of which has an entry.
+var tokenCreateCallerRows = []struct {
+	file, function string
+	rows           []string
+	passesTo       []string
+}{
+	{"internal/token/token.go", "CreateDerivedToken", nil, []string{"AcquireLoginCredential", "createClusterToken", "tokenCmd.storedCredToken"}},
+	{"internal/token/clustertoken.go", "createV3ClusterToken", nil, []string{"createClusterToken"}},
+	{"internal/token/clustertoken.go", "createClusterToken", nil, []string{"signInForClusterToken", "tokenCmd.pluginLogin", "tokenCmd.storedCredToken"}},
+	{"internal/token/acquire.go", "acquireLogin", nil, []string{"AcquireLoginCredential", "signInForClusterToken"}},
+	{"internal/token/acquire.go", "AcquireLoginCredential", nil, []string{"tokenCmd.pluginLogin", "resolveProviderLoginToken"}},
+	{"internal/token/acquire.go", "signInForClusterToken", []string{
+		"auth get-token sign-in, a lost sign-in response",
+		"auth get-token sign-in, a sign-in with a 502 response",
+		"auth get-token with token reuse off, a lost sign-in response",
+		"auth get-token sign-in, a lost cluster token create response",
+		"auth get-token with token reuse off, a cluster token create with a 502 response",
+		"auth get-token with token reuse off, a sign-in 201 whose body shows no token",
+	}, nil},
+	{"internal/token/pluginlogin.go", "tokenCmd.pluginLogin", []string{
+		"auth get-token with token reuse on, a lost sign-in response",
+		"auth get-token with token reuse on, a lost cluster token create response",
+		"auth get-token with token reuse on, a cluster token create with a 502 response",
+		"auth get-token with token reuse on, a sign-in 201 whose body shows no token",
+	}, nil},
+	{"internal/token/token.go", "tokenCmd.runWithParams", []string{
+		"auth get-token with token reuse off, a lost sign-in response",
+		"auth get-token with token reuse off, a cluster token create with a 502 response",
+		"auth get-token with token reuse off, a sign-in 201 whose body shows no token",
+		"token without a cluster, a lost sign-in response",
+		"token without a cluster, a sign-in with a 502 response",
+		"token without a cluster, a sign-in 201 whose body shows no token",
+		"token without a cluster, a sign-in stopped after it was sent",
+	}, nil},
+	{"internal/token/token.go", "tokenCmd.storedCredToken", []string{
+		"auth get-token with a stored login, a lost cluster token create response",
+		"auth get-token with a stored login, a cluster token create with a 502 response",
+		"auth get-token with a stored plugin login, a lost cluster token create response",
+		"auth get-token with a stored plugin login, a cluster token create with a 502 response",
+		"auth get-token with a stored plugin login, a v3 cluster token create with a 502 response",
+	}, nil},
+	{"internal/commands/auth/login_ext.go", "resolveProviderLoginToken", []string{
+		"auth login, stopped after the sign-in was sent",
+		"auth login, a derived token create with a 429 response",
+	}, nil},
+}
+
+// tokenCreateCalls returns the functions of a Go file that call one of
+// tokenCreateCallees, each with the callees it calls: a call by bare name or as
+// a selector (token.AcquireLoginCredential, t.storedCredToken). A method is
+// named Receiver.method. A call through a function value is not seen; none
+// exists today.
+func tokenCreateCalls(path string, src any) (map[string][]string, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), path, src, 0)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string][]string{}
+	for _, decl := range file.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name := ""
+			switch fun := ast.Unparen(call.Fun).(type) {
+			case *ast.Ident:
+				name = fun.Name
+			case *ast.SelectorExpr:
+				name = fun.Sel.Name
+			}
+			if slices.Contains(tokenCreateCallees, name) && !slices.Contains(found[funcDeclName(fd)], name) {
+				found[funcDeclName(fd)] = append(found[funcDeclName(fd)], name)
+			}
+			return true
+		})
+	}
+	return found, nil
+}
+
+// TestEveryCallerOfATokenCreateHasARow asserts that every function of
+// internal/token and internal/commands/auth that calls a sign-in or a token
+// create (tokenCreateCallees) has an entry in tokenCreateCallerRows; that
+// every entry still calls one; that each row of an entry is a row of
+// TestALoginWhoseCreateIsUnknownSaysSo; and that every function in the
+// passesTo of an entry has an entry and calls it. A new caller then needs the
+// rows that assert its error after a lost response, or the functions it passes
+// its result and its error to.
+func TestEveryCallerOfATokenCreateHasARow(t *testing.T) {
+	t.Parallel()
+	files, err := repositoryFiles()
+	require.NoError(t, err)
+	callers := map[string][]string{}
+	for _, path := range files {
+		dir := filepath.ToSlash(filepath.Dir(path))
+		if (dir != "internal/token" && dir != "internal/commands/auth") || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		found, perr := tokenCreateCalls(path, nil)
+		require.NoError(t, perr, path)
+		for fn, callees := range found {
+			callers[path+" "+fn] = callees
+		}
+	}
+	table, err := os.ReadFile(tokenWritesTable)
+	require.NoError(t, err)
+	listed := map[string]bool{}
+	byFunction := map[string]string{}
+	for _, e := range tokenCreateCallerRows {
+		key := e.file + " " + e.function
+		listed[key] = true
+		byFunction[e.function] = key
+	}
+	for _, e := range tokenCreateCallerRows {
+		key := e.file + " " + e.function
+		assert.NotEmpty(t, callers[key], "%s is listed and calls no sign-in or token create; remove the entry", key)
+		assert.True(t, len(e.rows) > 0 != (len(e.passesTo) > 0), "%s needs rows or passesTo, and only one of them", key)
+		for _, row := range e.rows {
+			assert.Contains(t, string(table), strconv.Quote(row), "%s has the row %q, which %s does not have", key, row, tokenWritesTable)
+		}
+		_, name, _ := strings.Cut(e.function, ".")
+		if name == "" {
+			name = e.function
+		}
+		for _, to := range e.passesTo {
+			target, ok := byFunction[to]
+			if !assert.True(t, ok, "%s passes its result to %s, which has no entry", key, to) {
+				continue
+			}
+			assert.Contains(t, callers[target], name, "%s passes its result to %s, which does not call it", key, to)
+		}
+	}
+	for key := range callers {
+		assert.True(t, listed[key], "%s calls a sign-in or a token create and has no entry in tokenCreateCallerRows: add an entry with the rows of TestALoginWhoseCreateIsUnknownSaysSo that assert its error after a lost response, or with passesTo set to the functions it passes its result and its error to", key)
+	}
+}
+
+// TestTheTokenCreateCallScanFindsEveryCaller asserts the rule of
+// tokenCreateCalls on small sources: a call by bare name, a call as a selector
+// of a package or of a value, and a call in a method are found, with the
+// callees of each; a function that calls none, a function that only refers to a
+// callee as a value and a call of another function are not.
+func TestTheTokenCreateCallScanFindsEveryCaller(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, src string
+		want      map[string][]string
+	}{
+		{"a bare call", "package p\n\nfunc f() { createClusterToken() }\n", map[string][]string{"f": {"createClusterToken"}}},
+		{"a call of a package function", "package p\n\nfunc f() { token.AcquireLoginCredential() }\n", map[string][]string{"f": {"AcquireLoginCredential"}}},
+		{"a call of a method", "package p\n\nfunc (t tokenCmd) f() { t.storedCredToken(); t.acquireLogin() }\n", map[string][]string{"tokenCmd.f": {"acquireLogin"}}},
+		{"a call in a method of a pointer", "package p\n\nfunc (t *tokenCmd) f() { _, _ = loginAndGenerateCred() }\n", map[string][]string{"tokenCmd.f": {"loginAndGenerateCred"}}},
+		{"two callees and a repeat", "package p\n\nfunc f() { postTokenCreate(); signInForClusterToken(); postTokenCreate() }\n", map[string][]string{"f": {"postTokenCreate", "signInForClusterToken"}}},
+		{"a callee named as a value", "package p\n\nfunc f() { use(createClusterToken) }\n", map[string][]string{}},
+		{"another function", "package p\n\nfunc f() { createToken() }\n", map[string][]string{}},
+		{"a declaration with no body", "package p\n\nfunc createClusterToken()\n", map[string][]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tokenCreateCalls("p.go", tc.src)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got, fmt.Sprint(tc.src))
+		})
+	}
+}

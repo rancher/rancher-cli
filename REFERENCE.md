@@ -4652,9 +4652,20 @@ reports and is not always `GENERIC`; it is not retryable, nor is its copy in
 may succeed. Its `hint` is the next step, not a read to run
 first: logging in again creates another token and changes nothing else, and
 `details.recovery` says how to find and revoke a token the failed login left.
-A failed `auth login` whose only unknown result is a token delete does not set
-it; the delete is `cleanup.result: unknown` in its details. `auth get-token`
-does not set it; its error details report the token's `outcome` the same way.
+A SAML sign-in sets it too, in `auth login`, `auth get-token` and `token`, when
+it fails, times out or is stopped after the sign-in page was shown and before
+the CLI has an auth token to check: the browser sign-in can still create the
+token. A token that fails the check, because it is not a usable Rancher token,
+is `unidentified` and does not set it.
+`auth get-token` and `token` set it, as `auth login` does, when the result of a
+sign-in, or of the create of a derived or cluster token, is unknown (see "When
+login fails after a token was created"). Their error keeps its code and is not
+retryable, and its message does not end with the words that say a retry may
+succeed. Running kubectl again creates another token and changes nothing else;
+when the error has `details`, `details.recovery` says how to find and revoke a
+token the sign-in left. A failed `auth login` or `auth get-token` whose only
+unknown result is a token delete does not set it; the delete is
+`cleanup.result: unknown` in its details.
 `auth logout`, `auth delete-token` and `auth delete-profile` do not set it: a
 token whose delete has an unknown result is in `data.notRevoked` with reason
 `unknown`.

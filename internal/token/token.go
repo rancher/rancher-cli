@@ -484,6 +484,9 @@ func (t tokenCmd) run(ctx context.Context, in runtime.Input, p runtime.Prompter)
 	return res, nil
 }
 
+// emptyTokenMessage is the refusal of a sign-in that returned no token.
+const emptyTokenMessage = "authentication returned an empty token; check the auth config and credentials"
+
 // runWithParams runs the full get-token flow (config resolution, cache,
 // auth) from an already-populated runParams. tokenCmd.run calls it after the
 // flag fast path; the legacy token shim calls it directly.
@@ -661,7 +664,14 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		// is the sign-in's own kubeconfig token.
 		var res SessionAcquireResult
 		res, err = loginAndGenerateCred(ctx, client, input, p)
+		if err == nil && res.Create.Outcome == CreateUnknown {
+			// A 201 whose body shows no token: the server may have created one.
+			err = withMarker(clierr.New(clierr.CodeAuth, emptyTokenMessage), errNoFixInKubeconfig)
+		}
 		if err != nil {
+			if res.Create.Outcome == CreateUnknown {
+				err = unknownCreateError(err)
+			}
 			return runtime.Result{}, t.withNoTerminalRemedies(err, call)
 		}
 		// The interactive login's token has no parent bearer: it deletes
@@ -673,7 +683,7 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		return runtime.Result{}, t.withNoTerminalRemedies(err, noTerminalCall{name: params.Name, clusterID: clusterID, serverURL: serverID, caCert: caSource, caFrom: caFrom, shim: params.legacyShim, keepsLogin: pluginLane, userID: params.UserID, entryUser: t.user.entryUser, authConfig: t.user.wantAuthConfig()})
 	}
 	if strings.TrimSpace(rancherToken.Token) == "" {
-		return runtime.Result{}, withMarker(clierr.New(clierr.CodeAuth, "authentication returned an empty token; check the auth config and credentials"), errNoFixInKubeconfig)
+		return runtime.Result{}, withMarker(clierr.New(clierr.CodeAuth, emptyTokenMessage), errNoFixInKubeconfig)
 	}
 
 	var tokenExpiry time.Time
@@ -2513,6 +2523,9 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 		case errors.Is(err, errCredentialUnauthorized), errors.Is(err, errCredentialForbidden):
 			return Token{}, facts, binding, markRejection(t.classifyRejection(err, sc, resolvedCluster, created.Kind == TokenKindExt, p), verified)
 		default:
+			if created.Outcome == CreateUnknown {
+				err = unknownCreateError(err)
+			}
 			return Token{}, facts, binding, withLead(err, lead)
 		}
 	}

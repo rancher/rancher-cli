@@ -911,7 +911,9 @@ func TestStoredTokenForServerIdentifiedEntryWinsOutright(t *testing.T) {
 // TestGetTokenSurfacesRealCreateFailureNotInteractive asserts that a non-auth
 // create failure (a 500 here, standing in for network/TLS failures too) must
 // surface as the real error, never papered over as "interactive login
-// required".
+// required". The 500 is not a Kubernetes Status: the create may have been
+// applied. The error sets outcomeUnknown, is not retryable, and its message
+// does not end with the words that say a retry may succeed.
 func TestGetTokenSurfacesRealCreateFailureNotInteractive(t *testing.T) {
 	var authProviderHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -940,10 +942,12 @@ func TestGetTokenSurfacesRealCreateFailureNotInteractive(t *testing.T) {
 		ui.Discard())
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "interactive login required")
-	require.ErrorContains(t, err, `creating derived token: an error on the server ("Internal Server Error") has prevented the request from succeeding - retrying may succeed`)
+	require.ErrorContains(t, err, `creating derived token: an error on the server ("Internal Server Error") has prevented the request from succeeding`)
+	assert.NotContains(t, err.Error(), "retrying may succeed")
 	ce := clierr.From(err)
 	assert.Equal(t, clierr.CodeGeneric, ce.Code)
-	assert.True(t, ce.Retryable, "a 5xx that is not a Status answer is retryable")
+	assert.True(t, ce.OutcomeUnknown, "a 5xx that is not a Status response leaves the result of the create unknown")
+	assert.False(t, ce.Retryable, "the error of an unknown create is not retryable")
 	assert.Equal(t, int32(0), authProviderHits.Load(), "a real create failure must not fall through to the interactive flow")
 }
 

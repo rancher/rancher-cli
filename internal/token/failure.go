@@ -3,6 +3,7 @@ package token
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -171,20 +172,21 @@ func primaryOf(err error) (*clierr.Error, clierr.PrimaryFailure) {
 
 // compose builds the outer error: the primary's code, message, hint,
 // retryability, candidates, and warnings copied once; the details are the
-// LoginFailureDetails around the primary. outcomeUnknown sets OutcomeUnknown
-// on the outer error, before its retryability, makes the primary's copy in
-// the details not retryable too, and drops from the message of both the retry
-// ending clierr gives a server error, any one of retryEndings (" - retrying
-// may succeed", "; retrying may succeed", " - retry later", " - retry once the
-// cluster reconnects" and " - its agent may not be registered yet; retry once
-// the cluster is active"): the error and its copy then agree that the error
-// is not retryable.
-func compose(primary *clierr.Error, d clierr.LoginFailureDetails, outcomeUnknown bool) *clierr.Error {
+// LoginFailureDetails around the primary. When a token create in the details
+// has an unknown result (createUnknown), compose sets OutcomeUnknown on the
+// outer error before it sets the retryability, and makes the primary's copy
+// in the details not retryable too. It also drops from the message of both
+// the retry ending clierr gives a server error: one of retryEndings
+// (" - retrying may succeed", "; retrying may succeed", " - retry later",
+// " - retry once the cluster reconnects" and
+// " - its agent may not be registered yet; retry once the cluster is active").
+// The error and its copy then agree that the error is not retryable.
+func compose(primary *clierr.Error, d clierr.LoginFailureDetails) *clierr.Error {
 	// The primary stays the cause so errors.Is/As through the composed
 	// error still reach context.Canceled, store sentinels, and the
 	// classified primary itself; the serialized projection is d.Primary.
 	out := clierr.New(primary.Code, primary.Message).WithCause(primary)
-	if outcomeUnknown {
+	if createUnknown(d) {
 		out.OutcomeUnknown = true
 		out.Message = withoutRetryEnding(out.Message)
 		d.Primary.Retryable = false
@@ -198,6 +200,15 @@ func compose(primary *clierr.Error, d clierr.LoginFailureDetails, outcomeUnknown
 		out = out.WithWarnings(w...)
 	}
 	return out
+}
+
+// createUnknown reports whether a token create that d reports has an unknown
+// result: the server may have created a token whose value the CLI never
+// received.
+func createUnknown(d clierr.LoginFailureDetails) bool {
+	return slices.ContainsFunc(fatesOf(d), func(f *clierr.TokenFate) bool {
+		return f != nil && f.Outcome == clierr.CreateUnknown
+	})
 }
 
 // retryEndings are the endings clierr's status mapping gives the message of a
@@ -221,6 +232,16 @@ func withoutRetryEnding(msg string) string {
 		}
 	}
 	return msg
+}
+
+// unknownCreateError returns err, the failure of a sign-in or token create
+// that has an unknown result and no token fates, as an error that sets
+// OutcomeUnknown, is not retryable, and has a message without the retry ending.
+func unknownCreateError(err error) error {
+	ce, _ := primaryOf(err)
+	out := ce.WithMessage(withoutRetryEnding(ce.Message))
+	out.OutcomeUnknown = true
+	return out.WithRetryable(false).WithCause(err)
 }
 
 // tokenFatesFrom projects a credential's tokens onto their fates given the
@@ -276,7 +297,7 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 	if !st.NoLoginAgain || !leavesNothing(d) {
 		d.Recovery = recoveryText(d, server, persisted, again)
 	}
-	out := compose(ce, d, false)
+	out := compose(ce, d)
 	if h, ok := recoveryHint(d, server, persisted, again); ok {
 		out = out.WithHintCommand(h)
 	}
@@ -289,9 +310,10 @@ func FailLogin(primary error, stage clierr.LoginStage, st LoginStates, cred Logi
 // FailAcquire reports a failure that happened while the credential was
 // still being acquired: the token fates are the ones acquisition recorded,
 // and no persistence system was reached. The exec plugin's login reports
-// with it; its error does not set OutcomeUnknown.
+// with it; its error sets OutcomeUnknown when the create of the session token,
+// or of the derived token, has an unknown result.
 func FailAcquire(ae *AcquireError, server string) error {
-	return failAcquire(ae, server, clierr.Command{}, false)
+	return failAcquire(ae, server, clierr.Command{})
 }
 
 // FailAcquireAgain is FailAcquire for a login whose recovery names again to
@@ -299,13 +321,11 @@ func FailAcquire(ae *AcquireError, server string) error {
 // auth login reports with it: its error sets OutcomeUnknown when the
 // session token or the derived token create has an unknown result.
 func FailAcquireAgain(ae *AcquireError, server string, again clierr.Command) error {
-	unknown := ae.SessionTokenOutcome == CreateUnknown || ae.DerivedCreateOutcome == CreateUnknown
-	return failAcquire(ae, server, again, unknown)
+	return failAcquire(ae, server, again)
 }
 
-// failAcquire is the error of FailAcquire and FailAcquireAgain; outcomeUnknown
-// goes to compose.
-func failAcquire(ae *AcquireError, server string, again clierr.Command, outcomeUnknown bool) error {
+// failAcquire is the error of FailAcquire and FailAcquireAgain.
+func failAcquire(ae *AcquireError, server string, again clierr.Command) error {
 	ce, pf := primaryOf(ae.Err)
 	d := clierr.LoginFailureDetails{Primary: pf, Stage: clierr.StageAuthentication, OperationMarker: ae.Marker,
 		SessionToken: shownFate(FateOf(ae.SessionTokenOutcome, ae.SessionTokenKind, ae.SessionTokenRef, !ae.SessionTokenUnmarked,
@@ -317,7 +337,7 @@ func failAcquire(ae *AcquireError, server string, again clierr.Command, outcomeU
 	if errors.Is(ae.Err, errCredentialForbidden) {
 		d.Recovery = withTokenPermission(ae.SessionUserID, d.Recovery, server)
 	}
-	out := compose(ce, d, outcomeUnknown)
+	out := compose(ce, d)
 	if h, ok := recoveryHint(d, server, false, loginAgain{command: again}); ok {
 		out = out.WithHintCommand(h)
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -417,47 +418,181 @@ func acquireError(t *testing.T, err error) *AcquireError {
 	return ae
 }
 
-// TestALoginWhoseCreateIsUnknownSaysSo asserts which login errors set
-// outcomeUnknown: auth login (FailAcquireAgain) when its sign-in or derived
-// token create has an unknown result, with retryable false on the error and
-// on its copy of the primary error, and also when the command was stopped
-// after the sign-in was sent; not when only a cleanup is unknown, not for a
-// create the server refused, not for a failure after the credential was ready
-// (FailLogin), and not for the exec plugin's login (FailAcquire) or the
-// sign-in of auth get-token (failSignIn), which keep the unknown outcome in
-// their details and today's retryable flag.
+// assertUnknownCreate asserts the decoded error of a sign-in or token create
+// with an unknown result: the field is set, the error is not retryable, and
+// its message has no ending that says a retry may succeed.
+func assertUnknownCreate(t *testing.T, e map[string]any) {
+	t.Helper()
+	assert.Equal(t, true, e["outcomeUnknown"])
+	assert.Equal(t, false, e["retryable"])
+	assert.NotContains(t, e["message"], "retrying may succeed")
+	assert.NotContains(t, e["message"], "retry later")
+}
+
+// assertUnknownCreateWithFates is assertUnknownCreate for an error that
+// reports token fates: its copy of the primary error agrees, and the token
+// fate under details[token] has the outcome unknown (token is a details key
+// such as sessionToken).
+func assertUnknownCreateWithFates(t *testing.T, e map[string]any, token string) {
+	t.Helper()
+	assertUnknownCreate(t, e)
+	assert.Equal(t, false, field(t, e, "details", "primary", "retryable"))
+	assert.NotContains(t, field(t, e, "details", "primary", "message"), "retrying may succeed")
+	assert.NotContains(t, field(t, e, "details", "primary", "message"), "retry later")
+	assert.Equal(t, "unknown", field(t, e, "details", token, "outcome"))
+}
+
+// clusterCreateFault changes the response to a request that creates a cluster
+// token (an ext token with a cluster name, or a v3 token with a cluster id)
+// after the server applied the request: with status zero the connection closes
+// with no response, otherwise the response has that status and no body. It
+// changes nothing until on is set: a call that signs in first is not affected.
+type clusterCreateFault struct {
+	on     atomic.Bool
+	status int
+}
+
+func (c *clusterCreateFault) wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !c.on.Load() || r.Method != http.MethodPost || !createsClusterToken(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(httptest.NewRecorder(), r)
+		if c.status != 0 {
+			w.WriteHeader(c.status)
+			return
+		}
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+	})
+}
+
+// createsClusterToken reports whether r creates a token for a cluster. It
+// reads the body and puts it back.
+func createsClusterToken(r *http.Request) bool {
+	if r.URL.Path != ExtTokensPath && r.URL.Path != normanTokensPath {
+		return false
+	}
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var req struct {
+		ClusterID string `json:"clusterId"`
+		Spec      struct {
+			ClusterName string `json:"clusterName"`
+		} `json:"spec"`
+	}
+	_ = json.Unmarshal(body, &req)
+	return req.ClusterID != "" || req.Spec.ClusterName != ""
+}
+
+// newPluginFixtureWithFault is newPluginFixture over a server that responds to a
+// cluster token create as fault sets.
+func newPluginFixtureWithFault(t *testing.T, reuse bool, opts testrancher.Options, fault *clusterCreateFault) *pluginFixture {
+	t.Helper()
+	f := newFacadeWithClusters(&opts)
+	srv := httptest.NewServer(fault.wrap(f))
+	t.Cleanup(srv.Close)
+	x := &pluginFixture{f: f, srv: srv, url: srv.URL}
+	x.init(t, reuse)
+	return x
+}
+
+// getTokenError runs auth get-token for the cluster c-test against x, with
+// the e2e user typing the credentials, and returns its error.
+func (x *pluginFixture) getTokenError(t *testing.T) error {
+	t.Helper()
+	_, err := x.getToken(t, "c-test", "n", localPrompter())
+	require.Error(t, err)
+	return err
+}
+
+// tokenError runs token with no cluster against x, with the e2e user typing
+// the credentials, and returns its error.
+func (x *pluginFixture) tokenError(ctx context.Context, t *testing.T) error {
+	t.Helper()
+	cmd := NewLegacyTokenCommand(x.dir, x.store, anchorFor(x.dir)).(runtime.ReadCommand)
+	_, err := cmd.Execute(ctx, tin{s: map[string]string{"server": x.url, "user": "e2e-user", "auth-provider": "localProvider"}}, localPrompter())
+	require.Error(t, err)
+	return err
+}
+
+// storedLoginError runs auth get-token for the cluster c-test against a
+// server where the entry prod stores a login, and returns its error: the
+// cluster token is created with that login. A fault, when there is one, is
+// turned on after the login is stored.
+func storedLoginError(t *testing.T, opts testrancher.Options, fault *clusterCreateFault) error {
+	t.Helper()
+	opts.Users = entryTableUsers()
+	armed := fault != nil
+	if !armed {
+		fault = &clusterCreateFault{}
+	}
+	x := newPluginFixtureWithFault(t, false, opts, fault)
+	cfg, err := config.Load(config.FilePath(x.dir))
+	require.NoError(t, err)
+	setEntry(cfg, "prod", config.Server{URL: x.url})
+	require.NoError(t, cfg.Write())
+	require.NoError(t, x.store.SetToken(config.ServerRef{Name: "prod", URL: x.url}, acquireFor(t, x.srv, "alice")))
+	fault.on.Store(armed)
+	_, err = x.command(x.store).Execute(t.Context(),
+		tin{s: map[string]string{"server": x.url, "cluster": "c-test", "name": "prod", "auth-provider": "localProvider"}}, ui.Discard())
+	require.Error(t, err)
+	return err
+}
+
+// storedPluginLoginError runs auth get-token twice: for the cluster c-test,
+// which stores the exec plugin's login, then for the cluster local, whose
+// cluster token is created with that login. It returns the error of the second
+// call. The fault is turned on after the first call.
+func storedPluginLoginError(t *testing.T, opts testrancher.Options, fault *clusterCreateFault) error {
+	t.Helper()
+	x := newPluginFixtureWithFault(t, true, opts, fault)
+	_, err := x.getToken(t, "c-test", "n", localPrompter())
+	require.NoError(t, err)
+	fault.on.Store(true)
+	_, err = x.getToken(t, "local", "n", ui.New(&bytes.Buffer{}, newLineReader(), true, false))
+	require.Error(t, err)
+	return err
+}
+
+// TestALoginWhoseCreateIsUnknownSaysSo asserts which errors of auth login,
+// auth get-token and token set outcomeUnknown: those of a sign-in or a token
+// create with an unknown result, whichever way the command reaches it (the
+// exec plugin's login, the sign-in for a cluster token, the interactive
+// sign-in of token, or the cluster token create from a stored login), and also
+// when the command was stopped after the request was sent. The error is then
+// not retryable, and neither is its copy of the primary error; its message does
+// not end with the words that say a retry may succeed. An error does not set it
+// when only a cleanup is unknown, for a create the server refused, for a
+// create that was not sent, for a failure after the credential was ready
+// (FailLogin), or for a cluster that cannot be resolved.
 func TestALoginWhoseCreateIsUnknownSaysSo(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		opts testrancher.Options
+		// pluginTitle is the title of the row of the exec plugin's login.
+		pluginTitle string
 		// token is the details key of the token whose create is unknown.
 		token string
 	}{
-		{"a lost sign-in response", testrancher.Options{DropLoginResponse: true}, "sessionToken"},
-		{"a lost derived token create response", testrancher.Options{DropDerivedCreateResponse: true}, "derivedToken"},
-		{"a derived token create with a 502 response", testrancher.Options{DerivedCreateStatus: http.StatusBadGateway}, "derivedToken"},
+		{"a lost sign-in response", testrancher.Options{DropLoginResponse: true}, "exec plugin login, a lost sign-in response", "sessionToken"},
+		{"a lost derived token create response", testrancher.Options{DropDerivedCreateResponse: true}, "exec plugin login, a lost derived token create response", "derivedToken"},
+		{"a derived token create with a 502 response", testrancher.Options{DerivedCreateStatus: http.StatusBadGateway}, "exec plugin login, a derived token create with a 502 response", "derivedToken"},
+		{"a sign-in with a 502 response", testrancher.Options{LoginStatus: http.StatusBadGateway}, "exec plugin login, a sign-in with a 502 response", "sessionToken"},
 	} {
 		t.Run("auth login, "+tc.name, func(t *testing.T) {
 			t.Parallel()
 			_, _, _, err := acquireAgainst(t, tc.opts)
 			e := errorFields(t, FailAcquireAgain(acquireError(t, err), "prod", clierr.Command{}))
-			assert.Equal(t, true, e["outcomeUnknown"])
-			assert.Equal(t, false, e["retryable"])
-			assert.Equal(t, false, field(t, e, "details", "primary", "retryable"))
-			assert.NotContains(t, e["message"], "retrying may succeed")
-			assert.NotContains(t, field(t, e, "details", "primary", "message"), "retrying may succeed")
-			assert.Equal(t, "unknown", field(t, e, "details", tc.token, "outcome"))
+			assertUnknownCreateWithFates(t, e, tc.token)
 		})
-		t.Run("exec plugin login, "+tc.name, func(t *testing.T) {
+		t.Run(tc.pluginTitle, func(t *testing.T) {
 			t.Parallel()
 			_, _, _, err := acquireAgainst(t, tc.opts)
-			ae := acquireError(t, err)
-			_, primary := primaryOf(ae.Err)
-			e := errorFields(t, FailAcquire(ae, config.ExecLoginPrefix+"r.example.com"))
-			assert.NotContains(t, e, "outcomeUnknown")
-			assert.Equal(t, primary.Retryable, e["retryable"], "the retryable flag of the primary error")
-			assert.Equal(t, "unknown", field(t, e, "details", tc.token, "outcome"))
+			e := errorFields(t, FailAcquire(acquireError(t, err), config.ExecLoginPrefix+"r.example.com"))
+			assertUnknownCreateWithFates(t, e, tc.token)
 		})
 	}
 	t.Run("auth login, the derived token create with a 502 response is retryable without the field", func(t *testing.T) {
@@ -504,6 +639,14 @@ func TestALoginWhoseCreateIsUnknownSaysSo(t *testing.T) {
 		assert.Equal(t, true, e["retryable"], "a 429 stays retryable")
 		assert.Equal(t, "notCreated", field(t, e, "details", "derivedToken", "outcome"))
 	})
+	t.Run("exec plugin login, a derived token create with a 429 response", func(t *testing.T) {
+		t.Parallel()
+		_, _, _, err := acquireAgainst(t, testrancher.Options{DerivedCreateStatus: http.StatusTooManyRequests})
+		e := errorFields(t, FailAcquire(acquireError(t, err), config.ExecLoginPrefix+"r.example.com"))
+		assert.NotContains(t, e, "outcomeUnknown")
+		assert.Equal(t, true, e["retryable"], "a 429 stays retryable")
+		assert.Equal(t, "notCreated", field(t, e, "details", "derivedToken", "outcome"))
+	})
 	t.Run("auth login after the credential was ready, a cleanup that is unknown", func(t *testing.T) {
 		t.Parallel()
 		_, _, cred, err := acquireAgainst(t, testrancher.Options{DerivedDeleteMode: "lost"})
@@ -513,20 +656,206 @@ func TestALoginWhoseCreateIsUnknownSaysSo(t *testing.T) {
 		assert.Equal(t, "unknown", field(t, e, "details", "derivedToken", "cleanup", "result"))
 	})
 	for _, tc := range []struct {
-		name  string
+		title string
 		opts  testrancher.Options
 		token string
 	}{
-		{"a lost sign-in response", testrancher.Options{DropLoginResponse: true}, "sessionToken"},
-		{"a lost cluster token create response", testrancher.Options{DropDerivedCreateResponse: true}, "clusterToken"},
+		{"auth get-token sign-in, a lost sign-in response", testrancher.Options{DropLoginResponse: true}, "sessionToken"},
+		{"auth get-token sign-in, a sign-in with a 502 response", testrancher.Options{LoginStatus: http.StatusBadGateway}, "sessionToken"},
+		{"auth get-token sign-in, a lost cluster token create response", testrancher.Options{DropDerivedCreateResponse: true}, "clusterToken"},
 	} {
-		t.Run("auth get-token sign-in, "+tc.name, func(t *testing.T) {
+		t.Run(tc.title, func(t *testing.T) {
 			t.Parallel()
 			_, _, _, err := signInAgainst(t, tc.opts, "c-test")
+			assertUnknownCreateWithFates(t, errorFields(t, err), tc.token)
+		})
+	}
+
+	lost := func() *clusterCreateFault {
+		f := &clusterCreateFault{}
+		f.on.Store(true)
+		return f
+	}
+	for _, tc := range []struct {
+		title string
+		run   func(t *testing.T) error
+		// token is the details key of the token whose create is unknown; it
+		// is empty for an error that reports no token fates.
+		token string
+		check func(t *testing.T, err error)
+	}{
+		{"auth get-token with token reuse on, a lost sign-in response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, true, testrancher.Options{DropLoginResponse: true}).getTokenError(t)
+		}, "sessionToken", nil},
+		{"auth get-token with token reuse on, a lost cluster token create response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixtureWithFault(t, true, testrancher.Options{}, lost()).getTokenError(t)
+		}, "clusterToken", nil},
+		{"auth get-token with token reuse on, a cluster token create with a 502 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, true, testrancher.Options{ScopedCreateStatus: http.StatusBadGateway}).getTokenError(t)
+		}, "clusterToken", nil},
+		{"auth get-token with token reuse off, a lost sign-in response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{DropLoginResponse: true}).getTokenError(t)
+		}, "sessionToken", nil},
+		{"auth get-token with token reuse off, a cluster token create with a 502 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{ScopedCreateStatus: http.StatusBadGateway}).getTokenError(t)
+		}, "clusterToken", nil},
+		{"auth get-token with token reuse on, a sign-in 201 whose body shows no token", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, true, testrancher.Options{MalformedLoginResponse: true}).getTokenError(t)
+		}, "sessionToken", nil},
+		{"auth get-token with token reuse off, a sign-in 201 whose body shows no token", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{MalformedLoginResponse: true}).getTokenError(t)
+		}, "sessionToken", nil},
+		{"token without a cluster, a lost sign-in response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{DropLoginResponse: true}).tokenError(t.Context(), t)
+		}, "", nil},
+		{"token without a cluster, a sign-in with a 502 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{LoginStatus: http.StatusBadGateway}).tokenError(t.Context(), t)
+		}, "", nil},
+		{"token without a cluster, a sign-in 201 whose body shows no token", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{MalformedLoginResponse: true}).tokenError(t.Context(), t)
+		}, "", func(t *testing.T, err error) {
+			t.Helper()
+			ce, ok := errors.AsType[*clierr.Error](err)
+			require.True(t, ok)
+			assert.Equal(t, clierr.CodeAuth, ce.Code)
+			assert.Equal(t, emptyTokenMessage, ce.Message)
+		}},
+		{"token without a cluster, a sign-in stopped after it was sent", func(t *testing.T) error {
+			t.Helper()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			x := newPluginFixture(t, false, testrancher.Options{RequestHook: func(r *http.Request) {
+				if r.URL.Path == "/v1-public/login" {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					blockUntilGone(cancel)(r)
+				}
+			}})
+			return x.tokenError(ctx, t)
+		}, "", func(t *testing.T, err error) {
+			t.Helper()
+			assert.ErrorIs(t, err, context.Canceled)
+		}},
+		{"auth get-token with a stored login, a lost cluster token create response", func(t *testing.T) error {
+			t.Helper()
+			return storedLoginError(t, testrancher.Options{}, &clusterCreateFault{})
+		}, "", nil},
+		{"auth get-token with a stored login, a cluster token create with a 502 response", func(t *testing.T) error {
+			t.Helper()
+			return storedLoginError(t, testrancher.Options{ScopedCreateStatus: http.StatusBadGateway}, nil)
+		}, "", func(t *testing.T, err error) {
+			t.Helper()
+			ce, ok := errors.AsType[*clierr.Error](err)
+			require.True(t, ok)
+			assert.True(t, ce.OutcomeUnknown)
+			assert.False(t, ce.Retryable)
+		}},
+		{"auth get-token with a stored plugin login, a lost cluster token create response", func(t *testing.T) error {
+			t.Helper()
+			return storedPluginLoginError(t, testrancher.Options{}, &clusterCreateFault{})
+		}, "", nil},
+		{"auth get-token with a stored plugin login, a cluster token create with a 502 response", func(t *testing.T) error {
+			t.Helper()
+			return storedPluginLoginError(t, testrancher.Options{}, &clusterCreateFault{status: http.StatusBadGateway})
+		}, "", nil},
+		{"auth get-token with a stored plugin login, a v3 cluster token create with a 502 response", func(t *testing.T) error {
+			t.Helper()
+			return storedPluginLoginError(t, testrancher.Options{Legacy: true, V3TokenCreate: true, LegacyLoginBodyUserID: true}, &clusterCreateFault{status: http.StatusBadGateway})
+		}, "", nil},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			err := tc.run(t)
 			e := errorFields(t, err)
+			if tc.token != "" {
+				assertUnknownCreateWithFates(t, e, tc.token)
+			} else {
+				assertUnknownCreate(t, e)
+			}
+			if tc.check != nil {
+				tc.check(t, err)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		title string
+		run   func(t *testing.T) error
+		check func(t *testing.T, e map[string]any)
+	}{
+		{"auth get-token with token reuse off, a cluster token create with a 429 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{ScopedCreateStatus: http.StatusTooManyRequests}).getTokenError(t)
+		}, func(t *testing.T, e map[string]any) {
+			t.Helper()
+			assert.Equal(t, true, e["retryable"], "a 429 stays retryable")
+		}},
+		{"auth get-token with token reuse off, a cluster token create with a 409 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{ScopedCreateStatus: http.StatusConflict}).getTokenError(t)
+		}, func(t *testing.T, e map[string]any) {
+			t.Helper()
+			assert.Equal(t, "notCreated", field(t, e, "details", "clusterToken", "outcome"))
+		}},
+		{"auth get-token with a stored login, a cluster token create with a 429 response", func(t *testing.T) error {
+			t.Helper()
+			return storedLoginError(t, testrancher.Options{ScopedCreateStatus: http.StatusTooManyRequests}, nil)
+		}, func(t *testing.T, e map[string]any) {
+			t.Helper()
+			assert.Equal(t, true, e["retryable"], "a 429 stays retryable")
+		}},
+		{"auth get-token with a stored login, a cluster token create with a 409 response", func(t *testing.T) error {
+			t.Helper()
+			return storedLoginError(t, testrancher.Options{ScopedCreateStatus: http.StatusConflict}, nil)
+		}, nil},
+		{"auth get-token with token reuse off, a refused cluster token create and a lost login token delete", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{ScopedCreateStatus: http.StatusConflict, SessionDeleteMode: "lost"}).getTokenError(t)
+		}, func(t *testing.T, e map[string]any) {
+			t.Helper()
+			assert.Equal(t, "unknown", field(t, e, "details", "sessionToken", "cleanup", "result"))
+		}},
+		{"auth get-token with token reuse off, a cluster that cannot be resolved", func(t *testing.T) error {
+			t.Helper()
+			x := newPluginFixture(t, false, testrancher.Options{})
+			_, err := x.getToken(t, "c-missing", "n", localPrompter())
+			require.Error(t, err)
+			return err
+		}, nil},
+		{"auth get-token with token reuse on, a cluster token create with a 429 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, true, testrancher.Options{ScopedCreateStatus: http.StatusTooManyRequests}).getTokenError(t)
+		}, func(t *testing.T, e map[string]any) {
+			t.Helper()
+			assert.Equal(t, true, e["retryable"], "a 429 stays retryable")
+		}},
+		{"auth get-token with token reuse on, a cluster token create with a 409 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, true, testrancher.Options{ScopedCreateStatus: http.StatusConflict}).getTokenError(t)
+		}, func(t *testing.T, e map[string]any) {
+			t.Helper()
+			assert.Equal(t, "notCreated", field(t, e, "details", "clusterToken", "outcome"))
+		}},
+		{"token without a cluster, a sign-in with a 401 response", func(t *testing.T) error {
+			t.Helper()
+			return newPluginFixture(t, false, testrancher.Options{LoginStatus: http.StatusUnauthorized}).tokenError(t.Context(), t)
+		}, nil},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			e := errorFields(t, tc.run(t))
 			assert.NotContains(t, e, "outcomeUnknown")
-			assert.Equal(t, false, e["retryable"], "a transport error is not retryable")
-			assert.Equal(t, "unknown", field(t, e, "details", tc.token, "outcome"))
+			if tc.check != nil {
+				tc.check(t, e)
+			}
 		})
 	}
 }
@@ -554,9 +883,9 @@ func TestTheLoginErrorOfAnUnknownCreateIsNotRetryable(t *testing.T) {
 }
 
 // TestComposeDropsTheRetryEndingOfAnUnknownOutcome asserts that compose drops
-// each ending clierr gives a message that a retry may succeed, from the
-// message and from its copy in details.primary, when the outcome is unknown,
-// and keeps the message as it is otherwise. The rows built through
+// from the message, and from its copy in details.primary, each retry ending
+// clierr gives a server error, when a token fate in the details has an unknown
+// outcome; otherwise it keeps the message as it is. The rows built through
 // clierr.FromResponse assert that each ending is the one clierr writes today
 // for a request with no server, which is what the token writes send.
 func TestComposeDropsTheRetryEndingOfAnUnknownOutcome(t *testing.T) {
@@ -580,7 +909,7 @@ func TestComposeDropsTheRetryEndingOfAnUnknownOutcome(t *testing.T) {
 			primary := clierr.FromResponse("creating derived token", http.MethodPost, tc.status, []byte(tc.body), tc.req)
 			require.True(t, strings.HasSuffix(primary.Message, tc.ending), "clierr writes another ending: %q", primary.Message)
 			_, p := primaryOf(primary)
-			out := compose(primary, clierr.LoginFailureDetails{Primary: p}, true)
+			out := compose(primary, clierr.LoginFailureDetails{Primary: p, SessionToken: &clierr.TokenFate{Outcome: clierr.CreateUnknown}})
 			want := strings.TrimSuffix(primary.Message, tc.ending)
 			assert.Equal(t, want, out.Message)
 			assert.Equal(t, want, out.Details.(clierr.LoginFailureDetails).Primary.Message)
@@ -599,10 +928,10 @@ func TestComposeDropsTheRetryEndingOfAnUnknownOutcome(t *testing.T) {
 			t.Parallel()
 			primary := clierr.Retryable(clierr.CodeGeneric, tc.message)
 			_, p := primaryOf(primary)
-			out := compose(primary, clierr.LoginFailureDetails{Primary: p}, true)
+			out := compose(primary, clierr.LoginFailureDetails{Primary: p, DerivedToken: &clierr.TokenFate{Outcome: clierr.CreateUnknown}})
 			assert.Equal(t, tc.want, out.Message)
 			assert.Equal(t, tc.want, out.Details.(clierr.LoginFailureDetails).Primary.Message)
-			kept := compose(primary, clierr.LoginFailureDetails{Primary: p}, false)
+			kept := compose(primary, clierr.LoginFailureDetails{Primary: p, SessionToken: &clierr.TokenFate{Outcome: clierr.CreateKnown}})
 			assert.Equal(t, tc.message, kept.Message, "a known outcome keeps the message")
 			assert.Equal(t, tc.message, kept.Details.(clierr.LoginFailureDetails).Primary.Message)
 		})

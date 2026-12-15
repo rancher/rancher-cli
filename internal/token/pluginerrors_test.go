@@ -71,11 +71,20 @@ func unsupportedOrMarked(err error) bool {
 	return ok || errors.Is(err, errNoFixInKubeconfig)
 }
 
+// stoppedUnknownCreate matches an error that sets OutcomeUnknown and whose
+// cause is a cancelled or expired context.
+func stoppedUnknownCreate(err error) bool {
+	ce, ok := errors.AsType[*clierr.Error](err)
+	return ok && ce.OutcomeUnknown && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+}
+
 var pluginErrorRows = []pluginErrorRow{
 	{clierr.CodeAuth, "a sign-in or a login the server refused, an empty token, a wait for a browser that timed out, or an answer that names no owner or auth config",
 		"the server's answer decides; nothing in the exec block or kubectl changes it", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeGeneric, "a request or a response that failed, a server with no auth config this CLI can sign in with, a cluster that cannot be resolved, or a config.yaml that could not be read",
 		"the server, the network or the response failed; the exec block does not name the cause", hasMarker(errNoFixInKubeconfig)},
+	{clierr.CodeGeneric, "a sign-in or token create whose result is unknown, stopped by a cancelled or expired context",
+		"the call was stopped; nothing in the exec block or kubectl changes that", stoppedUnknownCreate},
 	{clierr.CodeRBAC, "the login cannot create tokens", "the permission is Rancher's to grant, not the exec block's", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeTLSTrust, "a certificate the CLI does not trust", "the message names the CA to pass to the server entry or the exec block; the choice of CA is not a kubectl change", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeNotFound, "the server answered not found", "the object is on the server; nothing in the exec block names another", hasMarker(errNoFixInKubeconfig)},
@@ -111,9 +120,34 @@ var (
 // refuses; the hook skips it.
 var errHookExempt = errors.New("built by a test to show a refusal of the hook")
 
+// unknownCreateVerdict is why an error with login failure details disagrees
+// with them about an unknown create: a token fate whose create has an unknown
+// result and an error that does not set OutcomeUnknown, or an error that sets
+// it with no such fate. Any other details, or none, are not judged.
+func unknownCreateVerdict(ce *clierr.Error) string {
+	d, ok := ce.Details.(clierr.LoginFailureDetails)
+	if !ok {
+		return ""
+	}
+	unknown := false
+	for _, f := range []*clierr.TokenFate{d.SessionToken, d.DerivedToken, d.ClusterToken} {
+		if f != nil && f.Outcome == clierr.CreateUnknown {
+			unknown = true
+		}
+	}
+	switch {
+	case unknown && !ce.OutcomeUnknown:
+		return "a token create has an unknown result and the " + ce.Code + " error does not set outcomeUnknown"
+	case !unknown && ce.OutcomeUnknown:
+		return "the " + ce.Code + " error sets outcomeUnknown and no token create it reports is unknown"
+	}
+	return ""
+}
+
 // pluginErrorVerdict is why an error that left a plugin command is refused: it
-// has no class, or its class is "none" and no row of the allowlist covers it.
-// It is empty for an error with a class and, for class "none", a row.
+// has no class, or its class is "none" and no row of the allowlist covers it,
+// or it disagrees with its token fates about an unknown create. It is empty
+// for an error with a class and, for class "none", a row.
 func pluginErrorVerdict(err error) string {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	if !ok {
@@ -123,6 +157,9 @@ func pluginErrorVerdict(err error) string {
 			}
 		}
 		return "the plain error matches no row of the allowlist by type or marker"
+	}
+	if why := unknownCreateVerdict(ce); why != "" {
+		return why
 	}
 	switch ce.Class() {
 	case clierr.ClassUnset:
@@ -223,6 +260,16 @@ func TestTheHookRefusesAnErrorWithNoClassAndNoRow(t *testing.T) {
 	assert.Empty(t, classedVerdict(noFix(clierr.CodeConflict)))
 	assert.Empty(t, classedVerdict(withMarker(clierr.New(clierr.CodeValidation, "x"), errFixInKubeconfig)))
 	assert.Empty(t, classedVerdict(withMarker(clierr.New(clierr.CodeAuth, "x"), errAfterLogin)))
+	stoppedUnknown := func(cause error) *clierr.Error {
+		ce := clierr.New(clierr.CodeGeneric, "x").WithCause(cause)
+		ce.OutcomeUnknown = true
+		return ce
+	}
+	assert.Empty(t, classedVerdict(stoppedUnknown(context.Canceled)), "a stopped sign-in or create")
+	assert.Empty(t, classedVerdict(stoppedUnknown(fmt.Errorf("while waiting: %w", context.DeadlineExceeded))))
+	assert.NotEmpty(t, classedVerdict(clierr.New(clierr.CodeGeneric, "x").WithCause(context.Canceled)), "a stopped error that does not set outcomeUnknown")
+	assert.NotEmpty(t, classedVerdict(clierr.New(clierr.CodeGeneric, "x").WithCause(fmt.Errorf("while waiting: %w", context.DeadlineExceeded))))
+	assert.NotEmpty(t, classedVerdict(clierr.New(clierr.CodeGeneric, "x").WithCause(errors.New("another cause"))))
 
 	assert.NotEmpty(t, pluginErrorVerdict(errors.New("plain")), "a plain error of no row's type or marker")
 	assert.NotEmpty(t, pluginErrorVerdict(fmt.Errorf("a refusal of the sign-in flow: %w", io.ErrUnexpectedEOF)))
@@ -231,6 +278,47 @@ func TestTheHookRefusesAnErrorWithNoClassAndNoRow(t *testing.T) {
 	assert.Empty(t, pluginErrorVerdict(&url.Error{Op: "Get", URL: "https://r.example.com", Err: io.EOF}))
 	assert.Empty(t, pluginErrorVerdict(flowErrorf("a failure of the sign-in flow: %w", io.EOF)))
 	assert.Empty(t, pluginErrorVerdict(marked(errors.New("check the server URL"), errFixInKubeconfig)))
+}
+
+// TestTheHookJudgesAnErrorAgainstItsTokenFates asserts the verdict on an error
+// with login failure details: a token fate whose create is unknown needs
+// outcomeUnknown to be set; outcomeUnknown set needs such a fate; other details
+// and no details are not judged.
+func TestTheHookJudgesAnErrorAgainstItsTokenFates(t *testing.T) {
+	t.Parallel()
+	unknown := &clierr.TokenFate{Outcome: clierr.CreateUnknown}
+	known := &clierr.TokenFate{Outcome: clierr.CreateKnown}
+	build := func(d clierr.TextDetails, unknownCreate, retryable bool) *clierr.Error {
+		ce := withMarker(clierr.New(clierr.CodeGeneric, "x"), errNoFixInKubeconfig)
+		ce.Details = d
+		ce.OutcomeUnknown = unknownCreate
+		ce.Retryable = retryable
+		return ce
+	}
+	for _, tc := range []struct {
+		name string
+		err  *clierr.Error
+		want string
+	}{
+		{"an unknown session token and outcomeUnknown not set", build(clierr.LoginFailureDetails{SessionToken: unknown}, false, false), "does not set outcomeUnknown"},
+		{"an unknown derived token and outcomeUnknown not set", build(clierr.LoginFailureDetails{DerivedToken: unknown}, false, false), "does not set outcomeUnknown"},
+		{"an unknown cluster token and outcomeUnknown not set", build(clierr.LoginFailureDetails{SessionToken: known, ClusterToken: unknown}, false, false), "does not set outcomeUnknown"},
+		{"outcomeUnknown set and no unknown token", build(clierr.LoginFailureDetails{SessionToken: known}, true, false), "no token create it reports is unknown"},
+		{"outcomeUnknown set and no token fate", build(clierr.LoginFailureDetails{}, true, false), "no token create it reports is unknown"},
+		{"an unknown token and outcomeUnknown set", build(clierr.LoginFailureDetails{ClusterToken: unknown}, true, false), ""},
+		{"no unknown token and outcomeUnknown not set", build(clierr.LoginFailureDetails{SessionToken: known, DerivedToken: &clierr.TokenFate{Outcome: clierr.CreateNotCreated}}, false, true), ""},
+		{"outcomeUnknown set and details of another type", build(clierr.PrimeRequiredDetails{}, true, false), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := classedVerdict(tc.err)
+			if tc.want == "" {
+				assert.Empty(t, got)
+				return
+			}
+			assert.Contains(t, got, tc.want)
+		})
+	}
 }
 
 // TestTheHookRefusesAConfigFileVersionRefusalFromThePlugin asserts that the

@@ -188,7 +188,7 @@ func failSignIn(primary error, stage clierr.LoginStage, marker string, login, cl
 	login, cluster = shownFate(login), shownFate(cluster)
 	d := clierr.LoginFailureDetails{Primary: pf, Stage: stage, OperationMarker: marker,
 		SessionToken: login, ClusterToken: cluster, Recovery: signInRecovery(login, cluster, marker, userID, retry, clusterName)}
-	return compose(ce, d, false)
+	return compose(ce, d)
 }
 
 // withSignInFate adds the login token's fate to an error raised after the
