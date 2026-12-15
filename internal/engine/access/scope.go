@@ -9,6 +9,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 )
 
@@ -116,11 +117,15 @@ func typedProject(ctx context.Context, in runtime.Input, clusterID string) (runt
 // namespace or a named object in it. Names returned by a successful LIST
 // are targets as listed. p is the project typedProject read, the zero
 // Project when none was typed.
-func resolveScope(ctx context.Context, client engine.ClusterClient, clusterID string, f scopeFlags, p runtime.Project) (Scope, error) {
+func resolveScope(ctx context.Context, clients engine.ClusterClientFactory, roots engine.RootClientFactory, clusterID string, f scopeFlags, p runtime.Project) (Scope, error) {
 	sc := Scope{Cluster: clusterID}
 	nsKind, _ := kinds.Lookup("namespace")
 	switch {
 	case f.namespace != "":
+		client, err := clients.Cluster(ctx, clusterID)
+		if err != nil {
+			return Scope{}, err
+		}
 		if _, err := client.Get(ctx, nsKind.GVR, "", f.namespace); err != nil {
 			return Scope{}, err
 		}
@@ -140,13 +145,13 @@ func resolveScope(ctx context.Context, client engine.ClusterClient, clusterID st
 			sc.Namespaces = slices.Clone(sc.targets)
 		}
 	case f.allNamespaces:
-		list, err := client.List(ctx, nsKind.GVR, "", "")
+		items, _, err := resources.NamespacesAfterForbidden(ctx, clients, roots, clusterID)
 		if err != nil {
 			return Scope{}, err
 		}
 		sc.mode, sc.AllNamespaces = scopeAllNamespaces, true
-		for i := range list.Items {
-			sc.targets = append(sc.targets, list.Items[i].GetName())
+		for i := range items {
+			sc.targets = append(sc.targets, items[i].GetName())
 		}
 		slices.Sort(sc.targets)
 	default:

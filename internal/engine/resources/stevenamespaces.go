@@ -51,10 +51,7 @@ func (c getCmd) steveListAnswer(items []unstructured.Unstructured, sel labels.Se
 	}
 	var warnings []string
 	if scope == nil {
-		warnings = append(warnings, clierr.Text(
-			"the Kubernetes API refused the list of every namespace (403); showing the namespaces the Steve API lists for you",
-			clierr.Lead("; list the projects you can see with "),
-			clierr.NewCommand("access projects").FlagValue("--cluster", cluster)))
+		warnings = append(warnings, NamespaceListRefusedWarning(cluster))
 	}
 	if shownFewFields > 0 {
 		warnings = append(warnings, fewFieldsWarning(shownFewFields))
@@ -63,6 +60,16 @@ func (c getCmd) steveListAnswer(items []unstructured.Unstructured, sel labels.Se
 		warnings = append(warnings, leftOutWarning(leftOut))
 	}
 	return kept, warnings
+}
+
+// NamespaceListRefusedWarning says that the Kubernetes API refused the list of
+// every namespace of cluster and that the namespaces shown are the ones the
+// Steve API lists for the caller.
+func NamespaceListRefusedWarning(cluster string) string {
+	return clierr.Text(
+		"the Kubernetes API refused the list of every namespace (403); showing the namespaces the Steve API lists for you",
+		clierr.Lead("; list the projects you can see with "),
+		clierr.NewCommand("access projects").FlagValue("--cluster", cluster))
 }
 
 // fewFieldsWarning counts the namespaces shown with the fields the Steve API

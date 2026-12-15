@@ -253,7 +253,7 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "project resolution", reviewsNotStarted)
 	}
-	scope, err := resolveScope(ctx, callerClient, clusterID, p.scope, project)
+	scope, err := resolveScope(ctx, c.clients, c.roots, clusterID, p.scope, project)
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 	}

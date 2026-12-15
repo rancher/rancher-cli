@@ -3,6 +3,7 @@ package inspect
 import (
 	"cmp"
 	"context"
+	"slices"
 
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
@@ -13,15 +14,18 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// collectByProject reads the project->namespace map of the downstream
-// cluster (a cluster-wide namespace List against the downstream client),
-// groups pods by owning project, and calls aggregateUsage per project bucket.
-// Pods in unowned namespaces land in a "<none>" row. With --project, only
-// that project's bucket is returned, named from the project the pipeline
-// resolved; without it, the cluster's projects as steve lists them for the
-// caller name the buckets. --namespace narrows to that namespace's pods (a
-// member check applies when --project is also set); --node narrows to pods
-// on that node.
+// collectByProject groups the pods of the cluster by the project that owns
+// their namespace and calls aggregateUsage for each group. The project that
+// owns a namespace is read from the namespaces of the cluster: the list of every
+// namespace or, when the Kubernetes API refuses it, the namespaces the Steve
+// API lists for the caller. Pods in unowned namespaces land in a "<none>" row.
+// With --project, only that project's bucket is returned, with the display
+// name of the project the pipeline resolved; without it, the projects the
+// Steve API lists for the caller give the buckets. The pods come from one list
+// across all namespaces or, when the Kubernetes API refuses it, from one list
+// in each namespace of the project (--project) or in each namespace of the
+// namespace list read above. --namespace narrows to that namespace's pods (a member check applies
+// when --project is also set); --node narrows to pods on that node.
 func (c *usageCmd) collectByProject(ctx context.Context, client engine.ClusterClient, clusterID string, sec *sections, in runtime.Input) (runtime.Result, error) {
 	namespace := in.String(resources.FlagNamespace)
 	nodeName := in.String("node")
@@ -51,16 +55,18 @@ func (c *usageCmd) collectByProject(ctx context.Context, client engine.ClusterCl
 		}
 	}
 
-	// Cluster-wide namespace List on the downstream client to read each namespace's project.
-	nsList, err := client.List(ctx, nsKind.GVR, "", "")
+	// The namespaces of the cluster tell each namespace's project: the list
+	// across all namespaces, or, when the Kubernetes API refuses it, the
+	// namespaces the Steve API lists for the caller.
+	nsItems, viaSteve, err := resources.NamespacesAfterForbidden(ctx, c.clients, c.roots, clusterID)
 	if err != nil {
 		return runtime.Result{}, err
 	}
 	nsByProject := map[string]string{} // namespace name → project id
-	for i := range nsList.Items {
-		ns := nsList.Items[i].GetName()
+	for i := range nsItems {
+		ns := nsItems[i].GetName()
 		var pid string // empty string means unowned
-		if nsCluster, nsProject, ok := projects.ProjectOf(&nsList.Items[i]); ok && nsCluster == clusterID {
+		if nsCluster, nsProject, ok := projects.ProjectOf(&nsItems[i]); ok && nsCluster == clusterID {
 			pid = nsProject
 		}
 		nsByProject[ns] = pid
@@ -96,14 +102,28 @@ func (c *usageCmd) collectByProject(ctx context.Context, client engine.ClusterCl
 		return usageResult(byProject, rows, displayByID, sec), nil
 	}
 
-	// Pod List - namespace-scoped when --namespace narrows to one namespace.
-	pods, err := client.List(ctx, podKind.GVR, namespace, "")
-	if err != nil {
-		return runtime.Result{}, err
+	// Pod List - in the one namespace --namespace gives; otherwise across all
+	// namespaces, and, when the Kubernetes API refuses that list, in each
+	// namespace the project owns (--project) or the namespaces listed above.
+	var podItems []unstructured.Unstructured
+	var namespaces []string
+	if namespace != "" {
+		namespaces = []string{namespace}
+		pods, err := client.List(ctx, podKind.GVR, namespace, "")
+		if err != nil {
+			return runtime.Result{}, err
+		}
+		podItems = pods.Items
+	} else {
+		namespaces = namespacesOwnedBy(nsByProject, filterID)
+		podItems, err = listInProject(ctx, client, podKind.GVR, namespaces, engine.NewNamespaceListLimiter())
+		if err != nil {
+			return runtime.Result{}, err
+		}
 	}
 
 	grouped := map[string][]unstructured.Unstructured{}
-	for _, pod := range filterPodsByNode(pods.Items, nodeName) {
+	for _, pod := range filterPodsByNode(podItems, nodeName) {
 		pid := nsByProject[pod.GetNamespace()]
 		if filterID != "" && pid != filterID {
 			continue
@@ -141,12 +161,10 @@ func (c *usageCmd) collectByProject(ctx context.Context, client engine.ClusterCl
 		return runtime.Result{}, err
 	}
 
-	// Scope the pod-metrics List to the one namespace when --namespace is set
-	// (same rule fetchPodMetrics applies everywhere else).
-	var namespaces []string
-	if namespace != "" {
-		namespaces = []string{namespace}
-	}
+	// The pod-metrics List is scoped to the one namespace when --namespace is
+	// set (the rule fetchPodMetrics applies everywhere else), and, when the
+	// Kubernetes API refuses the list across all namespaces, lists each of the
+	// namespaces the pods were listed from.
 	rows, err := aggregateUsage(ctx, client, sec, grouped, namespaces)
 	if err != nil {
 		return runtime.Result{}, err
@@ -154,7 +172,24 @@ func (c *usageCmd) collectByProject(ctx context.Context, client engine.ClusterCl
 	// names makes the first table column show project display names while
 	// JSON row keys stay project ids. "<none>" has no entry
 	// and renders as-is.
-	return withCheckWarnings(usageResult(byProject, rows, displayByID, sec), warnings), nil
+	res := withCheckWarnings(usageResult(byProject, rows, displayByID, sec), warnings)
+	if viaSteve && filterID == "" {
+		res.Warnings = append([]string{resources.NamespaceListRefusedWarning(clusterID)}, res.Warnings...)
+	}
+	return res, nil
+}
+
+// namespacesOwnedBy returns, in the order of their names, the namespaces of
+// nsByProject that projectID owns, or every namespace when projectID is empty.
+func namespacesOwnedBy(nsByProject map[string]string, projectID string) []string {
+	var names []string
+	for ns, pid := range nsByProject {
+		if projectID == "" || pid == projectID {
+			names = append(names, ns)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // ownsAnyNamespace reports whether the ownership map assigns at least one

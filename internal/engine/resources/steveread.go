@@ -135,6 +135,59 @@ func (c getCmd) steveGet(ctx context.Context, cluster, ns, name string, waiting 
 	return &unstructured.Unstructured{Object: steve.KubernetesObject(obj.Object)}, nil
 }
 
+// NamespacesAfterForbidden lists the namespaces of cluster clusterID as the
+// caller: the Kubernetes API's list across all namespaces, sent with the client
+// that clients gives for that cluster, and, when the Kubernetes API refuses it (a 403
+// with a Kubernetes Status), the namespaces the Steve API lists for the caller,
+// read with the caller's credential through roots. viaSteve is true when the
+// namespaces are the Steve API's; in them a namespace the caller cannot get has
+// a few fields only (steve.ReadableInFull). When the Steve API responds with 403 or 404 the
+// error is the Kubernetes API's. Only a 403 with a Kubernetes Status sends the
+// request to the Steve API; steveGetter, which the generated get uses, sends it
+// for any 403. The function takes the factories and the cluster
+// id, not a client: no caller can hand it the client of another user.
+func NamespacesAfterForbidden(ctx context.Context, clients engine.ClusterClientFactory, roots engine.RootClientFactory, clusterID string) (items []unstructured.Unstructured, viaSteve bool, err error) {
+	client, err := clients.Cluster(ctx, clusterID)
+	if err != nil {
+		return nil, false, err
+	}
+	nsKind, _ := kinds.Lookup("namespace")
+	list, err := client.List(ctx, nsKind.GVR, "", "")
+	if err == nil {
+		return list.Items, false, nil
+	}
+	items, err = steveNamespaces(ctx, roots, clusterID, err)
+	if err != nil {
+		return nil, false, err
+	}
+	return items, true, nil
+}
+
+// steveNamespaces reads the namespaces of cluster clusterID through the Steve
+// API after the Kubernetes API's list failed with k8sErr, in the order of their
+// names and in the Kubernetes shape. It reads only for a 403 with a Kubernetes
+// Status. In every other case, and when the Steve API responds with 403 or 404,
+// the result is k8sErr.
+func steveNamespaces(ctx context.Context, roots engine.RootClientFactory, clusterID string, k8sErr error) ([]unstructured.Unstructured, error) {
+	if !engine.RefusedByKubernetes(k8sErr) || roots == nil {
+		return nil, k8sErr
+	}
+	items, err := steve.NamespaceObjects(ctx, steve.RootFactoryGetter(roots), clusterID)
+	if err != nil {
+		if steveRefused(err) {
+			return nil, k8sErr
+		}
+		return nil, err
+	}
+	slices.SortFunc(items, func(a, b unstructured.Unstructured) int {
+		return strings.Compare(a.GetName(), b.GetName())
+	})
+	for i := range items {
+		items[i] = unstructured.Unstructured{Object: steve.KubernetesObject(items[i].Object)}
+	}
+	return items, nil
+}
+
 // steveNotFound is the NOT_FOUND error for an object when Steve responds with
 // 404 to the request for it.
 func (c getCmd) steveNotFound(cluster, ns, name string, cause error) error {

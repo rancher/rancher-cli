@@ -1227,6 +1227,24 @@ empty result. If you can list pods there but cannot read the namespace or node,
 you get the result with a warning that it could not be read; if you cannot
 list pods there, you get the RBAC error from the pod list.
 
+`get <kind> --project <p>` without `--namespace`, for a kind that lives in a
+namespace, lists the kind across all namespaces and keeps the objects in the
+project's namespaces. When the Kubernetes API refuses that list (a 403 whose
+body is a Kubernetes Status), `get` lists the kind in each namespace of the
+project instead, at most 5 requests at a time, and prints the rows in the order
+of the namespace names. A text table needs the same columns in every namespace;
+otherwise `get` fails. When the list of a namespace fails, the error is that of
+the first failing namespace in alphabetical order. `usage --project` (with or
+without `--by pod` or `--by project`) lists pods and pod metrics the same way.
+`usage --by project` and `access list --all-namespaces` list the namespaces of
+the cluster; when the Kubernetes API refuses that list, they use the namespaces
+the Steve API lists for you. In that case `usage --by project` without
+`--project` adds a warning that the Kubernetes API refused the list. When the
+Kubernetes API also refuses the list of pods across all namespaces, it lists
+pods in each of those namespaces and fails with the error of the first
+namespace, in alphabetical order, whose list fails. `usage` with neither
+`--namespace` nor `--project` still returns the Kubernetes API's refusal.
+
 A `projectroletemplatebinding` lives on the local cluster in the project's
 backing namespace: the project's `status.backingNamespace`, or the project id
 when that is empty. `get`, `patch` and `delete` of the kind with `--project <p>

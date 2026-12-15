@@ -228,7 +228,7 @@ func (c *whoCanCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pro
 	// subject give the namespaces it is asked in.
 	scope := allNamespacesScope(clusterID)
 	if !p.scope.allNamespaces {
-		scope, err = resolveScope(ctx, callerClient, clusterID, p.scope, project)
+		scope, err = resolveScope(ctx, c.clients, c.roots, clusterID, p.scope, project)
 		if err != nil {
 			return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 		}

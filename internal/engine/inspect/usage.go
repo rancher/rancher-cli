@@ -61,7 +61,7 @@ func (c *usageCmd) Describe() runtime.Descriptor {
 			"a missing one is NOT_FOUND, and one you are not allowed to read adds a warning to the result " +
 			"(with --project, a namespace outside the project is a validation error; " +
 			"--by node --node reads the node first, and an unreadable node there is an error; " +
-			"--by project reads the namespace list, and an unreadable list is an error). " +
+			"--by project reads the namespace list, or the namespaces the Steve API lists for you when the Kubernetes API refuses that list, and an unreadable list is an error). " +
 			degradedContractDesc +
 			"The command fails when any of these required reads fails: finding the cluster by id or name and listing " +
 			"the pods always; finding the project by id or name and listing the project's namespaces with --project; " +
@@ -240,11 +240,12 @@ func (c *usageCmd) collectByNamespace(ctx context.Context, client engine.Cluster
 			namespaces = append(namespaces, ns)
 			grouped[ns] = nil
 		}
-		l, lerr := client.List(ctx, podKind.GVR, "", "")
+		slices.Sort(namespaces)
+		podItems, lerr := listInProject(ctx, client, podKind.GVR, namespaces, engine.NewNamespaceListLimiter())
 		if lerr != nil {
 			return runtime.Result{}, lerr
 		}
-		for _, pod := range filterPodsByNode(l.Items, nodeName) {
+		for _, pod := range filterPodsByNode(podItems, nodeName) {
 			if members[pod.GetNamespace()] {
 				grouped[pod.GetNamespace()] = append(grouped[pod.GetNamespace()], pod)
 			}
@@ -287,13 +288,22 @@ func (c *usageCmd) collectByNamespace(ctx context.Context, client engine.Cluster
 	return withCheckWarnings(usageResult(byNamespace, rows, nil, sec), warnings), nil
 }
 
-// fetchPodMetrics lists pod metrics with ONE List call: scoped to the single
-// namespace when exactly one is given (--namespace mode never pulls
-// cluster-wide metrics to summarize a handful of pods), cluster-wide
-// otherwise. A multi-namespace --project run relies on the namespace+name
-// key lookup in aggregateUsage to filter - an unscoped fetch is correct
-// there because non-member pods are simply never looked up.
+// fetchPodMetrics lists pod metrics in the single namespace when exactly one
+// is given (--namespace mode never pulls cluster-wide metrics to summarize a
+// handful of pods), and across all namespaces otherwise. With several
+// namespaces (a project's) the first request is still the one list across all
+// namespaces, and the namespace+name key lookup in aggregateUsage filters it -
+// pods of other namespaces are never looked up. When the Kubernetes API refuses
+// that list, listInProject lists each of the namespaces, at most
+// engine.NamespaceListLimit at a time.
 func fetchPodMetrics(ctx context.Context, client engine.ClusterClient, namespaces []string) (map[string]*unstructured.Unstructured, error) {
+	if len(namespaces) > 1 {
+		items, err := listInProject(ctx, client, podMetricsGVR, namespaces, engine.NewNamespaceListLimiter())
+		if err != nil {
+			return nil, err
+		}
+		return podMetricsByKey(items), nil
+	}
 	scope := ""
 	if len(namespaces) == 1 {
 		scope = namespaces[0]

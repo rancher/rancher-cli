@@ -2,6 +2,8 @@ package inspect
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
@@ -47,20 +49,37 @@ func (c *usageCmd) collectByPod(ctx context.Context, client engine.ClusterClient
 		}
 	}
 
-	l, err := client.List(ctx, podKind.GVR, namespace, "")
-	if err != nil {
-		return runtime.Result{}, err
-	}
-
+	// The pods of --namespace, else of the project's namespaces (one list across
+	// all namespaces first, and, when the Kubernetes API refuses it, one list in
+	// each namespace of the project), else of the whole cluster.
+	var podItems []unstructured.Unstructured
 	var namespaces []string
-	if namespace != "" {
+	switch {
+	case namespace != "":
 		namespaces = []string{namespace}
+		l, err := client.List(ctx, podKind.GVR, namespace, "")
+		if err != nil {
+			return runtime.Result{}, err
+		}
+		podItems = l.Items
+	case scoped:
+		namespaces = slices.Sorted(maps.Keys(members))
+		podItems, err = listInProject(ctx, client, podKind.GVR, namespaces, engine.NewNamespaceListLimiter())
+		if err != nil {
+			return runtime.Result{}, err
+		}
+	default:
+		l, err := client.List(ctx, podKind.GVR, "", "")
+		if err != nil {
+			return runtime.Result{}, err
+		}
+		podItems = l.Items
 	}
 
 	// Build per-pod grouped map: each pod is its own "scope" keyed by ns/name.
 	// aggregateUsage sums per scope; a single-pod scope degenerates correctly.
 	grouped := map[string][]unstructured.Unstructured{}
-	for _, pod := range filterPodsByNode(l.Items, nodeName) {
+	for _, pod := range filterPodsByNode(podItems, nodeName) {
 		if members != nil && !members[pod.GetNamespace()] {
 			continue
 		}
@@ -70,7 +89,7 @@ func (c *usageCmd) collectByPod(ctx context.Context, client engine.ClusterClient
 
 	// A project's membership check has already proved --namespace exists.
 	var checkNamespace, checkNode string
-	if projectID == "" && len(l.Items) == 0 {
+	if projectID == "" && len(podItems) == 0 {
 		checkNamespace = namespace
 	}
 	if len(grouped) == 0 {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -195,7 +194,7 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 	// single namespace. The degrade DECISIONS stay sequential after the join -
 	// recording both failures would hit the accumulator's duplicate-namespaces
 	// rule.
-	inFlight := make(chan struct{}, namespaceListLimit)
+	inFlight := engine.NewNamespaceListLimiter()
 	var (
 		pods, deps     []unstructured.Unstructured
 		podErr, depErr error
@@ -270,11 +269,6 @@ func (c *projectCmd) downstreamSections(ctx context.Context, client engine.Clust
 	return nsRows, usage, nil
 }
 
-// namespaceListLimit is the most lists of one namespace inspect project sends
-// at a time, for all kinds together, after the Kubernetes API refuses a list
-// across all namespaces.
-const namespaceListLimit = 5
-
 // listInProject lists gvr across all namespaces; the caller keeps the items of
 // the project's namespaces. When the Kubernetes API refuses that list (a 403
 // whose body is a Kubernetes Status), listInProject lists gvr in each of
@@ -290,42 +284,20 @@ func listInProject(ctx context.Context, client engine.ClusterClient, gvr schema.
 	if err == nil {
 		return list.Items, nil
 	}
-	if !refusedByKubernetes(err) {
+	if !engine.RefusedByKubernetes(err) {
 		return nil, err
 	}
-	lists := make([]*unstructured.UnstructuredList, len(namespaces))
-	errs := make([]error, len(namespaces))
-	var wg sync.WaitGroup
-	for i, ns := range namespaces {
-		wg.Go(func() {
-			select {
-			case inFlight <- struct{}{}:
-			case <-ctx.Done():
-				errs[i] = ctx.Err()
-				return
-			}
-			defer func() { <-inFlight }()
-			lists[i], errs[i] = client.List(ctx, gvr, ns, "")
-		})
+	lists, err := engine.InEachNamespace(ctx, namespaces, inFlight, func(ctx context.Context, ns string) (*unstructured.UnstructuredList, error) {
+		return client.List(ctx, gvr, ns, "")
+	})
+	if err != nil {
+		return nil, err
 	}
-	wg.Wait()
 	var items []unstructured.Unstructured
-	for i := range namespaces {
-		if errs[i] != nil {
-			return nil, errs[i]
-		}
-		items = append(items, lists[i].Items...)
+	for _, list := range lists {
+		items = append(items, list.Items...)
 	}
 	return items, nil
-}
-
-// refusedByKubernetes reports whether err is the Kubernetes API's own refusal
-// of a request: a 403 whose body is a Kubernetes Status. The Status reason is
-// not checked; the code 403 is enough. A 403 from Rancher or a proxy, whose
-// body is not a Kubernetes Status, is not one.
-func refusedByKubernetes(err error) bool {
-	code, ok := clierr.HTTPStatus(err)
-	return ok && code == http.StatusForbidden && !clierr.NotAKubernetesStatus(err)
 }
 
 // projectPodMetrics reads the pod metrics of the project's namespaces. A

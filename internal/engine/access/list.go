@@ -140,7 +140,7 @@ func (c *listCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Promp
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "project resolution", reviewsNotStarted)
 	}
-	scope, err := resolveScope(ctx, callerClient, clusterID, flags, project)
+	scope, err := resolveScope(ctx, c.clients, c.roots, clusterID, flags, project)
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 	}

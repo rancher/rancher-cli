@@ -315,7 +315,14 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	if tables != nil {
 		ans, lerr := tables.ListTable(ctx, c.k.GVR, ns, selector)
 		var steveWarnings []string
-		if lerr != nil {
+		if members, each := c.inEachNamespace(scope, ns, lerr); each {
+			if len(members) == 0 {
+				return runtime.Result{Kind: title + "List", Data: newTable(c.k, nil, false)}, nil
+			}
+			if ans, lerr = tableInEachNamespace(ctx, tables, c.k.GVR, members, selector); lerr != nil {
+				return runtime.Result{}, lerr
+			}
+		} else if lerr != nil {
 			items, serr := c.steveList(ctx, clusterID, ns, listSelector, lerr)
 			if serr != nil {
 				return runtime.Result{}, serr
@@ -332,11 +339,18 @@ func (c getCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompte
 	var listed []unstructured.Unstructured
 	viaSteve := false
 	list, lerr := client.List(ctx, c.k.GVR, ns, selector)
-	if lerr == nil {
+	members, each := c.inEachNamespace(scope, ns, lerr)
+	switch {
+	case lerr == nil:
 		listed = list.Items
-	} else if listed, lerr = c.steveList(ctx, clusterID, ns, listSelector, lerr); lerr != nil {
-		return runtime.Result{}, lerr
-	} else {
+	case each:
+		if listed, lerr = listInEachNamespace(ctx, client, c.k.GVR, members, selector); lerr != nil {
+			return runtime.Result{}, lerr
+		}
+	default:
+		if listed, lerr = c.steveList(ctx, clusterID, ns, listSelector, lerr); lerr != nil {
+			return runtime.Result{}, lerr
+		}
 		viaSteve = true
 	}
 	items := inScopeItems(listed, scope)

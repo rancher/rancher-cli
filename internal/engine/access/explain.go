@@ -132,7 +132,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 			return runtime.Result{}, err
 		}
 	}
-	scope, err := resolveScope(ctx, callerClient, clusterID, p.scope, runtime.Project{})
+	scope, err := resolveScope(ctx, c.clients, c.roots, clusterID, p.scope, runtime.Project{})
 	if err != nil {
 		return runtime.Result{}, budgetError(ctx, err, "namespace discovery", reviewsNotStarted)
 	}

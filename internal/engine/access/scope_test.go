@@ -92,7 +92,7 @@ func TestRejectSelectorsOnClusterScopedResource(t *testing.T) {
 func TestResolveScopeNamespaceMustExist(t *testing.T) {
 	t.Parallel()
 	c := scopeClient("team-a")
-	sc, err := resolveScope(t.Context(), c, "c-phmj7", scopeFlags{namespace: "team-a"}, runtime.Project{})
+	sc, err := resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{namespace: "team-a"}, runtime.Project{})
 	require.NoError(t, err)
 	assert.Equal(t, "c-phmj7", sc.Cluster)
 	assert.Equal(t, []string{"team-a"}, sc.targets)
@@ -104,7 +104,7 @@ func TestResolveScopeNamespaceMustExist(t *testing.T) {
 	missing := clierr.New(clierr.CodeNotFound, "namespace not found: ghost").
 		WithHint("list with: rancher get namespaces --cluster 'c-phmj7'")
 	c.GetErrFor = map[string]error{"ghost": missing}
-	_, err = resolveScope(t.Context(), c, "c-phmj7", scopeFlags{namespace: "ghost"}, runtime.Project{})
+	_, err = resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{namespace: "ghost"}, runtime.Project{})
 	assert.Same(t, missing, err, "a missing namespace is the GET's NOT_FOUND, unchanged")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
@@ -112,7 +112,7 @@ func TestResolveScopeNamespaceMustExist(t *testing.T) {
 
 	forbidden := clierr.New(clierr.CodeRBAC, "namespaces \"team-a\" is forbidden")
 	c.GetErrFor = map[string]error{"team-a": forbidden}
-	_, err = resolveScope(t.Context(), c, "c-phmj7", scopeFlags{namespace: "team-a"}, runtime.Project{})
+	_, err = resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{namespace: "team-a"}, runtime.Project{})
 	assert.Same(t, forbidden, err, "a refused namespace read is the GET's error, unchanged")
 }
 
@@ -124,7 +124,7 @@ func TestResolveScopeProjectAndAllNamespacesTakeListedNames(t *testing.T) {
 	t.Parallel()
 	c := scopeClient("team-b", "team-a")
 	project := clientProject(c, "p-cvrp4", "Team")
-	sc, err := resolveScope(t.Context(), c, "c-phmj7", scopeFlags{project: "Team"}, project)
+	sc, err := resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{project: "Team"}, project)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"team-a", "team-b"}, sc.targets, "sorted, as listed")
 	assert.Equal(t, []string{"team-a", "team-b"}, sc.Namespaces, "project members are wire scope")
@@ -134,7 +134,7 @@ func TestResolveScopeProjectAndAllNamespacesTakeListedNames(t *testing.T) {
 	_, hasNS := m["namespace"]
 	assert.False(t, hasNS)
 
-	sc, err = resolveScope(t.Context(), c, "c-phmj7", scopeFlags{allNamespaces: true, allowAll: true}, runtime.Project{})
+	sc, err = resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{allNamespaces: true, allowAll: true}, runtime.Project{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"team-a", "team-b"}, sc.targets)
 	assert.Nil(t, sc.Namespaces, "-A lists nothing in scope; rows carry the names")
@@ -143,12 +143,12 @@ func TestResolveScopeProjectAndAllNamespacesTakeListedNames(t *testing.T) {
 	// No per-namespace GET happened: the fake would have failed on a GET
 	// for a name absent from Objects; make one absent and assert success.
 	c.Objects = map[string]*unstructured.Unstructured{}
-	sc, err = resolveScope(t.Context(), c, "c-phmj7", scopeFlags{project: "p-cvrp4"}, project)
+	sc, err = resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{project: "p-cvrp4"}, project)
 	require.NoError(t, err)
 	assert.Len(t, sc.targets, 2)
 
 	c.Lists["namespaces||field.cattle.io/projectId=p-empty"] = &unstructured.UnstructuredList{}
-	sc, err = resolveScope(t.Context(), c, "c-phmj7", scopeFlags{project: "p-empty"}, clientProject(c, "p-empty", "Empty"))
+	sc, err = resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{project: "p-empty"}, clientProject(c, "p-empty", "Empty"))
 	require.NoError(t, err)
 	assert.Empty(t, sc.targets, "an empty project is a legal empty target set")
 	assert.Equal(t, scopeProject, sc.mode)
@@ -156,7 +156,7 @@ func TestResolveScopeProjectAndAllNamespacesTakeListedNames(t *testing.T) {
 
 func TestResolveScopeClusterMode(t *testing.T) {
 	t.Parallel()
-	sc, err := resolveScope(t.Context(), scopeClient(), "c-phmj7", scopeFlags{}, runtime.Project{})
+	sc, err := resolveScope(t.Context(), &fakeFactory{caller: scopeClient()}, nil, "c-phmj7", scopeFlags{}, runtime.Project{})
 	require.NoError(t, err)
 	assert.Equal(t, scopeCluster, sc.mode)
 	assert.Nil(t, sc.targets)
@@ -170,12 +170,12 @@ func TestResolveScopeClusterMode(t *testing.T) {
 func TestResolveScopeFollowsTheProjectRead(t *testing.T) {
 	t.Parallel()
 	c := scopeClient("team-b", "team-a")
-	sc, err := resolveScope(t.Context(), c, "c-phmj7", scopeFlags{}, clientProject(c, "p-cvrp4", "Team"))
+	sc, err := resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{}, clientProject(c, "p-cvrp4", "Team"))
 	require.NoError(t, err)
 	assert.Equal(t, "p-cvrp4", sc.Project)
 	assert.Equal(t, []string{"team-a", "team-b"}, sc.targets)
 
-	sc, err = resolveScope(t.Context(), c, "c-phmj7", scopeFlags{project: "Team"}, runtime.Project{})
+	sc, err = resolveScope(t.Context(), &fakeFactory{caller: c}, nil, "c-phmj7", scopeFlags{project: "Team"}, runtime.Project{})
 	require.NoError(t, err)
 	assert.Empty(t, sc.Project)
 	assert.Equal(t, scopeCluster, sc.mode)

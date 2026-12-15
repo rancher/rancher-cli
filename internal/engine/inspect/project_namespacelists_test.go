@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -321,7 +322,7 @@ func TestListInProjectStopsWhenTheContextIsCancelledWhileWaitingToSend(t *testin
 			namespaces = append(namespaces, fmt.Sprintf("ns-%02d", i))
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		inFlight := make(chan struct{}, namespaceListLimit)
+		inFlight := engine.NewNamespaceListLimiter()
 		done := make(chan error, 1)
 		go func() {
 			_, err := listInProject(ctx, client, gvr, namespaces, inFlight)
@@ -330,7 +331,7 @@ func TestListInProjectStopsWhenTheContextIsCancelledWhileWaitingToSend(t *testin
 		time.Sleep(500 * time.Millisecond)
 		cancel()
 		require.ErrorIs(t, <-done, context.Canceled)
-		assert.Equal(t, namespaceListLimit, client.total, "only the lists that were allowed to start are sent")
+		assert.Equal(t, engine.NamespaceListLimit, client.total, "only the lists that were allowed to start are sent")
 		assert.Empty(t, inFlight, "inFlight is empty: every list that started has ended")
 	})
 }

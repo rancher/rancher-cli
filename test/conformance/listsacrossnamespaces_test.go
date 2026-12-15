@@ -28,7 +28,6 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/access/candidates.go:listCandidates":                    reasonAcrossTheCluster,
 	"internal/engine/access/chain.go:aggregatedRoles":                        reasonAcrossTheCluster,
 	"internal/engine/access/identity.go:noRancherBindingsFor":                reasonAcrossTheCluster,
-	"internal/engine/access/scope.go:resolveScope":                           "lists the namespaces of the cluster for access list --all-namespaces; a caller who cannot list them is refused",
 	"internal/engine/access/userread.go:findRancherUser":                     reasonAcrossTheCluster,
 	"internal/engine/catalog/charts.go:enabledRepos":                         reasonAcrossTheCluster,
 	"internal/engine/catalog/extensionadd.go:Plan":                           reasonAcrossTheCluster,
@@ -38,7 +37,7 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/inspect/project.go:listInProject":                       "lists the pods, deployments or pod metrics of the whole cluster for inspect project; after a 403 it lists each namespace of the project instead",
 	"internal/engine/inspect/usage.go:collectByNamespace":                    reasonWholeCluster,
 	"internal/engine/inspect/usage_node.go:collectByNode":                    reasonWholeCluster,
-	"internal/engine/inspect/usage_project.go:collectByProject":              "lists the namespaces of the cluster for usage --by project; a caller who cannot list them is refused",
+	"internal/engine/inspect/usage_pod.go:collectByPod":                      reasonWholeCluster,
 	"internal/engine/inspect/usertokens.go:collectUserTokens":                reasonAcrossTheCluster,
 	"internal/engine/observe/bundle.go:collectCluster":                       reasonAcrossTheCluster,
 	"internal/engine/observe/bundle.go:collectFeatures":                      reasonAcrossTheCluster,
@@ -54,6 +53,7 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/rbac/inspectresolve.go:resolveInspectUserPrincipal":     reasonAcrossTheCluster,
 	"internal/engine/rbac/members.go:resolveUserDisplayNames":                reasonAcrossTheCluster,
 	"internal/engine/rbac/resolve.go:ResolveSubject":                         reasonAcrossTheCluster,
+	"internal/engine/resources/steveread.go:NamespacesAfterForbidden":        "lists the namespaces of the cluster for usage --by project and access list --all-namespaces; after a 403 it reads the namespaces the Steve API lists for the caller",
 	"internal/engine/steve/projects.go:ProjectNamespaceObjects":              "lists the namespaces through the Kubernetes API, narrowed by the project label, and reads the Steve API after the Kubernetes API refuses",
 	"internal/engine/user/globalroles.go:checkGlobalRole":                    reasonAcrossTheCluster,
 	"internal/engine/user/globalroles.go:listRoleTemplateObjects":            reasonAcrossTheCluster,
@@ -62,13 +62,11 @@ var listsAcrossAllNamespaces = map[string]string{
 
 // namespaceListFiles are the files that may list the namespace kind through
 // a variable assigned from kinds.Lookup("namespace") or kinds.ByKey("namespace"),
-// each with why: the Steve namespace read, which lists through the Kubernetes
-// API and reads the Steve API after a 403, and the callers that still list
-// every namespace of the cluster and are refused for a caller who cannot.
+// each with why: the two Steve namespace reads, which list through the
+// Kubernetes API and read the Steve API after a 403.
 var namespaceListFiles = map[string]string{
-	"internal/engine/steve/projects.go":        "the Steve namespace read: the project's namespaces through the Kubernetes API, then the Steve API after a 403",
-	"internal/engine/access/scope.go":          "access list --all-namespaces lists every namespace of the cluster",
-	"internal/engine/inspect/usage_project.go": "usage --by project lists every namespace of the cluster",
+	"internal/engine/steve/projects.go":      "the Steve namespace read of a project: the project's namespaces through the Kubernetes API, then the Steve API after a 403",
+	"internal/engine/resources/steveread.go": "the Steve namespace read of a cluster: every namespace through the Kubernetes API, then the Steve API after a 403",
 }
 
 // TestEveryListAcrossAllNamespacesIsListed asserts that every function of a
