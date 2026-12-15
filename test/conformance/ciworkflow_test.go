@@ -2054,9 +2054,7 @@ func TestValidateRunsThePartsInOrder(t *testing.T) {
 func versionPath(t *testing.T, versionOutput string) (env []string, dir string) {
 	t.Helper()
 	bin := t.TempDir()
-	dirname, err := exec.LookPath("dirname")
-	require.NoError(t, err)
-	require.NoError(t, os.Symlink(dirname, filepath.Join(bin, "dirname")))
+	require.NoError(t, os.Symlink(testfs.SystemTool(t, "dirname"), filepath.Join(bin, "dirname")))
 	if versionOutput != "" {
 		writeTestScript(t, filepath.Join(bin, "golangci-lint"), "#!/bin/bash\nprintf '%s\\n' '"+versionOutput+"'\n")
 	}

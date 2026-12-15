@@ -29,9 +29,9 @@ import (
 func TestApiSendsTheAdminTokenOffTheCommandLine(t *testing.T) {
 	t.Parallel()
 	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
-	realCurl, err := exec.LookPath("curl")
+	realCurl, err := testfs.LookSystem("curl")
 	if err != nil {
-		t.Skip("curl is not installed")
+		t.Skip(err)
 	}
 	const token = "api-header-secret-4b9d1e7c"
 

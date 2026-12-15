@@ -44,7 +44,7 @@ func sbomBinaryContent(name string) string { return "binary " + name + "\n" }
 func requireSbomTools(t *testing.T) {
 	t.Helper()
 	testfs.SkipOnWindows(t, posixOnlyReason)
-	if _, err := exec.LookPath("jq"); err != nil {
+	if _, err := testfs.LookSystem("jq"); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatalf("CI is set: a missing jq fails instead of skipping: %v", err)
 		}
@@ -394,9 +394,7 @@ func TestReleaseAssetsCheckNeedsJq(t *testing.T) {
 	testfs.SkipOnWindows(t, posixOnlyReason)
 	bin := t.TempDir()
 	for _, name := range []string{"bash", "sh", "dirname"} {
-		target, err := exec.LookPath(name)
-		require.NoError(t, err)
-		testfs.Symlink(t, target, filepath.Join(bin, name))
+		testfs.Symlink(t, testfs.SystemTool(t, name), filepath.Join(bin, name))
 	}
 	code, _, stderr := runScriptCopy(t, assetsCheckScript, "", []string{"PATH=" + bin}, t.TempDir(), sbomFixtureTag)
 	assert.Equal(t, 1, code)

@@ -15,8 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The direct calls that differ by OS, named by what a row of the allowlist
-// records.
+// The direct calls the scan refuses. A row of the allowlist records one of
+// these values. Each differs by OS, except callLookPath and callPathByHand,
+// which find a program on the PATH of the caller.
 const (
 	callGOOSWindows = `runtime.GOOS compared with "windows"`
 	callSeparator   = "path separator compared"
@@ -28,6 +29,8 @@ const (
 	callACLRead     = "access list read"
 	callGOOSValue   = "runtime.GOOS used as a value"
 	callDotImport   = "dot import of a package with OS calls"
+	callLookPath    = "exec." + "LookPath"
+	callPathByHand  = "program looked up on PATH"
 )
 
 // testfsAdvice names, for each call, what a test uses instead.
@@ -42,6 +45,8 @@ var testfsAdvice = map[string]string{
 	callACLRead:     "use testfs.ReadACL or testfs.RequireOwnerOnly",
 	callGOOSValue:   "use testfs.OnWindows for an OS check, or add a permanent row with the reason to testfsAllowlist in test/conformance/testfsuse_test.go when the value is only text",
 	callDotImport:   "import the package by its name so that a call can be checked",
+	callLookPath:    "use testfs.LookSystem or testfs.SystemTool for a tool linked or wrapped into a directory that a child gets as its PATH; for a program only started by its path, add a permanent row with the reason to testfsAllowlist in test/conformance/testfsuse_test.go",
+	callPathByHand:  "use testfs.LookSystem or testfs.SystemTool",
 }
 
 // testfsSite is one use of a call that differs by OS. call is the group an
@@ -110,11 +115,12 @@ var testfsPackageSelectors = map[string]map[string]string{
 		"Getuid":  callGeteuid,
 	},
 	"golang.org/x/sys/windows": {"GetNamedSecurityInfo": callACLRead, "GetAce": callACLRead, "ACCESS_ALLOWED_ACE": callACLRead},
+	"os/exec":                  {"LookPath": callLookPath},
 }
 
 // testfsNoDotImports are the packages whose OS calls a dot import would hide
 // from the scan.
-var testfsNoDotImports = []string{"os", "syscall", "runtime", "path/filepath", "go/build", "golang.org/x/sys/unix", "golang.org/x/sys/windows"}
+var testfsNoDotImports = []string{"os", "syscall", "runtime", "os/exec", "path/filepath", "go/build", "golang.org/x/sys/unix", "golang.org/x/sys/windows"}
 
 // testfsUseSites parses one Go file, whatever its build tags, and returns
 // every use of a call that differs by OS, resolving each package selector
@@ -213,6 +219,116 @@ func testfsUseSites(file string, src string) ([]testfsSite, error) {
 		return callGOOSWindows, name + ` compared with "windows"`
 	}
 
+	// isCommandCall reports whether e is a call of exec.Command or
+	// exec.CommandContext; isPathRead whether e reads the variable PATH.
+	isCommandCall := func(e ast.Expr) bool {
+		call, ok := unparen(e).(*ast.CallExpr)
+		return ok && (isSelector(call.Fun, "os/exec", "Command") || isSelector(call.Fun, "os/exec", "CommandContext"))
+	}
+	isPathRead := func(e ast.Expr) bool {
+		call, ok := unparen(e).(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return false
+		}
+		if !isSelector(call.Fun, "os", "Getenv") && !isSelector(call.Fun, "os", "LookupEnv") {
+			return false
+		}
+		v, ok := literal(call.Args[0], token.STRING)
+		return ok && (v == `"PATH"` || v == "`PATH`")
+	}
+	// splitsPath reports whether the function name of the package importPath,
+	// called with argc arguments, splits its first argument: at the list
+	// separator for filepath.SplitList, at a given text for strings.Split and
+	// strings.SplitSeq.
+	splitsPath := func(importPath, name string, argc int) bool {
+		switch importPath {
+		case "path/filepath":
+			return name == "SplitList" && argc == 1
+		case "strings":
+			return (name == "Split" || name == "SplitSeq") && argc == 2
+		}
+		return false
+	}
+	// scopes has, for each function body (nil stands for the file), the names
+	// that the body assigns a command and the names that it assigns a read of
+	// PATH. A use of such a name in that body, or in a function literal inside
+	// it, counts as a use of the command or of the read; the same name in
+	// another function does not.
+	type assigned struct{ commands, pathValues map[string]bool }
+	scopes := map[ast.Node]*assigned{}
+	track := func(fns []ast.Node, names, values []ast.Expr) {
+		var scope ast.Node
+		if len(fns) > 0 {
+			scope = fns[len(fns)-1]
+		}
+		if scopes[scope] == nil {
+			scopes[scope] = &assigned{map[string]bool{}, map[string]bool{}}
+		}
+		for i, name := range names {
+			id, ok := name.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			var value ast.Expr
+			switch {
+			case len(values) == len(names):
+				value = values[i]
+			case len(values) == 1 && i == 0:
+				value = values[0]
+			default:
+				continue
+			}
+			scopes[scope].commands[id.Name] = scopes[scope].commands[id.Name] || isCommandCall(value)
+			scopes[scope].pathValues[id.Name] = scopes[scope].pathValues[id.Name] || isPathRead(value)
+		}
+	}
+	// enclosing has the function bodies around each call and selector,
+	// outermost first.
+	enclosing := map[ast.Node][]ast.Node{}
+	var stack, fns []ast.Node
+	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil {
+			top := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if len(fns) > 0 && fns[len(fns)-1] == top {
+				fns = fns[:len(fns)-1]
+			}
+			return true
+		}
+		stack = append(stack, n)
+		switch n := n.(type) {
+		case *ast.FuncDecl, *ast.FuncLit:
+			fns = append(fns, n)
+		case *ast.AssignStmt:
+			track(fns, n.Lhs, n.Rhs)
+		case *ast.ValueSpec:
+			names := make([]ast.Expr, len(n.Names))
+			for i, id := range n.Names {
+				names[i] = id
+			}
+			track(fns, names, n.Values)
+		case *ast.CallExpr, *ast.SelectorExpr:
+			enclosing[n] = slices.Clone(fns)
+		}
+		return true
+	})
+	// assignedIn reports whether the file, or a function body around n, assigns
+	// name a value of the kind that pick selects: a command or a read of PATH.
+	assignedIn := func(n ast.Node, name string, pick func(*assigned) map[string]bool) bool {
+		bodies := append([]ast.Node{nil}, enclosing[n]...)
+		return slices.ContainsFunc(bodies, func(body ast.Node) bool {
+			return scopes[body] != nil && pick(scopes[body])[name]
+		})
+	}
+	isCommandName := func(n ast.Node, e ast.Expr) bool {
+		id, ok := unparen(e).(*ast.Ident)
+		return ok && assignedIn(n, id.Name, func(a *assigned) map[string]bool { return a.commands })
+	}
+	isPathName := func(n ast.Node, e ast.Expr) bool {
+		id, ok := unparen(e).(*ast.Ident)
+		return ok && assignedIn(n, id.Name, func(a *assigned) map[string]bool { return a.pathValues })
+	}
+
 	counted := map[*ast.SelectorExpr]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -283,9 +399,21 @@ func testfsUseSites(file string, src string) ([]testfsSite, error) {
 		return true
 	})
 	ast.Inspect(f, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if p, name, ok := pkgSelector(call.Fun); ok && splitsPath(p, name, len(call.Args)) {
+				if arg := call.Args[0]; isPathRead(arg) || isPathName(call, arg) {
+					add(callPathByHand, path.Base(p)+"."+name+" of a read of PATH", call.Pos())
+				}
+			}
+		}
 		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
 			return true
+		}
+		if sel.Sel.Name == "Path" || sel.Sel.Name == "Err" {
+			if isCommandCall(sel.X) || isCommandName(sel, sel.X) {
+				add(callPathByHand, sel.Sel.Name+" of an os/exec command", sel.Pos())
+			}
 		}
 		if sel.Sel.Name == "ModTime" {
 			add(callModTime, "", sel.Pos())
@@ -417,9 +545,18 @@ func testfsFound(t *testing.T) map[testfsKey][]testfsSite {
 // TestTestsUseTheTestfsHelpers asserts a test calls the helpers of
 // internal/testfs and not the direct calls that differ by OS (an OS check,
 // os.Symlink, os.Chmod, os.Geteuid, a modification time, a path separator
-// comparison, ENOTDIR, the raw access list reads). Every use that remains is
-// a row of the allowlist with its exact count: a new use fails, and so does
-// a row that is too high.
+// comparison, ENOTDIR, the raw access list reads) or the ways to find a program
+// on the PATH of the caller, whose result can be a wrapper that searches PATH
+// again: the look-up function of os/exec (a call, a function value, an aliased
+// or dot import), the Path or Err of a command, and filepath.SplitList,
+// strings.Split or strings.SplitSeq of a read of PATH. A name that a function
+// assigns a command or a read of PATH is followed in that function. The scan
+// does not follow a command passed as a parameter, a command assigned inside
+// a function literal and read outside it, or a PATH value copied through a
+// second assignment. Go files under testdata/ are not scanned, and neither is
+// the output of command -v in a script. Every use that remains is a row of
+// the allowlist with its exact count: a new use fails, and so does a row that
+// is too high.
 func TestTestsUseTheTestfsHelpers(t *testing.T) {
 	t.Parallel()
 	problems := testfsAllowlistProblems(testfsFound(t), testfsAllowlist, func(p string) bool {
@@ -544,6 +681,16 @@ var testfsAllowlist = []testfsRow{
 	pending("test/conformance/releaseupsert_test.go", callSymlink, 1),
 	pending("test/conformance/releaseupsert_test.go", callGOOSWindows, 1),
 	pending("test/e2e/harness_test.go", callGOOSWindows, 1),
+	permanent("test/e2e/harness_test.go", callLookPath, 1, "the testscript condition \"kubectl\" only checks that kubectl is on the PATH of the caller; no tool directory is built"),
+	permanent("install/windows_harness_test.go", callLookPath, 1, "finds pwsh and powershell on a Windows machine to start them by their path; no tool directory is built"),
+	permanent("internal/cli/completions/shell_test.go", callLookPath, 1, "finds a shell to start by its path with the environment of the caller; no tool directory is built"),
+	permanent("test/conformance/linetext_test.go", callLookPath, 1, "finds sh to start by its path; the PATH of the child is an empty directory"),
+	permanent("test/conformance/errortextpaste_test.go", callLookPath, 1, "finds sh to start by its path; no tool directory is built"),
+	permanent("test/conformance/exactvaluepaste_test.go", callLookPath, 6, "finds each shell to start by its path; the PATH of the child is a directory with a stand-in rancher followed by the PATH of the caller, and the test links no tool into that directory"),
+	permanent("test/conformance/stdinpipe_test.go", callLookPath, 5, "finds each shell to start by its path; the PATH of the child is a directory with a stand-in rancher followed by the PATH of the caller, and the test links no tool into that directory"),
+	permanent("test/conformance/precommithook_test.go", callLookPath, 1, "finds bash to start by its path; the PATH of the child is a directory with a stand-in make followed by the PATH of the caller, and the test links no tool into that directory"),
+	permanent("test/conformance/actionlintignore_test.go", callLookPath, 1, "finds actionlint to start by its path; no tool directory is built"),
+	permanent("test/conformance/releasesbomscripts_test.go", callLookPath, 1, "checks that git is on the PATH of the caller before the test starts git by name; the tool directory of the file takes its tools from testfs.SystemTool"),
 }
 
 // testfsFixture wraps statements in a test file that imports the packages
@@ -552,7 +699,19 @@ func testfsFixture(imports, body string) string {
 	return "package x\n\nimport (\n" + imports + "\n)\n\nfunc f() {\n" + body + "\n}\n"
 }
 
+// A tool that reads the lines of this file as text, not through the Go parser,
+// takes a line that has the shape of a call of exec.Command or exec.LookPath
+// for that call. The checker table builds the source text of exec.Command from
+// srcCommand, and of the look-up function of os/exec from srcBareLookPath and
+// callLookPath (the last is written in two parts at the top of this file); no
+// line of this file then has that shape.
+const (
+	srcCommand      = "exec." + "Command"
+	srcBareLookPath = "Look" + "Path"
+)
+
 const testfsStdImports = `"os"
+"os/exec"
 "runtime"
 "strings"
 "slices"
@@ -579,6 +738,14 @@ func TestTestfsUseCheckerTable(t *testing.T) {
 		{"build.Default.GOOS compared with another name", testfsFixture("\"go/build\"", `_ = build.Default.GOOS == "linux"`)},
 		{"a parenthesized runtime.GOOS compared with another name", fx(`_ = (runtime.GOOS) == "darwin"`)},
 		{"a dot import of a package with no OS calls", testfsFixture(". \"strings\"", `_ = ToUpper("a")`)},
+		{"a local function named LookPath", "package x\n\nfunc " + srcBareLookPath + "(a string) {}\n\nfunc f() { " + srcBareLookPath + "(\"a\") }\n"},
+		{srcCommand + " and a mention of " + callLookPath + " in a comment and a string", fx("// " + callLookPath + "(a) is not called\n_ = " + srcCommand + "(\"a\")\n_ = \"" + callLookPath + "(\"")},
+		{"the Args of a command", fx("_ = " + srcCommand + "(\"a\").Args")},
+		{"a command in one function and an Err field of a user type in another", "package x\n\nimport \"os/exec\"\n\nfunc a() { cmd := " + srcCommand + "(\"a\"); _ = cmd }\n\nfunc b() { cmd := struct{ Err error }{}; _ = cmd.Err }\n"},
+		{"strings.Split of the variable GOPATH", fx(`_ = strings.Split(os.Getenv("GOPATH"), ":")`)},
+		{"a Path field of a user type", fx("var u struct{ Path string }\n_ = u.Path")},
+		{"SplitList of the variable GOPATH", fx(`_ = filepath.SplitList(os.Getenv("GOPATH"))`)},
+		{"SplitList of a value that is not a read of PATH", fx("p := \"a:b\"\n_ = filepath.SplitList(p)")},
 		{"an unqualified Symlink from a local package", "package x\n\nfunc f() { Symlink(\"a\", \"b\") }\n"},
 	}
 	for _, c := range accept {
@@ -638,6 +805,20 @@ func TestTestfsUseCheckerTable(t *testing.T) {
 		{"syscall.Symlink", fx(`_ = syscall.Symlink("a", "b")`), []string{callSymlink}},
 		{"unix Geteuid", testfsFixture("\"golang.org/x/sys/unix\"", `_ = unix.Geteuid()`), []string{callGeteuid}},
 		{"unix Chmod", testfsFixture("\"golang.org/x/sys/unix\"", `_ = unix.Chmod("a", 0)`), []string{callChmod}},
+		{callLookPath, fx("_, _ = " + callLookPath + "(\"a\")"), []string{callLookPath}},
+		{callLookPath + " as a value", fx("look := " + callLookPath + "\n_ = look"), []string{callLookPath}},
+		{callLookPath + " passed as an argument", fx("find(" + callLookPath + ", \"a\")"), []string{callLookPath}},
+		{"os/exec imported under another name", testfsFixture("osexec \"os/exec\"", "_, _ = osexec."+srcBareLookPath+"(\"a\")"), []string{callLookPath}},
+		{"a dot import of os/exec", testfsFixture(". \"os/exec\"", "_, _ = "+srcBareLookPath+"(\"a\")"), []string{callDotImport}},
+		{"the Path of a command", fx("_ = " + srcCommand + "(\"a\").Path"), []string{callPathByHand}},
+		{"the Err of a command with a context", fx("var ctx context.Context\n_ = " + srcCommand + "Context(ctx, \"a\").Err"), []string{callPathByHand}},
+		{"the Path of a command kept in a variable", fx("cmd := " + srcCommand + "(\"a\")\n_ = cmd.Path"), []string{callPathByHand}},
+		{"the Err of a command kept by a var declaration", fx("var cmd = " + srcCommand + "(\"a\")\n_ = cmd.Err"), []string{callPathByHand}},
+		{"strings.Split of a read of PATH", fx(`_ = strings.Split(os.Getenv("PATH"), ":")`), []string{callPathByHand}},
+		{"strings.SplitSeq of a value read from PATH", fx(`p := os.Getenv("PATH")` + "\n_ = strings.SplitSeq(p, \":\")"), []string{callPathByHand}},
+		{"the Path of a command used in a function literal inside the function that assigns it", fx("cmd := " + srcCommand + "(\"a\")\ngo func() { _ = cmd.Path }()"), []string{callPathByHand}},
+		{"SplitList of a read of PATH", fx(`_ = filepath.SplitList(os.Getenv("PATH"))`), []string{callPathByHand}},
+		{"SplitList of a value read from PATH with LookupEnv", fx(`p, _ := os.LookupEnv("PATH")` + "\n_ = filepath.SplitList(p)"), []string{callPathByHand}},
 		{"a switch with a variable case", fx("var a string\nswitch runtime.GOOS {\ncase a:\n}"), []string{callGOOSValue}},
 	}
 	for _, c := range refuse {

@@ -7,7 +7,9 @@
 // It also writes a file a test then runs, because Linux refuses to run a file
 // that a forked child still has open for writing. It also builds the
 // environment of a process a test starts, without the variables git sets for
-// its hooks.
+// its hooks. It also finds a system tool that a test links or wraps into a
+// directory it gives a child as its PATH, in a fixed list of system
+// directories and never on the PATH of the caller.
 // Tests only; no production package imports it.
 package testfs
 

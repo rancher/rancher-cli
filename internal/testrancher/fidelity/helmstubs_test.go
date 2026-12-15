@@ -10,12 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
 // curlStubScript stands in for curl. Every request is logged with what the stub
@@ -440,9 +441,9 @@ func (s *scenario) helmEnviron() []string {
 		"STUB_LOCK_DIR=" + filepath.Join(s.stateHome, communityName, "lock"),
 	}
 	if f.server != nil {
-		realCurl, err := exec.LookPath("curl")
+		realCurl, err := testfs.LookSystem("curl")
 		if err != nil {
-			s.t.Skip("curl is not installed; the rows that download through it cannot run")
+			s.t.Skipf("%v; the rows that download through it cannot run", err)
 		}
 		env = append(env, "STUB_HTTP_PREFIX="+f.server.URL, "REAL_CURL="+realCurl)
 	}

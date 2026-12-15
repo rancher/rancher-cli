@@ -263,8 +263,7 @@ func TestFaultCheckFailsWhenAwkFails(t *testing.T) {
 	testfs.SkipOnWindows(t, posixOnlyReason)
 	script, err := filepath.Abs(faultCheckScript)
 	require.NoError(t, err)
-	realAwk, err := exec.LookPath("awk")
-	require.NoError(t, err)
+	realAwk := testfs.SystemTool(t, "awk")
 
 	for _, c := range []struct{ name, failOn string }{
 		{"the awk that names the program of each fault fails", "*.log"},
@@ -289,15 +288,14 @@ func TestFaultCheckFailsWhenAwkFails(t *testing.T) {
 	}
 }
 
-// toolWrappers writes into a new directory one tiny script per tool that
-// runs the tool found now: a PATH made of this directory shows a script
-// exactly the tools it names.
+// toolWrappers writes into a new directory one small script per tool, each
+// running the tool that testfs.SystemTool finds. A PATH made of only this
+// directory gives a script exactly the tools listed in the call.
 func toolWrappers(t *testing.T, tools ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, tool := range tools {
-		found, err := exec.LookPath(tool)
-		require.NoError(t, err)
+		found := testfs.SystemTool(t, tool)
 		writeTestScript(t, filepath.Join(dir, tool), "#!/bin/sh\nexec '"+found+"' \"$@\"\n")
 	}
 	return dir
@@ -336,8 +334,7 @@ func TestFaultTraceRefusals(t *testing.T) {
 	testfs.SkipOnWindows(t, posixOnlyReason)
 	script, err := filepath.Abs(faultTraceScript)
 	require.NoError(t, err)
-	sh, err := exec.LookPath("sh")
-	require.NoError(t, err)
+	sh := testfs.SystemTool(t, "sh")
 	tools := toolWrappers(t, "uname", "awk", "dirname", "mktemp")
 
 	run := func(t *testing.T, pathDir, logDir, workDir string, args ...string) (int, string) {
@@ -479,10 +476,8 @@ func TestFaultTraceRefusals(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("the script refuses before it creates a log file")
 		}
-		realMktemp, err := exec.LookPath("mktemp")
-		require.NoError(t, err)
-		realMkdir, err := exec.LookPath("mkdir")
-		require.NoError(t, err)
+		realMktemp := testfs.SystemTool(t, "mktemp")
+		realMkdir := testfs.SystemTool(t, "mkdir")
 		tools := toolWrappers(t, "uname", "awk", "dirname")
 		writeTestScript(t, filepath.Join(tools, "mktemp"),
 			"#!/bin/sh\nf=$('"+realMktemp+"' \"$@\") || exit 1\n'"+realMkdir+"' \"$f.pkg\" || exit 1\nprintf '%s\n' \"$f\"\n")
@@ -880,9 +875,9 @@ func TestFaultTraceRefusals(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("the script refuses before it runs strace")
 		}
-		realStrace, err := exec.LookPath("strace")
+		realStrace, err := testfs.LookSystem("strace")
 		if err != nil {
-			t.Skip("strace is not installed")
+			t.Skip(err)
 		}
 		probe := exec.CommandContext(t.Context(), realStrace, "--seccomp-bpf", "-f", "-o", os.DevNull, "--", sh, "-c", "exit 0")
 		probe.Env = []string{"PATH=" + filepath.Dir(sh)}

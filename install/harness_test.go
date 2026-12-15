@@ -355,14 +355,15 @@ var baseTools = []string{"sh", "curl", "uname", "mktemp", "chmod", "ln",
 	"readlink", "grep", "awk", "tr", "mv", "cp", "rm", "rmdir", "mkdir",
 	"date", "sleep", "cat", "sha256sum", "shasum", "dirname", "basename", "id"}
 
-// toolPath builds a PATH dir symlinking exactly the named tools (resolved
-// from the host PATH; missing hosts' tools are skipped), so the presence or
-// absence of optional tools is deterministic regardless of the host.
+// toolPath builds a PATH directory of symlinks to exactly the named tools, each
+// found in the fixed system directories of testfs.LookSystem (a tool that none
+// of those directories has is skipped). Which of the optional tools are linked
+// depends only on those directories, whatever the PATH of the host.
 func toolPath(t *testing.T, tools ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, tool := range tools {
-		if p, err := exec.LookPath(tool); err == nil {
+		if p, err := testfs.LookSystem(tool); err == nil {
 			require.NoError(t, os.Symlink(p, filepath.Join(dir, tool)))
 		}
 	}
@@ -559,8 +560,7 @@ func envTmpDir(dir string) []string { return []string{"TMPDIR=" + dir} }
 // env carries REAL_MV and must be passed to runInstall.
 func mvWithoutNoFollow(t *testing.T) (string, []string) {
 	t.Helper()
-	realMv, err := exec.LookPath("mv")
-	require.NoError(t, err)
+	realMv := testfs.SystemTool(t, "mv")
 	dir := t.TempDir()
 	script := "#!/bin/sh\ncase \"${1:-}\" in\n  -T|-h) exit 1 ;;\nesac\nexec \"$REAL_MV\" \"$@\"\n"
 	testfs.WriteExecutable(t, filepath.Join(dir, "mv"), []byte(script))
@@ -592,8 +592,7 @@ func ghStub(t *testing.T, script string) string {
 // RANCHER_TEST_REAL_CURL) that wire them up.
 func recordingCurlWrapper(t *testing.T) (dir, argvLog string, env []string) {
 	t.Helper()
-	realCurl, err := exec.LookPath("curl")
-	require.NoError(t, err)
+	realCurl := testfs.SystemTool(t, "curl")
 	dir = filepath.Join(t.TempDir(), "with space")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	argvLog = filepath.Join(dir, "argv.log")
@@ -615,8 +614,7 @@ func recordingCurlWrapper(t *testing.T) (dir, argvLog string, env []string) {
 // gives 000). Returns the dir and the env slice that names the real curl.
 func curlFailingReleaseTag(t *testing.T) (dir string, env []string) {
 	t.Helper()
-	realCurl, err := exec.LookPath("curl")
-	require.NoError(t, err)
+	realCurl := testfs.SystemTool(t, "curl")
 	dir = t.TempDir()
 	wrapper := "#!/bin/sh\n" +
 		"for a in \"$@\"; do\n" +

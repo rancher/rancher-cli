@@ -2,7 +2,6 @@ package install_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -49,8 +48,7 @@ func recordingGh(t *testing.T) (dir, callLog string) {
 // and then runs the real curl (RANCHER_TEST_REAL_CURL).
 func busRecordingCurl(t *testing.T) (dir string, env []string, busLog string) {
 	t.Helper()
-	realCurl, err := exec.LookPath("curl")
-	require.NoError(t, err)
+	realCurl := testfs.SystemTool(t, "curl")
 	dir = t.TempDir()
 	busLog = filepath.Join(t.TempDir(), "curl-bus")
 	script := "#!/bin/sh\n" +
@@ -69,8 +67,7 @@ func busRecordingCurl(t *testing.T) (dir string, env []string, busLog string) {
 // install under a fake kernel name runs on any host.
 func mvForFakeKernel(t *testing.T) (dir string, env []string) {
 	t.Helper()
-	realMv, err := exec.LookPath("mv")
-	require.NoError(t, err)
+	realMv := testfs.SystemTool(t, "mv")
 	flag := "-T"
 	if runtime.GOOS == "darwin" {
 		flag = "-h"
@@ -149,8 +146,7 @@ func runBusInstall(t *testing.T, r busRun) busResult {
 	binLog := filepath.Join(t.TempDir(), "bin-bus")
 	spaceDir := filepath.Join(t.TempDir(), "with space")
 	require.NoError(t, os.MkdirAll(spaceDir, 0o755))
-	realMktemp, err := exec.LookPath("mktemp")
-	require.NoError(t, err)
+	realMktemp := testfs.SystemTool(t, "mktemp")
 	mktempDir := t.TempDir()
 	testfs.WriteExecutable(t, filepath.Join(mktempDir, "mktemp"), []byte("#!/bin/sh\n"+
 		"if [ \"$#\" = 1 ] && [ \"$1\" = -d ]; then exec \"$RANCHER_TEST_REAL_MKTEMP\" -d \"$RANCHER_TEST_SPACE_DIR/tmp.XXXXXX\"; fi\n"+

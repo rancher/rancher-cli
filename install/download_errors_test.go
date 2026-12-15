@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -445,11 +444,9 @@ func TestDownloadRetryAppliesToPreAndLeavesDryRunAlone(t *testing.T) {
 	asset := dlAssets()[0]
 	t.Run("Pre", func(t *testing.T) {
 		t.Parallel()
-		if _, err := exec.LookPath("jq"); err != nil {
-			cmd := exec.Command("python3", "-c", "pass")
-			cmd.Env = testfs.EnvWithoutGit()
-			if err := cmd.Run(); err != nil {
-				t.Skip("--pre needs jq or python3 on the host")
+		if _, err := testfs.LookSystem("jq"); err != nil {
+			if _, err := testfs.LookSystem("python3"); err != nil {
+				t.Skip("--pre needs jq or python3 in a system directory")
 			}
 		}
 		d := runDownloadInstall(t, dlRoutes[0], dlOpts{extraEnv: withParser(t)}, func(s *stub) {

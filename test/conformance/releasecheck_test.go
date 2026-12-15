@@ -121,7 +121,7 @@ func checkTools(t *testing.T) (dir, bash string) {
 	testfs.SkipOnWindows(t, posixOnlyReason)
 	dir = t.TempDir()
 	for _, name := range []string{"bash", "sh", "jq", "unzip", "cmp", "diff", "mktemp", "rm", "grep", "cat"} {
-		target, err := exec.LookPath(name)
+		target, err := testfs.LookSystem(name)
 		if err != nil {
 			if os.Getenv("CI") != "" {
 				t.Fatalf("CI is set: a missing %s fails instead of skipping: %v", name, err)

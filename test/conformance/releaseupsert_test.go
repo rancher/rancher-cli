@@ -55,7 +55,7 @@ func upsertTools(t *testing.T) (dir, sh string) {
 	if runtime.GOOS == "windows" {
 		t.Skip(posixOnlyReason)
 	}
-	if _, err := exec.LookPath("jq"); err != nil {
+	if _, err := testfs.LookSystem("jq"); err != nil {
 		if os.Getenv("CI") != "" {
 			t.Fatalf("CI is set: a missing jq fails instead of skipping: %v", err)
 		}
@@ -63,8 +63,7 @@ func upsertTools(t *testing.T) (dir, sh string) {
 	}
 	dir = t.TempDir()
 	for _, name := range []string{"sh", "awk", "grep", "wc", "jq"} {
-		target, err := exec.LookPath(name)
-		require.NoError(t, err, name)
+		target := testfs.SystemTool(t, name)
 		if name == "sh" {
 			sh = target
 		}

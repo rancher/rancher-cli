@@ -385,7 +385,7 @@ func reuseTools(t *testing.T) (dir, bash string) {
 	testfs.SkipOnWindows(t, posixOnlyReason)
 	dir = t.TempDir()
 	for _, name := range []string{"bash", "jq", "date", "cat"} {
-		target, err := exec.LookPath(name)
+		target, err := testfs.LookSystem(name)
 		if err != nil {
 			if os.Getenv("CI") != "" {
 				t.Fatalf("CI is set: a missing %s fails instead of skipping: %v", name, err)
@@ -399,7 +399,7 @@ func reuseTools(t *testing.T) (dir, bash string) {
 		testfs.Symlink(t, target, filepath.Join(dir, name))
 	}
 	testfs.WriteExecutable(t, filepath.Join(dir, "gh"), []byte(reuseStubGH))
-	if real, err := exec.LookPath("timeout"); err == nil {
+	if real, err := testfs.LookSystem("timeout"); err == nil {
 		testfs.Symlink(t, real, filepath.Join(dir, "timeout"))
 	} else {
 		testfs.WriteExecutable(t, filepath.Join(dir, "timeout"), []byte(reuseStubTimeout))
