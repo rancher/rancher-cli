@@ -27,6 +27,8 @@ const (
 	oidcClientPath       = "/k8s/clusters/local/apis/management.cattle.io/v3/oidcclients/my-client"
 	provDefaultPath      = "/v1/provisioning.cattle.io.clusters/fleet-default"
 	provTeamPath         = "/v1/provisioning.cattle.io.clusters/team-a"
+	snapDefaultPath      = "/v1/rke.cattle.io.etcdsnapshots/fleet-default"
+	snapTeamPath         = "/v1/rke.cattle.io.etcdsnapshots/team-a"
 	provProdPath         = "/k8s/clusters/local/apis/provisioning.cattle.io/v1/namespaces/fleet-default/clusters/prod"
 	downNamespacesPath   = "/k8s/clusters/c-aaa11/api/v1/namespaces"
 	downTeamNamespaces   = "/k8s/clusters/c-ddd44/api/v1/namespaces"

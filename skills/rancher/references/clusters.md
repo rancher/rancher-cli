@@ -214,8 +214,9 @@ upgrade goes on; wait again by running the same command with the same version.
   then run it with `--apply --yes`; the command waits until Rancher reports the
   snapshot taken and lists the cluster's snapshots. Take a snapshot before an
   upgrade or another change that is hard to undo. It refuses while another
-  operation is in progress on the cluster (try again after the operation ends;
-  the error for a restore in progress is not retryable) and while the cluster is
+  operation is in progress on the cluster (the hint is the command that waits for
+  the operation, or for a restore in progress the command that previews it; the
+  error for a restore in progress is not retryable) and while the cluster is
   not ready. If you run it
   again while its own snapshot is in progress, it changes nothing and waits for
   that snapshot. `--wait=false` returns once the server accepts the request. It
@@ -234,9 +235,10 @@ upgrade goes on; wait again by running the same command with the same version.
   this cluster taken after the cluster was created and that the snapshot offers the
   restore mode; without `--restore-mode` it writes the Rancher UI's default for the
   snapshot, which the preview states. It waits until Rancher reports the restore
-  finished, refuses while another operation is in progress on the cluster (try
-  again after the operation ends; the error for a restore in progress is not
-  retryable) and while the cluster is not ready, and refuses an imported
+  finished, refuses while another operation is in progress on the cluster (the hint
+  is the command that waits for the operation, or for a restore in progress the
+  command that previews it; the error for a restore in progress is not retryable)
+  and while the cluster is not ready, and refuses an imported
   cluster: restoring one is a manifest of the kind `etcd-snapshot-restore`. If you
   run it with `--apply --yes` again with the same snapshot while its restore is in
   progress, it changes nothing and waits for that restore; once that restore has
@@ -244,3 +246,32 @@ upgrade goes on; wait again by running the same command with the same version.
   progress, run the command with `--dry-run` (it is the hint of the refusal and of the
   timeout error): it sends no write. Never run `--apply --yes`
   again only to wait; run it only when the preview says the restore is in progress.
+- `rancher cluster rotate-certificates <cluster>` rotates the certificates of a
+  cluster that Rancher provisions with RKE2 or K3s: every service, or the services
+  given with `--service` (repeat the flag; the values depend on RKE2 or K3s and tab
+  completion offers them). Always preview it first with `--dry-run`, then run it with
+  `--apply --yes` only when the user asked for the rotation. Rancher rotates one node
+  at a time: it stops RKE2 or K3s on each etcd and control plane node while that
+  node's certificates rotate, and pauses changes to the cluster's machines until
+  the last node is done; a rotation cannot be undone. The command waits until
+  Rancher reports the rotation done and refuses while another operation is in
+  progress on the cluster (retryable; the hint is the command that waits for the
+  operation) and while the cluster is not ready. Run it again with the same
+  services while its own rotation is in progress and it changes nothing and
+  waits for that rotation. It refuses an imported cluster: a rotation of one is
+  a manifest of the kind `certificate-rotation`.
+- `rancher cluster rotate-encryption-keys <cluster>` rotates the secrets encryption
+  key of a cluster that Rancher provisions with RKE2 or K3s. Take an etcd snapshot
+  first (`cluster save-etcd-snapshot`): the command refuses a cluster with no etcd
+  snapshot, and a snapshot a day old or more draws a warning, because Rancher asks for
+  an etcd restore when a key rotation fails and everything changed after the newest
+  snapshot is lost then. Preview it with `--dry-run`, then run it with
+  `--apply --yes` only when the user asked for the rotation. Rancher restarts the
+  Kubernetes server on each etcd and control plane node, one node at a time, after each
+  of the Prepare, Rotate and Reencrypt phases, and a rotation cannot be undone.
+  The command waits until Rancher reports the rotation done (the phase `Done`;
+  the phase `Failed` ends the wait with an error), refuses while another
+  operation is in progress on the cluster (retryable; the hint is the command
+  that waits for the operation) and while the cluster is not ready, and refuses
+  an imported cluster: a rotation of one is a manifest of the kind
+  `encryption-key-rotation`.

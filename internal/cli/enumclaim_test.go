@@ -23,6 +23,7 @@ type liveEnumClaim struct {
 // enum.
 var liveEnumClaims = []liveEnumClaim{
 	{"cluster restore-etcd-snapshot", "restore-mode", "the modes offered depend on the snapshot: Rancher's restore-mode annotation and the snapshot's metadata"},
+	{"cluster rotate-certificates", "service", "the services offered depend on the cluster's distribution: RKE2 or K3s"},
 }
 
 func isLiveEnumClaim(command, flag string) bool {

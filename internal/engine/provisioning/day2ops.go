@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
@@ -40,17 +41,34 @@ const (
 type day2Operation struct {
 	// kind is the operation as the refusals name it.
 	kind clusterops.OperationKind
-	// field is the field of spec.rkeConfig that requests the operation and
-	// the field of the RKEControlPlane's status that copies the request.
+	// field is the field of spec.rkeConfig that requests the operation and,
+	// unless generationField says otherwise, the field of the
+	// RKEControlPlane's status that copies the request.
 	field string
 	// phaseField is the field of the RKEControlPlane's status that has the
-	// phase.
+	// phase, "" for an operation with none: it is done once the status copy
+	// has the generation written.
 	phaseField string
+	// generationField is the field of the RKEControlPlane's status that is the
+	// generation of the request, a number, "" when the generation is the
+	// generation key of the status copy.
+	generationField string
 	// doneAt is the phase that says Rancher finished the operation.
 	doneAt string
 	// requested and done are the verbs of the result text: "etcd snapshot
 	// requested" and "etcd snapshot taken".
 	requested, done string
+}
+
+// statusGeneration is the generation of the request in the status of an
+// RKEControlPlane, and whether the status has one.
+func (op day2Operation) statusGeneration(controlPlane map[string]any) (int64, bool) {
+	path := []string{"status", op.field, "generation"}
+	if op.generationField != "" {
+		path = []string{"status", op.generationField}
+	}
+	v, found, _ := unstructured.NestedFieldNoCopy(controlPlane, path...)
+	return numberOf(v), found
 }
 
 // day2Target is what a Plan read about the cluster before it builds the
@@ -117,18 +135,27 @@ func notReadyError(name, condType, status, message string) *clierr.Error {
 // day2Match says which running operation of the command's own kind a run
 // waits for. The zero value matches any operation of the kind; a restore
 // matches only a running restore of the same etcd snapshot and, when the run
-// types a restore mode, the same mode.
+// types a restore mode, the same mode; a certificate rotation matches only a
+// running one of the same set of services.
 type day2Match struct {
 	// snapshot is the name of the etcd snapshot object a restore names.
 	snapshot string
 	// mode is the restore mode typed, "" when none was.
 	mode string
+	// certificates is true for a certificate rotation, which matches by
+	// services; services are the ones typed, none for every service.
+	certificates bool
+	services     []string
 }
 
 // matches reports whether a running operation is the request of this run.
 func (m day2Match) matches(kind clusterops.OperationKind, running clusterops.Operation) bool {
 	if running.Kind != kind {
 		return false
+	}
+	if m.certificates {
+		got, ok := runningServices(running)
+		return ok && sameServiceSet(m.services, got)
 	}
 	if kind != clusterops.OperationRestore {
 		return true
@@ -137,6 +164,31 @@ func (m day2Match) matches(kind clusterops.OperationKind, running clusterops.Ope
 		return false
 	}
 	return m.mode == "" || runningRestoreMode(running) == m.mode
+}
+
+// runningServices are the services of a running certificate rotation: absent,
+// null and an empty list are every service. It reports false when a value of
+// the list is not a string.
+func runningServices(running clusterops.Operation) ([]string, bool) {
+	entries, _ := running.Request["services"].([]any)
+	services := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		s, ok := entry.(string)
+		if !ok {
+			return nil, false
+		}
+		services = append(services, s)
+	}
+	return services, true
+}
+
+// sameServiceSet reports whether two lists of services name the same set; an
+// empty list is every service.
+func sameServiceSet(a, b []string) bool {
+	as, bs := slices.Clone(a), slices.Clone(b)
+	slices.Sort(as)
+	slices.Sort(bs)
+	return slices.Equal(slices.Compact(as), slices.Compact(bs))
 }
 
 // runningRestoreMode is the restore mode of a running restore as Rancher reads
@@ -230,11 +282,10 @@ func restoresVersion(running clusterops.Operation) bool {
 // copy of the RKEControlPlane, an absent one counting as 0. With no readable
 // RKEControlPlane it is the request's plus one.
 func (t *day2Target) nextGeneration(op day2Operation) int64 {
-	v, _, _ := unstructured.NestedFieldNoCopy(t.prov.Object, "spec", "rkeConfig", op.field, "generation")
-	generation := numberOf(v)
+	generation := t.requestedGeneration(op)
 	if t.controlPlane != nil {
-		v, _, _ = unstructured.NestedFieldNoCopy(t.controlPlane.Object, "status", op.field, "generation")
-		generation = max(generation, numberOf(v))
+		seen, _ := op.statusGeneration(t.controlPlane.Object)
+		generation = max(generation, seen)
 	}
 	return generation + 1
 }
@@ -257,6 +308,9 @@ type day2Plan struct {
 	// restore mode the run typed, "" when none was; both are empty for the
 	// other operations.
 	snapshot, mode string
+	// services are the services of a certificate rotation as typed, in
+	// order, none for every service.
+	services []string
 	// data are the keys a restore adds to the result's data, and done the text
 	// of the finished operation; set by the Plan, empty for the save.
 	data map[string]any
@@ -310,16 +364,22 @@ func (p *day2Plan) reportAfterDone(ctx context.Context, data map[string]any) []s
 // waitingRunWarning is the warning of a run while the operation is already in
 // progress.
 func (p *day2Plan) waitingRunWarning() string {
-	phase := p.target.phase
-	if phase == "" {
-		phase = notStartedPhase
-	}
-	article := operationArticle(p.op.kind)
 	tail := "the command waits for it"
 	if !p.wait.On {
 		tail = "the command does not wait for it"
 	}
-	return fmt.Sprintf("%s %s of cluster %s is in progress (phase %s): nothing changes; %s", article, p.op.kind, p.target.name, phase, tail)
+	if p.op.phaseField == "" {
+		state := ""
+		if message := p.target.running.ReadyMessage; message != "" {
+			state = " (" + message + ")"
+		}
+		return fmt.Sprintf("%s %s of cluster %s is in progress%s: nothing changes; %s", operationArticle(p.op.kind), p.op.kind, p.target.name, state, tail)
+	}
+	phase := p.target.phase
+	if phase == "" {
+		phase = notStartedPhase
+	}
+	return fmt.Sprintf("%s %s of cluster %s is in progress (phase %s): nothing changes; %s", operationArticle(p.op.kind), p.op.kind, p.target.name, phase, tail)
 }
 
 // recovery is the command that previews the same request again.
@@ -329,6 +389,10 @@ func (p *day2Plan) recovery() clierr.Command {
 		return saveEtcdSnapshotRecovery(p.target.name, p.target.ns)
 	case clusterops.OperationRestore:
 		return restoreEtcdSnapshotRecovery(p.target.name, p.target.ns, p.snapshot, p.mode)
+	case clusterops.OperationCertificateRotation:
+		return rotateCertificatesRecovery(p.target.name, p.target.ns, p.services)
+	case clusterops.OperationEncryptionKeyRotation:
+		return rotateEncryptionKeysRecovery(p.target.name, p.target.ns)
 	}
 	panic("day2 operation " + string(p.op.kind) + " has no recovery command")
 }
@@ -389,7 +453,9 @@ func (p *day2Plan) wrap(exec runtime.ExecuteFunc) runtime.ExecuteFunc {
 			return set(requested, fmt.Sprintf("your access to the RKEControlPlane of cluster %s ended after the %s request; the %s was requested and not confirmed", t.name, p.op.kind, p.op.kind)), nil
 		}
 		data["waited"] = true
-		data["phase"] = end.phase
+		if p.op.phaseField != "" {
+			data["phase"] = end.phase
+		}
 		warnings := p.reportAfterDone(ctx, data)
 		doneText := p.op.done
 		if p.done != "" {
@@ -407,11 +473,12 @@ func (p *day2Plan) wrap(exec runtime.ExecuteFunc) runtime.ExecuteFunc {
 
 // waitDone waits until Rancher reports the operation done: the status copy of
 // the request equals the generation written and the phase is the operation's
-// done phase. A phase Failed with that copy ends the wait with an error. The
-// phase of an earlier generation does not end the wait. A status copy of a
-// later generation than the one written means another write replaced the
-// request: Rancher runs the later one and may never run this one. The wait then
-// ends with an error at once.
+// done phase. An operation with no phase field is done once the status
+// generation equals the one written, and never fails. A phase Failed with that
+// copy ends the wait with an error. The phase of an earlier generation does not
+// end the wait. A status copy of a later generation than the one written means
+// another write replaced the request: Rancher runs the later one and may never
+// run this one. The wait then ends with an error at once.
 func (p *day2Plan) waitDone(ctx context.Context) (day2End, error) {
 	t := p.target
 	var end day2End
@@ -426,19 +493,22 @@ func (p *day2Plan) waitDone(ctx context.Context) (day2End, error) {
 		Interval:    clusterWaitInterval,
 		SpacingFrom: engine.SpacingFromReturn,
 		Observe: func(_ context.Context, obj *unstructured.Unstructured, _ engine.WaitSource) (engine.WaitOutcome, error) {
-			end.phase, _, _ = unstructured.NestedString(obj.Object, "status", p.op.phaseField)
-			request, found, _ := unstructured.NestedMap(obj.Object, "status", p.op.field)
+			if p.op.phaseField != "" {
+				end.phase, _, _ = unstructured.NestedString(obj.Object, "status", p.op.phaseField)
+			}
+			seen, found := p.op.statusGeneration(obj.Object)
 			if !found {
 				return engine.WaitContinue, nil
 			}
-			generation, _, _ := unstructured.NestedFieldNoCopy(request, "generation")
-			seen := numberOf(generation)
 			if seen > p.generation {
 				return engine.WaitContinue, failed(fmt.Sprintf("%s: Rancher reports generation %d of the request, later than generation %d, which this run waits for; last state: %s; the %s this run asked for may not have been taken",
 					subject, seen, p.generation, p.lastState(obj), p.op.kind))
 			}
 			if seen != p.generation {
 				return engine.WaitContinue, nil
+			}
+			if p.op.phaseField == "" {
+				return engine.WaitDone, nil
 			}
 			switch end.phase {
 			case p.op.doneAt:
@@ -497,10 +567,19 @@ func (p *day2Plan) waitDone(ctx context.Context) (day2End, error) {
 }
 
 // lastState is the last state the wait saw: the phase and the message of the
-// RKEControlPlane's Ready condition.
+// RKEControlPlane's Ready condition. For an operation with no phase field it is
+// the generation Rancher reports, the one this run waits for and the message.
 func (p *day2Plan) lastState(obj *unstructured.Unstructured) string {
 	if obj == nil {
 		return "no state seen yet"
+	}
+	if p.op.phaseField == "" {
+		seen, _ := p.op.statusGeneration(obj.Object)
+		state := fmt.Sprintf("Rancher reports %s generation %d; this run waits for generation %d", p.op.kind, seen, p.generation)
+		if _, message := readyCondition(obj); message != "" {
+			state += ", " + message
+		}
+		return state
 	}
 	phase, _, _ := unstructured.NestedString(obj.Object, p.statusPath()...)
 	if phase == "" {

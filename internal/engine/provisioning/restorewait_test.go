@@ -263,8 +263,8 @@ func TestRestoreRefusesAnotherRunningOperation(t *testing.T) {
 		hint    string
 	}{
 		{"snapshot", map[string]any{"etcdSnapshotCreate": gen(2)}, map[string]any{}, "an etcd snapshot", snapshotCmd},
-		{"certificate rotation", map[string]any{"rotateCertificates": gen(2)}, map[string]any{"certificateRotationGeneration": int64(1)}, "a certificate rotation", ""},
-		{"encryption key rotation", map[string]any{"rotateEncryptionKeys": gen(1)}, map[string]any{}, "an encryption key rotation", ""},
+		{"certificate rotation", map[string]any{"rotateCertificates": gen(2)}, map[string]any{"certificateRotationGeneration": int64(1)}, "a certificate rotation", rotateCertificatesRecovery("prod", "fleet-default", nil).Field()},
+		{"encryption key rotation", map[string]any{"rotateEncryptionKeys": gen(1)}, map[string]any{}, "an encryption key rotation", rotateEncryptionKeysRecovery("prod", "fleet-default").Field()},
 		{"upgrade", map[string]any{}, map[string]any{"appliedSpec": map[string]any{"kubernetesVersion": "v1.30.4+rke2r1"}}, "a Kubernetes upgrade", clierr.NewCommand("cluster upgrade").Arg("prod").FlagValue("--k8s-version", "v1.31.4+rke2r1").Flag("--dry-run").Field()},
 		{"restore of another snapshot", map[string]any{"etcdSnapshotRestore": restoreRequestOf("s0", 1, "all")}, map[string]any{}, "an etcd snapshot restore",
 			clierr.NewCommand("cluster restore-etcd-snapshot").Arg("prod").FlagValue("--snapshot", "s0").FlagValue("--restore-mode", "all").Flag("--dry-run").Field()},

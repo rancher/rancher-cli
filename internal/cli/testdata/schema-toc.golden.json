@@ -1,6 +1,6 @@
 {
   "cliVersion": "golden",
-  "commandCount": 277,
+  "commandCount": 279,
   "commonViewHint": "rancher schema --common",
   "effectSchema": {
     "actions": [
@@ -155,8 +155,8 @@
       "prime": true
     },
     {
-      "commandCount": 9,
-      "desc": "Scale a machine pool, manage cluster-autoscaler settings, upgrade the Kubernetes version of a cluster, set its upgrade strategy, take an etcd snapshot or restore a cluster from one; to create or delete a provisioning cluster use `rancher create cluster` and `rancher delete provisioning-cluster`, and to read one use `rancher get provisioning-cluster`.",
+      "commandCount": 11,
+      "desc": "Scale a machine pool, manage cluster-autoscaler settings, upgrade the Kubernetes version of a cluster, set its upgrade strategy, take an etcd snapshot, restore a cluster from one, or rotate its certificates or encryption keys; to create or delete a provisioning cluster use `rancher create cluster` and `rancher delete provisioning-cluster`, and to read one use `rancher get provisioning-cluster`.",
       "name": "cluster"
     },
     {

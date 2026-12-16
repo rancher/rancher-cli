@@ -209,7 +209,7 @@ top-level noun that changes server state, and when this table differs from the t
 |---|---|
 | `create`, `get`, `patch`, `delete` | create, read, change, delete an object of a kind |
 | `inspect` | show one object with its events and related objects |
-| `add-<x>`, `remove-<x>`, `rotate-<x>` | add, remove or regenerate one item of a set on one object (a project's namespaces, an OIDC client's secrets) |
+| `add-<x>`, `remove-<x>`, `rotate-<x>` | add, remove or regenerate items of a set on one object (a project's namespaces, an OIDC client's secrets, a cluster's certificates or encryption keys) |
 | `install`, `upgrade`, `uninstall` | Helm's words, for apps, extensions and skills |
 | `grant`, `revoke` | create or delete Rancher role bindings |
 | a Rancher action word | one Rancher action on one object, named as the Rancher UI or API names it; the test lists these commands |

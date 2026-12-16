@@ -1,0 +1,22 @@
+{"line":["cluster","rotate-certificates","--service","v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"service":["v"]},"exit":0}
+{"line":["cluster","rotate-certificates","--service=v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"service":["v"]},"exit":0}
+{"line":["cluster","rotate-certificates","-service","v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"service":["v"]},"exit":0}
+{"line":["cluster","rotate-certificates","--service"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --service; pass --help for usage","  hint: rancher schema"]}
+{"line":["cluster","rotate-certificates","--namespace","v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"namespace":"v"},"exit":0}
+{"line":["cluster","rotate-certificates","--namespace=v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"namespace":"v"},"exit":0}
+{"line":["cluster","rotate-certificates","-n","v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"namespace":"v"},"exit":0}
+{"line":["cluster","rotate-certificates","--wait"],"kind":"runs","command":"cluster rotate-certificates","flags":{"wait":true},"exit":0}
+{"line":["cluster","rotate-certificates","--wait="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["cluster","rotate-certificates","--wait=false"],"kind":"runs","command":"cluster rotate-certificates","flags":{"wait":false},"exit":0}
+{"line":["cluster","rotate-certificates","--wait= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["cluster","rotate-certificates","-wait"],"kind":"runs","command":"cluster rotate-certificates","flags":{"wait":true},"exit":0}
+{"line":["cluster","rotate-certificates","--timeout","v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"timeout":"v"},"exit":0}
+{"line":["cluster","rotate-certificates","--timeout=v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"timeout":"v"},"exit":0}
+{"line":["cluster","rotate-certificates","-timeout","v"],"kind":"runs","command":"cluster rotate-certificates","flags":{"timeout":"v"},"exit":0}
+{"line":["cluster","rotate-certificates"],"kind":"runs","command":"cluster rotate-certificates","exit":0}
+{"line":["cluster","rotate-certificates","--help"],"kind":"help","command":"cluster rotate-certificates","exit":0,"helpPath":"cluster-rotate-certificates.txt"}
+{"line":["cluster","rotate-certificates","x"],"kind":"runs","command":"cluster rotate-certificates","args":["x"],"exit":0}
+{"line":["cluster","rotate-certificates","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}
+{"line":["cluster","rotate-certificates","--service","a,b"],"kind":"runs","command":"cluster rotate-certificates","flags":{"service":["a,b"]},"exit":0}
+{"line":["cluster","rotate-certificates","--service","a,b","--service","c"],"kind":"runs","command":"cluster rotate-certificates","flags":{"service":["a,b","c"]},"exit":0}
+{"line":["cluster","rotate-certificates","--service=a","--service","b"],"kind":"runs","command":"cluster rotate-certificates","flags":{"service":["a","b"]},"exit":0}

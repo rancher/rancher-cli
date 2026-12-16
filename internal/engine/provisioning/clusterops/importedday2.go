@@ -30,10 +30,12 @@ func CommandDistribution(managementCluster map[string]any) string {
 }
 
 // CertificateServices are the services of a cluster whose certificates a
-// certificate rotation can name, in the order the Rancher UI lists them, for an
-// imported cluster of the distribution (rke2 or k3s; any other value is read as
-// rke2, as DistroName does): the services every cluster has, the controller and
-// server service of the distribution, and supervisor.
+// certificate rotation can name, for an imported cluster of the distribution
+// (rke2 or k3s; any other value is read as rke2, as DistroName does): the
+// services every cluster has, the controller and server service of the
+// distribution, and supervisor, in that fixed order. The Rancher UI v2.16.0
+// lists the services in alphabetical order, the order of
+// ProvisionedCertificateServices, which has no supervisor.
 func CertificateServices(distro string) []string {
 	services := []string{"admin", "api-server", "controller-manager", "scheduler", "cloud-controller", "etcd", "auth-proxy", "kubelet", "kube-proxy"}
 	if distro == distroK3s {

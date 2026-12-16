@@ -1,0 +1,115 @@
+env RANCHER_CLI_URL=$TEST_RANCHER_URL
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+
+# Seed two custom clusters (an empty rkeConfig) and their RKEControlPlanes, and
+# one etcd snapshot object of the first cluster. The harness runs no
+# controllers: the status writes below stand in for Rancher's. The Steve API of
+# the harness serves only its own management clusters; it refuses the read of
+# the cluster's management Cluster that checks readiness, and the command warns
+# that it skipped the check. provisioningcluster is Sensitive: every write
+# needs --yes.
+exec rancher create resource -f keys-cluster.yaml --apply --yes
+exec rancher create resource -f keys-bare-cluster.yaml --apply --yes
+flipstatus local provisioning.cattle.io/v1/clusters fleet-default e2e-keys {"clusterName":"c-m-keys1"}
+flipstatus local provisioning.cattle.io/v1/clusters fleet-default e2e-keys-bare {"clusterName":"c-m-keys2"}
+seedobj rke.cattle.io/v1/rkecontrolplanes fleet-default keys-plane.yaml
+seedobj rke.cattle.io/v1/rkecontrolplanes fleet-default keys-bare-plane.yaml
+seedobj rke.cattle.io/v1/etcdsnapshots fleet-default keys-snapshot.yaml
+
+# the preview: a server-side dry-run, not reversible, with the one field in
+# the diff; the snapshot is old, and a warning says so.
+exec rancher cluster rotate-encryption-keys e2e-keys --dry-run -o json
+jsonquery stdout data.reversible false
+jsonquery stdout data.previewSource serverDryRun
+jsonquery stdout 'data.diff.#' 1
+jsonquery stdout 'data.diff.0.path' /spec/rkeConfig/rotateEncryptionKeys
+jsonquery stdout 'warnings.#(%"cannot read the management cluster of cluster e2e-keys *")#|#' 1
+
+# a cluster with no etcd snapshot is refused, with the command that takes
+# one as the hint.
+! exec rancher cluster rotate-encryption-keys e2e-keys-bare --dry-run
+stderr 'error \(GENERIC\):'
+stderr 'cluster e2e-keys-bare has no etcd snapshot; take one and rotate the keys once it has completed'
+stderr 'save-etcd-snapshot ''e2e-keys-bare'' --dry-run'
+
+# an apply without --yes is refused, and nothing is written.
+! exec rancher cluster rotate-encryption-keys e2e-keys --apply
+stderr 'error \(CONFIRMATION_REQUIRED\):'
+exec rancher get provisioning-cluster e2e-keys -o json
+! stdout rotateEncryptionKeys
+
+# the run that waits: Rancher copies the request into the status of the
+# RKEControlPlane and ends the phase at Done once the write is in.
+exec rancher cluster rotate-encryption-keys e2e-keys --apply --yes --timeout 2m -o json &keyscmd&
+waitobj provisioning.cattle.io/v1/clusters fleet-default e2e-keys spec.rkeConfig.rotateEncryptionKeys.generation
+waitwatchopen e2e-keys
+flipstatus local rke.cattle.io/v1/rkecontrolplanes fleet-default e2e-keys {"rotateEncryptionKeys":{"generation":1},"rotateEncryptionKeysPhase":"Done"}
+wait keyscmd
+jsonquery stdout data.waited true
+jsonquery stdout data.written true
+jsonquery stdout data.generation 1
+jsonquery stdout data.phase Done
+
+# with --wait=false the command returns once the server accepts the request;
+# it writes the next generation, 2.
+exec rancher cluster rotate-encryption-keys e2e-keys --apply --yes --wait=false
+stdout 'cluster/e2e-keys encryption key rotation requested'
+exec rancher get provisioning-cluster e2e-keys -o json
+jsonquery stdout data.spec.rkeConfig.rotateEncryptionKeys.generation 2
+
+# generation 2 is now in progress: running the command again changes nothing.
+exec rancher cluster rotate-encryption-keys e2e-keys --apply --yes --wait=false
+stdout 'cluster/e2e-keys changed nothing; the encryption key rotation already requested is in progress'
+
+# a flag error is refused before any request.
+! exec rancher cluster rotate-encryption-keys e2e-keys --wait=false --timeout 5m
+stderr 'error \(VALIDATION\):'
+stderr 'conflicts with --timeout'
+
+-- keys-cluster.yaml --
+apiVersion: provisioning.cattle.io/v1
+kind: Cluster
+metadata:
+  name: e2e-keys
+  namespace: fleet-default
+spec:
+  kubernetesVersion: v1.30.5+rke2r1
+  rkeConfig: {}
+-- keys-bare-cluster.yaml --
+apiVersion: provisioning.cattle.io/v1
+kind: Cluster
+metadata:
+  name: e2e-keys-bare
+  namespace: fleet-default
+spec:
+  kubernetesVersion: v1.30.5+rke2r1
+  rkeConfig: {}
+-- keys-plane.yaml --
+apiVersion: rke.cattle.io/v1
+kind: RKEControlPlane
+metadata:
+  name: e2e-keys
+  namespace: fleet-default
+spec:
+  clusterName: e2e-keys
+-- keys-bare-plane.yaml --
+apiVersion: rke.cattle.io/v1
+kind: RKEControlPlane
+metadata:
+  name: e2e-keys-bare
+  namespace: fleet-default
+spec:
+  clusterName: e2e-keys-bare
+-- keys-snapshot.yaml --
+apiVersion: rke.cattle.io/v1
+kind: ETCDSnapshot
+metadata:
+  name: e2e-keys-snap
+  namespace: fleet-default
+spec:
+  clusterName: e2e-keys
+snapshotFile:
+  name: e2e-keys-snap.zip
+  nodeName: node-1
+  status: successful
+  createdAt: "2020-01-01T00:00:00Z"

@@ -172,6 +172,7 @@ var surfaceConcepts = []surfaceConcept{
 	{"server-env", "server-env"},
 	{"server-port", "server-port"},
 	{"servers", "servers"},
+	{"service", "service"},
 	{"service-cidr", "service-cidr"},
 	{"set", "set"},
 	{"show", "show"},
@@ -532,13 +533,15 @@ var surfaceShortAllowlist = surfaceAllowlist{name: "surfaceShortAllowlist", coun
 	{"-c (--config)", "the short form of --config; kubectl's -c is --container"},
 }}
 
-var surfaceObjectAllowlist = surfaceAllowlist{name: "surfaceObjectAllowlist", count: 13, rows: []surfaceRow{
+var surfaceObjectAllowlist = surfaceAllowlist{name: "surfaceObjectAllowlist", count: 15, rows: []surfaceRow{
 	{"auth get-token --name", "a flag of the exec block of a kubeconfig, which Rancher writes and existing kubeconfig files have"},
 	{"cluster clear-autoscaling <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster pause-autoscaling <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster resume-autoscaling <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster save-etcd-snapshot <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster restore-etcd-snapshot <cluster>", "the cluster is the object of the cluster commands"},
+	{"cluster rotate-certificates <cluster>", "the cluster is the object of the cluster commands"},
+	{"cluster rotate-encryption-keys <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster scale <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster set-autoscaling <cluster>", "the cluster is the object of the cluster commands"},
 	{"cluster set-upgrade-strategy <cluster>", "the cluster is the object of the cluster commands"},

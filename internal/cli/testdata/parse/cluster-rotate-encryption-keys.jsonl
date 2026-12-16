@@ -1,0 +1,16 @@
+{"line":["cluster","rotate-encryption-keys","--namespace","v"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"namespace":"v"},"exit":0}
+{"line":["cluster","rotate-encryption-keys","--namespace=v"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"namespace":"v"},"exit":0}
+{"line":["cluster","rotate-encryption-keys","-n","v"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"namespace":"v"},"exit":0}
+{"line":["cluster","rotate-encryption-keys","--namespace"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --namespace; pass --help for usage","  hint: rancher schema"]}
+{"line":["cluster","rotate-encryption-keys","--wait"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"wait":true},"exit":0}
+{"line":["cluster","rotate-encryption-keys","--wait="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["cluster","rotate-encryption-keys","--wait=false"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"wait":false},"exit":0}
+{"line":["cluster","rotate-encryption-keys","--wait= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["cluster","rotate-encryption-keys","-wait"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"wait":true},"exit":0}
+{"line":["cluster","rotate-encryption-keys","--timeout","v"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"timeout":"v"},"exit":0}
+{"line":["cluster","rotate-encryption-keys","--timeout=v"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"timeout":"v"},"exit":0}
+{"line":["cluster","rotate-encryption-keys","-timeout","v"],"kind":"runs","command":"cluster rotate-encryption-keys","flags":{"timeout":"v"},"exit":0}
+{"line":["cluster","rotate-encryption-keys"],"kind":"runs","command":"cluster rotate-encryption-keys","exit":0}
+{"line":["cluster","rotate-encryption-keys","--help"],"kind":"help","command":"cluster rotate-encryption-keys","exit":0,"helpPath":"cluster-rotate-encryption-keys.txt"}
+{"line":["cluster","rotate-encryption-keys","x"],"kind":"runs","command":"cluster rotate-encryption-keys","args":["x"],"exit":0}
+{"line":["cluster","rotate-encryption-keys","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}

@@ -1345,6 +1345,127 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
+      "desc": "Rotates the certificates of a provisioned cluster by writing the next generation of spec.rkeConfig.rotateCertificates on its provisioning cluster, as the Rancher UI does, then waits until Rancher reports the rotation done. Without --service every service is rotated; each --service names one service of the cluster's distribution and is written to spec.rkeConfig.rotateCertificates.services. Rancher rotates one node at a time, etcd nodes first, then control plane nodes, then workers: on etcd and control plane nodes it stops RKE2 or K3s, runs rke2 certificate rotate or k3s certificate rotate, and starts RKE2 or K3s again, and on worker nodes it restarts the agent. A rotation cannot be undone. The command refuses a service the cluster's distribution does not have. It also refuses while another operation is in progress on the cluster, because Rancher runs one operation at a time, and while the cluster is not ready. Running the command again with the same services while its own rotation is in progress changes nothing and waits for that rotation. --wait=false returns once the server accepts the request. Imported clusters, hosted clusters and the local cluster are refused.",
+      "destructive": "true",
+      "examples": [
+        "rancher cluster rotate-certificates my-cluster --dry-run",
+        "rancher cluster rotate-certificates my-cluster --service api-server --service kubelet --dry-run",
+        "rancher cluster rotate-certificates my-cluster --apply --yes"
+      ],
+      "flags": [
+        {
+          "desc": "service whose certificates to rotate; repeat for several (default: every service)",
+          "enum": [
+            "admin",
+            "api-server",
+            "auth-proxy",
+            "cloud-controller",
+            "controller-manager",
+            "etcd",
+            "k3s-controller",
+            "k3s-server",
+            "kube-proxy",
+            "kubelet",
+            "rke2-controller",
+            "rke2-server",
+            "scheduler"
+          ],
+          "name": "service",
+          "type": "stringSlice"
+        },
+        {
+          "aliases": [
+            "n"
+          ],
+          "desc": "Fleet workspace (namespace) of the provisioning cluster (default: fleet-default)",
+          "name": "namespace",
+          "type": "string"
+        },
+        {
+          "desc": "wait until Rancher reports the operation done before returning (default true; --wait=false returns once the server accepts the request)",
+          "name": "wait",
+          "type": "bool"
+        },
+        {
+          "desc": "wait `timeout`, a positive duration, e.g. 1h (default 30m)",
+          "name": "timeout",
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply",
+        "--yes"
+      ],
+      "group": "cluster",
+      "name": "cluster rotate-certificates",
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Rotate the certificates of an RKE2 or K3s cluster"
+    },
+    {
+      "args": [
+        {
+          "desc": "provisioning cluster `name`",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
+      "desc": "Rotates the secrets encryption key of a provisioned cluster by writing the next generation of spec.rkeConfig.rotateEncryptionKeys on its provisioning cluster, as the Rancher UI does, then waits until Rancher reports the rotation done. Rancher creates a new key on a control plane node and re-encrypts every Secret with it, restarting the Kubernetes server on each etcd and control plane node, one node at a time, after each of the Prepare, Rotate and Reencrypt phases. A rotation cannot be undone, and when it fails Rancher asks for an etcd restore. The command refuses a cluster with no etcd snapshot, as the Rancher UI does, and warns when the newest is a day old or more. It also refuses while another operation is in progress on the cluster, because Rancher runs one operation at a time, and while the cluster is not ready. Running the command again while its own rotation is in progress changes nothing and waits for that rotation. --wait=false returns once the server accepts the request. Imported clusters, hosted clusters and the local cluster are refused.",
+      "destructive": "true",
+      "examples": [
+        "rancher cluster rotate-encryption-keys my-cluster --dry-run",
+        "rancher cluster rotate-encryption-keys my-cluster --apply --yes"
+      ],
+      "flags": [
+        {
+          "aliases": [
+            "n"
+          ],
+          "desc": "Fleet workspace (namespace) of the provisioning cluster (default: fleet-default)",
+          "name": "namespace",
+          "type": "string"
+        },
+        {
+          "desc": "wait until Rancher reports the operation done before returning (default true; --wait=false returns once the server accepts the request)",
+          "name": "wait",
+          "type": "bool"
+        },
+        {
+          "desc": "wait `timeout`, a positive duration, e.g. 1h (default 30m)",
+          "name": "timeout",
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply",
+        "--yes"
+      ],
+      "group": "cluster",
+      "name": "cluster rotate-encryption-keys",
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Rotate the secrets encryption key of an RKE2 or K3s cluster"
+    },
+    {
+      "args": [
+        {
+          "desc": "provisioning cluster `name`",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
       "desc": "Requests an etcd snapshot of a provisioned cluster by writing the next generation of spec.rkeConfig.etcdSnapshotCreate on its provisioning cluster, as the Rancher UI does, then waits until Rancher reports the snapshot taken and lists the cluster's snapshots. Rancher takes the snapshot with its own controllers on every etcd node. The command refuses while another operation is in progress on the cluster, because Rancher runs one operation at a time, and while the cluster is not ready. Running the command again while its own snapshot is in progress changes nothing and waits for that snapshot. --wait=false returns once the server accepts the request. Imported clusters, hosted clusters and the local cluster are refused.",
       "destructive": "true",
       "examples": [
@@ -15762,9 +15883,11 @@
         "cluster upgrade",
         "cluster save-etcd-snapshot",
         "cluster restore-etcd-snapshot",
+        "cluster rotate-certificates",
+        "cluster rotate-encryption-keys",
         "cluster set-upgrade-strategy"
       ],
-      "desc": "Scale a machine pool, manage cluster-autoscaler settings, upgrade the Kubernetes version of a cluster, set its upgrade strategy, take an etcd snapshot or restore a cluster from one; to create or delete a provisioning cluster use `rancher create cluster` and `rancher delete provisioning-cluster`, and to read one use `rancher get provisioning-cluster`.",
+      "desc": "Scale a machine pool, manage cluster-autoscaler settings, upgrade the Kubernetes version of a cluster, set its upgrade strategy, take an etcd snapshot, restore a cluster from one, or rotate its certificates or encryption keys; to create or delete a provisioning cluster use `rancher create cluster` and `rancher delete provisioning-cluster`, and to read one use `rancher get provisioning-cluster`.",
       "name": "cluster"
     },
     {

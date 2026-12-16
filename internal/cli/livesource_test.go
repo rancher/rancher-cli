@@ -187,7 +187,7 @@ func TestWiredCompletersAreDeclaredInCompletePackages(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{
 		"access projects", "grant", "revoke", "charts", "app install", "app upgrade",
-		"create cluster", "create k3k-cluster", "create user", "cluster scale", "cluster upgrade", "cluster set-autoscaling", "cluster clear-autoscaling", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot", "cluster set-upgrade-strategy",
+		"create cluster", "create k3k-cluster", "create user", "cluster scale", "cluster upgrade", "cluster set-autoscaling", "cluster clear-autoscaling", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot", "cluster rotate-certificates", "cluster rotate-encryption-keys", "cluster set-upgrade-strategy",
 		"access can", "access who-can", "access explain",
 		"oidc-client rotate-secret", "oidc-client remove-secret",
 		"logs", "inspect project", "inspect cluster", "project move-namespace",

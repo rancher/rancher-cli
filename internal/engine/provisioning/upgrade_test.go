@@ -728,11 +728,11 @@ func TestUpgradeLocalIsRefusedBeforeAnyRead(t *testing.T) {
 }
 
 // TestUpgradeRunningOperations asserts each of the four operations in progress
-// makes the command refuse with a retryable GENERIC error, and that only the
-// refusals for an etcd snapshot and an etcd snapshot restore have a hint, the
-// command that waits for the snapshot or previews the restore again; the one
-// for a restore is not retryable. A
-// running upgrade alone does not refuse, and a control plane that cannot be
+// makes the command refuse with a retryable GENERIC error, and that every
+// refusal has a hint, the command that waits for the operation or previews the
+// restore again, except one for a certificate rotation whose services the
+// command's --service flag does not accept; the one for a restore is not
+// retryable. A running upgrade alone does not refuse, and a control plane that cannot be
 // read warns and goes on.
 func TestUpgradeRunningOperations(t *testing.T) {
 	t.Parallel()
@@ -760,13 +760,32 @@ func TestUpgradeRunningOperations(t *testing.T) {
 			case "etcdSnapshotRestore":
 				assert.Equal(t, clierr.NewCommand("cluster restore-etcd-snapshot").Arg("prod").FlagValue("--snapshot", "s1").FlagValue("--restore-mode", "none").Flag("--dry-run").Field(), ce.Hint)
 				assert.Contains(t, ce.Message, "Rancher runs one operation at a time; to see its phase, run the command in the hint")
-			default:
-				assert.Empty(t, ce.Hint)
-				assert.Contains(t, ce.Message, "Rancher runs one operation at a time; try again after it ends")
+			case "rotateCertificates":
+				assert.Equal(t, clierr.NewCommand("cluster rotate-certificates").Arg("prod").Flag("--dry-run").Field(), ce.Hint)
+				assert.Contains(t, ce.Message, "Rancher runs one operation at a time; to wait for it, run the command in the hint")
+			case "rotateEncryptionKeys":
+				assert.Equal(t, clierr.NewCommand("cluster rotate-encryption-keys").Arg("prod").Flag("--dry-run").Field(), ce.Hint)
+				assert.Contains(t, ce.Message, "Rancher runs one operation at a time; to wait for it, run the command in the hint")
 			}
 			assert.Empty(t, f.local.updates, "no dry-run")
 		})
 	}
+
+	t.Run("a certificate rotation of supervisor has no hint", func(t *testing.T) {
+		t.Parallel()
+		f := newUpgradeFixture(t)
+		f.provisioned("v1.31.4+rke2r1")
+		f.local.put(provisioningClusterGVR, "fleet-default", "prod", provisionedObject("v1.31.4+rke2r1", map[string]any{
+			"rotateCertificates": map[string]any{"generation": int64(1), "services": []any{"supervisor"}},
+		}))
+		_, _, err := f.plan(t, upgradeInput("prod", "v1.31.5+rke2r1"))
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeGeneric, ce.Code)
+		assert.True(t, ce.Retryable)
+		assert.Empty(t, ce.Hint)
+		assert.Contains(t, ce.Message, "Rancher runs one operation at a time; try again after it ends")
+		assert.Empty(t, f.local.updates, "no dry-run")
+	})
 
 	t.Run("an upgrade alone", func(t *testing.T) {
 		t.Parallel()

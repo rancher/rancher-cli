@@ -1847,7 +1847,7 @@ inspect cluster <name>` that every refused get of a management cluster has.
 The commands that change a provisioning cluster (`cluster scale`, `cluster
 set-autoscaling`, `cluster clear-autoscaling`, `cluster pause-autoscaling`,
 `cluster resume-autoscaling`, `cluster save-etcd-snapshot`, `cluster
-restore-etcd-snapshot`, `cluster upgrade`, `cluster set-upgrade-strategy`), the `oidc-client` secret commands and `project
+restore-etcd-snapshot`, `cluster rotate-certificates`, `cluster rotate-encryption-keys`, `cluster upgrade`, `cluster set-upgrade-strategy`), the `oidc-client` secret commands and `project
 add-namespace`, `project move-namespace` and `project remove-namespace` read their object first in the
 same way, and their hint starts `this command reads the <kind> first`. The hint
 of `cluster upgrade` and `cluster set-upgrade-strategy` names only `get`: for an
@@ -2391,9 +2391,15 @@ Rancher runs one operation at a time on a cluster. The command refuses, with a
 retryable `GENERIC` error, while a certificate rotation, an encryption key
 rotation or a Kubernetes upgrade is in progress, and, with a `GENERIC` error that
 is not retryable, while an etcd snapshot restore is in progress (its hint is
-`cluster restore-etcd-snapshot` with `--dry-run`). It refuses while the cluster is not ready: the
-Rancher UI offers the operation only when the management cluster's `Connected`
-condition is `True`, or, when it has no such condition, its `Ready` condition.
+`cluster restore-etcd-snapshot` with `--dry-run`). The hint of the refusal for a
+certificate rotation is `cluster rotate-certificates` with the services of that
+rotation and `--dry-run`; the hint for an encryption key rotation is `cluster
+rotate-encryption-keys` with `--dry-run`. Run the command in the hint with
+`--apply --yes` to wait for the rotation. The refusal for a certificate rotation
+of a service the `--service` flag does not accept has no hint. It refuses while
+the cluster is not ready: the Rancher UI offers the operation only when the
+management cluster's `Connected` condition is `True`, or, when it has no such
+condition, its `Ready` condition.
 When the cluster's own snapshot is
 already in progress, run the same command again with `--apply --yes`: it changes
 nothing and waits for that snapshot. A snapshot that ended, `Finished` or
@@ -2516,7 +2522,7 @@ result.
 Rancher runs one operation at a time on a cluster. The command refuses, with a
 retryable `GENERIC` error, while an etcd snapshot, a certificate rotation, an
 encryption key rotation or a Kubernetes upgrade is in progress, and while the
-cluster is not ready (the same rule as the snapshot command). When a restore of
+cluster is not ready (the same rule and the same hints as the snapshot command). When a restore of
 the same etcd-snapshot and the same restore mode (any mode when `--restore-mode`
 is not given) is in progress, the command run with `--dry-run` sends no write
 and shows the phase of the restore; run with `--apply --yes` it changes nothing
@@ -2551,6 +2557,178 @@ response before you apply it:
 
     rancher patch provisioning-cluster <cluster> --namespace <namespace> --type merge \
       --patch '{"spec":{"rkeConfig":{"etcdSnapshotRestore":{"generation":<generation>,"name":"<name>","restoreRKEConfig":"none"}}}}' --dry-run
+
+### Rotating the certificates of a provisioned cluster
+
+`rancher cluster rotate-certificates <cluster>` rotates the certificates of a
+cluster that Rancher provisions with RKE2 or K3s (a node-driver cluster, or a
+custom cluster whose `spec.rkeConfig` is empty), as the Rancher UI does. Preview
+the request, then apply it:
+
+    rancher cluster rotate-certificates <cluster> --dry-run
+    rancher cluster rotate-certificates <cluster> --apply --yes
+
+The command writes the next generation of `spec.rkeConfig.rotateCertificates` on
+the provisioning cluster. The generation is one more than the higher of that
+field's generation and the generation Rancher copied into
+`status.certificateRotationGeneration` of the cluster's RKEControlPlane. Without
+`--service` the command writes an empty `services` list, which rotates every
+service, as the Rancher UI does. `--service` takes one service; repeat the flag for
+several (`--service api-server --service kubelet`). The services of RKE2 are
+admin, api-server, auth-proxy, cloud-controller, controller-manager, etcd,
+kube-proxy, kubelet, rke2-controller, rke2-server and scheduler; those of K3s are
+the same with k3s-controller and k3s-server in place of rke2-controller and
+rke2-server. The command decides the distribution as Rancher does: K3s when
+`spec.kubernetesVersion` has `k3s` in it, RKE2 otherwise. It refuses a service
+typed twice with `VALIDATION` before any request, and a service of the other
+distribution with `VALIDATION` before the preview (the error lists the services of
+the cluster). The flag accepts only the 13 names in the two lists above; any other
+value, `supervisor` among them, is refused by the flag itself (the Rancher UI offers
+`supervisor` only for an imported cluster).
+
+The write goes through the usual gates: the server-side dry-run preview,
+`--apply` and `--yes` (the preview says the change is not reversible), and the
+resourceVersion of the preview; a change made in between is refused as
+`CONFLICT`.
+
+Rancher rotates one node at a time: etcd nodes first, then control plane
+nodes, then workers. On an etcd or control plane node it stops RKE2 or K3s, runs
+`rke2 certificate rotate` or `k3s certificate rotate` (with `-s <service>` for each
+service given) and starts it again; on a worker node it restarts the agent. Rancher
+pauses changes to the cluster's machines until the last node is done. A rotation
+cannot be undone.
+
+The command waits until the generation Rancher copied into
+`status.certificateRotationGeneration` of the RKEControlPlane equals the generation
+written; the result then says the certificates were rotated. A certificate rotation
+has no phase and no failure state: when a node fails, Rancher tries it again, and
+the wait ends at the timeout (`--timeout`, default 30m). The timeout error gives the
+`Ready` message of the RKEControlPlane. When `status.certificateRotationGeneration`
+is later than the generation written, another write replaced the request and the
+wait ends at once with an error. A timeout, a stopped command and a cluster
+deleted during the wait end the wait with errors that are not retryable; each has
+the same command with `--dry-run` as its hint (for a deleted cluster, `get
+provisioning-clusters`). `--wait=false` returns once the server accepts the
+request. If Rancher refuses (HTTP 403) to get the RKEControlPlane during the wait,
+the command stops waiting and exits 0, with a warning and `waited` false in the
+result.
+
+Rancher runs one operation at a time on a cluster. While another operation is in
+progress the command refuses: with a retryable `GENERIC` error for an etcd
+snapshot, an encryption key rotation or a Kubernetes upgrade, and with a `GENERIC`
+error that is not retryable for an etcd snapshot restore. The hint of that refusal
+is the command for the operation in progress, with `--dry-run`; for every operation
+but a restore, run it with `--apply --yes` instead to wait for the operation. The
+command also refuses while the cluster is not ready (the same rule as the snapshot
+command). When a certificate rotation of the same services is in progress (every
+service when `--service` is not given), the command run with `--apply --yes`
+changes nothing and waits for that rotation; run with `--dry-run` it shows the
+rotation in progress. A certificate rotation of other services is refused, and its
+hint is the command for the rotation in progress (none when the rotation has a
+service the flag does not accept). A rotation that ended is not in progress, and
+the command then requests a new one.
+When the RKEControlPlane cannot be read, a warning says so: the command cannot see
+an operation in progress and does not wait.
+
+The cluster must be one Rancher provisions. An imported cluster
+(`spec.rkeConfig` absent or null), a hosted cluster and the local cluster are
+refused with `VALIDATION`; the certificates of an imported RKE2 or K3s cluster are
+rotated through a `certificate-rotation` object, which `rancher create resource -f`
+creates ([Day-2 operations on imported
+clusters](#day-2-operations-on-imported-clusters)).
+
+The Cluster Owner role grants `update` on the provisioning cluster and `get` on its
+RKEControlPlane, which the command needs. Tab completion offers the provisioning
+clusters of the namespace that have `spec.rkeConfig`, then the services of the
+distribution of the chosen cluster, without those already typed; with no offer, for
+example when the role does not grant `list` on the clusters, type the names. If the
+command refuses a rotation, you can preview the same change of the field with
+`rancher patch provisioning-cluster` and read the server's response before you apply
+it:
+
+    rancher patch provisioning-cluster <cluster> --namespace <namespace> --type merge \
+      --patch '{"spec":{"rkeConfig":{"rotateCertificates":{"generation":<generation>,"services":[]}}}}' --dry-run
+
+### Rotating the encryption keys of a provisioned cluster
+
+`rancher cluster rotate-encryption-keys <cluster>` rotates the secrets encryption
+key of a cluster that Rancher provisions with RKE2 or K3s (a node-driver cluster,
+or a custom cluster whose `spec.rkeConfig` is empty), as the Rancher UI does.
+Preview the request, then apply it:
+
+    rancher cluster rotate-encryption-keys <cluster> --dry-run
+    rancher cluster rotate-encryption-keys <cluster> --apply --yes
+
+The command writes the next generation of `spec.rkeConfig.rotateEncryptionKeys` on
+the provisioning cluster. The generation is one more than the higher of that
+field's generation and the generation Rancher copied into
+`status.rotateEncryptionKeys` of the cluster's RKEControlPlane. The write goes
+through the usual gates: the server-side dry-run preview, `--apply` and `--yes`
+(the preview says the change is not reversible), and the resourceVersion of the
+preview; a change made in between is refused as `CONFLICT`.
+
+Rancher creates a new secrets encryption key on a control plane node and
+re-encrypts every Secret with it, restarting the Kubernetes server on each etcd and
+control plane node, one node at a time, after each of the Prepare, Rotate and
+Reencrypt phases. Rancher pauses changes to the cluster's machines until the
+rotation ends. A rotation cannot be undone, and when it fails
+Rancher asks for an etcd restore: every change made after the newest etcd snapshot
+is lost then. The command therefore refuses, with a `GENERIC` error that is not
+retryable, a cluster with no etcd snapshot (a snapshot of any status counts); the
+hint is `cluster save-etcd-snapshot` with `--dry-run`. When the newest snapshot is a
+day old or more, the preview warns with its age. When the etcd snapshots cannot be
+listed, a warning says the command did not check for an etcd snapshot and goes
+on. Rancher starts the rotation only once the RKEControlPlane reports `Ready`;
+the preview warns when it does not.
+
+The command waits until the generation in `status.rotateEncryptionKeys` of the
+RKEControlPlane equals the generation written and
+`status.rotateEncryptionKeysPhase` is `Done`; the result then says the encryption
+keys were rotated and gives the phase. The phases Prepare, PostPrepareRestart,
+Rotate, PostRotateRestart, Reencrypt and PostReencryptRestart go on waiting. A phase
+`Failed` for that generation ends the wait with an error that gives the reason and
+message of the RKEControlPlane's `Ready` condition, which carries Rancher's request
+for an etcd restore. A `Done` of an earlier generation does not end the wait. When
+the status has a later generation than the one written, another write replaced the
+request and the wait ends at once with an error. A timeout (`--timeout`, default
+30m), a stopped command and a cluster deleted during the wait end the wait with
+errors that are not retryable; each has the same command with `--dry-run` as its
+hint (for a deleted cluster, `get provisioning-clusters`). `--wait=false` returns
+once the server accepts the request. If Rancher refuses (HTTP 403) to get the
+RKEControlPlane during the wait, the command stops waiting and exits 0, with a
+warning and `waited` false in the result.
+
+Rancher runs one operation at a time on a cluster. While another operation is in
+progress the command refuses: with a retryable `GENERIC` error for an etcd
+snapshot, a certificate rotation or a Kubernetes upgrade, and with a `GENERIC`
+error that is not retryable for an etcd snapshot restore. The hint of that refusal
+is the command for the operation in progress, with `--dry-run`; for every operation
+but a restore, run it with `--apply --yes` instead to wait for the operation.
+The refusal for a certificate rotation with a service the `--service` flag of
+`cluster rotate-certificates` does not accept, or with a service twice, has no
+hint. The command also refuses while the cluster is not ready (the same rule as
+the snapshot command). When an encryption key rotation is in progress, the
+command run with `--apply --yes` changes nothing and waits for it; run with
+`--dry-run` it shows the phase. A rotation that ended, `Done` or `Failed`, is
+not in progress, and the command then requests a new one.
+
+The cluster must be one Rancher provisions. An imported cluster
+(`spec.rkeConfig` absent or null), a hosted cluster and the local cluster are
+refused with `VALIDATION`; the encryption keys of an imported RKE2 or K3s cluster are
+rotated through an `encryption-key-rotation` object, which `rancher create resource
+-f` creates ([Day-2 operations on imported
+clusters](#day-2-operations-on-imported-clusters)).
+
+The Cluster Owner role grants `update` on the provisioning cluster and `get` on its
+RKEControlPlane, which the command needs. Tab completion offers the provisioning
+clusters of the namespace that have `spec.rkeConfig` and at least one etcd snapshot;
+with no offer, for example when the role does not grant `list` on them, type the
+name. If the command refuses a rotation, you can preview the same change of the field
+with `rancher patch provisioning-cluster` and read the server's response before you
+apply it:
+
+    rancher patch provisioning-cluster <cluster> --namespace <namespace> --type merge \
+      --patch '{"spec":{"rkeConfig":{"rotateEncryptionKeys":{"generation":<generation>}}}}' --dry-run
 
 ## Upgrading a cluster's Kubernetes version
 
@@ -2628,9 +2806,13 @@ dry-run preview marks the upgrade as not reversible (`data.reversible` is false)
 On a provisioned cluster, while an etcd snapshot, an etcd snapshot restore, a
 certificate rotation or an encryption key rotation is in progress, the command
 refuses with a `GENERIC` error that names the operation and, when Rancher reports
-one, its state; the error is retryable except for a restore, whose
-hint is `cluster restore-etcd-snapshot` with `--dry-run`. Except for a restore,
-try again after the operation ends. While an
+one, its state; the error is retryable except for a restore. The hint of the
+refusal for a restore is `cluster restore-etcd-snapshot` with `--dry-run`; the hint
+for any other operation is the command that waits for it (run it with `--apply
+--yes` and without `--dry-run`). A certificate rotation with a service that the
+`--service` flag of `cluster rotate-certificates` does not accept (for example
+`supervisor`), or with a service twice, has no hint, and its refusal says to try
+again after the operation ends. While an
 upgrade is in progress the command does not refuse: the preview warns that the
 new version replaces the version it upgrades to. If the RKEControlPlane cannot
 be read, the command warns and does not refuse.

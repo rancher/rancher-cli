@@ -45,6 +45,18 @@ func (restoreEtcdSnapshotCmd) LiveSource() completion.Source {
 	return complete.RestoreEtcdSnapshotSource()
 }
 
+// LiveSource completes the <cluster> argument and --service, each only with
+// values the command accepts; every other site is declined.
+func (rotateCertificatesCmd) LiveSource() completion.Source {
+	return complete.RotateCertificatesSource()
+}
+
+// LiveSource completes the <cluster> argument with the clusters that have an
+// etcd snapshot; every other site is declined.
+func (rotateEncryptionKeysCmd) LiveSource() completion.Source {
+	return complete.RotateEncryptionKeysSource()
+}
+
 // LiveSource completes the <driver> argument and the field names after --set and
 // --from-file; every other site is declined.
 func (createCloudCredentialCmd) LiveSource() completion.Source {

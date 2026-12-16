@@ -1201,6 +1201,22 @@ func handWrittenScrubRows() []scrubRow {
 				f.decorate = restoreScrubObject
 				f.snapshot = restoreScrubSnapshot
 			}},
+		{command: "cluster rotate-certificates", kind: "provisioningcluster", class: classNames, reason: rotateCertificatesResultReason,
+			input: saveScrubInput("node-1"), deps: saveScrubDeps,
+			setup: func(f *scrubFake, _ *plantSet) { f.decorate = saveScrubObject }},
+		{command: "cluster rotate-encryption-keys", kind: "provisioningcluster", class: classNames, reason: rotateEncryptionKeysResultReason,
+			input: saveScrubInput("node-1"), deps: saveScrubDeps,
+			setup: func(f *scrubFake, _ *plantSet) {
+				f.decorate = saveScrubObject
+				f.list = func(gvr schema.GroupVersionResource) []unstructured.Unstructured {
+					if gvr.Resource != "etcdsnapshots" {
+						return nil
+					}
+					obj := f.base(gvr, "fleet-default", "snap-1")
+					restoreScrubSnapshot(obj)
+					return []unstructured.Unstructured{*obj}
+				}
+			}},
 		{command: "app install", kind: "operation", class: classNames, reason: appResultReason,
 			input: in([]string{appRelease}, map[string]string{"cluster": "prod", "namespace": appNS, "repo": appRepo, "chart": appChart}),
 			deps: appScrubDeps(func(s *appServer) {
@@ -1643,6 +1659,16 @@ const saveEtcdSnapshotResultReason = "the result of cluster save-etcd-snapshot i
 // namespace and id, the field written, the generation, the etcd snapshot and
 // the restore mode.
 const restoreEtcdSnapshotResultReason = "the result of cluster restore-etcd-snapshot is the cluster name, its namespace and id, the field it wrote, the generation, the etcd snapshot and the restore mode; it has no value of the object"
+
+// rotateCertificatesResultReason says why the cluster rotate-certificates row
+// shows no value of the object: the result has the cluster name, its namespace
+// and id, the field written, the generation and the services.
+const rotateCertificatesResultReason = "the result of cluster rotate-certificates is the cluster name, its namespace and id, the field it wrote, the generation and the services; it has no value of the object"
+
+// rotateEncryptionKeysResultReason says why the cluster rotate-encryption-keys
+// row shows no value of the object: the result has the cluster name, its
+// namespace and id, the field written and the generation.
+const rotateEncryptionKeysResultReason = "the result of cluster rotate-encryption-keys is the cluster name, its namespace and id, the field it wrote and the generation; it has no value of the object"
 
 // restoreScrubInput is the input of a cluster restore-etcd-snapshot row: the
 // cluster, the etcd snapshot and --wait=false. The row then ends when the

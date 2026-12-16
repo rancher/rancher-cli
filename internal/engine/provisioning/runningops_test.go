@@ -9,8 +9,9 @@ import (
 )
 
 // TestRunningOperationErrorWithoutAHint asserts the refusal for every kind of
-// operation is GENERIC and retryable, names the operation with its article and
-// its phase, and carries no hint for an operation whose command does not exist in this build.
+// operation without a hint is GENERIC and retryable and names the operation with its
+// article and its state: a certificate rotation whose services the command's
+// --service flag does not accept, because a hint names only a command that parses.
 func TestRunningOperationErrorWithoutAHint(t *testing.T) {
 	t.Parallel()
 	rows := []struct {
@@ -18,12 +19,15 @@ func TestRunningOperationErrorWithoutAHint(t *testing.T) {
 		op   clusterops.Operation
 		want string
 	}{
-		{"certificate rotation", clusterops.Operation{Kind: clusterops.OperationCertificateRotation, ReadyMessage: "rotating"},
+		{"certificate rotation of supervisor", clusterops.Operation{Kind: clusterops.OperationCertificateRotation, ReadyMessage: "rotating",
+			Request: map[string]any{"services": []any{"etcd", "supervisor"}}},
 			"cluster prod has a certificate rotation in progress (rotating); Rancher runs one operation at a time; try again after it ends"},
-		{"certificate rotation, no message", clusterops.Operation{Kind: clusterops.OperationCertificateRotation},
+		{"certificate rotation with a service twice", clusterops.Operation{Kind: clusterops.OperationCertificateRotation,
+			Request: map[string]any{"services": []any{"etcd", "etcd"}}},
 			"cluster prod has a certificate rotation in progress; Rancher runs one operation at a time; try again after it ends"},
-		{"encryption key rotation", clusterops.Operation{Kind: clusterops.OperationEncryptionKeyRotation, Phase: "Rotate", ReadyMessage: "keys"},
-			"cluster prod has an encryption key rotation in progress (phase Rotate: keys); Rancher runs one operation at a time; try again after it ends"},
+		{"certificate rotation with a value that is not a string", clusterops.Operation{Kind: clusterops.OperationCertificateRotation,
+			Request: map[string]any{"services": []any{1}}},
+			"cluster prod has a certificate rotation in progress; Rancher runs one operation at a time; try again after it ends"},
 	}
 	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,4 +166,62 @@ func TestRunningOperationSnapshotHint(t *testing.T) {
 			assert.Equal(t, tc.hint.Field(), err.Hint)
 		})
 	}
+}
+
+// TestRunningOperationCertificateRotationHint asserts the refusal for a
+// certificate rotation in progress is retryable and carries the preview of
+// cluster rotate-certificates with the running services in their order (none
+// for every service, absent, null or empty), and the namespace only when it is
+// not fleet-default.
+func TestRunningOperationCertificateRotationHint(t *testing.T) {
+	t.Parallel()
+	const wait = "to wait for it, run the command in the hint with --apply --yes and without --dry-run; while the operation runs, that command changes nothing and waits"
+	rows := []struct {
+		name string
+		ns   string
+		op   clusterops.Operation
+		want string
+		hint clierr.Command
+	}{
+		{"every service, no services field", "fleet-default", clusterops.Operation{Kind: clusterops.OperationCertificateRotation, ReadyMessage: "rotating"},
+			"cluster prod has a certificate rotation in progress (rotating); Rancher runs one operation at a time; " + wait,
+			clierr.NewCommand("cluster rotate-certificates").Arg("prod").Flag("--dry-run")},
+		{"every service, null", "fleet-default", clusterops.Operation{Kind: clusterops.OperationCertificateRotation, Request: map[string]any{"services": nil}},
+			"cluster prod has a certificate rotation in progress; Rancher runs one operation at a time; " + wait,
+			clierr.NewCommand("cluster rotate-certificates").Arg("prod").Flag("--dry-run")},
+		{"every service, empty list", "fleet-default", clusterops.Operation{Kind: clusterops.OperationCertificateRotation, Request: map[string]any{"services": []any{}}},
+			"cluster prod has a certificate rotation in progress; Rancher runs one operation at a time; " + wait,
+			clierr.NewCommand("cluster rotate-certificates").Arg("prod").Flag("--dry-run")},
+		{"two services in their order, another namespace", "ws-two", clusterops.Operation{Kind: clusterops.OperationCertificateRotation, Request: map[string]any{"services": []any{"kubelet", "api-server"}}},
+			"cluster prod has a certificate rotation in progress; Rancher runs one operation at a time; " + wait,
+			clierr.NewCommand("cluster rotate-certificates").Arg("prod").FlagValue("--service", "kubelet").FlagValue("--service", "api-server").FlagValue("--namespace", "ws-two").Flag("--dry-run")},
+	}
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := runningOperationError("prod", tc.ns, tc.op)
+			assert.Equal(t, tc.want, err.Message)
+			assert.Equal(t, clierr.CodeGeneric, err.Code)
+			assert.True(t, err.Retryable)
+			assert.Equal(t, tc.hint.Field(), err.Hint)
+		})
+	}
+}
+
+// TestRunningOperationEncryptionKeyRotationHint asserts the refusal for an
+// encryption key rotation in progress names it with the article "an" and the
+// phase, is retryable and carries the preview of cluster
+// rotate-encryption-keys, with the namespace only when it is not
+// fleet-default.
+func TestRunningOperationEncryptionKeyRotationHint(t *testing.T) {
+	t.Parallel()
+	const wait = "to wait for it, run the command in the hint with --apply --yes and without --dry-run; while the operation runs, that command changes nothing and waits"
+	op := clusterops.Operation{Kind: clusterops.OperationEncryptionKeyRotation, Phase: "Rotate", ReadyMessage: "keys"}
+	err := runningOperationError("prod", "fleet-default", op)
+	assert.Equal(t, "cluster prod has an encryption key rotation in progress (phase Rotate: keys); Rancher runs one operation at a time; "+wait, err.Message)
+	assert.Equal(t, clierr.CodeGeneric, err.Code)
+	assert.True(t, err.Retryable)
+	assert.Equal(t, clierr.NewCommand("cluster rotate-encryption-keys").Arg("prod").Flag("--dry-run").Field(), err.Hint)
+	err = runningOperationError("prod", "ws-two", op)
+	assert.Equal(t, clierr.NewCommand("cluster rotate-encryption-keys").Arg("prod").FlagValue("--namespace", "ws-two").Flag("--dry-run").Field(), err.Hint)
 }

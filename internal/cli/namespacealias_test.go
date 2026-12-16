@@ -40,6 +40,8 @@ func TestShortNamespaceFlagReachesEveryDeclarationFamily(t *testing.T) {
 		{"cluster upgrade", []string{"cluster", "upgrade", "prod", "-n", "ns1", "--k8s-version", "v1.31.5+rke2r1", "-o", "json"}},
 		{"cluster save-etcd-snapshot", []string{"cluster", "save-etcd-snapshot", "prod", "-n", "ns1", "-o", "json"}},
 		{"cluster restore-etcd-snapshot", []string{"cluster", "restore-etcd-snapshot", "prod", "--snapshot", "s1", "-n", "ns1", "-o", "json"}},
+		{"cluster rotate-certificates", []string{"cluster", "rotate-certificates", "prod", "-n", "ns1", "-o", "json"}},
+		{"cluster rotate-encryption-keys", []string{"cluster", "rotate-encryption-keys", "prod", "-n", "ns1", "-o", "json"}},
 		{"cluster set-upgrade-strategy", []string{"cluster", "set-upgrade-strategy", "prod", "-n", "ns1", "--worker-concurrency", "2", "-o", "json"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
