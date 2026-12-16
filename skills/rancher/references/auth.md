@@ -159,6 +159,16 @@ with the keychain reachable, then run the command again.
   run `auth set-default-profile`: pass `--profile <name>` instead. Its JSON
   result has `defaultProfile` (the default profile after the login, empty when
   none is set) and `madeDefault` (true when this login set it).
+- `rancher auth delete-profile <name>` revokes the tokens the CLI created for
+  that profile or kubectl login, as `auth logout` does, so no `auth logout` is
+  needed before it. It exits 0 once the local deletes succeed, whatever the
+  server answered: read `data.notRevoked` for every token that may still be
+  live, each with a `reason`. A pasted token has reason `userSupplied` (nothing
+  to do); a cluster-scoped v3 token has reason `v3` (an administrator deletes
+  it with `rancher delete management-token <name> --apply --yes
+  --allow-deprecated`, or it expires). `data.leftCache` lists the keys of
+  cached kubectl credentials that belong to no profile or kubectl login; the
+  command leaves them, and `rancher auth delete-token '<key>'` deletes one.
 - To use another profile for one command, type `--profile <name>` right
   after `rancher` (or set `RANCHER_CLI_PROFILE` for a script): it writes nothing
   and changes nothing for other terminals or agents. Use it in place of
