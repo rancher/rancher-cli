@@ -61,7 +61,7 @@ func TestReadDocumentVersionReadsTheVersionAlone(t *testing.T) {
 			t.Parallel()
 			got, err := ReadDocumentVersion([]byte(tc.in))
 			require.NoError(t, err)
-			got.Keys = nil
+			got.Keys, got.entries = nil, nil
 			assert.Equal(t, tc.want, got)
 		})
 	}

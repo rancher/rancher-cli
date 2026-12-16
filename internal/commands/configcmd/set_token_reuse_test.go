@@ -1,10 +1,12 @@
 package configcmd
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	yamlv3 "gopkg.in/yaml.v3"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
@@ -32,6 +34,24 @@ func TestSetTokenReuseOnOff(t *testing.T) {
 	cfg, _ = config.Load(config.FilePath(dir))
 	assert.False(t, cfg.TokenReuse)
 	assert.Contains(t, res.Text, "token reuse off")
+}
+
+// TestSetTokenReuseKeepsAKeyThisVersionDoesNotKnow asserts that turning token
+// reuse off writes config.yaml without the setting and with the top-level key
+// of a later version, value and all.
+func TestSetTokenReuseKeepsAKeyThisVersionDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	body := "version: 2\ntokenReuse: true\nlaterSetting: kept\n"
+	require.NoError(t, os.WriteFile(config.FilePath(dir), []byte(body), 0o600))
+	_, err := NewSetTokenReuse(dir).(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Pos: []string{"off"}}, ui.Discard())
+	require.NoError(t, err)
+	raw, err := os.ReadFile(config.FilePath(dir))
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, yamlv3.Unmarshal(raw, &got))
+	assert.Equal(t, "kept", got["laterSetting"])
+	assert.NotContains(t, got, "tokenReuse")
 }
 
 // TestSetTokenReuseOffListsDormantPluginLogins asserts the off path names

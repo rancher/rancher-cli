@@ -19,11 +19,11 @@ func ReadRawConfig(path string) ([]byte, error) {
 // WriteRawConfig atomically writes already-validated config YAML bytes
 // verbatim to path (0600) - `config edit`'s write-back path. It writes the
 // user's edited buffer byte-for-byte rather than re-marshaling through a
-// parsed *Config (which Config.Write does): re-marshaling would silently
-// drop any field the parsed Config struct does not carry (the same
-// forward-compatible fields Load's lenient parse accepts), plus any
-// comments, discarding part of a user's finished edit. Shares
-// atomicWriteFile's symlink refusal and temp-sibling-then-rename semantics.
+// parsed *Config (which Config.Write does): Config.Write keeps the unknown
+// top-level keys of the file but not comments, unknown keys inside a profile
+// or a kubectl login, or the spelling of values, so re-marshaling would
+// discard part of a user's finished edit. Shares atomicWriteFile's symlink
+// refusal and temp-sibling-then-rename semantics.
 func WriteRawConfig(path string, data []byte) error {
 	return atomicWriteFile(path, data, 0600)
 }

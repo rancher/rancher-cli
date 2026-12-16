@@ -1,7 +1,9 @@
 package config
 
 import (
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +29,10 @@ func FuzzConfigLoad(f *testing.F) {
 	f.Add("version: 2\nprofiles: []\n")
 	f.Add("version: 2\nreadOnly: true\n")
 	f.Add("readOnly: true\n")
+	f.Add("version: 2\nlaterSetting: {a: [1, \"x\"]}\nquoted: \"true\"\nempty: null\nbig: 9007199254740993\nintKey: {1: x}\nanchored: &m {k: v}\naliased: *m\n")
+	f.Add("version: 2\n<<: {mergedLater: 1}\nbase: &b {k: v}\n\"<<\": 1\n")
+	f.Add("version: 2\n1: x\ntrue: y\ntwice: 1\nTWICE: 2\nbadKey: {true: x}\n")
+	f.Add("version: 2\nnegZero: -0.0\nhuge: 123456789012345678901234567890\nbinary: !!binary /w==\nfloats: [1.0, 1e3, 0x1F]\n")
 	f.Add("- a list\n")
 	f.Add("\x00\x01\x02")
 	f.Add("version: 2\ndefaultProfile: \"" + strings.Repeat("a", 4096) + "\"\n")
@@ -59,5 +65,14 @@ func FuzzConfigLoad(f *testing.F) {
 		assert.NotNil(t, reloaded.Profiles)
 		assert.NotNil(t, reloaded.PluginLogins)
 		assert.EqualValues(t, ConfigVersion, reloaded.Version)
+		// The file written from the first load has the keys that load kept,
+		// no more and no fewer, and a second write changes no value: a value
+		// may change once, on the first write (-0.0 is written as 0), and
+		// never again.
+		assert.Equal(t, slices.Sorted(maps.Keys(cfg.unknownKeys)), slices.Sorted(maps.Keys(reloaded.unknownKeys)))
+		require.NoError(t, reloaded.Write())
+		again, err := Load(path)
+		require.NoError(t, err)
+		assert.Equal(t, reloaded.unknownKeys, again.unknownKeys)
 	})
 }

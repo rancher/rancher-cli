@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -582,6 +583,11 @@ type Config struct {
 	// binding stamp; a nil baseline is treated as changed, because nothing
 	// is known about what was there before.
 	loadedInputs *recordInputs
+	// unknownKeys are the top-level keys of the file this config was read
+	// from that this build has no field for and keeps (see keptTopLevelKeys),
+	// with their values as JSON. Write writes them back. Nil when there are
+	// none.
+	unknownKeys map[string]json.RawMessage
 }
 
 // FilePath returns the config-file path inside a config directory.
@@ -601,6 +607,8 @@ func newConfig() *Config {
 // ConfigVersion that still has a key only an earlier version writes (servers,
 // currentServer), or a name in the map of the other kind, is a *BodyError. A
 // file that is not YAML, or not a mapping, gets the error of the body decode.
+// It also keeps the top-level keys of the file that Config has no field for
+// and that a write can keep (keptTopLevelKeys), which Write writes back.
 // Exported
 // for callers that already hold the bytes (config edit's before/after
 // restriction diff) and would otherwise have to round-trip through a temp
@@ -641,6 +649,7 @@ func ParseConfig(b []byte) (*Config, error) {
 	if text := misplacedEntryText(slices.Collect(maps.Keys(c.Profiles)), slices.Collect(maps.Keys(c.PluginLogins))); text != "" {
 		return newConfig(), &BodyError{bodyText: text}
 	}
+	c.unknownKeys = keptTopLevelKeys(dv.entries)
 	c.Version = ConfigVersion
 	if c.Profiles == nil {
 		c.Profiles = map[string]Server{}
@@ -784,7 +793,11 @@ func LoadAndStoreWith(r Reading, dir, stamp string, takesSecrets bool) (*Config,
 	return cfg, store, nil
 }
 
-// Write persists the config as 0600 YAML, creating the dir at 0700.
+// Write persists the config as 0600 YAML, creating the dir at 0700. It writes
+// every top-level key of the file this config was read from that Config has no
+// field for and that keptTopLevelKeys keeps, with its value, so a setting that
+// a later version added survives; comments, unknown keys inside a profile or a
+// kubectl login, and the spelling of values are not kept (Config.MarshalJSON).
 // Write itself is lock-free: any COMMAND doing load-modify-write must run
 // the whole span inside config.WithLock (the command sites' lock boundary
 // tests are the enforcement point) - a direct load→Write from a new command

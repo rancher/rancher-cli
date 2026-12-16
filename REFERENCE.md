@@ -64,6 +64,29 @@ has: when it does not exist they fail with `NOT_FOUND` (exit 4), show the
 directory in the message and create nothing. Check `--config`,
 `RANCHER_CLI_CONFIG_DIR` and `XDG_CONFIG_HOME` when this happens.
 
+A command that writes `config.yaml` keeps the top-level keys of the file that
+this version does not know, with their values, so a setting that a later version
+adds survives a write by this one. A key this version knows is written in its
+own spelling: `TokenReuse: true` is written as `tokenReuse: true`, and
+`tokenReuse` and `readOnly` are not written when they are off. These are also
+not kept: comments, a key inside a profile or a kubectl login that this version
+does not know, a top-level key that is not a string (`1`, `true`, `1.5`), a
+top-level key given twice (also when the two differ only in capital letters), a
+merge key (`<<` without quotes) at the top level of the file, with the keys it
+merges, and a top-level key that is named `"<<"` in quotes or has a mapping key
+named `"<<"` in quotes anywhere in its value. A write changes how some values
+are written: an alias is written as its value, a merge key (`<<` without quotes)
+in a value as the keys it merges, a timestamp (a value or a mapping key) as a
+quoted RFC 3339 string, an integer mapping key as text (`{1: x}` as `{"1": x}`),
+and a number in its plain form (`1.0` as `1`, `0x1F` as `31`, `-0.0` as `0`). A
+key is also not kept when its value holds an integer that does not fit in 64
+bits or a `!!binary` value. A key is also not kept when its value has a mapping
+with a key that is a boolean or a float (`1.5`, `1.0`, `1e3`), a key given
+twice, or two keys that are the same text once written (`1` and `"1"`).
+v0.1.0-beta.2 keeps no key that it does not know: its write replaces
+`config.yaml` with the earlier format, and this version then refuses the file
+with `CONFIG_VERSION`. `config edit` writes the edited text as it is.
+
 Precedence above the default everywhere: `--config` flag (`-c`) >
 `RANCHER_CLI_CONFIG_DIR` > `$XDG_CONFIG_HOME/rancher`.
 

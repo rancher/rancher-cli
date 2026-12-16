@@ -49,6 +49,17 @@ type DocumentVersion struct {
 	Version int64
 	// Keys are the keys of the mapping, in order.
 	Keys []string
+	// entries are the keys of the mapping with their values, in order, from
+	// the same read as Keys: a merge key is left out.
+	entries []documentEntry
+}
+
+// documentEntry is one top-level key of a document with its value node.
+// isString is true when the key is a string scalar and not an alias.
+type documentEntry struct {
+	keyText  string
+	isString bool
+	node     *yamlv3.Node
 }
 
 // ReadDocumentVersion reads the version key of the first YAML document of b
@@ -95,6 +106,11 @@ func ReadDocumentVersion(b []byte) (DocumentVersion, error) {
 		}
 		name, aliased := keyName(key)
 		out.Keys = append(out.Keys, name)
+		out.entries = append(out.entries, documentEntry{
+			keyText:  name,
+			isString: !aliased && key.Kind == yamlv3.ScalarNode && key.ShortTag() == "!!str",
+			node:     val,
+		})
 		if name != "version" {
 			continue
 		}

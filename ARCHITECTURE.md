@@ -2166,9 +2166,24 @@ command that reads the management node, as `delete --wait` does.
 
 **`config.yaml`, `credentials.yaml` and `credential-transition.yaml` carry a version, and
 a build judges the version before it reads anything else in the file.** A build reads the
-keys it knows and ignores the rest, and its next write leaves the ignored keys out: an
-earlier build drops a key a later build added, including a key that restricts what the
-CLI does, and says nothing. Each is version 2. A command other than the exec plugin's
+keys it knows and ignores the rest. A write of `config.yaml` keeps the top-level keys the
+build does not know, with their values, so a setting that a later version adds survives a
+write by an earlier version that keeps unknown keys; an unknown key inside a profile or a
+kubectl login is not kept (REFERENCE.md lists the keys and values a write does not keep).
+`Config.Write` does this through `Config.MarshalJSON`. A write of `credentials.yaml` or
+`credential-transition.yaml` still leaves the ignored keys out. So does a write of
+`config.yaml` by v0.1.0-beta.2: it drops a key a later build added, including a key that
+restricts what the CLI does, and says nothing. v0.1.0-beta.2 refuses a
+`credential-transition.yaml` of another version and writes nothing to it. Three
+conformance tests keep every write of `config.yaml` to `Config.Write` and `WriteRawConfig`
+(`config edit`, which writes the edited text as it is):
+`TestEveryConfigWriteIsOfAConfigThatWasLoadedOrHasARow` fails for a write of a config that
+the function did not load from the file or receive as a parameter, unless a row says why
+it is safe;
+`TestEveryWriteInTheConfigPackagesHasARowForTheFileItWrites` and
+`TestConfigYAMLIsWrittenOnlyByConfigWriteAndWriteRawConfig` fail for any other write of
+the file in `internal/config` and `internal/telemetry`. Each of the three files is
+version 2. A command other than the exec plugin's
 that reads a file with no version, an earlier version or a newer version refuses with
 `CONFIG_VERSION` (exit 15); the details carry `file`, `foundVersion` and
 `expectedVersion`. The identity records in `credstore-id/` carry a version too (1) and

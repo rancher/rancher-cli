@@ -72,6 +72,10 @@ var unversionedWriteRows = []unversionedWriteRow{
 	{"internal/config/helper_records.go", "persistHelperRecordsToDisk", "*helperRecords", "credhelper-provenance.yaml: each record names a credential helper, " +
 		"an entry name and a server URL, which mean the same in every version, and no reader takes a credential from it; " +
 		"TestTheHelperRecordsKeepTheirFields in internal/config fails when a field is added"},
+	{"internal/config/keptkeys.go", "Config.MarshalJSON", "map[string]encoding/json.RawMessage", "config.yaml: the JSON object of Config, which has the version, " +
+		"with the kept top-level keys added; Config.Write encodes the version"},
+	{"internal/config/keptkeys.go", "keptValue", "any", "the value of one top-level key of config.yaml that this build does not know, " +
+		"converted when the file is loaded and written back inside config.yaml by Config.Write; not a file"},
 	{"internal/config/credstore_exec.go", "execStore.invoke", "github.com/rancher/rancher-cli/credhelper.Request", "the request written to a credential helper's standard input, not a file"},
 	{"internal/engine/kubeconfig/write.go", "writeKubeconfig", "k8s.io/apimachinery/pkg/runtime.Object", "a kubeconfig file, written where the user names, not in the config directory"},
 	{"internal/output/render.go", "RenderWith", "[]byte", "command output rendered as YAML on standard output, not a file"},

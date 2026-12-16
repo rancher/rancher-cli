@@ -50,8 +50,8 @@ var configEditSourceAllowed = map[string]requestAllowance{
 // the skill topics.
 var configEditDocumentAllowed = map[string]requestAllowance{
 	"COMMANDS.md":                       {1, "the row of config edit, which gives auth delete-profile as the command that removes a kubectl login"},
-	"REFERENCE.md":                      {4, "what config edit refuses to change in credentialStore, the editor variables it reads, and its Notepad tab on Windows"},
-	"ARCHITECTURE.md":                   {2, "the restriction list of config edit: the binding stamp, defaultProfile and tokenReuse, which it would write without the stamp move"},
+	"REFERENCE.md":                      {5, "what config edit refuses to change in credentialStore, the editor variables it reads, its Notepad tab on Windows, and a sentence about how config edit writes the file (the edited text as it is), which is not a remedy"},
+	"ARCHITECTURE.md":                   {3, "the restriction list of config edit: the binding stamp, defaultProfile and tokenReuse, which it would write without the stamp move, and a sentence about how config edit writes the file (the edited text as it is), which is not a remedy"},
 	"skills/rancher/references/auth.md": {3, "what config edit refuses to change in credentialStore, its topic heading and its description, which gives auth delete-profile"},
 }
 
