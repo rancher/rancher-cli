@@ -7,6 +7,7 @@ USAGE:
 COMMANDS:
    cloud-credential:         Create a cloud credential for a node driver or for etcd snapshots in S3
    cluster:                  Create a provisioning cluster (--import, --custom, or --machine-config for a node-driver cluster)
+   k3k-cluster:              Create a k3k Cluster, a virtual cluster that k3k runs on a host cluster
    kubeconfig:               Create a kubeconfig with an embedded token
    machine-config:           Create a machine config for the machine pool of a node-driver cluster
    namespace:                Create a namespace, optionally inside a project

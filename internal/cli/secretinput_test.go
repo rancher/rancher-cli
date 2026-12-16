@@ -621,6 +621,10 @@ var secretExempt = map[string]string{
 	"token-ttl":            "a duration",
 	"profile":              "the name of a profile, never a credential",
 	"non-resource-url":     "a request path of the Kubernetes API on the server, never a URL with userinfo",
+	"server-arg":           "a K3s server argument of a k3k Cluster, written to its spec as typed",
+	"server-env":           "an environment variable of the K3s server pods of a k3k Cluster, written to its spec as typed; a secret belongs in a Secret the k3k Cluster mounts, which a manifest sets",
+	"server-port":          "a port number",
+	"servers":              "a count of K3s server pods",
 }
 
 // secretArgExempt names the positional arguments the pattern matches whose

@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Checks that the recorded copy of the k3k Cluster CRD and of k3k's
+# persistence modes still equal the newest k3k release on GitHub:
+#
+#   internal/engine/k3k/testdata/k3k.io_clusters.yaml
+#     the file charts/k3k/templates/crds/k3k.io_clusters.yaml without its
+#     description fields (the tests read only the schema), byte for byte;
+#   internal/engine/k3k/testdata/k3k-persistence-modes.json
+#     {"tag": "<tag>", "commit": "<40 hex digits>", "modes": [...]}, the values
+#     of every PersistenceMode("...") in pkg/apis/k3k.io/v1beta1/types.go, sorted.
+#
+# The tests of internal/engine/k3k check the flags of create k3k-cluster against
+# the two files: every field that a flag writes is in the CRD, the enum of --mode is the
+# CRD's, and the enum of --persistence-type is the recorded modes (the CRD has
+# no enum for that field).
+#
+# The newest release is the highest tag vMAJOR.MINOR.PATCH, with no suffix, of
+# github.com/rancher/k3k (git ls-remote). The script downloads the two files at
+# that tag, removes the description fields of the CRD and compares both with
+# the fixtures. The tag and commit are not
+# compared: a newer release with the same CRD and modes passes, and the script
+# prints the tag it read. A difference prints what differs and the script
+# exits 1.
+#
+# K3K_CRD_UPDATE=1 (make k3k-crd-update) writes both fixtures from the newest
+# release instead of comparing them. The diff of the fixtures is review
+# material, like the schema golden: a field or a value that the flags use and
+# that is gone fails the tests of internal/engine/k3k until the flags follow it.
+#
+# Needs network access to github.com and raw.githubusercontent.com, git and
+# curl. It needs no credential, no Docker and no Go.
+#
+# Hooks, for tests only:
+#   K3K_CRD_SOURCE_DIR  a directory with k3k.io_clusters.yaml and types.go that
+#                       stands in for the download, and
+#   K3K_CRD_TAG         and K3K_CRD_COMMIT, the tag and commit to record for
+#                       it. The three are used together and the script refuses
+#                       one without the others. With them the script makes no
+#                       network call.
+#   K3K_CRD_FIXTURE_DIR the directory of the two fixtures, read or written in
+#                       place of internal/engine/k3k/testdata.
+# A relative path in K3K_CRD_SOURCE_DIR or K3K_CRD_FIXTURE_DIR is relative to
+# the directory the script is started in.
+
+# The hook paths are made absolute before the script changes to the
+# repository root.
+absolute() {
+  case $1 in
+    "" | /*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$PWD" "$1" ;;
+  esac
+}
+fixtures=$(absolute "${K3K_CRD_FIXTURE_DIR:-}")
+source_dir=$(absolute "${K3K_CRD_SOURCE_DIR:-}")
+
+cd "$(dirname "$0")/.."
+
+fixtures=${fixtures:-internal/engine/k3k/testdata}
+repository=https://github.com/rancher/k3k
+raw=https://raw.githubusercontent.com/rancher/k3k
+crd_path=charts/k3k/templates/crds/k3k.io_clusters.yaml
+types_path=pkg/apis/k3k.io/v1beta1/types.go
+crd_fixture="$fixtures/k3k.io_clusters.yaml"
+modes_fixture="$fixtures/k3k-persistence-modes.json"
+
+update=${K3K_CRD_UPDATE:-}
+tag=${K3K_CRD_TAG:-}
+commit=${K3K_CRD_COMMIT:-}
+hooks=0
+for hook in "$source_dir" "$tag" "$commit"; do
+  if [ -n "$hook" ]; then
+    hooks=$((hooks + 1))
+  fi
+done
+if [ "$hooks" -ne 0 ] && [ "$hooks" -ne 3 ]; then
+  echo "error: K3K_CRD_SOURCE_DIR, K3K_CRD_TAG and K3K_CRD_COMMIT are used together; set all three or none" >&2
+  exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if [ -z "$source_dir" ]; then
+  # Three tries 5 seconds apart. A connection that moves under 1000 bytes a
+  # second for 30 seconds is dropped.
+  have_tags=
+  for try in 1 2 3; do
+    if GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30 git ls-remote --tags "$repository" 'refs/tags/v*' >"$work/tags" 2>"$work/git.err"; then
+      have_tags=1
+      break
+    fi
+    if [ "$try" -lt 3 ]; then
+      sleep 5
+    fi
+  done
+  if [ -z "$have_tags" ]; then
+    echo "error: cannot read the tags of $repository: $(cat "$work/git.err")" >&2
+    exit 1
+  fi
+  # A release tag is vMAJOR.MINOR.PATCH; a line with ^{} is skipped here. For an
+  # annotated tag, the line of the tag has the id of the tag object and the
+  # line with ^{} has the id of the commit that the tag points at, which is the
+  # commit to record.
+  line=$(grep -E $'\trefs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+$' "$work/tags" | sort -t $'\t' -k2,2V | tail -n 1 || true)
+  if [ -z "$line" ]; then
+    echo "error: git ls-remote --tags $repository printed no release tag vMAJOR.MINOR.PATCH" >&2
+    exit 1
+  fi
+  commit=${line%%[[:space:]]*}
+  tag=${line##*refs/tags/}
+  peeled=$(awk -F '\t' -v ref="refs/tags/$tag^{}" '$2 == ref { print $1; exit }' "$work/tags")
+  if [ -n "$peeled" ]; then
+    commit=$peeled
+  fi
+  source_dir="$work/source"
+  mkdir -p "$source_dir"
+  for path in "$crd_path" "$types_path"; do
+    if ! curl -fsS --retry 3 --retry-delay 5 --max-time 60 -o "$source_dir/${path##*/}" "$raw/$tag/$path" 2>"$work/curl.err"; then
+      echo "error: cannot download $raw/$tag/$path: $(cat "$work/curl.err")" >&2
+      exit 1
+    fi
+  done
+fi
+if ! [[ $commit =~ ^[0-9a-f]{40}$ ]]; then
+  echo "error: the commit is not 40 lowercase hex digits: $commit" >&2
+  exit 1
+fi
+if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "error: the tag is not vMAJOR.MINOR.PATCH: $tag" >&2
+  exit 1
+fi
+for file in k3k.io_clusters.yaml types.go; do
+  if [ ! -f "$source_dir/$file" ]; then
+    echo "error: $source_dir has no $file" >&2
+    exit 1
+  fi
+done
+if ! grep -q '^  name: clusters.k3k.io$' "$source_dir/k3k.io_clusters.yaml"; then
+  echo "error: $source_dir/k3k.io_clusters.yaml is not the CRD clusters.k3k.io" >&2
+  exit 1
+fi
+
+# strip_descriptions copies a CRD without its description fields: a line
+# "<indent>description: <value>" and every line after it that is blank or
+# indented deeper (the rest of a block or folded value). A "description:"
+# with nothing after it, a property of that name, stays. The filter uses only
+# POSIX awk (no character class, no extension of gawk or mawk): it runs the
+# same with the mawk of ubuntu-latest, gawk and the BSD awk of macOS. The
+# indent is the count of leading spaces, which is all a CRD uses.
+strip_descriptions() {
+  awk '
+    function indent(line,    n) {
+      n = 0
+      while (substr(line, n + 1, 1) == " ") n++
+      return n
+    }
+    BEGIN { skip = -1 }
+    skip >= 0 {
+      if ($0 ~ /^[ \t]*$/) next
+      if (indent($0) > skip) next
+      skip = -1
+    }
+    /^ *description: *[^ ]/ { skip = indent($0); next }
+    { print }
+  ' "$1"
+}
+strip_descriptions "$source_dir/k3k.io_clusters.yaml" >"$work/crd.yaml"
+
+# The modes, sorted, one per line.
+grep -oE 'PersistenceMode\("[a-z]+"\)' "$source_dir/types.go" | grep -oE '"[a-z]+"' | tr -d '"' | sort -u >"$work/modes" || true
+if [ ! -s "$work/modes" ]; then
+  echo "error: $source_dir/types.go has no PersistenceMode(\"...\") value" >&2
+  exit 1
+fi
+
+# modes_json writes the modes fixture for the tag and commit read.
+modes_json() {
+  local first=1
+  printf '{\n  "tag": "%s",\n  "commit": "%s",\n  "modes": [' "$tag" "$commit"
+  while IFS= read -r mode; do
+    if [ -z "$first" ]; then
+      printf ','
+    fi
+    printf '\n    "%s"' "$mode"
+    first=
+  done <"$work/modes"
+  printf '\n  ]\n}\n'
+}
+
+if [ -n "$update" ]; then
+  mkdir -p "$fixtures"
+  cp "$work/crd.yaml" "$crd_fixture"
+  modes_json >"$modes_fixture"
+  echo "wrote $crd_fixture and $modes_fixture from k3k $tag ($commit)"
+  exit 0
+fi
+
+for file in "$crd_fixture" "$modes_fixture"; do
+  if [ ! -f "$file" ]; then
+    echo "error: cannot read the fixture $file (make k3k-crd-update writes it)" >&2
+    exit 1
+  fi
+done
+differ=
+if ! cmp -s "$work/crd.yaml" "$crd_fixture"; then
+  echo "changed in k3k $tag: $crd_path without its description fields differs from $crd_fixture"
+  differ=1
+fi
+# The recorded modes are the lines of the "modes" list, in their order.
+tr -d '\n ' <"$modes_fixture" | grep -oE '"modes":\[[^]]*\]' | cut -d '[' -f 2 | grep -oE '"[a-z]+"' | tr -d '"' >"$work/recorded" || true
+if ! cmp -s "$work/modes" "$work/recorded"; then
+  echo "changed in k3k $tag: the PersistenceMode values are $(paste -sd, "$work/modes"); $modes_fixture has $(paste -sd, "$work/recorded")"
+  differ=1
+fi
+if [ -n "$differ" ]; then
+  echo "the fixtures differ from k3k $tag ($commit); make k3k-crd-update rewrites them"
+  exit 1
+fi
+echo "$crd_fixture and $modes_fixture equal k3k $tag ($commit)"

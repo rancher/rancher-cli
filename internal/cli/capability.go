@@ -47,7 +47,22 @@ func (c *capabilityChecker) Check(ctx context.Context, req runtime.CapabilityReq
 		dec.Outcome = c.checkExtDiscovery(ctx, req.Feature)
 		return dec
 	case runtime.CapabilityDiscovery:
-		dec.Outcome = c.checkDiscovery(ctx, req.Group, req.Version, req.Feature)
+		cluster := engine.LocalCluster
+		if req.Downstream {
+			// The cluster that the command targets, as typed. An empty or
+			// unresolvable value is unknown: the command's own resolution
+			// reports it.
+			if req.Cluster == "" {
+				return dec
+			}
+			id, err := c.f.ResolveCluster(ctx, req.Cluster)
+			if err != nil {
+				return dec
+			}
+			cluster = id
+			dec.Cluster = id
+		}
+		dec.Outcome = c.checkDiscovery(ctx, cluster, req.Group, req.Version, req.Feature)
 		return dec
 	}
 
@@ -140,20 +155,21 @@ func (c *capabilityChecker) checkExtDiscovery(ctx context.Context, resource stri
 	return runtime.CapabilityUnsupported
 }
 
-// checkDiscovery reads the group list of the local cluster's Kubernetes API
-// (/k8s/clusters/local/apis) and, for a listed group, the resource list of the
-// requested version (/k8s/clusters/local/apis/<group>/<version>). Only a
+// checkDiscovery reads the group list of the Kubernetes API of cluster, the
+// local cluster or the cluster that a Downstream requirement targets
+// (/k8s/clusters/<cluster>/apis), and, for a listed group, the resource list
+// of the requested version (/k8s/clusters/<cluster>/apis/<group>/<version>). Only a
 // readable group list without the group, or a readable resource list without
 // resource, is CapabilityUnsupported. A list counts as readable when it
 // decodes as an APIGroupList, a resource list when it decodes as an
 // APIResourceList of exactly <group>/<version>. Any failed read, any other
 // body and any decode error is CapabilityUnknown, as for checkExtDiscovery.
-func (c *capabilityChecker) checkDiscovery(ctx context.Context, group, version, resource string) runtime.CapabilityOutcome {
+func (c *capabilityChecker) checkDiscovery(ctx context.Context, cluster, group, version, resource string) runtime.CapabilityOutcome {
 	root, err := c.f.Root()
 	if err != nil {
 		return runtime.CapabilityUnknown
 	}
-	proxy := "/k8s/clusters/" + engine.LocalCluster
+	proxy := "/k8s/clusters/" + cluster
 	listBody, err := root.GetJSON(ctx, proxy+"/apis")
 	if err != nil {
 		return runtime.CapabilityUnknown

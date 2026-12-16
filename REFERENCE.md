@@ -15,6 +15,7 @@ This reference expands [README.md](README.md) with the full operational detail.
 - [Cluster provisioning](#cluster-provisioning)
 - [Upgrading a cluster's Kubernetes version](#upgrading-a-clusters-kubernetes-version)
 - [Day-2 operations on imported clusters](#day-2-operations-on-imported-clusters)
+- [k3k clusters](#k3k-clusters)
 - [Installing, upgrading and uninstalling apps](#installing-upgrading-and-uninstalling-apps)
 - [Extensions](#extensions)
 - [Draining a node](#draining-a-node)
@@ -2893,6 +2894,53 @@ server, which does not help: turn the feature `imported-day-2-ops` on.
 The Cluster Owner role grants every verb on these kinds in the cluster's
 namespace. A standard user's read of the features and Settings may be refused;
 the check then warns and goes on.
+
+## k3k clusters
+
+`rancher create k3k-cluster <name> --cluster <c> --namespace <ns>` creates one k3k Cluster (`clusters.k3k.io`), the
+object that the k3k controller runs a virtual cluster from, on the host cluster `--cluster`. It previews the object with a
+server-side dry-run; `--apply` creates it and waits until the `Ready` condition of the k3k Cluster is True
+(`--timeout`, default 10m; `--wait=false` returns once it is created). `rancher get k3k-cluster` lists them with the
+CRD's columns MODE, STATUS and POLICY.
+
+- The namespace must exist. A missing one is NOT_FOUND, with the `create namespace` command as the hint.
+- A field that is not set by a flag keeps k3k's default: one server, shared mode, dynamic persistence of 2G. The Rancher UI form
+  writes `storageRequestSize: 5Gi` and turns on the sync of StorageClasses; add
+  `--storage-request-size 5Gi --sync-storage-classes` for the same object.
+- `--k8s-version` takes the K3s version in either form, `v1.35.10-k3s1` or `v1.35.10+k3s1`, and writes the image tag
+  form, with `-`. Without it the virtual cluster runs the host cluster's version. Completion offers the K3s releases of
+  the Rancher server.
+- When the namespace has the label `policy.k3k.io/policy-name`, the command reads that VirtualClusterPolicy and, as the
+  Rancher UI does, writes its `allowedMode` to `spec.mode` and its `sync`, `defaultNodeSelector`,
+  `defaultServerAffinity` and `defaultAgentAffinity` to `spec.sync`, `spec.nodeSelector`, `spec.serverAffinity` and
+  `spec.agentAffinity`. It refuses a `--mode` other than the policy's `allowedMode`, which the controller would refuse
+  only after the create, and `--node-selector` and the `--sync-*` flags, whose fields the policy replaces. When it
+  cannot read the namespace, it warns and copies nothing. When it cannot read the policy, it warns, copies nothing and
+  still refuses `--node-selector` and the `--sync-*` flags; the controller applies the policy after the create.
+- `--agents`, `--agent-arg` and `--agent-env` need virtual mode. `--sync-ingresses` and `--sync-priority-classes`
+  need shared mode. Mode `hcp` needs an `--expose` other than `none`. `--expose ingress` needs a host name in
+  `--tls-san`. `--server-port` and `--etcd-port` need `--expose load-balancer` or `node-port`.
+  `--storage-class-name` and `--storage-request-size` conflict with `--persistence-type ephemeral`.
+  `--ingress-class-name` needs `--expose ingress`.
+- `--server-port` with `--expose load-balancer` needs k3k 1.3.0 or later. The command reads the version from the app
+  `k3k-system/suse-virtual-cluster-engine`, which the Rancher UI's Install K3K button installs, as the Rancher UI
+  reads it (a pre-release such as `v1.3.0-rc2` counts as 1.3.0), and allows the flag when it cannot read one.
+- `--server-port` and `--etcd-port` take a port from 1 to 65535. With `--expose node-port`, k3k does not expose a port
+  outside 30000 to 32767, the range of the node ports that k3k allocates. The command writes such a port, as the
+  Rancher UI does, and the preview warns about it. To leave a load balancer's port unexposed, set it to 0 or a
+  negative number from a manifest: k3k reads either as no port.
+- Before the dry-run, the command reads the discovery of the host cluster: a cluster that does not serve the `k3k.io`
+  API is refused with CAPABILITY_UNSUPPORTED and what to install. It also lists the apps in `k3k-system` and
+  warns when there are none, because the k3k chart keeps its CRDs after an uninstall. Every `k3k-cluster` command
+  (`get`, `patch`, `delete`, and `create resource` with `--cluster`) reads the same discovery; a discovery that
+  cannot be read never blocks.
+- The wait ends at once when the controller sets `Ready` False with the reason `ValidationFailed`, for example for
+  a k3k Cluster named `system` or a mode that the policy does not allow; the error has the condition's message.
+- `--server-env` values are written as typed to the k3k Cluster's spec. A secret value belongs in a Kubernetes Secret that the k3k
+  Cluster mounts with `spec.secretMounts`; set that field from a manifest.
+- Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs, resources and the
+  other fields with no flag are set from a manifest: `rancher create resource -f <file> --cluster <c> --namespace <ns>`.
+- The k3k Cluster is not imported into Rancher: it has no row in `get cluster` and no Rancher kubeconfig.
 
 ## Installing, upgrading and uninstalling apps
 

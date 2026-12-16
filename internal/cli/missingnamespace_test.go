@@ -219,6 +219,8 @@ func missingRows() []missingRow {
 	cluster := slices.Concat([]string{"--cluster", "c-abc"}, ns)
 	preview := slices.Concat([]string{"--dry-run"}, ns)
 	return append(rows,
+		missingRow{name: "create k3k-cluster", class: classChecks, argv: slices.Concat([]string{"create", "k3k-cluster", "vc1", "--dry-run", "--cluster", "c-abc"}, ns),
+			code: clierr.CodeNotFound, last: "GET " + downstream + "/api/v1/namespaces/" + missingNamespace},
 		missingRow{name: "create secret", class: classChecks, argv: slices.Concat([]string{"create", "secret", "s", "--from-literal", "a=b", "--dry-run", "--cluster", "c-abc"}, ns),
 			code: clierr.CodeNotFound, last: "POST " + downstream + "/api/v1/namespaces/" + missingNamespace + "/secrets"},
 		missingRow{name: "create resource", class: classChecks, argv: slices.Concat([]string{"create", "resource", "-f", "{manifest}", "--dry-run", "--cluster", "c-abc"}, ns),
@@ -329,7 +331,11 @@ func missingFallthrough(w http.ResponseWriter, r *http.Request) {
 			return map[string]any{"name": name, "versions": []any{gv}, "preferredVersion": gv}
 		}
 		write(http.StatusOK, map[string]any{"kind": "APIGroupList", "apiVersion": "v1",
-			"groups": []any{group("ext.cattle.io", "v1"), group("cluster.x-k8s.io", "v1")}})
+			"groups": []any{group("ext.cattle.io", "v1"), group("cluster.x-k8s.io", "v1"), group("k3k.io", "v1beta1")}})
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(p, "/apis/k3k.io/v1beta1") {
+		write(http.StatusOK, map[string]any{"kind": "APIResourceList", "groupVersion": "k3k.io/v1beta1", "resources": []any{map[string]any{"name": "clusters"}}})
 		return
 	}
 	_, after, found := strings.Cut(p, "/namespaces/"+missingNamespace)
@@ -470,8 +476,8 @@ func TestEveryNamespaceCommandHasAMissingNamespaceRow(t *testing.T) {
 			"add its row to "+table+" in this file, saying what it does with a namespace that does not exist")
 	}
 	commands, rowCount := len(declaring), len(rows)
-	assert.Equal(t, 140, commands, "the commands that declare --namespace; uncovered: %v", uncovered)
-	assert.Equal(t, 185, rowCount, "the rows; uncovered commands: %v", uncovered)
+	assert.Equal(t, 141, commands, "the commands that declare --namespace; uncovered: %v", uncovered)
+	assert.Equal(t, 186, rowCount, "the rows; uncovered commands: %v", uncovered)
 
 	h := newMissingHarness(t)
 	for _, row := range rows {

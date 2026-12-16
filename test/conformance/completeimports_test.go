@@ -34,6 +34,7 @@ import (
 var completePackages = map[string]bool{
 	"internal/engine/kinds/complete":        true,
 	"internal/engine/catalog/complete":      true,
+	"internal/engine/k3k/complete":          true,
 	"internal/engine/access/complete":       true,
 	"internal/engine/projects/complete":     true,
 	"internal/engine/rbac/complete":         true,

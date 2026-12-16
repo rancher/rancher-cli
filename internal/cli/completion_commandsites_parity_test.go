@@ -34,11 +34,21 @@ func newCommandSitesServer(t *testing.T) *pathCountingServer {
 		downRepos:          reposBody,
 		nodeDriversPath:    credentialDriversBody,
 		kev2OperatorsPath:  `{"value":"[{\"name\":\"alibaba\",\"active\":false}]"}`,
+		k3kStorageClasses:  items(plain("local-path"), plain("fast")),
+		k3kIngressClasses:  items(plain("nginx")),
+		k3sReleasesPath:    `{"data":[{"version":"v1.35.10+k3s1"},{"version":"v1.36.5+k3s1"}]}`,
 	}), steveClustersPages)
 }
 
 const (
 	kev2OperatorsPath = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
+
+	// The reads of create k3k-cluster's live source: the StorageClasses and
+	// IngressClasses of the downstream cluster, and the K3s releases of the
+	// Rancher server.
+	k3kStorageClasses = "/k8s/clusters/c-aaa11/apis/storage.k8s.io/v1/storageclasses"
+	k3kIngressClasses = "/k8s/clusters/c-aaa11/apis/networking.k8s.io/v1/ingressclasses"
+	k3sReleasesPath   = "/v1-k3s-release/release"
 
 	// credentialDriversBody has an active node driver with public and secret
 	// credential fields, one that is inactive, and one with no credential field.
@@ -83,10 +93,13 @@ func machineConfigPrefixes(spelling string) []string {
 // <credential>; patch cloud-credential's <credential>, --set and --from-file
 // (the fields of the driver the typed credential stores, by id and by display
 // name, with the credential and the node drivers read once each); delete
-// cloud-credential's <credential> and its --timeout ladder; create secret's --from-file,
-// which offers nothing for a value. Each row asserts the exact
-// candidates and the exact requests per path. NOT parallel: t.Setenv
-// mutates env globals, setStoredConfig mutates storedConfig.
+// cloud-credential's <credential> and its --timeout ladder; create secret's
+// --from-file, which offers nothing for a value; create k3k-cluster's live
+// flags (the host's StorageClasses and IngressClasses, the K3s releases in
+// the image tag form), the values it would refuse left out, and its static
+// sites. Each row asserts the exact candidates and the exact requests per
+// path. NOT parallel: t.Setenv mutates env globals, setStoredConfig mutates
+// storedConfig.
 func TestCommandSitesFullCallback(t *testing.T) {
 	s := newCommandSitesServer(t)
 	globalRoles := []string{"admin:Administrator", "user-base:User-Base"}
@@ -179,6 +192,22 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "delete cloud-credential --wait= offers what every delete offers", words: []string{"delete", "cloud-credential", "cc-abc12"}, cur: "--wait=", hits: map[string]int{}},
 		{name: "delete pod --wait= offers the same", words: []string{"delete", "pod", "x"}, cur: "--wait=", hits: map[string]int{}},
 		{name: "delete cloud-credential --timeout after --wait=false", words: []string{"delete", "cloud-credential", "cc-abc12", "--wait=false", "--timeout"}, hits: map[string]int{}},
+		// create k3k-cluster
+		{name: "create k3k-cluster --storage-class-name", words: []string{"create", "k3k-cluster", "vc1", "--cluster", "c-aaa11", "--namespace", "vc", "--storage-class-name"}, want: []string{"fast", "local-path"}, hits: map[string]int{k3kStorageClasses: 1}},
+		{name: "create k3k-cluster --storage-class-name after --persistence-type ephemeral", words: []string{"create", "k3k-cluster", "vc1", "--cluster", "c-aaa11", "--persistence-type", "ephemeral", "--storage-class-name"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --storage-class-name without a cluster", words: []string{"create", "k3k-cluster", "vc1", "--storage-class-name"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --storage-class-name with the network off", words: []string{"create", "k3k-cluster", "vc1", "--cluster", "c-aaa11", "--storage-class-name"}, noNet: true, hits: map[string]int{}},
+		{name: "create k3k-cluster --ingress-class-name with --expose ingress", words: []string{"create", "k3k-cluster", "vc1", "--cluster", "c-aaa11", "--expose", "ingress", "--ingress-class-name"}, want: []string{"nginx"}, hits: map[string]int{k3kIngressClasses: 1}},
+		{name: "create k3k-cluster --ingress-class-name without --expose ingress", words: []string{"create", "k3k-cluster", "vc1", "--cluster", "c-aaa11", "--ingress-class-name"}, hits: map[string]int{}},
+		{name: "create k3k-cluster offers nothing for --node-selector", words: []string{"create", "k3k-cluster", "vc1", "--cluster", "c-aaa11", "--node-selector"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --k8s-version", words: []string{"create", "k3k-cluster", "vc1", "--cluster", "c-aaa11", "--k8s-version"}, want: []string{"v1.35.10-k3s1", "v1.36.5-k3s1"}, hits: map[string]int{k3sReleasesPath: 1}},
+		{name: "create k3k-cluster --storage-request-size", words: []string{"create", "k3k-cluster", "vc1", "--storage-request-size"}, want: []string{"10Gi", "2G", "5Gi"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --timeout", words: []string{"create", "k3k-cluster", "vc1", "--timeout"}, want: []string{"10m", "15m", "30m", "5m"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --timeout after --wait=false", words: []string{"create", "k3k-cluster", "vc1", "--wait=false", "--timeout"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --mode", words: []string{"create", "k3k-cluster", "vc1", "--mode"}, want: []string{"hcp", "shared", "virtual"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --expose", words: []string{"create", "k3k-cluster", "vc1", "--expose"}, want: []string{"ingress", "load-balancer", "node-port", "none"}, hits: map[string]int{}},
+		{name: "create k3k-cluster --persistence-type", words: []string{"create", "k3k-cluster", "vc1", "--persistence-type"}, want: []string{"dynamic", "ephemeral"}, hits: map[string]int{}},
+		{name: "create k3k-cluster offers nothing for --server-arg", words: []string{"create", "k3k-cluster", "vc1", "--server-arg"}, hits: map[string]int{}},
 		// the access questions' resource positional
 		{name: "access can resource with a cluster id", words: []string{"access", "can", "get", "--cluster", "c-aaa11"}, want: resources, hits: discovery},
 		{name: "access can resource with a cluster display name resolves it first", words: []string{"access", "can", "get", "--cluster", "prod"}, want: resources, hits: map[string]int{steveClustersPath: 2, discoveryCorePath: 1, discoveryGroupPath: 1}},

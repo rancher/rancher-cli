@@ -2366,6 +2366,18 @@ func TestValidCapabilityShapeReturnsTheBareMessage(t *testing.T) {
 			`get widget: capability tier "extDiscovery" does not use Group or Version`},
 		{"a group with no tier", CapabilityRequirement{Group: "g.io"},
 			"get widget: capability requirement has Group/Version set with no Tier"},
+		{"a downstream requirement", CapabilityRequirement{Tier: CapabilityDiscovery, Group: "g.io", Version: "v1", Feature: "widgets", Unsupported: "u", Downstream: true, Remedy: "r"}, ""},
+		{"a downstream requirement with its cluster", CapabilityRequirement{Tier: CapabilityDiscovery, Group: "g.io", Version: "v1", Feature: "widgets", Unsupported: "u", Downstream: true, Remedy: "r", Cluster: "c-1"}, ""},
+		{"a downstream requirement with no Remedy", CapabilityRequirement{Tier: CapabilityDiscovery, Group: "g.io", Version: "v1", Feature: "widgets", Unsupported: "u", Downstream: true},
+			"get widget: a Downstream capability requirement requires Remedy"},
+		{"Downstream on the ext discovery tier", CapabilityRequirement{Tier: CapabilityExtDiscovery, Feature: "f", Unsupported: "u", Downstream: true, Remedy: "r"},
+			`get widget: capability tier "extDiscovery" does not use Downstream`},
+		{"a Remedy without Downstream", CapabilityRequirement{Tier: CapabilityDiscovery, Group: "g.io", Version: "v1", Feature: "widgets", Unsupported: "u", Remedy: "r"},
+			"get widget: capability requirement has Remedy or Cluster set without Downstream"},
+		{"a Cluster without Downstream", CapabilityRequirement{Tier: CapabilityDiscovery, Group: "g.io", Version: "v1", Feature: "widgets", Unsupported: "u", Cluster: "c-1"},
+			"get widget: capability requirement has Remedy or Cluster set without Downstream"},
+		{"Downstream with no tier", CapabilityRequirement{Downstream: true},
+			"get widget: capability requirement has Downstream, Remedy or Cluster set with no Tier"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

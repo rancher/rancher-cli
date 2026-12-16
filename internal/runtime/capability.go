@@ -39,10 +39,12 @@ const (
 	// and CapabilityDiscovery: a readable discovery document that
 	// affirmatively lacks the named resource, or a readable group list that
 	// lacks the group - the server is a version that never carries this
-	// workflow, not a feature flag that could be turned on. The two tiers
-	// differ in where they read: CapabilityDiscovery names a group on the
-	// local cluster's /k8s/clusters/local/apis, CapabilityExtDiscovery a
-	// resource of ext.cattle.io at the server root. Returns the
+	// workflow, not a feature flag that could be turned on, or, for a
+	// Downstream requirement, the target cluster has nothing installed that
+	// serves the group. The two tiers differ in where they read:
+	// CapabilityDiscovery reads a group on the local cluster's
+	// /k8s/clusters/local/apis (on the target cluster's for Downstream),
+	// CapabilityExtDiscovery a resource of ext.cattle.io at the server root. Returns the
 	// CAPABILITY_UNSUPPORTED error. A discovery document that could not be
 	// read at all is CapabilityUnknown, never this outcome - the
 	// unknown-never-blocks rule holds identically across tiers.
@@ -77,6 +79,10 @@ type CapabilityDecision struct {
 	// selecting between the two message variants; every other outcome
 	// ignores it.
 	EditionPrime bool
+	// Cluster is the id of the cluster that a Downstream requirement was read
+	// on, for the CAPABILITY_UNSUPPORTED message; empty for every other
+	// requirement.
+	Cluster string
 }
 
 // CapabilityChecker probes whether the resolved server permits a capability

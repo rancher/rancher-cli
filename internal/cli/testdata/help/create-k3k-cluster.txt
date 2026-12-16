@@ -1,0 +1,48 @@
+NAME:
+   rancher create k3k-cluster - Create a k3k Cluster, a virtual cluster that k3k runs on a host cluster
+
+USAGE:
+   rancher create k3k-cluster [flags] <name>
+
+FLAGS:
+   --agent-arg text [ --agent-arg text ]                    extra K3s agent argument text; only with --mode virtual (repeatable)
+   --agent-env key=value [ --agent-env key=value ]          environment variable key=value of the agent pods; only with --mode virtual (repeatable)
+   --agents number                                          number of K3s agent pods; only with --mode virtual (default 0)
+   --cluster id|name                                        target cluster id|name
+   --cluster-cidr cidr                                      pod network cidr of the virtual cluster; immutable
+   --cluster-dns address                                    IP address of the DNS service of the virtual cluster; immutable
+   --etcd-port number                                       port number that etcd is exposed on; only with --expose load-balancer or node-port
+   --expose type                                            exposure type of the API server outside the host cluster (default none)
+   --help, -h                                               show help
+   --ingress-class-name name                                IngressClass name of the API server's Ingress; only with --expose ingress
+   --k8s-version version                                    K3s version, e.g. v1.35.10-k3s1 or v1.35.10+k3s1 (default: the version of the host cluster)
+   --mode mode                                              virtual cluster mode; immutable (default: shared, or the mode that the namespace's policy allows)
+   --namespace namespace, -n namespace                      existing namespace of the host cluster for the k3k Cluster
+   --node-selector key=value [ --node-selector key=value ]  host node label key=value that the pods are scheduled on (repeatable); refused in a namespace under a policy
+   --persistence-type type                                  server storage type: dynamic (a PersistentVolumeClaim) or ephemeral (default dynamic)
+   --server-arg text [ --server-arg text ]                  extra K3s server argument text (repeatable)
+   --server-env key=value [ --server-env key=value ]        environment variable key=value of the server pods (repeatable)
+   --server-port number                                     port number that the API server is exposed on; only with --expose load-balancer or node-port
+   --servers number                                         number of K3s server pods, at least 1 (default 1)
+   --service-cidr cidr                                      service network cidr of the virtual cluster; immutable
+   --storage-class-name name                                StorageClass name of the server's PersistentVolumeClaim; omit for the default StorageClass
+   --storage-request-size size                              storage size of the server's PersistentVolumeClaim, a Kubernetes quantity; immutable (default 2G)
+   --sync-ingresses                                         turn on k3k's sync of Ingresses; only in shared mode; refused in a namespace under a policy
+   --sync-priority-classes                                  turn on k3k's sync of PriorityClasses; only in shared mode; refused in a namespace under a policy
+   --sync-storage-classes                                   turn on k3k's sync of StorageClasses; refused in a namespace under a policy
+   --timeout timeout                                        wait timeout, a positive duration, e.g. 15m (default 10m)
+   --tls-san host [ --tls-san host ]                        extra host name or IP address that the API server's certificate is valid for (repeatable)
+   --wait                                                   wait until the k3k Cluster is ready (default true; --wait=false returns once it is created)
+
+GLOBAL FLAGS:
+   --allow-deprecated          allow writing to a deprecated resource
+   --apply                     apply the change
+   --color string              auto|always|never
+   --config string, -c string  path to the config directory [$RANCHER_CLI_CONFIG_DIR]
+   --debug                     print telemetry upload details on stderr (development builds)
+   --dry-run                   preview the changes without applying them
+   --no-input                  never prompt; fail with an error when the input is ambiguous
+   --output string, -o string  table|wide|json|yaml|name|template=<go-template>
+   --profile string            the profile this run uses instead of the default profile; RANCHER_CLI_PROFILE sets it too
+   --read-only                 refuse commands that make changes in this run; once set it cannot be turned off; local commands do not accept it
+   --yes                       confirm a destructive change

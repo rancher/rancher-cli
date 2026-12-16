@@ -268,9 +268,9 @@ the request returns.
 A value flag's placeholder is an explicit field of its declaration and of the schema manifest (`placeholder`). Help and
 completion never take it from a backtick span in the description. It is one of the words in two lists: a word for the
 form of the value (`id|name`, `name`, `id`, `namespace`, `duration`, `number`, `number|percent`, `file`, `path`, `url`,
-`key=value`, `text`), or a noun for the value, Kubernetes' or Rancher's own where one exists (`selector`, `patch`,
+`key=value`, `text`, `cidr`), or a noun for the value, Kubernetes' or Rancher's own where one exists (`selector`, `patch`,
 `condition`, `version`, `container`, `pod`, `image`, `region`, `host`, `address`, `scope`, `type`, `command`,
-`kind/name`, `agent`, `target`, `tag`, `store`, `flow`, `size`). It is never `string`, a default value or a plural.
+`kind/name`, `agent`, `target`, `tag`, `store`, `flow`, `size`, `mode`). It is never `string`, a default value or a plural.
 
 Not checked yet: a test is added with the `placeholder` field.
 

@@ -5,3 +5,4 @@ cmd/rancher/testdata/exit-table.golden text eol=lf
 internal/cli/testdata/help/** text eol=lf
 internal/cli/testdata/parse/** text eol=lf
 internal/cli/testdata/candidates/** text eol=lf
+internal/engine/k3k/testdata/** text eol=lf

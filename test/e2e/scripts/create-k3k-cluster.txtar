@@ -1,0 +1,34 @@
+env RANCHER_CLI_URL=$TEST_RANCHER_URL
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+
+# The harness serves the k3k Cluster CRD, with an open schema, on every
+# cluster. The namespace must exist first.
+! exec rancher create k3k-cluster vc1 --cluster testcluster --namespace vc-ns --dry-run
+stderr 'error \(NOT_FOUND\): namespace "vc-ns" does not exist on cluster testcluster; create it first'
+
+exec rancher create namespace vc-ns --cluster testcluster --apply
+
+# The preview is the server's dry-run of the k3k Cluster; --k8s-version is
+# written in the image tag form.
+exec rancher create k3k-cluster vc1 --cluster testcluster --namespace vc-ns --mode virtual --agents 1 --k8s-version v1.35.10+k3s1 --dry-run -o json
+jsonquery stdout data.action create
+jsonquery stdout data.displayKind k3k-cluster
+jsonquery stdout data.displayName vc1
+
+# No controller runs in this harness: --wait=false returns once it is created.
+exec rancher create k3k-cluster vc1 --cluster testcluster --namespace vc-ns --mode virtual --agents 1 --k8s-version v1.35.10+k3s1 --wait=false --apply -o json
+exec rancher get k3k-cluster vc1 --cluster testcluster --namespace vc-ns -o json
+jsonquery stdout data.spec.mode virtual
+jsonquery stdout data.spec.agents 1
+jsonquery stdout data.spec.version v1.35.10-k3s1
+
+# The columns are the CRD's printer columns.
+flipstatus testcluster k3k.io/v1beta1/clusters vc-ns vc1 {"phase":"Ready","policyName":"","conditions":[{"type":"Ready","status":"True","reason":"Provisioned","message":"","lastTransitionTime":"2026-01-01T00:00:00Z"}]}
+exec rancher get k3k-cluster --cluster testcluster --namespace vc-ns
+stdout 'MODE'
+stdout 'vc1 +virtual +Ready'
+exec rancher get k3k-cluster vc1 --cluster testcluster --namespace vc-ns --wait --timeout 30s
+
+# The flags that the mode does not take are refused before any request.
+! exec rancher create k3k-cluster vc2 --cluster testcluster --namespace vc-ns --agents 1 --dry-run
+stderr 'error \(VALIDATION\): --agents needs --mode virtual; the mode is shared'

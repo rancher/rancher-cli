@@ -405,6 +405,11 @@ func dispatchSite(
 		if strategyConcurrencySite(site, d) {
 			return resolveStaticEnum(strategyConcurrencySuggestions, site)
 		}
+		// create k3k-cluster --storage-request-size: any positive Kubernetes
+		// quantity is accepted; the suggestions are fixed.
+		if storageRequestSizeSite(site, d) {
+			return resolveStaticEnum(storageRequestSizeSuggestions, site)
+		}
 		// `auth login --credential-store`: the three stores that can be
 		// named without knowing anything about the machine. The flag
 		// carries no enum, because a typed exec:<name> has to be accepted.
@@ -767,6 +772,18 @@ func credentialStoreSite(site CompletionSite, d runtime.Descriptor) bool {
 		slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Name == "credential-store" })
 }
 
+// storageRequestSizeSuggestions are the static --storage-request-size
+// candidates of create k3k-cluster: k3k's default, the Rancher UI form's
+// value and one larger.
+var storageRequestSizeSuggestions = []string{"2G", "5Gi", "10Gi"}
+
+// storageRequestSizeSite reports the --storage-request-size flag-value site of
+// create k3k-cluster.
+func storageRequestSizeSite(site CompletionSite, d runtime.Descriptor) bool {
+	return site.Kind == SiteFlagValue && d.Name == "create k3k-cluster" && site.FlagName == "storage-request-size" &&
+		slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Name == site.FlagName })
+}
+
 // timeoutSuggestions are the static --timeout candidates for the access
 // commands and the deletes. Any positive duration is valid; the suggestions
 // are a ladder to pick from, each one a value the command accepts verbatim.
@@ -810,32 +827,40 @@ func drainFlagSite(site CompletionSite, d runtime.Descriptor, flag string) bool 
 // minutes to hours.
 var clusterTimeoutSuggestions = []string{"10m", "30m", "1h", "2h"}
 
+// k3kClusterTimeoutSuggestions are the static --timeout candidates of create
+// k3k-cluster, around its 10m default: the first start of a virtual cluster
+// pulls the K3s server image on the host.
+var k3kClusterTimeoutSuggestions = []string{"5m", "10m", "15m", "30m"}
+
 // timeoutLadder returns the candidates for the --timeout of a command.
 func timeoutLadder(d runtime.Descriptor) []string {
-	if strings.HasPrefix(d.Name, "cluster ") {
+	switch {
+	case strings.HasPrefix(d.Name, "cluster "):
 		return clusterTimeoutSuggestions
+	case d.Name == "create k3k-cluster":
+		return k3kClusterTimeoutSuggestions
 	}
 	return timeoutSuggestions
 }
 
-// timeoutLadderSite reports a --timeout flag-value site on an access
-// command, a delete, a cluster command, node drain or node stop-drain whose
-// descriptor carries the flag: a value-taking flag with no enum and no
-// server-side source. Ownership follows the descriptor: a command without the
-// flag gets no ladder.
+// timeoutLadderSite reports a --timeout flag-value site on an access command,
+// a delete, a cluster command, node drain, node stop-drain or create
+// k3k-cluster whose descriptor carries the flag: a value-taking flag with no
+// enum and no server-side source. Ownership follows the descriptor: a
+// command without the flag gets no ladder.
 func timeoutLadderSite(site CompletionSite, d runtime.Descriptor) bool {
 	return site.Kind == SiteFlagValue && site.FlagName == "timeout" &&
-		(strings.HasPrefix(d.Name, "access ") || strings.HasPrefix(d.Name, "delete ") || strings.HasPrefix(d.Name, "cluster ") || nodeDrainCommand(d.Name)) &&
+		(strings.HasPrefix(d.Name, "access ") || strings.HasPrefix(d.Name, "delete ") || strings.HasPrefix(d.Name, "cluster ") || nodeDrainCommand(d.Name) || d.Name == "create k3k-cluster") &&
 		slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Name == "timeout" })
 }
 
 // timeoutRefused reports whether the words typed so far make a delete, a
-// cluster command, node drain or node stop-drain refuse --timeout: --wait with
-// a value the parser reads as false (strconv.ParseBool, as for every bool
-// flag). A bool flag takes a value only joined with "=". Words after "--" are
-// arguments, not flags.
+// cluster command, node drain, node stop-drain or create k3k-cluster refuse
+// --timeout: --wait with a value that the parser reads as false (strconv.ParseBool,
+// as for every bool flag). A bool flag takes a value only joined with "=".
+// Words after "--" are arguments, not flags.
 func timeoutRefused(d runtime.Descriptor, tail []string) bool {
-	if !strings.HasPrefix(d.Name, "delete ") && !strings.HasPrefix(d.Name, "cluster ") && !nodeDrainCommand(d.Name) {
+	if !strings.HasPrefix(d.Name, "delete ") && !strings.HasPrefix(d.Name, "cluster ") && !nodeDrainCommand(d.Name) && d.Name != "create k3k-cluster" {
 		return false
 	}
 	for _, word := range tail {

@@ -52,11 +52,13 @@ const (
 	// CapabilityUnsupported).
 	CapabilityExtDiscovery CapabilityTier = "extDiscovery"
 	// CapabilityDiscovery: the command requires an API group and resource that
-	// older servers do not serve on the local cluster's Kubernetes API. Its
-	// detector reads the group list of /k8s/clusters/local/apis and, for a
-	// listed group, the version's resource list (see CapabilityUnsupported). It
-	// differs from CapabilityExtDiscovery: it names a group on
-	// /k8s/clusters/local/apis, not a resource of ext.cattle.io.
+	// older servers do not serve on the local cluster's Kubernetes API, or,
+	// for a Downstream requirement, that the target cluster does not serve.
+	// Its detector reads the group list of /k8s/clusters/local/apis (of
+	// /k8s/clusters/<cluster>/apis for Downstream) and, for a listed group,
+	// the version's resource list (see CapabilityUnsupported). It differs
+	// from CapabilityExtDiscovery: it reads a group on a cluster's
+	// Kubernetes API, not a resource of ext.cattle.io.
 	CapabilityDiscovery CapabilityTier = "discovery"
 )
 
@@ -82,11 +84,28 @@ type CapabilityRequirement struct {
 	// generic across every Prime-gated command.
 	Unsupported string
 	// Group and Version are the API group and version CapabilityDiscovery
-	// looks for on the local cluster; Feature is then the resource plural
-	// name in that group version's resource list. Required for
-	// CapabilityDiscovery, rejected as malformed for every other tier.
+	// looks for on the local cluster, or on the target cluster when
+	// Downstream is set; Feature is then the resource plural name in that
+	// group version's resource list. Required for CapabilityDiscovery,
+	// rejected as malformed for every other tier.
 	Group   string
 	Version string
+	// Downstream makes CapabilityDiscovery read the discovery of the cluster
+	// that the command targets (/k8s/clusters/<cluster>/apis) instead of the
+	// local cluster's: the requirement of a kind row whose objects live on
+	// a downstream cluster. Only CapabilityDiscovery takes it.
+	Downstream bool
+	// Remedy is what the CAPABILITY_UNSUPPORTED refusal of a Downstream
+	// requirement says after the cluster lacks the API: what to install on
+	// that cluster. The refusal writes the id of the cluster in place of each
+	// <cluster> in it. Required with Downstream, rejected without it.
+	Remedy string
+	// Cluster is the cluster that a Downstream requirement is read on, as typed:
+	// an id or a display name. A descriptor or a kind row never sets it.
+	// Run sets it from --cluster before the check when it is empty, and a
+	// capability resolver may set it from what the invocation targets. An
+	// empty Cluster reads as unknown, which never blocks.
+	Cluster string
 }
 
 // IsSet reports whether a capability requirement is declared at all.

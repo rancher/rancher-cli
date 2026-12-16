@@ -1398,10 +1398,17 @@ var table = []Kind{
 		},
 	},
 	{
+		// The columns are the CRD's printer columns.
 		Key: "k3kcluster", Name: "k3k-cluster", Aliases: []string{"k3kclusters", "k3k-clusters"},
 		GVR:    schema.GroupVersionResource{Group: "k3k.io", Version: "v1beta1", Resource: "clusters"},
 		Policy: NSPlain, K8sKind: "Cluster", Scope: Downstream, Deletable: true, WaitDefault: "condition=Ready",
-		Binding: safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
+		Binding:    safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
+		Capability: runtime.CapabilityRequirement{Tier: runtime.CapabilityDiscovery, Group: "k3k.io", Version: "v1beta1", Feature: "clusters", Downstream: true, Unsupported: "k3k controller", Remedy: K3kInstallRemedy},
+		Columns: []Column{
+			{Header: "MODE", Path: []string{"spec", "mode"}},
+			{Header: "STATUS", Path: []string{"status", "phase"}},
+			{Header: "POLICY", Path: []string{"status", "policyName"}},
+		},
 	},
 	{
 		// The catalog rows read the catalog objects of a cluster. Every
@@ -1792,6 +1799,15 @@ func validateKinds(ts []Kind) error {
 			return fmt.Errorf("kind %q has a discovery capability for %s/%s %s, which differs from its resource %s/%s %s",
 				k.Key, c.Group, c.Version, c.Feature, k.GVR.Group, k.GVR.Version, k.GVR.Resource)
 		}
+		// A discovery capability is read where the row's objects live: on
+		// the target cluster for a Downstream row, on the local cluster
+		// otherwise. The cluster it is read on is never part of a row.
+		if c := k.Capability; c.Tier == runtime.CapabilityDiscovery && c.Downstream != (k.Scope == Downstream) {
+			return fmt.Errorf("kind %q has a discovery capability with Downstream %t, but its scope is %s", k.Key, c.Downstream, k.Scope)
+		}
+		if k.Capability.Cluster != "" {
+			return fmt.Errorf("kind %q sets the Cluster of its capability; it is set when a command runs", k.Key)
+		}
 		if k.ObjectChecks != nil && k.ObjectChecks.Delete != nil && !k.Deletable {
 			return fmt.Errorf("kind %q sets ObjectChecks.Delete but has no generated delete (Deletable is false)", k.Key)
 		}
@@ -1958,3 +1974,16 @@ func validateHandle(k Kind) error {
 	}
 	return nil
 }
+
+// K3kInstallRemedy is what the refusal of a k3k-cluster command says to do
+// on a cluster that does not serve the k3k.io API: on Rancher Prime, use the
+// Install K3K button; on any edition, create the namespace k3k-system and
+// install the k3k chart into it with app install from a repository that
+// offers it. The namespace may exist already, for example when k3k was
+// removed and its CRDs and namespace stayed. The refusal writes the cluster's
+// id in place of each <cluster>.
+var K3kInstallRemedy = clierr.Text(
+	"install k3k on that cluster. On Rancher Prime, use the Install K3K button on the Virtual Clusters page of the cluster. ",
+	clierr.Lead("On any edition, run `"), clierr.NewCommand("create namespace").Placeholder("k3k-system").FlagText(" --cluster <cluster>").Flag("--dry-run"),
+	clierr.Lead("` (skip it when the namespace k3k-system exists) and add --apply after reading the preview, then run `"), clierr.NewCommand("app install").Placeholder("k3k").FlagText(" --cluster <cluster> --namespace k3k-system --repo <repo> --chart k3k").Flag("--dry-run"),
+	"` and add --apply after reading the preview, where <repo> is a ClusterRepo that offers the k3k chart")

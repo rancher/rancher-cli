@@ -82,8 +82,12 @@ func (s *contractServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"id": "c-def", "metadata": map[string]any{"name": "c-def"}, "spec": map[string]any{"displayName": "edge"}}))
 	case r.Method == http.MethodGet && strings.HasSuffix(p, "/apis"):
 		gv := map[string]any{"groupVersion": "ext.cattle.io/v1", "version": "v1"}
+		k3kGV := map[string]any{"groupVersion": "k3k.io/v1beta1", "version": "v1beta1"}
 		write(map[string]any{"kind": "APIGroupList", "apiVersion": "v1", "groups": []any{
-			map[string]any{"name": "ext.cattle.io", "versions": []any{gv}, "preferredVersion": gv}}})
+			map[string]any{"name": "ext.cattle.io", "versions": []any{gv}, "preferredVersion": gv},
+			map[string]any{"name": "k3k.io", "versions": []any{k3kGV}, "preferredVersion": k3kGV}}})
+	case r.Method == http.MethodGet && strings.HasSuffix(p, "/apis/k3k.io/v1beta1"):
+		write(map[string]any{"kind": "APIResourceList", "groupVersion": "k3k.io/v1beta1", "resources": []any{map[string]any{"name": "clusters"}}})
 	case r.Method == http.MethodGet && strings.HasSuffix(p, "/api/v1"):
 		_, _ = w.Write([]byte(`{"kind":"APIResourceList","groupVersion":"v1","resources":[{"name":"pods","singularName":"pod","namespaced":true,"kind":"Pod","verbs":["get","list","create","delete"]},{"name":"namespaces","singularName":"namespace","namespaced":false,"kind":"Namespace","verbs":["get","list"]}]}`))
 	case r.Method == http.MethodGet && strings.HasSuffix(p, "/api"):

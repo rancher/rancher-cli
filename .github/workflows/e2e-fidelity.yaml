@@ -89,6 +89,19 @@ jobs:
           go-version-file: go.mod
       - run: make mcp-kinds
 
+  # Compares the recorded k3k Cluster CRD and k3k's persistence modes,
+  # internal/engine/k3k/testdata, with the newest k3k release on GitHub. It
+  # needs network access to github.com and raw.githubusercontent.com, and no
+  # Go: the script uses git and curl. It runs here rather than on every pull request.
+  k3k-crd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make k3k-crd
+
   # Checks that the words of every admission text in
   # internal/clierr/admission.go are written in the Kubernetes modules
   # (k8s.io/apiserver, k8s.io/kubernetes, k8s.io/pod-security-admission), and

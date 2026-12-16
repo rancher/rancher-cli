@@ -39,6 +39,7 @@ var plannerProjectReview = map[string]string{
 	"internal/engine/extres.createKubeconfigCmd.Plan":            createsNoProject + "a kubeconfig",
 	"internal/engine/extres.createPasswordChangeRequestCmd.Plan": createsNoProject + "a password change request",
 	"internal/engine/extres.createTokenCmd.Plan":                 createsNoProject + "an ext.cattle.io token",
+	"internal/engine/k3k.createCmd.Plan":                         createsNoProject + "a k3k Cluster",
 	"internal/engine/oidcclient.createCmd.Plan":                  createsNoProject + "an OIDCClient",
 	"internal/engine/projects.createCmd.Plan":                    createsAProject + "create project",
 	"internal/engine/projects.createNamespaceCmd.Plan":           createsNoProject + "a namespace",

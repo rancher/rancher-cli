@@ -95,6 +95,7 @@ var callerBespokeRows = map[string]callerRow{
 	"app upgrade":              {args: "app upgrade web --cluster prod --namespace default --dry-run -o json", target: targetDownstream},
 	"auth get-token":           {args: "auth get-token --server {base} --cluster prod --name x -o json", target: targetLocalExt, plugin: true},
 	"token":                    {args: "token --server {base} --user kube --cluster prod -o json", target: targetLocalExt, plugin: true},
+	"create k3k-cluster":       {args: "create k3k-cluster vc1 --cluster prod --namespace default --wait=false --dry-run -o json", target: targetDownstream},
 	"create kubeconfig":        {args: "create kubeconfig --clusters prod --dry-run", target: targetLocalExt},
 	"create namespace":         {args: "create namespace ns1 --cluster prod --dry-run -o json", target: targetDownstream},
 	"create project":           {args: "create project web2 --cluster prod --dry-run -o json", target: targetManagement},
@@ -257,9 +258,13 @@ func callerFallthrough(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasSuffix(p, "/apis"):
 		gv := map[string]any{"groupVersion": "ext.cattle.io/v1", "version": "v1"}
 		opGV := map[string]any{"groupVersion": "operation.cattle.io/v1alpha1", "version": "v1alpha1"}
+		k3kGV := map[string]any{"groupVersion": "k3k.io/v1beta1", "version": "v1beta1"}
 		write(http.StatusOK, map[string]any{"kind": "APIGroupList", "apiVersion": "v1", "groups": []any{
 			map[string]any{"name": "ext.cattle.io", "versions": []any{gv}, "preferredVersion": gv},
-			map[string]any{"name": "operation.cattle.io", "versions": []any{opGV}, "preferredVersion": opGV}}})
+			map[string]any{"name": "operation.cattle.io", "versions": []any{opGV}, "preferredVersion": opGV},
+			map[string]any{"name": "k3k.io", "versions": []any{k3kGV}, "preferredVersion": k3kGV}}})
+	case r.Method == http.MethodGet && strings.HasSuffix(p, "/apis/k3k.io/v1beta1"):
+		write(http.StatusOK, map[string]any{"kind": "APIResourceList", "groupVersion": "k3k.io/v1beta1", "resources": []any{map[string]any{"name": "clusters"}}})
 	case r.Method == http.MethodGet && strings.HasSuffix(p, "/apis/operation.cattle.io/v1alpha1"):
 		resources := []any{}
 		for _, name := range []string{"etcdsnapshotsaves", "etcdsnapshotrestores", "encryptionkeyrotations", "certificaterotations"} {
@@ -523,7 +528,7 @@ func callerRows(t *testing.T) map[string]callerRow {
 			rows[d.Name] = row
 		}
 	}
-	assert.Equal(t, 138, taking, "the commands that take a cluster or clusters flag")
+	assert.Equal(t, 139, taking, "the commands that take a cluster or clusters flag")
 	for name, row := range callerBespokeRows {
 		if _, ok := rows[name]; !ok {
 			rows[name] = row

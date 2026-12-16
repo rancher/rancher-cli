@@ -72,6 +72,7 @@ migrating target for the legacy `server switch` command; `--profile` or
 | `patch cloud-credential <credential>` | Change a cloud credential's fields, display name or description through Rancher's Norman API; secret values come only from `--from-file`; reads the credential again before the write; dry-run/apply (`--yes` when it replaces a secret value); details in [REFERENCE.md](REFERENCE.md#cloud-credentials) |
 | `delete cloud-credential <credential>` | Delete a cloud credential through Rancher's Norman API; refused while a provisioning cluster uses it, with a warning for each hosted cluster that uses it and each provisioning cluster that uses it only for etcd snapshots in S3; dry-run/apply --yes; details in [REFERENCE.md](REFERENCE.md#cloud-credentials) |
 | `create machine-config <kind> <name>` | Create a standalone machine config for `create cluster --machine-config` - dry-run/apply; flag details in [REFERENCE.md](REFERENCE.md#cluster-provisioning) |
+| `create k3k-cluster <name> --cluster <c> --namespace <ns>` | Create a k3k Cluster, a virtual cluster, in an existing namespace of a host cluster; fields that are not set by a flag keep k3k's defaults; in a namespace under a VirtualClusterPolicy it refuses the flags that the policy replaces and, when it can read the policy, writes the policy's mode and defaults as the Rancher UI does; waits until the k3k Cluster is ready; it is not imported into Rancher - dry-run/apply; details in [REFERENCE.md](REFERENCE.md#k3k-clusters) |
 
 ## Projects & access
 
@@ -229,6 +230,6 @@ Per-kind verb rules and kind notes:
 Generated per kind from the 73-kind table: `get <kind>` (73), `patch <kind>`
 (73), `delete <kind>` (43 - 42 deletable kinds, including the Rancher role binding
 kinds, `token`, `kubeconfig`, `management-token`, `user`, and `oidcclient`, plus a `provisioning-cluster` override) -
-189 generated commands, 276 total together with the fixed commands above. The authoritative, always-current list is
+189 generated commands, 277 total together with the fixed commands above. The authoritative, always-current list is
 `rancher schema --all -o json`.
 <!-- /conformance:surface-counts -->

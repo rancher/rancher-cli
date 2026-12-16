@@ -473,6 +473,7 @@ var createFieldCoverageTable = map[string]createFieldCoverage{
 // not cover, each with the reason.
 var createFieldCoverageOutOfScope = map[string]string{
 	"create cloud-credential": "its fields come from the node driver annotations the server serves and from fixed rows for s3 and alibaba, not from the Rancher API types",
+	"create k3k-cluster":      "builds a k3k Cluster (k3k.io), not a Rancher API type; the tests of internal/engine/k3k check its fields against the recorded k3k CRD",
 	"create machine-config":   "its fields come from each node driver's schema, which the server generates, not from the Rancher API types",
 	"create namespace":        "builds a core Kubernetes Namespace, not a Rancher API type",
 	"create secret":           "builds a core Kubernetes Secret, not a Rancher API type",
@@ -960,8 +961,9 @@ func (r *fieldRecorder) Create(_ context.Context, gvr schema.GroupVersionResourc
 	return out, nil
 }
 
-// Get answers the cloud-credential lookup of create cluster and the project
-// lookup of create secret --project.
+// Get returns the cloud-credential lookup of create cluster, the project
+// lookup of create secret --project and the namespace lookup of create
+// k3k-cluster.
 func (r *fieldRecorder) Get(_ context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
 	if gvr.Resource == "projects" {
 		return &unstructured.Unstructured{Object: map[string]any{
@@ -974,6 +976,12 @@ func (r *fieldRecorder) Get(_ context.Context, gvr schema.GroupVersionResource, 
 		return &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "v1", "kind": "Secret",
 			"metadata": map[string]any{"name": name, "namespace": ns},
+		}}, nil
+	}
+	if gvr.Resource == "namespaces" {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1", "kind": "Namespace",
+			"metadata": map[string]any{"name": name},
 		}}, nil
 	}
 	return nil, fmt.Errorf("fieldRecorder: unexpected get %s %s/%s", gvr.Resource, ns, name)

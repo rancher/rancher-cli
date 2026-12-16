@@ -51,6 +51,7 @@ var dryRunDisplayIdentityGenericCommands = map[string]bool{
 	"cluster set-upgrade-strategy":  true,
 	"cluster upgrade":               true,
 	"create cluster":                true,
+	"create k3k-cluster":            true,
 	"create kubeconfig":             true,
 	"create machine-config":         true,
 	"create namespace":              true,

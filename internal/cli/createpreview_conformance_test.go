@@ -17,6 +17,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/catalog"
 	"github.com/rancher/rancher-cli/internal/engine/extres"
+	"github.com/rancher/rancher-cli/internal/engine/k3k"
 	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/engine/provisioning"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
@@ -235,6 +236,18 @@ func createPreviewRows(t *testing.T) []createPreviewRow {
 		{"create password-change-request", "internal/engine/extres.createPasswordChangeRequestCmd.Plan",
 			coverageCases(t, "create password-change-request", "newPassword", "currentPassword")},
 		{"create cluster", "internal/engine/provisioning.createClusterCmd.Plan", coverageCases(t, "create cluster")},
+		{"create k3k-cluster", "internal/engine/k3k.createCmd.Plan", []previewCase{{
+			name: "with field flags",
+			plan: func(t *testing.T) previewResult {
+				t.Helper()
+				in := fieldCoverageInput{args: []string{"vc1"}, values: map[string]string{
+					"cluster": "c-x", "namespace": "vc", "mode": "virtual", "k8s-version": "v1.35.10+k3s1", "persistence-type": "dynamic",
+				}, bools: map[string]bool{"wait": false}}
+				return planPreview(t, t.Context(), k3k.NewCreate(&fieldRecorder{}), in)
+			},
+			present: map[string]any{"/spec/mode": "virtual", "/spec/version": "v1.35.10-k3s1", "/spec/persistence/type": "dynamic"},
+			absent:  []string{"/spec/storageRequestSize", "/spec/sync"},
+		}}},
 		{"create namespace", "internal/engine/projects.createNamespaceCmd.Plan", []previewCase{{
 			name: "in a project",
 			plan: func(t *testing.T) previewResult {

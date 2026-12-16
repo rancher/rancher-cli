@@ -192,6 +192,11 @@ func Run(ctx context.Context, cmd Command, in Input, streams IO, b safety.Bindin
 		}
 	}
 	if req.IsSet() {
+		// A Downstream requirement is read on the cluster that the command
+		// targets; a resolver may already have set it.
+		if req.Downstream && req.Cluster == "" {
+			req.Cluster = in.String(FlagCluster)
+		}
 		if ce := checkCapability(ctx, d, req, streams); ce != nil {
 			return 0, renderErr(streams, ce)
 		}
@@ -815,6 +820,15 @@ func checkCapability(ctx context.Context, d Descriptor, req CapabilityRequiremen
 				d.Name, clierr.LearnMorePrimeURL)).
 			WithDetails(clierr.PrimeRequiredDetails{Feature: req.Feature, Server: dec.Server})
 	case CapabilityUnsupported:
+		if req.Downstream {
+			cluster := dec.Cluster
+			if cluster == "" {
+				cluster = req.Cluster
+			}
+			return clierr.New(clierr.CodeCapabilityUnsupported,
+				fmt.Sprintf("cluster %s has no %s (the %s API is not served); %s", cluster, req.Unsupported, req.Group, remedyFor(req.Remedy, dec.Cluster))).
+				WithDetails(clierr.CapabilityUnsupportedDetails{Feature: req.Feature, Server: dec.Server})
+		}
 		return clierr.New(clierr.CodeCapabilityUnsupported,
 			fmt.Sprintf("the connected server does not support %s; upgrade the server to a version that does", req.Unsupported)).
 			WithDetails(clierr.CapabilityUnsupportedDetails{Feature: req.Feature, Server: dec.Server})
@@ -823,12 +837,23 @@ func checkCapability(ctx context.Context, d Descriptor, req CapabilityRequiremen
 	}
 }
 
+// remedyFor is a Downstream requirement's Remedy with the id of the cluster
+// that the checker read in place of each <cluster>; with no id the text stays as
+// it is.
+func remedyFor(remedy, clusterID string) string {
+	if clusterID == "" {
+		return remedy
+	}
+	return strings.ReplaceAll(remedy, "<cluster>", clusterID)
+}
+
 // ValidCapabilityShape reports the malformation in req as a message that
 // starts with the name of the owning command or kind, or "" when req is
 // valid: the complete zero value, or a known Tier with a non-empty Feature
 // (and, for CapabilityExtDiscovery and CapabilityDiscovery, a non-empty
 // Unsupported; for CapabilityDiscovery also a non-empty Group and Version,
-// which no other tier takes). The message
+// which no other tier takes; Downstream only for CapabilityDiscovery and
+// with a non-empty Remedy, and Remedy and Cluster only with Downstream). The message
 // has no "internal error: " lead: Run adds it for its own messages, and
 // the build of the command tree adds it once for the registry and the kind
 // table (buildWiredRegistry and validateWiring in internal/cli/root.go). It
@@ -841,8 +866,11 @@ func checkCapability(ctx context.Context, d Descriptor, req CapabilityRequiremen
 // command or kind in the message.
 func ValidCapabilityShape(req CapabilityRequirement, name string) string {
 	switch {
-	case req.Tier == "" && req.Feature == "" && req.Unsupported == "" && req.Group == "" && req.Version == "":
+	case req.Tier == "" && req.Feature == "" && req.Unsupported == "" && req.Group == "" && req.Version == "" &&
+		!req.Downstream && req.Remedy == "" && req.Cluster == "":
 		return ""
+	case req.Tier == "" && (req.Downstream || req.Remedy != "" || req.Cluster != ""):
+		return fmt.Sprintf("%s: capability requirement has Downstream, Remedy or Cluster set with no Tier", name)
 	case req.Tier == "" && (req.Feature != "" || req.Unsupported != ""):
 		return fmt.Sprintf("%s: capability requirement has Feature/Unsupported set with no Tier", name)
 	case req.Tier == "":
@@ -859,6 +887,12 @@ func ValidCapabilityShape(req CapabilityRequirement, name string) string {
 		return fmt.Sprintf("%s: capability tier %q does not use Group or Version", name, req.Tier)
 	case req.Tier == CapabilityDiscovery && (req.Group == "" || req.Version == ""):
 		return fmt.Sprintf("%s: capability tier %q requires Group and Version", name, req.Tier)
+	case req.Tier != CapabilityDiscovery && req.Downstream:
+		return fmt.Sprintf("%s: capability tier %q does not use Downstream", name, req.Tier)
+	case req.Downstream && req.Remedy == "":
+		return fmt.Sprintf("%s: a Downstream capability requirement requires Remedy", name)
+	case !req.Downstream && (req.Remedy != "" || req.Cluster != ""):
+		return fmt.Sprintf("%s: capability requirement has Remedy or Cluster set without Downstream", name)
 	default:
 		return ""
 	}

@@ -62,6 +62,7 @@ var outputShapeInventory = map[string]runtime.OutputShape{
 	"create cluster":                    runtime.ShapeText,
 	"create kubeconfig":                 runtime.ShapeBytes,
 	"create machine-config":             runtime.ShapeText,
+	"create k3k-cluster":                runtime.ShapeText,
 	"create namespace":                  runtime.ShapeText,
 	"create oidc-client":                runtime.ShapeText,
 	"create password-change-request":    runtime.ShapeText,

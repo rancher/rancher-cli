@@ -1,0 +1,112 @@
+{"line":["create","k3k-cluster","--cluster","v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster":"v"},"exit":0}
+{"line":["create","k3k-cluster","--cluster=v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster":"v"},"exit":0}
+{"line":["create","k3k-cluster","-cluster","v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster":"v"},"exit":0}
+{"line":["create","k3k-cluster","--cluster"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --cluster; pass --help for usage","  hint: rancher schema"]}
+{"line":["create","k3k-cluster","--namespace","v"],"kind":"runs","command":"create k3k-cluster","flags":{"namespace":"v"},"exit":0}
+{"line":["create","k3k-cluster","--namespace=v"],"kind":"runs","command":"create k3k-cluster","flags":{"namespace":"v"},"exit":0}
+{"line":["create","k3k-cluster","-n","v"],"kind":"runs","command":"create k3k-cluster","flags":{"namespace":"v"},"exit":0}
+{"line":["create","k3k-cluster","--mode","v"],"kind":"runs","command":"create k3k-cluster","flags":{"mode":"v"},"exit":0}
+{"line":["create","k3k-cluster","--mode=v"],"kind":"runs","command":"create k3k-cluster","flags":{"mode":"v"},"exit":0}
+{"line":["create","k3k-cluster","-mode","v"],"kind":"runs","command":"create k3k-cluster","flags":{"mode":"v"},"exit":0}
+{"line":["create","k3k-cluster","--servers","v"],"kind":"runs","command":"create k3k-cluster","flags":{"servers":"v"},"exit":0}
+{"line":["create","k3k-cluster","--servers=v"],"kind":"runs","command":"create k3k-cluster","flags":{"servers":"v"},"exit":0}
+{"line":["create","k3k-cluster","-servers","v"],"kind":"runs","command":"create k3k-cluster","flags":{"servers":"v"},"exit":0}
+{"line":["create","k3k-cluster","--agents","v"],"kind":"runs","command":"create k3k-cluster","flags":{"agents":"v"},"exit":0}
+{"line":["create","k3k-cluster","--agents=v"],"kind":"runs","command":"create k3k-cluster","flags":{"agents":"v"},"exit":0}
+{"line":["create","k3k-cluster","-agents","v"],"kind":"runs","command":"create k3k-cluster","flags":{"agents":"v"},"exit":0}
+{"line":["create","k3k-cluster","--k8s-version","v"],"kind":"runs","command":"create k3k-cluster","flags":{"k8s-version":"v"},"exit":0}
+{"line":["create","k3k-cluster","--k8s-version=v"],"kind":"runs","command":"create k3k-cluster","flags":{"k8s-version":"v"},"exit":0}
+{"line":["create","k3k-cluster","-k8s-version","v"],"kind":"runs","command":"create k3k-cluster","flags":{"k8s-version":"v"},"exit":0}
+{"line":["create","k3k-cluster","--persistence-type","v"],"kind":"runs","command":"create k3k-cluster","flags":{"persistence-type":"v"},"exit":0}
+{"line":["create","k3k-cluster","--persistence-type=v"],"kind":"runs","command":"create k3k-cluster","flags":{"persistence-type":"v"},"exit":0}
+{"line":["create","k3k-cluster","-persistence-type","v"],"kind":"runs","command":"create k3k-cluster","flags":{"persistence-type":"v"},"exit":0}
+{"line":["create","k3k-cluster","--storage-class-name","v"],"kind":"runs","command":"create k3k-cluster","flags":{"storage-class-name":"v"},"exit":0}
+{"line":["create","k3k-cluster","--storage-class-name=v"],"kind":"runs","command":"create k3k-cluster","flags":{"storage-class-name":"v"},"exit":0}
+{"line":["create","k3k-cluster","-storage-class-name","v"],"kind":"runs","command":"create k3k-cluster","flags":{"storage-class-name":"v"},"exit":0}
+{"line":["create","k3k-cluster","--storage-request-size","v"],"kind":"runs","command":"create k3k-cluster","flags":{"storage-request-size":"v"},"exit":0}
+{"line":["create","k3k-cluster","--storage-request-size=v"],"kind":"runs","command":"create k3k-cluster","flags":{"storage-request-size":"v"},"exit":0}
+{"line":["create","k3k-cluster","-storage-request-size","v"],"kind":"runs","command":"create k3k-cluster","flags":{"storage-request-size":"v"},"exit":0}
+{"line":["create","k3k-cluster","--cluster-cidr","v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster-cidr":"v"},"exit":0}
+{"line":["create","k3k-cluster","--cluster-cidr=v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster-cidr":"v"},"exit":0}
+{"line":["create","k3k-cluster","-cluster-cidr","v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster-cidr":"v"},"exit":0}
+{"line":["create","k3k-cluster","--service-cidr","v"],"kind":"runs","command":"create k3k-cluster","flags":{"service-cidr":"v"},"exit":0}
+{"line":["create","k3k-cluster","--service-cidr=v"],"kind":"runs","command":"create k3k-cluster","flags":{"service-cidr":"v"},"exit":0}
+{"line":["create","k3k-cluster","-service-cidr","v"],"kind":"runs","command":"create k3k-cluster","flags":{"service-cidr":"v"},"exit":0}
+{"line":["create","k3k-cluster","--cluster-dns","v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster-dns":"v"},"exit":0}
+{"line":["create","k3k-cluster","--cluster-dns=v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster-dns":"v"},"exit":0}
+{"line":["create","k3k-cluster","-cluster-dns","v"],"kind":"runs","command":"create k3k-cluster","flags":{"cluster-dns":"v"},"exit":0}
+{"line":["create","k3k-cluster","--tls-san","v"],"kind":"runs","command":"create k3k-cluster","flags":{"tls-san":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--tls-san=v"],"kind":"runs","command":"create k3k-cluster","flags":{"tls-san":["v"]},"exit":0}
+{"line":["create","k3k-cluster","-tls-san","v"],"kind":"runs","command":"create k3k-cluster","flags":{"tls-san":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--expose","v"],"kind":"runs","command":"create k3k-cluster","flags":{"expose":"v"},"exit":0}
+{"line":["create","k3k-cluster","--expose=v"],"kind":"runs","command":"create k3k-cluster","flags":{"expose":"v"},"exit":0}
+{"line":["create","k3k-cluster","-expose","v"],"kind":"runs","command":"create k3k-cluster","flags":{"expose":"v"},"exit":0}
+{"line":["create","k3k-cluster","--server-port","v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-port":"v"},"exit":0}
+{"line":["create","k3k-cluster","--server-port=v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-port":"v"},"exit":0}
+{"line":["create","k3k-cluster","-server-port","v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-port":"v"},"exit":0}
+{"line":["create","k3k-cluster","--etcd-port","v"],"kind":"runs","command":"create k3k-cluster","flags":{"etcd-port":"v"},"exit":0}
+{"line":["create","k3k-cluster","--etcd-port=v"],"kind":"runs","command":"create k3k-cluster","flags":{"etcd-port":"v"},"exit":0}
+{"line":["create","k3k-cluster","-etcd-port","v"],"kind":"runs","command":"create k3k-cluster","flags":{"etcd-port":"v"},"exit":0}
+{"line":["create","k3k-cluster","--ingress-class-name","v"],"kind":"runs","command":"create k3k-cluster","flags":{"ingress-class-name":"v"},"exit":0}
+{"line":["create","k3k-cluster","--ingress-class-name=v"],"kind":"runs","command":"create k3k-cluster","flags":{"ingress-class-name":"v"},"exit":0}
+{"line":["create","k3k-cluster","-ingress-class-name","v"],"kind":"runs","command":"create k3k-cluster","flags":{"ingress-class-name":"v"},"exit":0}
+{"line":["create","k3k-cluster","--server-arg","v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-arg":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--server-arg=v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-arg":["v"]},"exit":0}
+{"line":["create","k3k-cluster","-server-arg","v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-arg":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-arg","v"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-arg":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-arg=v"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-arg":["v"]},"exit":0}
+{"line":["create","k3k-cluster","-agent-arg","v"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-arg":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--server-env","v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-env":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--server-env=v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-env":["v"]},"exit":0}
+{"line":["create","k3k-cluster","-server-env","v"],"kind":"runs","command":"create k3k-cluster","flags":{"server-env":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-env","v"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-env":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-env=v"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-env":["v"]},"exit":0}
+{"line":["create","k3k-cluster","-agent-env","v"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-env":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--node-selector","v"],"kind":"runs","command":"create k3k-cluster","flags":{"node-selector":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--node-selector=v"],"kind":"runs","command":"create k3k-cluster","flags":{"node-selector":["v"]},"exit":0}
+{"line":["create","k3k-cluster","-node-selector","v"],"kind":"runs","command":"create k3k-cluster","flags":{"node-selector":["v"]},"exit":0}
+{"line":["create","k3k-cluster","--sync-ingresses"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-ingresses":true},"exit":0}
+{"line":["create","k3k-cluster","--sync-ingresses="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-ingresses= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-ingresses or --sync-ingresses=true|false"]}
+{"line":["create","k3k-cluster","--sync-ingresses=false"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-ingresses":false},"exit":0}
+{"line":["create","k3k-cluster","--sync-ingresses= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-ingresses= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-ingresses or --sync-ingresses=true|false"]}
+{"line":["create","k3k-cluster","-sync-ingresses"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-ingresses":true},"exit":0}
+{"line":["create","k3k-cluster","--sync-priority-classes"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-priority-classes":true},"exit":0}
+{"line":["create","k3k-cluster","--sync-priority-classes="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-priority-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-priority-classes or --sync-priority-classes=true|false"]}
+{"line":["create","k3k-cluster","--sync-priority-classes=false"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-priority-classes":false},"exit":0}
+{"line":["create","k3k-cluster","--sync-priority-classes= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-priority-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-priority-classes or --sync-priority-classes=true|false"]}
+{"line":["create","k3k-cluster","-sync-priority-classes"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-priority-classes":true},"exit":0}
+{"line":["create","k3k-cluster","--sync-storage-classes"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-storage-classes":true},"exit":0}
+{"line":["create","k3k-cluster","--sync-storage-classes="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-storage-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-storage-classes or --sync-storage-classes=true|false"]}
+{"line":["create","k3k-cluster","--sync-storage-classes=false"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-storage-classes":false},"exit":0}
+{"line":["create","k3k-cluster","--sync-storage-classes= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-storage-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-storage-classes or --sync-storage-classes=true|false"]}
+{"line":["create","k3k-cluster","-sync-storage-classes"],"kind":"runs","command":"create k3k-cluster","flags":{"sync-storage-classes":true},"exit":0}
+{"line":["create","k3k-cluster","--wait"],"kind":"runs","command":"create k3k-cluster","flags":{"wait":true},"exit":0}
+{"line":["create","k3k-cluster","--wait="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["create","k3k-cluster","--wait=false"],"kind":"runs","command":"create k3k-cluster","flags":{"wait":false},"exit":0}
+{"line":["create","k3k-cluster","--wait= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["create","k3k-cluster","-wait"],"kind":"runs","command":"create k3k-cluster","flags":{"wait":true},"exit":0}
+{"line":["create","k3k-cluster","--timeout","v"],"kind":"runs","command":"create k3k-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["create","k3k-cluster","--timeout=v"],"kind":"runs","command":"create k3k-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["create","k3k-cluster","-timeout","v"],"kind":"runs","command":"create k3k-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["create","k3k-cluster"],"kind":"runs","command":"create k3k-cluster","exit":0}
+{"line":["create","k3k-cluster","--help"],"kind":"help","command":"create k3k-cluster","exit":0,"helpPath":"create-k3k-cluster.txt"}
+{"line":["create","k3k-cluster","x"],"kind":"runs","command":"create k3k-cluster","args":["x"],"exit":0}
+{"line":["create","k3k-cluster","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}
+{"line":["create","k3k-cluster","--tls-san","a,b"],"kind":"runs","command":"create k3k-cluster","flags":{"tls-san":["a,b"]},"exit":0}
+{"line":["create","k3k-cluster","--tls-san","a,b","--tls-san","c"],"kind":"runs","command":"create k3k-cluster","flags":{"tls-san":["a,b","c"]},"exit":0}
+{"line":["create","k3k-cluster","--tls-san=a","--tls-san","b"],"kind":"runs","command":"create k3k-cluster","flags":{"tls-san":["a","b"]},"exit":0}
+{"line":["create","k3k-cluster","--server-arg","a,b"],"kind":"runs","command":"create k3k-cluster","flags":{"server-arg":["a,b"]},"exit":0}
+{"line":["create","k3k-cluster","--server-arg","a,b","--server-arg","c"],"kind":"runs","command":"create k3k-cluster","flags":{"server-arg":["a,b","c"]},"exit":0}
+{"line":["create","k3k-cluster","--server-arg=a","--server-arg","b"],"kind":"runs","command":"create k3k-cluster","flags":{"server-arg":["a","b"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-arg","a,b"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-arg":["a,b"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-arg","a,b","--agent-arg","c"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-arg":["a,b","c"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-arg=a","--agent-arg","b"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-arg":["a","b"]},"exit":0}
+{"line":["create","k3k-cluster","--server-env","a,b"],"kind":"runs","command":"create k3k-cluster","flags":{"server-env":["a,b"]},"exit":0}
+{"line":["create","k3k-cluster","--server-env","a,b","--server-env","c"],"kind":"runs","command":"create k3k-cluster","flags":{"server-env":["a,b","c"]},"exit":0}
+{"line":["create","k3k-cluster","--server-env=a","--server-env","b"],"kind":"runs","command":"create k3k-cluster","flags":{"server-env":["a","b"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-env","a,b"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-env":["a,b"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-env","a,b","--agent-env","c"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-env":["a,b","c"]},"exit":0}
+{"line":["create","k3k-cluster","--agent-env=a","--agent-env","b"],"kind":"runs","command":"create k3k-cluster","flags":{"agent-env":["a","b"]},"exit":0}
+{"line":["create","k3k-cluster","--node-selector","a,b"],"kind":"runs","command":"create k3k-cluster","flags":{"node-selector":["a,b"]},"exit":0}
+{"line":["create","k3k-cluster","--node-selector","a,b","--node-selector","c"],"kind":"runs","command":"create k3k-cluster","flags":{"node-selector":["a,b","c"]},"exit":0}
+{"line":["create","k3k-cluster","--node-selector=a","--node-selector","b"],"kind":"runs","command":"create k3k-cluster","flags":{"node-selector":["a","b"]},"exit":0}

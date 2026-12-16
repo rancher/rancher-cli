@@ -21,6 +21,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/catalog"
 	"github.com/rancher/rancher-cli/internal/engine/extres"
 	"github.com/rancher/rancher-cli/internal/engine/inspect"
+	"github.com/rancher/rancher-cli/internal/engine/k3k"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	kindscomplete "github.com/rancher/rancher-cli/internal/engine/kinds/complete"
 	"github.com/rancher/rancher-cli/internal/engine/kubeconfig"
@@ -111,6 +112,7 @@ func buildEntries() []entry {
 		{group: "create", make: func(d runDeps) runtime.Command { return oidcclient.NewCreate(d.clients, d.roots, d.serverBase) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return provisioning.NewCreateCluster(d.clients, d.roots) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return provisioning.NewCreateMachineConfig(d.clients) }},
+		{group: "create", make: func(d runDeps) runtime.Command { return k3k.NewCreate(d.clients) }},
 		{group: "create", make: func(d runDeps) runtime.Command {
 			return provisioning.NewCreateCloudCredential(d.clients, d.cloudCreds, d.src)
 		}},
@@ -758,6 +760,7 @@ var derivedOpKinds = map[string]string{
 	"project remove-namespace":      "namespace",
 	"create secret":                 "secret",
 	"create cluster":                "provisioningcluster",
+	"create k3k-cluster":            "k3kcluster",
 	"create oidc-client":            "oidcclient",
 	"oidc-client add-secret":        "oidcclient",
 	"oidc-client rotate-secret":     "oidcclient",

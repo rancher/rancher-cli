@@ -1,6 +1,6 @@
 {
   "cliVersion": "golden",
-  "commandCount": 276,
+  "commandCount": 277,
   "commonViewHint": "rancher schema --common",
   "effectSchema": {
     "actions": [
@@ -139,7 +139,7 @@
       "name": "telemetry"
     },
     {
-      "commandCount": 12,
+      "commandCount": 13,
       "desc": "Create Rancher resources. Most commands in this group have their own flags for one kind; `rancher create resource -f <file|->` creates any kind `rancher schema` lists (one document per run; a few kinds must be created with their dedicated command, and the refusal names it).",
       "name": "create"
     },

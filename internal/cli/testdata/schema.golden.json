@@ -1912,6 +1912,193 @@
       "usage": "Create a provisioning cluster (--import, --custom, or --machine-config for a node-driver cluster)"
     },
     {
+      "args": [
+        {
+          "desc": "`name` of the new k3k Cluster",
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
+      "desc": "Creates one k3k Cluster object (k3k.io) in an existing namespace of the host cluster (--cluster), with a server-side dry-run preview, then waits until the k3k controller reports it ready. A field that is not set by a flag keeps k3k's default. The Rancher UI form also sets storageRequestSize to 5Gi and turns on the sync of StorageClasses; --storage-request-size 5Gi --sync-storage-classes write the same. When the namespace has the label policy.k3k.io/policy-name, the command reads that VirtualClusterPolicy and, as the Rancher UI does, writes its allowed mode, sync settings, default node selector and default affinities into the new object. It refuses a --mode other than the policy's, and refuses --node-selector and the --sync flags, whose fields the policy replaces. The host cluster must serve the k3k.io API (the k3k chart installs its CRDs); the preview warns when no app is installed in the namespace k3k-system. The command does not import the virtual cluster into Rancher: it has no row in get cluster. Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs and resources are set from a manifest with `rancher create resource -f <file> --cluster <c> --namespace <ns>`.",
+      "destructive": "false",
+      "examples": [
+        "rancher create k3k-cluster vc1 --cluster c-abc12 --namespace vc1 --dry-run",
+        "rancher create k3k-cluster vc1 --cluster c-abc12 --namespace vc1 --storage-request-size 5Gi --sync-storage-classes --apply",
+        "rancher create k3k-cluster vc2 --cluster c-abc12 --namespace vc2 --mode virtual --agents 1 --expose node-port --apply"
+      ],
+      "flags": [
+        {
+          "desc": "target cluster `id|name`",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "aliases": [
+            "n"
+          ],
+          "desc": "existing `namespace` of the host cluster for the k3k Cluster",
+          "name": "namespace",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "desc": "virtual cluster `mode`; immutable (default: shared, or the mode that the namespace's policy allows)",
+          "enum": [
+            "shared",
+            "virtual",
+            "hcp"
+          ],
+          "name": "mode",
+          "type": "string"
+        },
+        {
+          "desc": "`number` of K3s server pods, at least 1 (default 1)",
+          "name": "servers",
+          "type": "string"
+        },
+        {
+          "desc": "`number` of K3s agent pods; only with --mode virtual (default 0)",
+          "name": "agents",
+          "type": "string"
+        },
+        {
+          "desc": "K3s `version`, e.g. v1.35.10-k3s1 or v1.35.10+k3s1 (default: the version of the host cluster)",
+          "name": "k8s-version",
+          "type": "string"
+        },
+        {
+          "desc": "server storage `type`: dynamic (a PersistentVolumeClaim) or ephemeral (default dynamic)",
+          "enum": [
+            "dynamic",
+            "ephemeral"
+          ],
+          "name": "persistence-type",
+          "type": "string"
+        },
+        {
+          "desc": "StorageClass `name` of the server's PersistentVolumeClaim; omit for the default StorageClass",
+          "name": "storage-class-name",
+          "type": "string"
+        },
+        {
+          "desc": "storage `size` of the server's PersistentVolumeClaim, a Kubernetes quantity; immutable (default 2G)",
+          "name": "storage-request-size",
+          "type": "string"
+        },
+        {
+          "desc": "pod network `cidr` of the virtual cluster; immutable",
+          "name": "cluster-cidr",
+          "type": "string"
+        },
+        {
+          "desc": "service network `cidr` of the virtual cluster; immutable",
+          "name": "service-cidr",
+          "type": "string"
+        },
+        {
+          "desc": "IP `address` of the DNS service of the virtual cluster; immutable",
+          "name": "cluster-dns",
+          "type": "string"
+        },
+        {
+          "desc": "extra `host` name or IP address that the API server's certificate is valid for (repeatable)",
+          "name": "tls-san",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "exposure `type` of the API server outside the host cluster (default none)",
+          "enum": [
+            "none",
+            "ingress",
+            "load-balancer",
+            "node-port"
+          ],
+          "name": "expose",
+          "type": "string"
+        },
+        {
+          "desc": "port `number` that the API server is exposed on; only with --expose load-balancer or node-port",
+          "name": "server-port",
+          "type": "string"
+        },
+        {
+          "desc": "port `number` that etcd is exposed on; only with --expose load-balancer or node-port",
+          "name": "etcd-port",
+          "type": "string"
+        },
+        {
+          "desc": "IngressClass `name` of the API server's Ingress; only with --expose ingress",
+          "name": "ingress-class-name",
+          "type": "string"
+        },
+        {
+          "desc": "extra K3s server argument `text` (repeatable)",
+          "name": "server-arg",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "extra K3s agent argument `text`; only with --mode virtual (repeatable)",
+          "name": "agent-arg",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "environment variable `key=value` of the server pods (repeatable)",
+          "name": "server-env",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "environment variable `key=value` of the agent pods; only with --mode virtual (repeatable)",
+          "name": "agent-env",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "host node label `key=value` that the pods are scheduled on (repeatable); refused in a namespace under a policy",
+          "name": "node-selector",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "turn on k3k's sync of Ingresses; only in shared mode; refused in a namespace under a policy",
+          "name": "sync-ingresses",
+          "type": "bool"
+        },
+        {
+          "desc": "turn on k3k's sync of PriorityClasses; only in shared mode; refused in a namespace under a policy",
+          "name": "sync-priority-classes",
+          "type": "bool"
+        },
+        {
+          "desc": "turn on k3k's sync of StorageClasses; refused in a namespace under a policy",
+          "name": "sync-storage-classes",
+          "type": "bool"
+        },
+        {
+          "desc": "wait until the k3k Cluster is ready (default true; --wait=false returns once it is created)",
+          "name": "wait",
+          "type": "bool"
+        },
+        {
+          "desc": "wait `timeout`, a positive duration, e.g. 15m (default 10m)",
+          "name": "timeout",
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply"
+      ],
+      "group": "create",
+      "name": "create k3k-cluster",
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Create a k3k Cluster, a virtual cluster that k3k runs on a host cluster"
+    },
+    {
       "auth": true,
       "commandType": "mutating",
       "contract": "public",
@@ -15541,6 +15728,7 @@
         "create oidc-client",
         "create cluster",
         "create machine-config",
+        "create k3k-cluster",
         "create cloud-credential"
       ],
       "desc": "Create Rancher resources. Most commands in this group have their own flags for one kind; `rancher create resource -f <file|->` creates any kind `rancher schema` lists (one document per run; a few kinds must be created with their dedicated command, and the refusal names it).",
@@ -17977,7 +18165,7 @@
       "verbs": {
         "create": {
           "contract": "internal",
-          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace), run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
+          "note": "use `rancher create k3k-cluster` (to see its arguments and flags, run: `rancher schema create k3k-cluster`), or a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name; <namespace> is the namespace of the object; --namespace can be left out when the manifest sets metadata.namespace): run `rancher create resource -f <file> --cluster <cluster> --namespace <namespace> --dry-run` and add --apply after reading the preview",
           "stability": "beta",
           "state": "available"
         },

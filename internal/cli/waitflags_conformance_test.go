@@ -123,7 +123,9 @@ func wantGetWaitCommands() []string {
 // uninstall and app upgrade declare --wait and --timeout for their wait of
 // Helm's run. Node drain and node stop-drain declare them for their wait of
 // Rancher's drain. Create cloud-credential declares --wait for its wait until the
-// new credential is readable, with a fixed limit.
+// new credential is readable, with a fixed limit. Create k3k-cluster declares
+// --wait and --timeout for its wait until the k3k controller reports the new
+// k3k Cluster ready.
 func TestOnlyGetDeleteAppAndNodeActionsDeclareTheWaitFlags(t *testing.T) {
 	t.Parallel()
 	wr, err := buildWiredRegistry("v-test")
@@ -150,7 +152,7 @@ func TestOnlyGetDeleteAppAndNodeActionsDeclareTheWaitFlags(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, deletes)
-	want := slices.Concat(wantGetWaitCommands(), deletes, []string{"app install", "app uninstall", "app upgrade", "extension install", "extension upgrade", "extension uninstall", "cluster upgrade", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot", "node drain", "node stop-drain", "create cloud-credential"})
+	want := slices.Concat(wantGetWaitCommands(), deletes, []string{"app install", "app uninstall", "app upgrade", "extension install", "extension upgrade", "extension uninstall", "cluster upgrade", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot", "node drain", "node stop-drain", "create cloud-credential", "create k3k-cluster"})
 	assert.ElementsMatch(t, want, got)
 	assert.Empty(t, commandsDeclaringForWithoutWait(cmds))
 }

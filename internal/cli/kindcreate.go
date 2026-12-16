@@ -19,6 +19,7 @@ import (
 // createCommandsWithoutAKind.
 var createCommandKinds = map[clierr.CommandWord][]string{
 	"create cluster":        {"provisioningcluster"},
+	"create k3k-cluster":    {"k3kcluster"},
 	"create kubeconfig":     {"kubeconfig"},
 	"create machine-config": {"amazonec2config", "azureconfig", "digitaloceanconfig", "harvesterconfig", "vmwarevsphereconfig"},
 	"create namespace":      {"namespace"},

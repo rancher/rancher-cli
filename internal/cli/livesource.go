@@ -38,6 +38,7 @@ const modulePath = "github.com/rancher/rancher-cli"
 var liveSourcePackages = map[string]bool{
 	modulePath + "/internal/engine/kinds/complete":        true,
 	modulePath + "/internal/engine/catalog/complete":      true,
+	modulePath + "/internal/engine/k3k/complete":          true,
 	modulePath + "/internal/engine/access/complete":       true,
 	modulePath + "/internal/engine/projects/complete":     true,
 	modulePath + "/internal/engine/rbac/complete":         true,

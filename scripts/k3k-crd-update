@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Record mode: re-runs scripts/k3k-crd so it writes the fixtures of the k3k
+# Cluster CRD and of k3k's persistence modes instead of comparing them. The
+# fixtures' diff is review material, like the schema golden.
+K3K_CRD_UPDATE=1 exec "$(dirname "$0")/k3k-crd"

@@ -1,0 +1,8 @@
+{
+  "tag": "v1.2.1",
+  "commit": "9dfd5b2fd32dac8a9263b279fc325111739a2fce",
+  "modes": [
+    "dynamic",
+    "ephemeral"
+  ]
+}

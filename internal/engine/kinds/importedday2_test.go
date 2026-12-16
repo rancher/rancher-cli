@@ -330,13 +330,20 @@ func validRow() Kind {
 // TestValidateRejectsMisusedRowFields asserts each rule the row fields of the
 // day-2 operation rows carry: ObjectChecks.Delete needs a Deletable row,
 // CreateNotReversible and ObjectChecks.Create refuse NoCreateViaManifest, an
-// empty WaitFailsOn entry is refused, and a discovery capability must name the
-// row's own group, version and resource.
+// empty WaitFailsOn entry is refused, a discovery capability must have the
+// group, version and resource of the row, a discovery capability is Downstream
+// exactly on a Downstream row, and a row never sets the Cluster of its
+// capability.
 func TestValidateRejectsMisusedRowFields(t *testing.T) {
 	t.Parallel()
 	noop := func(*unstructured.Unstructured) Verdict { return Verdict{} }
 	discovery := func(group, version, feature string) runtime.CapabilityRequirement {
 		return runtime.CapabilityRequirement{Tier: runtime.CapabilityDiscovery, Group: group, Version: version, Feature: feature, Unsupported: "the foo operation"}
+	}
+	downstream := func(cluster string) runtime.CapabilityRequirement {
+		c := discovery("example.io", "v1", "foos")
+		c.Downstream, c.Remedy, c.Cluster = true, "install foo", cluster
+		return c
 	}
 	for _, tc := range []struct {
 		name   string
@@ -354,6 +361,13 @@ func TestValidateRejectsMisusedRowFields(t *testing.T) {
 		{"discovery version differs", func(k *Kind) { k.Capability = discovery("example.io", "v2", "foos") }, "discovery capability"},
 		{"discovery resource differs", func(k *Kind) { k.Capability = discovery("example.io", "v1", "bars") }, "discovery capability"},
 		{"discovery names the row's resource", func(k *Kind) { k.Capability = discovery("example.io", "v1", "foos") }, ""},
+		{"Downstream discovery on a row that is not Downstream", func(k *Kind) { k.Capability = downstream("") }, "discovery capability with Downstream true"},
+		{"discovery that is not Downstream on a Downstream row", func(k *Kind) {
+			k.Scope = Downstream
+			k.Capability = discovery("example.io", "v1", "foos")
+		}, "discovery capability with Downstream false"},
+		{"Downstream discovery on a Downstream row", func(k *Kind) { k.Scope = Downstream; k.Capability = downstream("") }, ""},
+		{"a row that sets the Cluster of its capability", func(k *Kind) { k.Scope = Downstream; k.Capability = downstream("c-abc") }, "sets the Cluster of its capability"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

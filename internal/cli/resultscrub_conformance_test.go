@@ -1055,6 +1055,9 @@ func handWrittenScrubRows() []scrubRow {
 			input: createFromManifest, manifest: managedChartManifest},
 		{command: "create project", kind: "project", class: classEcho, input: in([]string{"web"}, map[string]string{"cluster": scrubCluster})},
 		{command: "create namespace", kind: "namespace", class: classEcho, input: in([]string{"team-b"}, map[string]string{"cluster": scrubCluster})},
+		{command: "create k3k-cluster", kind: "k3kcluster", class: classEcho, input: func(*plantSet) fieldCoverageInput {
+			return fieldCoverageInput{args: []string{"vc1"}, values: map[string]string{"cluster": scrubCluster, "namespace": "team-a"}, bools: map[string]bool{"wait": false}}
+		}},
 		{command: "extension add-repository", kind: "clusterrepo", class: classEcho, input: in([]string{"partner-extensions"}, map[string]string{})},
 		{command: "create secret", variant: "namespace", kind: "secret", class: classEcho,
 			input: in([]string{"app"}, map[string]string{"cluster": scrubCluster, "namespace": "team-a", "from-literal": "k=submittedSecret1"}),
