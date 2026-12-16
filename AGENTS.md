@@ -138,7 +138,11 @@ Gotchas:
   -count=1 <package>`, then `FAULT_LOG_DIR=<that dir> scripts/fault-check`;
   on macOS `dlv trace --exec <test binary> '^runtime\.sigpanic$' --
   -test.count=1`. It cannot see `_windows.go` files or tests that skip on
-  Linux.
+  Linux. Production code formats the name of a Kubernetes object, never the
+  object or a value that contains one (`%T` and `%p` are fine), because a nil
+  dereference in the String method of such a value is one that `fmt` catches;
+  `TestNoProductionCodeFormatsAKubernetesObject` in test/conformance asserts
+  it for each operating system the release builds.
 
 ## Invariants - do not break these
 
