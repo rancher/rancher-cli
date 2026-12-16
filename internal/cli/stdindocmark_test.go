@@ -360,7 +360,7 @@ func stdinDocRows() []stdinDocRow {
 			run: func(t *testing.T, stdin string) stdinDocRun {
 				t.Helper()
 				var posts []string
-				_, stderr, code, _ := ccRun(t, ccStub(ccNorman{status: 201, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false),
+				_, stderr, code, _ := ccRun(t, buildRoots(t), ccStub(ccNorman{status: 201, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false),
 					[]string{"-o", "json", "create", "cloud-credential", "harvester", "cc-harvester", "--from-file", "kubeconfigContent=-", "--apply", "--wait=false"}, stdin)
 				if code != 0 {
 					return stdinDocFailure(t, stderr, code)

@@ -413,9 +413,7 @@ func grConfigDir(t *testing.T, srv *httptest.Server) string {
 	return dir
 }
 
-// grRoot builds a fresh root for one run. A root keeps a flag's set state
-// from an earlier run, so a reused root would report a flag an earlier run
-// typed as typed and empty in a later run that did not type it.
+// grRoot builds a new root, with its own commands, for one run.
 func grRoot(t *testing.T) *Command {
 	t.Helper()
 	root, err := BuildRoot("v-test")

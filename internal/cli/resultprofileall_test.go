@@ -103,11 +103,12 @@ func TestEveryCommandCarriesTheProfileObjectInItsForm(t *testing.T) {
 	for _, c := range wr.reg.Schema("v-test", config.MinRancherVersion).Commands {
 		byName[c.Name] = c
 	}
+	newRoot := func() *Command { return wr.root("v-test") }
 	counts := map[string]int{}
 	unchecked := map[string]bool{}
 	for _, c := range profileCommands(t) {
 		t.Run(c.name, func(t *testing.T) {
-			label, listed := carriesTheObjectInItsForm(t, c, byName[c.name])
+			label, listed := carriesTheObjectInItsForm(t, newRoot, c, byName[c.name])
 			if listed {
 				unchecked[c.name] = true
 			}
@@ -122,9 +123,9 @@ func TestEveryCommandCarriesTheProfileObjectInItsForm(t *testing.T) {
 
 // carriesTheObjectInItsForm is one command of
 // TestEveryCommandCarriesTheProfileObjectInItsForm, in a directory of its
-// own. It returns the form and outcome it saw, and whether the command is
-// listed in profileObjectUnchecked.
-func carriesTheObjectInItsForm(t *testing.T, c profileCommand, sc runtime.SchemaCommand) (string, bool) {
+// own, run on roots newRoot builds. It returns the form and outcome it saw,
+// and whether the command is listed in profileObjectUnchecked.
+func carriesTheObjectInItsForm(t *testing.T, newRoot func() *Command, c profileCommand, sc runtime.SchemaCommand) (string, bool) {
 	t.Helper()
 	f := newObjectFixture(t, objectFileStore, costProfileConfig)
 	f.srv.mu.Lock()
@@ -140,7 +141,7 @@ func carriesTheObjectInItsForm(t *testing.T, c profileCommand, sc runtime.Schema
 	var code int
 	for range len(noDefaultRetries) + 1 {
 		argv = slices.Concat(c.words, profileObjectArgs[c.name], requiredFlagWords(sc), extra, jsonWords)
-		stdout, stderr, code = runCaptured(t, mustBuildRoot(t), argv)
+		stdout, stderr, code = runCaptured(t, newRoot(), argv)
 		env, _ := envelopeObject(stdout, stderr, code)
 		msg := errorMessageOf(env)
 		retry := slices.IndexFunc(noDefaultRetries, func(r struct {
@@ -168,7 +169,7 @@ func carriesTheObjectInItsForm(t *testing.T, c profileCommand, sc runtime.Schema
 	}
 	if (runtime.OutputPolicy{AllowedFormats: sc.OutputPolicy}).Allows("template") {
 		words := slices.Concat(c.words, profileObjectArgs[c.name], requiredFlagWords(sc), extra, []string{"-o", "template={{.}}"})
-		tout, terr, _ := runCaptured(t, mustBuildRoot(t), words)
+		tout, terr, _ := runCaptured(t, newRoot(), words)
 		assertNoProfileObjectInTemplate(t, tout, terr, fmt.Sprintf("rancher %v", words))
 	}
 	form, ok := profileResultForm(c.desc)

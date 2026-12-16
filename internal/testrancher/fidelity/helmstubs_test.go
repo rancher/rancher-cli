@@ -86,8 +86,17 @@ exit 0
 // one call to sleep. The wait for the fleet agent runs last and stops at a limit
 // of 1 s where the fleet agent is never ready. The cap is about 90 calls more
 // than those 160. It counts calls and not seconds: a slow machine does not reach
-// it and a wait with no limit does.
+// it and a wait with no limit does. The two cases that run a wait made to
+// ignore its limit use keepMutatedRunawayCalls instead.
 const keepRunawayCalls = 250
+
+// keepMutatedRunawayCalls is the cap of the two cases that run a wait made to
+// ignore its limit, which only a stub ends. A run of the script with the waits
+// as they are makes 101 calls to sleep in the case of the loop of 100 tries (one
+// before the loop, then the 100 tries) and 6 in the case of the wait for the
+// kept downstream cluster, so 110 is above both. It is below keepRunawayCalls so
+// the mutated waits end after fewer calls, each of which starts processes.
+const keepMutatedRunawayCalls = 110
 
 // sleepStubScript stands in for sleep. It returns at once: no wait in a test
 // takes real time.

@@ -14,7 +14,7 @@ import (
 // from path, and returns what the run wrote and the posts the server saw.
 func ccFileRun(t *testing.T, path string) (stdout, stderr string, code int, posts []string) {
 	t.Helper()
-	stdout, stderr, code, _ = ccRun(t, ccStub(ccNorman{status: 201, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false),
+	stdout, stderr, code, _ = ccRun(t, buildRoots(t), ccStub(ccNorman{status: 201, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false),
 		[]string{"create", "cloud-credential", "amazonec2", "prod", "--set", "accessKey=AKIAFAKE", "--from-file", "secretKey=" + path, "--apply", "--wait=false"}, "")
 	return stdout, stderr, code, posts
 }

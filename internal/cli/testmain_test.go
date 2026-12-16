@@ -11,6 +11,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/engine/catalog"
 	"github.com/rancher/rancher-cli/internal/engine/provisioning"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/rancher/rancher-cli/internal/testtransport"
@@ -77,6 +78,7 @@ func TestWithoutUpdatedGoldens(t *testing.T) {
 // testdata/candidates.
 func TestMain(m *testing.M) {
 	provisioning.SetClusterWaitIntervalForTest(time.Millisecond)
+	catalog.SetWaitTimingForTest(10*time.Millisecond, 2*time.Second)
 	cmdtest.UnsetResolutionEnv()
 	cleanup := cmdtest.IsolateConfigDir()
 	since := cmdtest.NewFiles()

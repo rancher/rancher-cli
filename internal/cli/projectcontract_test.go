@@ -257,14 +257,15 @@ type contractRun struct {
 	}
 }
 
-// contractHarness runs commands through a fresh root against one fake. A
-// root keeps a flag's set state from an earlier run, so every run builds
-// its own; the config directory, the credential and the fake are shared.
+// contractHarness runs commands through a new root against one fake. Every
+// run gets its own root from the harness's wired registry; the registry, the
+// config directory, the credential and the fake are shared.
 type contractHarness struct {
 	srv      *contractServer
 	base     string
 	manifest string
 	cfgDir   string
+	roots    func() *Command
 	mu       sync.Mutex
 	reads    []string
 }
@@ -272,7 +273,7 @@ type contractHarness struct {
 func newContractHarness(t *testing.T) *contractHarness {
 	t.Helper()
 	keyring.MockInit()
-	h := &contractHarness{srv: &contractServer{}}
+	h := &contractHarness{srv: &contractServer{}, roots: wiredRoots(t)}
 	hs := httptest.NewTLSServer(h.srv)
 	t.Cleanup(hs.Close)
 	h.base = hs.URL
@@ -309,8 +310,7 @@ func (h *contractHarness) run(t *testing.T, args ...string) contractRun {
 	h.mu.Lock()
 	h.reads = nil
 	h.mu.Unlock()
-	root, err := BuildRoot("v-test")
-	require.NoError(t, err)
+	root := h.roots()
 	var out, errOut bytes.Buffer
 	root.Writer, root.ErrWriter = &out, &errOut
 	root.Reader = strings.NewReader("")

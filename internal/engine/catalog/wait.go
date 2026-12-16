@@ -13,14 +13,26 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// defaultPollInterval is the spacing of the wait's reads.
-const defaultPollInterval = 5 * time.Second
+// defaultPollInterval is the spacing of the wait's reads. A package variable
+// so tests of other packages can shorten it, through SetWaitTimingForTest.
+var defaultPollInterval = 5 * time.Second
 
 // appMargin is how long the wait reads the App after the Operation ends
 // without the App showing the end of Helm's run. It is a margin for the app
 // controller, which writes the App apart from the Operation, not a measured
-// bound.
-const appMargin = 30 * time.Second
+// bound. A package variable, like defaultPollInterval.
+var appMargin = 30 * time.Second
+
+// SetWaitTimingForTest sets the spacing of the wait's reads of the commands
+// built after the call, and the margin of every wait, and returns a function
+// that puts the old values back. A test package calls it once, in its
+// TestMain, before its tests run. A test never sets it, because waits that run
+// in parallel read the values.
+func SetWaitTimingForTest(interval, margin time.Duration) (restore func()) {
+	oldInterval, oldMargin := defaultPollInterval, appMargin
+	defaultPollInterval, appMargin = interval, margin
+	return func() { defaultPollInterval, appMargin = oldInterval, oldMargin }
+}
 
 // waitMode is the kind of request a wait follows.
 type waitMode int

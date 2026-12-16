@@ -206,7 +206,14 @@ func versionedCommands(t *testing.T) []versionedCommand {
 // code and message when the command prints no JSON) and its exit code.
 func runVersioned(t *testing.T, c versionedCommand) (versionEnvelope, int, string) {
 	t.Helper()
-	_, stderr, code := runCaptured(t, mustBuildRoot(t), c.argv)
+	return runVersionedOn(t, mustBuildRoot(t), c)
+}
+
+// runVersionedOn is runVersioned on the root command it is given, which it
+// runs once.
+func runVersionedOn(t *testing.T, root *Command, c versionedCommand) (versionEnvelope, int, string) {
+	t.Helper()
+	_, stderr, code := runCaptured(t, root, c.argv)
 	if code == 0 {
 		return versionEnvelope{}, 0, stderr
 	}
@@ -262,6 +269,7 @@ func TestEveryCommandRefusesAConfigFileOfAnotherVersionBeforeAnyCredentialRead(t
 	restoreRawArgv(t)
 	v := newVersionEnvironment(t)
 	commands := versionedCommands(t)
+	roots := wiredRoots(t)
 	for _, row := range refusedBodies {
 		t.Run(row.name, func(t *testing.T) {
 			body := strings.ReplaceAll(row.body, "SERVER", v.url)
@@ -270,7 +278,7 @@ func TestEveryCommandRefusesAConfigFileOfAnotherVersionBeforeAnyCredentialRead(t
 			v.take()
 			checked := 0
 			for _, c := range commands {
-				got, code, stderr := runVersioned(t, c)
+				got, code, stderr := runVersionedOn(t, roots(), c)
 				requests, ops := v.take()
 				switch c.class {
 				case profileSilent:
@@ -398,6 +406,7 @@ func TestEveryCommandRunsAsOnABareInstallWithAConfigFileOfNoYAMLContent(t *testi
 	restoreRawArgv(t)
 	v := newVersionEnvironment(t)
 	commands := versionedCommands(t)
+	roots := wiredRoots(t)
 	type outcome struct {
 		exit int
 		code string
@@ -408,7 +417,7 @@ func TestEveryCommandRunsAsOnABareInstallWithAConfigFileOfNoYAMLContent(t *testi
 		if body != nil {
 			v.write(t, *body)
 		}
-		got, code, _ := runVersioned(t, c)
+		got, code, _ := runVersionedOn(t, roots(), c)
 		requests, _ := v.take()
 		assert.Empty(t, requests, "rancher %v names no server", c.argv)
 		after, err := os.ReadFile(config.FilePath(v.dir))

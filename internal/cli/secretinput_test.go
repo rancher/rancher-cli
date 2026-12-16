@@ -1391,8 +1391,13 @@ func runWithStdin(t *testing.T, argv []string, stdin string) (stdout, stderr str
 // standard input given as it is, an *os.File included.
 func runWithReader(t *testing.T, argv []string, stdin io.Reader) (stdout, stderr string, code int) {
 	t.Helper()
-	root, err := BuildRoot("v-test")
-	require.NoError(t, err)
+	return runWithReaderOn(t, mustBuildRoot(t), argv, stdin)
+}
+
+// runWithReaderOn is runWithReader on the root command it is given, which it
+// runs once.
+func runWithReaderOn(t *testing.T, root *Command, argv []string, stdin io.Reader) (stdout, stderr string, code int) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	var out, errOut strings.Builder

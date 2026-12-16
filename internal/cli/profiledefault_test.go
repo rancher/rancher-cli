@@ -176,7 +176,7 @@ func TestEveryCommandThatActsWithAProfileFailsWithNoDefaultProfileOrNotLoggedIn(
 				var code int
 				for range len(noDefaultRetries) + 1 {
 					argv := slices.Concat(c.words, requiredFlagWords(sc), extra, jsonWords)
-					_, stderr, code = runCaptured(t, mustBuildRoot(t), argv)
+					_, stderr, code = runCaptured(t, wr.root("v-test"), argv)
 					ce = renderedErrorAny(t, stderr)
 					retry := slices.IndexFunc(noDefaultRetries, func(r struct {
 						prefix string

@@ -214,10 +214,10 @@ func ccStubWith(opts ccOptions, norman ccNorman, posts *[]string, listRefused bo
 
 // ccRun runs argv with stdin and returns what the run wrote, and every file
 // the run left in the config directory (the telemetry events included).
-func ccRun(t *testing.T, stub secretStub, argv []string, stdin string) (stdout, stderr string, code int, files string) {
+func ccRun(t *testing.T, newRoot func() *Command, stub secretStub, argv []string, stdin string) (stdout, stderr string, code int, files string) {
 	t.Helper()
 	secretServer(t, stub, secretBearer)
-	stdout, stderr, code = runWithStdin(t, argv, stdin)
+	stdout, stderr, code = runWithReaderOn(t, newRoot(), argv, strings.NewReader(stdin))
 	var b strings.Builder
 	_ = filepath.WalkDir(os.Getenv(config.EnvConfigDir), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -310,7 +310,7 @@ func ccNeedles(secrets []string) []string {
 // the request count and values show it reached its path, that recording left
 // one event, and that no secret is in stdout, stderr, the decoded envelope, the
 // files the run left or the decoded events.
-func ccCheck(t *testing.T, c ccCase) {
+func ccCheck(t *testing.T, newRoot func() *Command, c ccCase) {
 	t.Helper()
 	for _, asJSON := range []bool{true, false} {
 		name := "text"
@@ -321,7 +321,7 @@ func ccCheck(t *testing.T, c ccCase) {
 		t.Run(name, func(t *testing.T) {
 			ccEnableRecording(t)
 			var posts []string
-			stdout, stderr, code, files := ccRun(t, ccStubWith(c.opts, c.norman, &posts, c.list), argv, c.stdin)
+			stdout, stderr, code, files := ccRun(t, newRoot, ccStubWith(c.opts, c.norman, &posts, c.list), argv, c.stdin)
 			dir := os.Getenv(config.EnvConfigDir)
 			require.Len(t, posts, c.posts, "the requests the Norman route saw")
 			if c.errCode == "" {
@@ -502,6 +502,7 @@ func ccDriverRows() map[string][2][]string {
 // refusal names a path. Not parallel: it sets the environment.
 func TestCloudCredentialCommandsNeverShowASecretValue(t *testing.T) {
 	restoreRawArgv(t)
+	roots := wiredRoots(t)
 	t.Run("every driver", func(t *testing.T) {
 		for driver, fields := range ccDriverRows() {
 			for _, step := range []struct {
@@ -516,7 +517,7 @@ func TestCloudCredentialCommandsNeverShowASecretValue(t *testing.T) {
 				{"a 500 that echoes every secret", ccNorman{status: 500}, true, clierr.CodeGeneric},
 			} {
 				t.Run(driver+" "+step.name, func(t *testing.T) {
-					ccCheck(t, ccDriverCase(t, driver, fields[0], fields[1], step.norman, step.apply, step.errCode))
+					ccCheck(t, roots, ccDriverCase(t, driver, fields[0], fields[1], step.norman, step.apply, step.errCode))
 				})
 			}
 		}
@@ -719,7 +720,7 @@ func TestCloudCredentialCommandsNeverShowASecretValue(t *testing.T) {
 		}...)
 	}
 	for _, row := range rows {
-		t.Run(row.name, func(t *testing.T) { ccCheck(t, row.c) })
+		t.Run(row.name, func(t *testing.T) { ccCheck(t, roots, row.c) })
 	}
 
 	t.Run("the error of the client returned unconverted by an update", func(t *testing.T) {
@@ -764,7 +765,7 @@ func TestCloudCredentialPatchYAMLDiffLeavesOutFromOfUnreadValues(t *testing.T) {
 	argv := []string{"patch", "cloud-credential", "cc-abcde", "--set", "accessKey=AKIAFAKE", "--from-file", "secretKey=-",
 		"--display-name", "renamed", "--description", "new", "--dry-run", "-o", "yaml"}
 	var posts []string
-	stdout, stderr, code, _ := ccRun(t, ccStubWith(ccOptions{stored: true}, ccNorman{}, &posts, false), argv, ccCanary+"\n")
+	stdout, stderr, code, _ := ccRun(t, buildRoots(t), ccStubWith(ccOptions{stored: true}, ccNorman{}, &posts, false), argv, ccCanary+"\n")
 	require.Zero(t, code, stderr)
 	var envelope struct {
 		Data struct {

@@ -2424,7 +2424,9 @@ func TestKeepRunStopsOnAFailedDownstreamCheck(t *testing.T) {
 
 // TestKeepRunawayWatchdogEndsAWaitThatIgnoresItsLimit asserts, on the community
 // slot, that the watchdog stubs end a wait that ignores its limit once it has
-// made keepRunawayCalls calls, and end no other wait. Two waits each run twice:
+// made the cap of calls (keepMutatedRunawayCalls in the two cases that make a
+// wait ignore its limit, keepRunawayCalls in the others), and end no other wait.
+// Two waits each run twice:
 // wait_for_downstream_active, a loop of 100 tries, and the wait for the kept
 // downstream cluster, which stops at a limit in seconds. With
 // scripts/e2e-fidelity as it is, each stops at its limit with exit code 4 and its
@@ -2432,7 +2434,8 @@ func TestKeepRunStopsOnAFailedDownstreamCheck(t *testing.T) {
 // check of the limit removed from the wait for the kept downstream cluster, a
 // stub writes a marker file. The run then ends without the refusal for the limit.
 // Those two cases set runawayExpected, which turns off the check of the marker
-// file that every other run makes.
+// file that every other run makes, and the lower cap, which is still above the
+// 100 tries of the loop.
 func TestKeepRunawayWatchdogEndsAWaitThatIgnoresItsLimit(t *testing.T) {
 	t.Parallel()
 	testfs.SkipOnWindows(t, "scripts/e2e-fidelity is a bash script")
@@ -2464,6 +2467,7 @@ func TestKeepRunawayWatchdogEndsAWaitThatIgnoresItsLimit(t *testing.T) {
 				k.editScript(activeLoop, endlessLoop)
 				k.activeOnlyOnRead(3, "provisioning")
 				k.s.runawayExpected = true
+				k.s.env["STUB_RUNAWAY_CALLS"] = strconv.Itoa(keepMutatedRunawayCalls)
 				return []string{k.watchSleep()}
 			},
 		},
@@ -2482,6 +2486,7 @@ func TestKeepRunawayWatchdogEndsAWaitThatIgnoresItsLimit(t *testing.T) {
 				k.setDownstreamLimit("1")
 				k.canned(keepClusterRead, "200", `{"state":"provisioning"}`)
 				k.s.runawayExpected = true
+				k.s.env["STUB_RUNAWAY_CALLS"] = strconv.Itoa(keepMutatedRunawayCalls)
 				return k.watchWait()
 			},
 		},

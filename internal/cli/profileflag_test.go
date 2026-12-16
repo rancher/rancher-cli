@@ -234,6 +234,26 @@ func mustBuildRoot(t *testing.T) *Command {
 	return root
 }
 
+// buildRoots returns a function that builds a new root command with BuildRoot
+// on each call, for a caller that runs one line and has no registry to share.
+func buildRoots(t *testing.T) func() *Command {
+	t.Helper()
+	return func() *Command { return mustBuildRoot(t) }
+}
+
+// wiredRoots builds the wired registry once and returns a function that
+// returns a new root command over it on each call, as BuildRoot does. Two
+// roots share no command, so a test that runs many lines calls wiredRoots
+// once and a root per line instead of building the registry per line. A
+// parallel subtest calls wiredRoots itself, so no two subtests share a
+// registry.
+func wiredRoots(t *testing.T) func() *Command {
+	t.Helper()
+	wr, err := buildWiredRegistry("v-test")
+	require.NoError(t, err)
+	return func() *Command { return wr.root("v-test") }
+}
+
 // unknownProfileWarning is the warning of a command that uses no profile and
 // was given a name that no server entry has.
 const unknownProfileWarning = "no profile named 'gone' (given with --profile); this command does not use a profile and ran anyway"

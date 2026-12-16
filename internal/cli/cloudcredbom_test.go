@@ -92,6 +92,7 @@ func ccPostedValue(t *testing.T, posts []string, driver, field string) string {
 // sets the environment.
 func TestEveryFromFileFieldDropsLeadingByteOrderMarks(t *testing.T) {
 	restoreRawArgv(t)
+	roots := wiredRoots(t)
 	const mark = "\xef\xbb\xbf"
 	rows := ccSecretFieldRows(t)
 	for _, row := range rows {
@@ -120,7 +121,7 @@ func TestEveryFromFileFieldDropsLeadingByteOrderMarks(t *testing.T) {
 					}
 					argv, stdin := ccFromFileArgv(t, row, source, content)
 					var posts []string
-					stdout, stderr, code, _ := ccRun(t, ccStub(ccNorman{status: 201, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false), argv, stdin)
+					stdout, stderr, code, _ := ccRun(t, roots, ccStub(ccNorman{status: 201, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false), argv, stdin)
 					require.Zero(t, code, stdout+stderr)
 					assert.Equal(t, v.want, ccPostedValue(t, posts, row.driver, row.field))
 				})
@@ -134,7 +135,7 @@ func TestEveryFromFileFieldDropsLeadingByteOrderMarks(t *testing.T) {
 				t.Run(row.driver+" "+row.field+" "+source+" "+v.name, func(t *testing.T) {
 					argv, stdin := ccFromFileArgv(t, row, source, v.content)
 					var posts []string
-					stdout, stderr, _, _ := ccRun(t, ccStub(ccNorman{status: 201, body: `{"id":"x"}`}, &posts, false), argv, stdin)
+					stdout, stderr, _, _ := ccRun(t, roots, ccStub(ccNorman{status: 201, body: `{"id":"x"}`}, &posts, false), argv, stdin)
 					assert.Empty(t, posts, "a refused value sends no request")
 					assert.Contains(t, stdout+stderr, "VALIDATION")
 					assert.Contains(t, stdout+stderr, row.field)
@@ -175,7 +176,7 @@ func TestPatchReadsFromFileValuesAsCreateDoes(t *testing.T) {
 			t.Run(source+" "+v.name, func(t *testing.T) {
 				argv, stdin := argvFor(t, v.content)
 				var posts []string
-				stdout, stderr, code, _ := ccRun(t, ccStubWith(ccOptions{stored: true}, ccNorman{status: 200, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false), argv, stdin)
+				stdout, stderr, code, _ := ccRun(t, buildRoots(t), ccStubWith(ccOptions{stored: true}, ccNorman{status: 200, body: `{"id":"cattle-global-data:cc-abcde"}`}, &posts, false), argv, stdin)
 				require.Zero(t, code, stdout+stderr)
 				assert.Equal(t, v.want, ccPostedValue(t, posts, "amazonec2", "secretKey"))
 			})
@@ -189,7 +190,7 @@ func TestPatchReadsFromFileValuesAsCreateDoes(t *testing.T) {
 			t.Run(source+" "+v.name, func(t *testing.T) {
 				argv, stdin := argvFor(t, v.content)
 				var posts []string
-				stdout, stderr, _, _ := ccRun(t, ccStubWith(ccOptions{stored: true}, ccNorman{status: 200, body: `{"id":"x"}`}, &posts, false), argv, stdin)
+				stdout, stderr, _, _ := ccRun(t, buildRoots(t), ccStubWith(ccOptions{stored: true}, ccNorman{status: 200, body: `{"id":"x"}`}, &posts, false), argv, stdin)
 				assert.Empty(t, posts, "a refused value sends no request")
 				assert.Contains(t, stdout+stderr, "VALIDATION")
 				assert.Contains(t, stdout+stderr, "UTF-16")

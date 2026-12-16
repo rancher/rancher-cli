@@ -117,6 +117,8 @@ func TestRevokeNamesTheRoleOfEveryBinding(t *testing.T) {
 	for _, sc := range revokeScopeCases {
 		for _, rs := range revokeRoleSets {
 			t.Run(sc.name+" "+rs.name, func(t *testing.T) {
+				t.Parallel()
+				roots := wiredRoots(t)
 				items, want := sc.bindings(rs.roles)
 				args := append([]string{"revoke", "u-abc"}, sc.flags...)
 
@@ -124,12 +126,12 @@ func TestRevokeNamesTheRoleOfEveryBinding(t *testing.T) {
 				defer srv.Close()
 				dir := grConfigDir(t, srv)
 
-				stdout, _, err := grRun(t, grRoot(t), dir, append(args, "--dry-run", "-o", "json")...)
+				stdout, _, err := grRun(t, roots(), dir, append(args, "--dry-run", "-o", "json")...)
 				require.NoError(t, err)
 				objects, _ := revokeDataObjects(t, stdout)
 				assert.Equal(t, withOutcomes(want, safety.OutcomeWillBeDeleted), objects, "the Effect lists every binding with its role")
 
-				stdout, _, err = grRun(t, grRoot(t), dir, append(args, "--dry-run")...)
+				stdout, _, err = grRun(t, roots(), dir, append(args, "--dry-run")...)
 				require.NoError(t, err)
 				var preview, lines []string
 				for _, o := range want {
@@ -144,7 +146,7 @@ func TestRevokeNamesTheRoleOfEveryBinding(t *testing.T) {
 				assert.Equal(t, preview, lines, "the preview has a line for every binding")
 				assert.Len(t, all, len(want)+6, "the preview has no other line: a headline, the profile, the URL, the cluster, the kind and the gate")
 
-				stdout, _, err = grRun(t, grRoot(t), dir, append(args, "--apply", "--yes", "-o", "json")...)
+				stdout, _, err = grRun(t, roots(), dir, append(args, "--apply", "--yes", "-o", "json")...)
 				require.NoError(t, err)
 				objects, deleted := revokeDataObjects(t, stdout)
 				assert.Equal(t, withOutcomes(want, safety.OutcomeDeleted), objects, "the result lists every binding with its role")
@@ -154,7 +156,7 @@ func TestRevokeNamesTheRoleOfEveryBinding(t *testing.T) {
 				}
 				assert.Equal(t, names, deleted)
 
-				stdout, _, err = grRun(t, grRoot(t), dir, append(args, "--apply", "--yes")...)
+				stdout, _, err = grRun(t, roots(), dir, append(args, "--apply", "--yes")...)
 				require.NoError(t, err)
 				var result []string
 				for _, o := range want {

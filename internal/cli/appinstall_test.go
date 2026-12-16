@@ -376,6 +376,7 @@ func TestAppCommandsNeverPrintValues(t *testing.T) {
 	for _, r := range waits {
 		for _, format := range []string{"json", "yaml", "table"} {
 			t.Run(r.name+" "+format, func(t *testing.T) {
+				t.Parallel()
 				s := newAppServer(t, "community")
 				r.setup(s)
 				stdout, stderr, _ := appRunStdin(t, s, values, withArgs(r.args, "-o", format)...)
@@ -404,6 +405,7 @@ func uninstallWaitTextIsPrintable(t *testing.T) {
 	stalled := opStatus([3]string{"Reconciling", "False", ""}, [3]string{"Stalled", "True", "boom" + bell + "bell"})
 	for _, format := range []string{"json", "yaml", "table"} {
 		t.Run("uninstall wait "+format, func(t *testing.T) {
+			t.Parallel()
 			s := newAppServer(t, "community")
 			s.putApp("deployed")
 			s.completeOnAction(stalled, func(string) map[string]any {
