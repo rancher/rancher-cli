@@ -104,7 +104,11 @@ func TestCreateK3kClusterOnAHostWithoutK3kIsUnsupported(t *testing.T) {
 	assert.Empty(t, e.Hint)
 	for _, want := range []string{
 		"cluster c-abc has no k3k controller (the k3k.io API is not served); install k3k on that cluster. ",
-		"On Rancher Prime, use the Install K3K button on the Virtual Clusters page of the cluster",
+		"On Rancher Prime, with the SUSE Virtual Clusters extension installed, use the Install K3K button on the Virtual Clusters page of the cluster",
+		"To install the extension, run `",
+		"extension add-repository rancher-ui-plugins --dry-run`",
+		"(skip it when the repository is added) and add --apply after reading the preview, then run `",
+		"extension install virtual-clusters --dry-run` and add --apply after reading the preview. ",
 		"create namespace k3k-system --cluster c-abc --dry-run`",
 		"(skip it when the namespace k3k-system exists) and add --apply after reading the preview, then run `",
 		"--dry-run` and add --apply after reading the preview, where <repo>",

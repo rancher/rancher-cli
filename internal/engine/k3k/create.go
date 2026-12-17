@@ -34,7 +34,7 @@ func (createCmd) Describe() runtime.Descriptor {
 	flags = append(flags, waitFlags()...)
 	return runtime.Descriptor{
 		Name:  "create k3k-cluster",
-		Usage: "Create a k3k Cluster, a virtual cluster that k3k runs on a host cluster",
+		Usage: "Create a k3k Cluster that Rancher does not import: a virtual cluster that k3k runs on a host cluster",
 		Desc: "Creates one k3k Cluster object (k3k.io) in an existing namespace of the host cluster (--cluster), " +
 			"with a server-side dry-run preview, then waits until the k3k controller reports it ready. " +
 			"A field that is not set by a flag keeps k3k's default. The Rancher UI form also sets storageRequestSize to 5Gi and turns on the sync of StorageClasses; " +
@@ -43,7 +43,9 @@ func (createCmd) Describe() runtime.Descriptor {
 			"writes its allowed mode, sync settings, default node selector and default affinities into the new object. " +
 			"It refuses a --mode other than the policy's, and refuses --node-selector and the --sync flags, whose fields the policy replaces. " +
 			"The host cluster must serve the k3k.io API (the k3k chart installs its CRDs); the preview warns when no app is installed in the namespace " +
-			AppNamespace + ". The command does not import the virtual cluster into Rancher: it has no row in get cluster. " +
+			AppNamespace + ". The command creates only the k3k Cluster object. Rancher does not import it: it has no row in get cluster and no Rancher kubeconfig. " +
+			"On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: " + UIRoute + ". " +
+			"To install the extension, run `rancher extension add-repository rancher-ui-plugins --dry-run` (skip it when the repository is added) and add --apply after reading the preview, then run `rancher extension install virtual-clusters --dry-run` and add --apply after reading the preview. " +
 			"Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs and resources are set from a manifest " +
 			"with `rancher create resource -f <file> --cluster <c> --namespace <ns>`.",
 		CommandType: runtime.Mutating,
@@ -60,6 +62,23 @@ func (createCmd) Describe() runtime.Descriptor {
 		Shape:       runtime.ShapeText,
 	}
 }
+
+// UIRoute is the route in the Rancher UI of Rancher Prime that creates a virtual
+// cluster and imports it in one step. The route exists only when the SUSE
+// Virtual Clusters extension is installed. The Descriptor and the warning of the
+// result write it from this constant; the documents write it as this exact
+// string, and a test checks each of them.
+const UIRoute = "Cluster Management > Create > K3K"
+
+// NotImportedWarning is the warning of the result of a created k3k Cluster.
+// The preview does not carry it: Effect.Warnings reports conditions of the
+// run, and this fact is the same for every run.
+var NotImportedWarning = clierr.Text(
+	"the k3k Cluster is not imported into Rancher: it has no row in get cluster and no Rancher kubeconfig. "+
+		"On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: "+UIRoute+". ",
+	clierr.Lead("To install the extension, run `"), clierr.NewCommand("extension add-repository").Placeholder("rancher-ui-plugins").Flag("--dry-run"),
+	clierr.Lead("` (skip it when the repository is added) and add --apply after reading the preview, then run `"), clierr.NewCommand("extension install").Placeholder("virtual-clusters").Flag("--dry-run"),
+	"` and add --apply after reading the preview")
 
 func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, runtime.ExecuteFunc, error) {
 	args := in.Args()
@@ -114,19 +133,19 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 			eff.Warnings = append(eff.Warnings, warning)
 		}
 	}
-	if !w.on {
-		return eff, exec, nil
-	}
 	return eff, func(ctx context.Context) (runtime.Result, error) {
 		res, err := exec(ctx)
 		if err != nil {
 			return res, err
 		}
-		if err := waitReady(ctx, client, namespace, name, typed, w); err != nil {
-			return runtime.Result{}, err
+		if w.on {
+			if err := waitReady(ctx, client, namespace, name, typed, w); err != nil {
+				return runtime.Result{}, err
+			}
+			text := runtime.MutationText(k.Name, name, "created", "ready: the Ready condition of the k3k Cluster is True")
+			res.Text, res.StyledText = text.Text, text.StyledText
 		}
-		text := runtime.MutationText(k.Name, name, "created", "ready: the Ready condition of the k3k Cluster is True")
-		res.Text, res.StyledText = text.Text, text.StyledText
+		res.Warnings = append(res.Warnings, NotImportedWarning)
 		return res, nil
 	}, nil
 }

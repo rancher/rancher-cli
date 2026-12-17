@@ -294,6 +294,7 @@ var builtOnRancherReviewed = []string{
 	"internal/config.unreadableChangeNote",
 	"internal/engine/access.anonymousListMessage",
 	"internal/engine/access.localCannotImpersonateNote",
+	"internal/engine/k3k.NotImportedWarning",
 	"internal/engine/kinds.K3kInstallRemedy",
 }
 

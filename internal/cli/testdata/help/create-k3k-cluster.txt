@@ -1,5 +1,5 @@
 NAME:
-   rancher create k3k-cluster - Create a k3k Cluster, a virtual cluster that k3k runs on a host cluster
+   rancher create k3k-cluster - Create a k3k Cluster that Rancher does not import: a virtual cluster that k3k runs on a host cluster
 
 USAGE:
    rancher create k3k-cluster [flags] <name>

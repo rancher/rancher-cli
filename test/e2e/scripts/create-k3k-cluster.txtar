@@ -32,3 +32,11 @@ exec rancher get k3k-cluster vc1 --cluster testcluster --namespace vc-ns --wait 
 # The flags that the mode does not take are refused before any request.
 ! exec rancher create k3k-cluster vc2 --cluster testcluster --namespace vc-ns --agents 1 --dry-run
 stderr 'error \(VALIDATION\): --agents needs --mode virtual; the mode is shared'
+
+# A created k3k Cluster says that Rancher does not import it: a warning of the
+# result in the text format and in the envelope.
+exec rancher create k3k-cluster vc3 --cluster testcluster --namespace vc-ns --wait=false --apply
+stderr '# warning: the k3k Cluster is not imported into Rancher: it has no row in get cluster and no Rancher kubeconfig. On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: Cluster Management > Create > K3K. To install the extension, run'
+exec rancher create k3k-cluster vc4 --cluster testcluster --namespace vc-ns --wait=false --apply -o json
+# warnings.0 is the warning that no app is installed in the namespace k3k-system; the warning about the import follows it.
+jsonquery stdout warnings.1 'the k3k Cluster is not imported into Rancher: it has no row in get cluster and no Rancher kubeconfig. On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: Cluster Management > Create > K3K. To install the extension, run `rancher --config '''$WORK${/}rancher-config''' extension add-repository rancher-ui-plugins --dry-run` (skip it when the repository is added) and add --apply after reading the preview, then run `rancher --config '''$WORK${/}rancher-config''' extension install virtual-clusters --dry-run` and add --apply after reading the preview'

@@ -317,6 +317,38 @@ func TestCreateWaitsUntilTheClusterIsReady(t *testing.T) {
 	assert.Contains(t, res.Text, "ready")
 }
 
+// TestCreateSaysTheK3kClusterIsNotImported asserts that, with the wait on and
+// off, the result of a created k3k Cluster has one warning that says Rancher
+// does not import it, gives the Rancher UI route that creates a virtual cluster
+// and imports it, and gives the two commands that install the extension, and
+// that the preview has no such warning.
+func TestCreateSaysTheK3kClusterIsNotImported(t *testing.T) {
+	t.Parallel()
+	for _, wait := range []bool{false, true} {
+		c := newClient()
+		c.onCreate = func(obj *unstructured.Unstructured) {
+			obj.Object["status"] = map[string]any{"phase": "Ready", "conditions": []any{
+				map[string]any{"type": "Ready", "status": "True", "reason": "Provisioned"}}}
+		}
+		in := baseInput()
+		if wait {
+			delete(in.bools, flagWait)
+		}
+		eff, exec, err := plan(t, c, in)
+		require.NoError(t, err)
+		assert.Empty(t, eff.Warnings)
+		res, err := exec(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, []string{NotImportedWarning}, res.Warnings, "wait %v", wait)
+		text := clierr.ExpandRemedies(res.Warnings[0], "")
+		assert.Contains(t, text, "is not imported into Rancher")
+		assert.Contains(t, text, "with the SUSE Virtual Clusters extension installed")
+		assert.Contains(t, text, UIRoute)
+		assert.Contains(t, text, "rancher extension add-repository rancher-ui-plugins --dry-run")
+		assert.Contains(t, text, "rancher extension install virtual-clusters --dry-run")
+	}
+}
+
 // TestCreateWaitEndsWhenTheControllerRefusesTheSpec asserts Ready False with
 // reason ValidationFailed ends the wait at once with the condition's message,
 // the committed details and the command that reads the k3k Cluster.

@@ -3145,7 +3145,14 @@ CRD's columns MODE, STATUS and POLICY.
   Cluster mounts with `spec.secretMounts`; set that field from a manifest.
 - Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs, resources and the
   other fields with no flag are set from a manifest: `rancher create resource -f <file> --cluster <c> --namespace <ns>`.
-- The k3k Cluster is not imported into Rancher: it has no row in `get cluster` and no Rancher kubeconfig.
+- The command creates only the k3k Cluster. Rancher does not import it: it has no row in `get cluster` and no Rancher kubeconfig.
+  On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step:
+  Cluster Management > Create > K3K (listed as K3K under Create a Virtual Cluster).
+  The extension is not installed by default. To install it, run `rancher extension add-repository rancher-ui-plugins --dry-run`
+  (skip it when the repository is added) and add `--apply` after reading the preview, then run
+  `rancher extension install virtual-clusters --dry-run` and add `--apply` after reading the preview; the Extensions page of the
+  Rancher UI installs it too (see [Extensions](#extensions)).
+  After `--apply`, the result carries a warning that says Rancher does not import the k3k Cluster and gives this route and the two commands.
 
 ## Installing, upgrading and uninstalling apps
 

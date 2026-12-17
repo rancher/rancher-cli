@@ -2044,7 +2044,7 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
-      "desc": "Creates one k3k Cluster object (k3k.io) in an existing namespace of the host cluster (--cluster), with a server-side dry-run preview, then waits until the k3k controller reports it ready. A field that is not set by a flag keeps k3k's default. The Rancher UI form also sets storageRequestSize to 5Gi and turns on the sync of StorageClasses; --storage-request-size 5Gi --sync-storage-classes write the same. When the namespace has the label policy.k3k.io/policy-name, the command reads that VirtualClusterPolicy and, as the Rancher UI does, writes its allowed mode, sync settings, default node selector and default affinities into the new object. It refuses a --mode other than the policy's, and refuses --node-selector and the --sync flags, whose fields the policy replaces. The host cluster must serve the k3k.io API (the k3k chart installs its CRDs); the preview warns when no app is installed in the namespace k3k-system. The command does not import the virtual cluster into Rancher: it has no row in get cluster. Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs and resources are set from a manifest with `rancher create resource -f <file> --cluster <c> --namespace <ns>`.",
+      "desc": "Creates one k3k Cluster object (k3k.io) in an existing namespace of the host cluster (--cluster), with a server-side dry-run preview, then waits until the k3k controller reports it ready. A field that is not set by a flag keeps k3k's default. The Rancher UI form also sets storageRequestSize to 5Gi and turns on the sync of StorageClasses; --storage-request-size 5Gi --sync-storage-classes write the same. When the namespace has the label policy.k3k.io/policy-name, the command reads that VirtualClusterPolicy and, as the Rancher UI does, writes its allowed mode, sync settings, default node selector and default affinities into the new object. It refuses a --mode other than the policy's, and refuses --node-selector and the --sync flags, whose fields the policy replaces. The host cluster must serve the k3k.io API (the k3k chart installs its CRDs); the preview warns when no app is installed in the namespace k3k-system. The command creates only the k3k Cluster object. Rancher does not import it: it has no row in get cluster and no Rancher kubeconfig. On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: Cluster Management > Create > K3K. To install the extension, run `rancher extension add-repository rancher-ui-plugins --dry-run` (skip it when the repository is added) and add --apply after reading the preview, then run `rancher extension install virtual-clusters --dry-run` and add --apply after reading the preview. Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs and resources are set from a manifest with `rancher create resource -f <file> --cluster <c> --namespace <ns>`.",
       "destructive": "false",
       "examples": [
         "rancher create k3k-cluster vc1 --cluster c-abc12 --namespace vc1 --dry-run",
@@ -2217,7 +2217,7 @@
       "shape": "text",
       "stability": "beta",
       "toolset": "core",
-      "usage": "Create a k3k Cluster, a virtual cluster that k3k runs on a host cluster"
+      "usage": "Create a k3k Cluster that Rancher does not import: a virtual cluster that k3k runs on a host cluster"
     },
     {
       "auth": true,

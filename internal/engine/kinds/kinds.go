@@ -1976,14 +1976,19 @@ func validateHandle(k Kind) error {
 }
 
 // K3kInstallRemedy is what the refusal of a k3k-cluster command says to do
-// on a cluster that does not serve the k3k.io API: on Rancher Prime, use the
-// Install K3K button; on any edition, create the namespace k3k-system and
+// on a cluster that does not serve the k3k.io API: on Rancher Prime with the
+// SUSE Virtual Clusters extension installed, use the Install K3K button, after
+// installing the extension with extension add-repository and extension
+// install; on any edition, create the namespace k3k-system and
 // install the k3k chart into it with app install from a repository that
 // offers it. The namespace may exist already, for example when k3k was
 // removed and its CRDs and namespace stayed. The refusal writes the cluster's
 // id in place of each <cluster>.
 var K3kInstallRemedy = clierr.Text(
-	"install k3k on that cluster. On Rancher Prime, use the Install K3K button on the Virtual Clusters page of the cluster. ",
+	"install k3k on that cluster. On Rancher Prime, with the SUSE Virtual Clusters extension installed, use the Install K3K button on the Virtual Clusters page of the cluster. ",
+	clierr.Lead("To install the extension, run `"), clierr.NewCommand("extension add-repository").Placeholder("rancher-ui-plugins").Flag("--dry-run"),
+	clierr.Lead("` (skip it when the repository is added) and add --apply after reading the preview, then run `"), clierr.NewCommand("extension install").Placeholder("virtual-clusters").Flag("--dry-run"),
+	"` and add --apply after reading the preview. ",
 	clierr.Lead("On any edition, run `"), clierr.NewCommand("create namespace").Placeholder("k3k-system").FlagText(" --cluster <cluster>").Flag("--dry-run"),
 	clierr.Lead("` (skip it when the namespace k3k-system exists) and add --apply after reading the preview, then run `"), clierr.NewCommand("app install").Placeholder("k3k").FlagText(" --cluster <cluster> --namespace k3k-system --repo <repo> --chart k3k").Flag("--dry-run"),
 	"` and add --apply after reading the preview, where <repo> is a ClusterRepo that offers the k3k chart")

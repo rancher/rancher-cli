@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/engine/k3k"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/experiment"
 	"github.com/rancher/rancher-cli/internal/runtime"
@@ -909,4 +910,89 @@ func TestExperimentTableProblemsFixture(t *testing.T) {
 	assert.NotEmpty(t, experimentTableProblems(strings.Replace(doc, "`beta1`", "`Beta`", 1), []string{"alpha", "beta1"}))
 	assert.NotEmpty(t, experimentTableProblems(strings.Replace(doc, "`beta1`", "`alpha`", 1), []string{"alpha"}))
 	assert.NotEmpty(t, experimentTableProblems("## Experiments\n\nno table\n", nil))
+}
+
+// TestEveryPlaceThatDescribesCreateK3kClusterSaysRancherDoesNotImportIt asserts
+// that each text that describes `create k3k-cluster` says that Rancher does
+// not import the k3k Cluster. The texts are the usage line and the description
+// of the command, the warning of its result, the k3k clusters section of
+// REFERENCE.md, the row of COMMANDS.md and the paragraph of the rancher skill.
+// Every text but the usage line also says that, on Rancher Prime with the SUSE
+// Virtual Clusters extension installed, the Rancher UI creates a virtual
+// cluster and imports it in one step, gives the route k3k.UIRoute and gives the
+// two commands that install the extension. The test looks in each text for
+// the sentence that says Rancher does not import the k3k Cluster (whitespace
+// normalised), for "that Rancher does not import" in the usage line, and for
+// "Rancher Prime", "with the SUSE Virtual Clusters extension installed", the
+// route and the two commands in each text but the usage line. A failure here
+// means a text lost one of these statements - update the text, not this test.
+func TestEveryPlaceThatDescribesCreateK3kClusterSaysRancherDoesNotImportIt(t *testing.T) {
+	t.Parallel()
+	normalize := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	readDoc := func(filename string) string {
+		raw, err := os.ReadFile(docPath(t, filename))
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	const heading = "## k3k clusters"
+	var section []string
+	inSection := false
+	for line := range strings.SplitSeq(readDoc("REFERENCE.md"), "\n") {
+		if inSection && strings.HasPrefix(line, "## ") {
+			break
+		}
+		if line == heading {
+			inSection = true
+		}
+		if inSection {
+			section = append(section, line)
+		}
+	}
+	require.NotEmpty(t, section, "REFERENCE.md has no %q section", heading)
+
+	var paragraphs []string
+	for paragraph := range strings.SplitSeq(readDoc(filepath.Join("skills", "rancher", "references", "virtual-clusters.md")), "\n\n") {
+		if strings.Contains(paragraph, "create k3k-cluster") {
+			paragraphs = append(paragraphs, paragraph)
+		}
+	}
+	require.Len(t, paragraphs, 1, "skills/rancher/references/virtual-clusters.md must have exactly one paragraph about create k3k-cluster")
+
+	var row string
+	for _, candidate := range commandRows(t) {
+		if candidate.name == "create k3k-cluster" {
+			row = candidate.rest
+		}
+	}
+	require.NotEmpty(t, row, "COMMANDS.md has no row for create k3k-cluster")
+
+	descriptor := k3k.NewCreate(nil).Describe()
+	assert.Contains(t, normalize(descriptor.Usage), "that Rancher does not import", "the usage line of create k3k-cluster")
+
+	places := []struct {
+		name     string
+		text     string
+		sentence string
+	}{
+		{"the description of create k3k-cluster", descriptor.Desc,
+			"Rancher does not import it: it has no row in get cluster and no Rancher kubeconfig."},
+		{"the warning of the result of create k3k-cluster", clierr.ExpandRemedies(k3k.NotImportedWarning, ""),
+			"the k3k Cluster is not imported into Rancher: it has no row in get cluster and no Rancher kubeconfig."},
+		{"the k3k clusters section of REFERENCE.md", strings.Join(section, "\n"),
+			"Rancher does not import it: it has no row in `get cluster` and no Rancher kubeconfig."},
+		{"the create k3k-cluster row of COMMANDS.md", row,
+			"it creates only the k3k Cluster, which Rancher does not import;"},
+		{"the create k3k-cluster paragraph of virtual-clusters.md", paragraphs[0],
+			"Rancher does not import it: it has no row in `rancher get cluster` and no Rancher kubeconfig."},
+	}
+	for _, place := range places {
+		text := normalize(place.text)
+		for _, want := range []string{
+			place.sentence, "Rancher Prime", "with the SUSE Virtual Clusters extension installed", k3k.UIRoute,
+			"extension add-repository rancher-ui-plugins", "extension install virtual-clusters",
+		} {
+			assert.Contains(t, text, want, "%s must say %q", place.name, want)
+		}
+	}
 }
