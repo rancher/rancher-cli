@@ -620,7 +620,7 @@ func (reg *Registry) Schema(cliVersion, minRancherVersion string) Manifest {
 			Destructive: d.Destructive, Toolset: toolset, ServerAccess: d.EffectiveServerAccess(), Auth: d.Auth,
 			Group:            groupOf[d.Name],
 			SuccessExitCodes: d.SuccessExitCodes,
-			Prime:            d.Capability.Tier == CapabilityPrime,
+			Prime:            d.IsPrime(),
 			OutputPolicy:     d.OutputPolicy.AllowedFormats,
 			Delivery:         string(d.Delivery),
 			Shape:            d.Shape.String(),

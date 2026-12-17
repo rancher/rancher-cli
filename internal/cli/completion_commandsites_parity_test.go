@@ -37,6 +37,13 @@ func newCommandSitesServer(t *testing.T) *pathCountingServer {
 		k3kStorageClasses:  items(plain("local-path"), plain("fast")),
 		k3kIngressClasses:  items(plain("nginx")),
 		k3sReleasesPath:    `{"data":[{"version":"v1.35.10+k3s1"},{"version":"v1.36.5+k3s1"}]}`,
+		provVirtualPath: `{"data":[
+			{"metadata":{"name":"local"},"status":{"clusterName":"local"}},
+			{"metadata":{"name":"prod"},"status":{"clusterName":"c-aaa11"}},
+			{"metadata":{"name":"c-bbb22"},"status":{"clusterName":"c-bbb22"}},
+			{"metadata":{"name":"vc1","annotations":{"ui.rancher/provider":"k3k","ui.rancher/parent-cluster":"c-aaa11"}},"status":{"clusterName":"c-vc111"}},
+			{"metadata":{"name":"imported-vc","annotations":{"ui.rancher/parent-cluster":"c-aaa11"}},"status":{"clusterName":"c-vc222"}},
+			{"metadata":{"name":"pending"}}]}`,
 	}), steveClustersPages)
 }
 
@@ -49,6 +56,11 @@ const (
 	k3kStorageClasses = "/k8s/clusters/c-aaa11/apis/storage.k8s.io/v1/storageclasses"
 	k3kIngressClasses = "/k8s/clusters/c-aaa11/apis/networking.k8s.io/v1/ingressclasses"
 	k3sReleasesPath   = "/v1-k3s-release/release"
+
+	// provVirtualPath is the Steve list of the provisioning clusters in
+	// fleet-default that the sources of create virtual-cluster and delete
+	// virtual-cluster read.
+	provVirtualPath = "/v1/provisioning.cattle.io.clusters/fleet-default"
 
 	// credentialDriversBody has an active node driver with public and secret
 	// credential fields, one that is inactive, and one with no credential field.
@@ -208,6 +220,19 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "create k3k-cluster --expose", words: []string{"create", "k3k-cluster", "vc1", "--expose"}, want: []string{"ingress", "load-balancer", "node-port", "none"}, hits: map[string]int{}},
 		{name: "create k3k-cluster --persistence-type", words: []string{"create", "k3k-cluster", "vc1", "--persistence-type"}, want: []string{"dynamic", "ephemeral"}, hits: map[string]int{}},
 		{name: "create k3k-cluster offers nothing for --server-arg", words: []string{"create", "k3k-cluster", "vc1", "--server-arg"}, hits: map[string]int{}},
+		// create virtual-cluster and delete virtual-cluster
+		{name: "create virtual-cluster --cluster", words: []string{"create", "virtual-cluster", "vc1", "--cluster"}, want: []string{"c-aaa11:prod", "c-bbb22"}, hits: map[string]int{provVirtualPath: 1}},
+		{name: "create virtual-cluster --cluster with the network off", words: []string{"create", "virtual-cluster", "vc1", "--cluster"}, noNet: true, hits: map[string]int{}},
+		{name: "create virtual-cluster name after --from-k3k-cluster", words: []string{"create", "virtual-cluster", "--from-k3k-cluster", "vc/vc1"}, want: []string{"vc1"}, hits: map[string]int{}},
+		{name: "create virtual-cluster name without --from-k3k-cluster", words: []string{"create", "virtual-cluster"}, hits: map[string]int{}},
+		{name: "create virtual-cluster name after a --from-k3k-cluster without a slash", words: []string{"create", "virtual-cluster", "--from-k3k-cluster", "vc"}, hits: map[string]int{}},
+		{name: "create virtual-cluster offers nothing for --from-k3k-cluster", words: []string{"create", "virtual-cluster", "vc1", "--from-k3k-cluster"}, hits: map[string]int{}},
+		{name: "create virtual-cluster --storage-request-size", words: []string{"create", "virtual-cluster", "vc1", "--storage-request-size"}, want: []string{"10Gi", "2G", "5Gi"}, hits: map[string]int{}},
+		{name: "create virtual-cluster --timeout", words: []string{"create", "virtual-cluster", "vc1", "--timeout"}, want: []string{"10m", "15m", "1h", "30m"}, hits: map[string]int{}},
+		{name: "create virtual-cluster --timeout after --wait=false", words: []string{"create", "virtual-cluster", "vc1", "--wait=false", "--timeout"}, hits: map[string]int{}},
+		{name: "create virtual-cluster --mode", words: []string{"create", "virtual-cluster", "vc1", "--mode"}, want: []string{"hcp", "shared", "virtual"}, hits: map[string]int{}},
+		{name: "delete virtual-cluster <name>", words: []string{"delete", "virtual-cluster"}, want: []string{"vc1"}, hits: map[string]int{provVirtualPath: 1}},
+		{name: "delete virtual-cluster <name> with the network off", words: []string{"delete", "virtual-cluster"}, noNet: true, hits: map[string]int{}},
 		// the access questions' resource positional
 		{name: "access can resource with a cluster id", words: []string{"access", "can", "get", "--cluster", "c-aaa11"}, want: resources, hits: discovery},
 		{name: "access can resource with a cluster display name resolves it first", words: []string{"access", "can", "get", "--cluster", "prod"}, want: resources, hits: map[string]int{steveClustersPath: 2, discoveryCorePath: 1, discoveryGroupPath: 1}},

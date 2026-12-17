@@ -98,6 +98,7 @@ var surfaceConcepts = []surfaceConcept{
 	{"from-env-file", "from-env-file"},
 	{"from-file", "from-file"},
 	{"from-helper", "from-helper"},
+	{"from-k3k-cluster", "from-k3k-cluster"},
 	{"from-literal", "from-literal"},
 	{"global", "global"},
 	{"global-role", "global-role"},

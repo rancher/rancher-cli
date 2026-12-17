@@ -87,6 +87,16 @@ func (w DeleteWait) OwnToken() DeleteWait {
 	return w
 }
 
+// On reports whether the delete waits until the object is gone.
+func (w DeleteWait) On() bool { return w.mode == waitOn }
+
+// Timeout is the longest the wait lasts, from the first delete the server
+// accepted. It is zero for a DeleteWait that does not wait.
+func (w DeleteWait) Timeout() time.Duration { return w.timeout }
+
+// TimeoutText is --timeout as given, or the default, as messages print it.
+func (w DeleteWait) TimeoutText() string { return w.timeoutText }
+
 // AlsoWaitFor adds an object the wait waits for after the deleted one,
 // within the same time limit.
 func (w DeleteWait) AlsoWaitFor(t deleteTarget) DeleteWait {
@@ -351,6 +361,22 @@ func deleteResult(k kinds.Kind, name string, end deleteEnd) runtime.Result {
 	res.Data = map[string]any{"deleted": name, "waited": end.waited}
 	res.Warnings = end.warnings
 	return res
+}
+
+// WaitDeleted waits, as waitDeleted does for any delete, until obj, an object
+// of kind k in ns that the command read before it sent the delete, is gone: the
+// server responds NOT_FOUND, a watch reports it deleted, or an object of that
+// name has a different uid. deadline is the time limit of the whole command and
+// timeoutText is --timeout as messages print it. effectCluster is the cluster
+// the read was sent to, which the get command in an error gives. It returns
+// whether the wait saw the object deleted, and the warning of a wait that
+// ended without that (access that ended after the delete request).
+func WaitDeleted(ctx context.Context, client engine.ClusterClient, k kinds.Kind, ns, name string, obj *unstructured.Unstructured, effectCluster string, deadline time.Time, timeoutText string) (waited bool, warnings []string, err error) {
+	end, err := waitDeleted(ctx, client, []deleteTarget{newDeleteTarget(k, ns, name, obj, effectCluster)}, deadline, timeoutText)
+	if err != nil {
+		return false, nil, err
+	}
+	return end.waited, end.warnings, nil
 }
 
 // WaitCloudCredentialDeleted waits, as waitDeleted does for any delete, until

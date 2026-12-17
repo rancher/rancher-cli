@@ -16,6 +16,7 @@ This reference expands [README.md](README.md) with the full operational detail.
 - [Upgrading a cluster's Kubernetes version](#upgrading-a-clusters-kubernetes-version)
 - [Day-2 operations on imported clusters](#day-2-operations-on-imported-clusters)
 - [k3k clusters](#k3k-clusters)
+- [Virtual clusters](#virtual-clusters)
 - [Installing, upgrading and uninstalling apps](#installing-upgrading-and-uninstalling-apps)
 - [Extensions](#extensions)
 - [Draining a node](#draining-a-node)
@@ -3153,6 +3154,95 @@ CRD's columns MODE, STATUS and POLICY.
   `rancher extension install virtual-clusters --dry-run` and add `--apply` after reading the preview; the Extensions page of the
   Rancher UI installs it too (see [Extensions](#extensions)).
   After `--apply`, the result carries a warning that says Rancher does not import the k3k Cluster and gives this route and the two commands.
+- On Rancher Prime, `create virtual-cluster` creates a k3k Cluster and imports it, and
+  `create virtual-cluster <name> --cluster <c> --from-k3k-cluster <ns>/<name>` imports an existing one; see
+  [Virtual clusters](#virtual-clusters).
+
+## Virtual clusters
+
+Which command:
+
+- `rancher create virtual-cluster <name> --cluster <c> --namespace <ns>` (Rancher Prime) creates a virtual cluster that
+  Rancher manages, as the Rancher UI's Create a Virtual Cluster (K3K) does: the k3k Cluster and the Rancher cluster that
+  imports it. The virtual cluster then has a row in `get cluster`, members, and a kubeconfig from
+  `rancher kubeconfig --cluster <id>`.
+- `rancher create k3k-cluster` creates only the k3k Cluster object, which is not imported into Rancher
+  (see [k3k clusters](#k3k-clusters)). On Rancher Prime,
+  `rancher create virtual-cluster <name> --cluster <c> --from-k3k-cluster <ns>/<name>` imports it later.
+
+On Rancher Prime with the SUSE Virtual Clusters extension installed, the Rancher UI does the same at Cluster Management >
+Create > K3K. The commands need no extension: they write the objects that the Rancher UI writes.
+
+`create virtual-cluster` and `delete virtual-cluster` are Rancher Prime commands: every edition lists them with
+`[Prime]`. On a server that is not Rancher Prime they are refused with PRIME_REQUIRED, as every Rancher Prime command
+is, before any request but the read of the edition. When the edition cannot be read, the refusal has the code of the
+failed read, or GENERIC when the server's answer does not say whether it has Rancher Prime.
+
+`create virtual-cluster` previews each object with its own server-side dry-run, and `--apply` creates them in this order:
+
+1. the k3k Cluster in the namespace `--namespace` of the host cluster `--cluster`, from the flags of `create k3k-cluster`,
+   with the same namespace and policy rules. A field that is not set by a flag gets the Rancher UI form's default:
+   `storageRequestSize: 5Gi` (not with `--persistence-type ephemeral`) and the sync of StorageClasses on
+   (`--sync-storage-classes=false` turns it off), unless the namespace's policy sets `spec.sync`;
+2. the provisioning cluster `fleet-default/<name>`, with no spec and the annotations that the Rancher UI writes:
+   `ui.rancher/provider: k3k`, `ui.rancher/parent-cluster` (the host's id), `ui.rancher/parent-cluster-display`,
+   `ui.rancher/k3k-namespace`, `ui.rancher/k3k-mode` and `rancher.io/imported-cluster-version-management: "false"`,
+   and the `field.cattle.io/creatorId` annotation that `create cluster` sets;
+3. the ConfigMap `import-<name>` in the k3k Cluster's namespace, with the script of the import and, when the setting
+   `cacerts` has a value, Rancher's CA certificates, written with `immutable: true`: Kubernetes refuses any change of its
+   data;
+4. the Secret `import-<name>` with the registration URL of the new Rancher cluster (key `url`), written after the URL is
+   read; it carries the annotation `cli.rancher.io/import-script`;
+5. the Job `import-<name>` (`backoffLimit: 4`), which mounts the Secret `k3k-<name>-kubeconfig` that k3k writes and
+   installs the Rancher cluster agent in the virtual cluster; it reads the registration URL from the Secret. Its image is the value of the setting `shell-image`, else
+   `rancher/shell:v0.7.0`, with the value of `system-default-registry` in front when the image has no registry host, as
+   the Rancher UI picks it. The script verifies Rancher's certificate. Before it runs the script,
+   the Job copies the script and the CA file into a new directory of its pod and checks the sha256 of each copy against
+   the hashes in its command, which no one can change after the Job is created; it then runs the copied script. A
+   ConfigMap changed after the preview fails the Job, and the wait reports it.
+
+- The Job needs the registration URL of the new Rancher cluster, which exists only after the provisioning cluster is
+  created. The command reads it within 2m from the cluster's default registration token: it reads a refused (403) or
+  missing (404) token again and never creates a token. The URL is only in the Secret: the preview's Secret has a placeholder in
+  its place, the Job that the preview shows is the Job that `--apply` creates, and no output shows the URL. Writing the Secret makes the run destructive: it needs
+  `--apply --yes`.
+- `--cluster local` and a virtual cluster as the host are refused, as the Rancher UI offers neither. When neither the
+  Kubernetes API nor Steve lets you list the provisioning clusters in `fleet-default`, the command stops before any write,
+  with the refused list in the error: it cannot tell whether the host is a virtual cluster.
+- `--from-k3k-cluster <ns>/<name>` imports an existing k3k Cluster (from `create k3k-cluster`, a manifest or the k3k CLI)
+  and writes steps 2 to 5 only. Its name part must equal `<name>`; it is refused with `--namespace` and with every flag
+  that sets a field of the k3k Cluster. The preview warns when the k3k Cluster is not ready.
+- The wait (`--timeout`, default 15m; `--wait=false` returns once the objects are created) ends when the k3k Cluster's
+  `Ready` condition is True, the Job's `Complete` condition is True and the Rancher cluster is Active (the state the
+  Rancher UI shows for it). A Job whose `Failed` condition is True ends the wait with the condition's message; the remedy
+  is given for a Job this CLI wrote. A timeout on the Job gives the waiting reason of its pod, such as `ImagePullBackOff`.
+- A run again keeps the objects that exist. It replaces a ConfigMap whose data differs from the one this CLI writes or
+  that is not immutable, the Secret with its Job, and a Job that has failed, whose ConfigMap is replaced, or that has no
+  `cli.rancher.io/import-script` annotation with the sha256 of this CLI's script: the preview has a dry-run delete with
+  the object's resourceVersion, the delete is sent with it, and the run needs `--yes`. A run that stopped before the
+  Rancher cluster was Active goes on from there. A virtual cluster whose Rancher cluster is Active is refused with
+  CONFLICT: `virtual cluster <name> exists and is imported`. When the command cannot read the Rancher cluster of an
+  existing provisioning cluster, it stops with the error of that read before any write.
+- A failure after the first write stops, lists each object with its outcome, and has the hint that previews
+  `delete virtual-cluster <name>`. The command deletes nothing itself.
+
+`rancher delete virtual-cluster <name>` reads the provisioning cluster `fleet-default/<name>` and refuses one without
+`ui.rancher/provider: k3k` (`delete provisioning-cluster` deletes it). It deletes the provisioning cluster, then, on the
+host cluster and in the namespace of its annotations `ui.rancher/parent-cluster` and `ui.rancher/k3k-namespace`, the
+Job `import-<name>` with its pod, the ConfigMap `import-<name>`, the Secret `import-<name>` when it carries the annotation
+`cli.rancher.io/import-script` (a Secret of the name without it is listed as not deleted) and the k3k Cluster `<name>`;
+the namespace stays. Each
+delete is previewed with a dry-run and sent with the resourceVersion of its read; it is destructive (`--apply --yes`) and
+waits until each object is gone (`--timeout`, default 5m). An object that is already gone is a note, and the command goes
+on: the Rancher UI stops at the first one. A host object that you cannot get stops the command before any delete, and so
+does a list of the provisioning clusters in `fleet-default` that neither the Kubernetes API nor Steve lets you read: the
+command cannot tell whether the host is a virtual cluster. A host that does not serve the `k3k.io` API is refused with
+CAPABILITY_UNSUPPORTED.
+
+On every edition, `delete provisioning-cluster` of a virtual cluster deletes only the provisioning cluster and warns that
+the k3k Cluster, the Job, the ConfigMap and the Secret stay on the host; `delete k3k-cluster` of a k3k Cluster that a Rancher cluster
+imports warns that the Rancher cluster stays and loses its agent. On Rancher Prime the warning gives
+`delete virtual-cluster`; on any other edition, the command that deletes the other object.
 
 ## Installing, upgrading and uninstalling apps
 

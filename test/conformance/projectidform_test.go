@@ -31,6 +31,8 @@ var colonScannedDirectories = []string{"internal/engine/", "internal/cli/", "int
 // project id split or joined inside one of these functions passes: the reason
 // describes the colon the row was written for, and the allowance is wider than that.
 var colonUseAllowlist = map[string]string{
+	"internal/engine/k3k/importjob.go#imageHasRegistry":                           "splits an image reference to find out whether its first part is a registry host; no project id enters",
+	"internal/engine/k3k/virtualcreate.go#prefixed":                               "joins the kind of an object and the path of a field in the preview of create virtual-cluster; no project id enters",
 	"internal/engine/access/candidateidentity.go#resolveCandidate":                "splits or joins system:serviceaccount:<namespace>:<name>, a service account's user name",
 	"internal/engine/access/candidates.go#candidateFromSubject":                   "splits or joins system:serviceaccount:<namespace>:<name>, a service account's user name",
 	"internal/engine/access/chain.go#namesSubject":                                "splits or joins system:serviceaccount:<namespace>:<name>, a service account's user name",

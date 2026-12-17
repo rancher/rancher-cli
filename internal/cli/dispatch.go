@@ -778,9 +778,9 @@ func credentialStoreSite(site CompletionSite, d runtime.Descriptor) bool {
 var storageRequestSizeSuggestions = []string{"2G", "5Gi", "10Gi"}
 
 // storageRequestSizeSite reports the --storage-request-size flag-value site of
-// create k3k-cluster.
+// create k3k-cluster and create virtual-cluster.
 func storageRequestSizeSite(site CompletionSite, d runtime.Descriptor) bool {
-	return site.Kind == SiteFlagValue && d.Name == "create k3k-cluster" && site.FlagName == "storage-request-size" &&
+	return site.Kind == SiteFlagValue && (d.Name == "create k3k-cluster" || d.Name == "create virtual-cluster") && site.FlagName == "storage-request-size" &&
 		slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Name == site.FlagName })
 }
 
@@ -810,6 +810,12 @@ func strategyConcurrencySite(site CompletionSite, d runtime.Descriptor) bool {
 		slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Name == site.FlagName })
 }
 
+// k3kCreateCommand reports whether name is create k3k-cluster or create
+// virtual-cluster, which wait with --wait and --timeout.
+func k3kCreateCommand(name string) bool {
+	return name == "create k3k-cluster" || name == "create virtual-cluster"
+}
+
 // nodeDrainCommand reports whether name is node drain or node stop-drain.
 func nodeDrainCommand(name string) bool {
 	return name == "node drain" || name == "node stop-drain"
@@ -832,6 +838,11 @@ var clusterTimeoutSuggestions = []string{"10m", "30m", "1h", "2h"}
 // pulls the K3s server image on the host.
 var k3kClusterTimeoutSuggestions = []string{"5m", "10m", "15m", "30m"}
 
+// virtualClusterTimeoutSuggestions are the static --timeout candidates of
+// create virtual-cluster, around its 15m default: the start of the k3k
+// Cluster, the import and the connection of the Rancher cluster agent.
+var virtualClusterTimeoutSuggestions = []string{"10m", "15m", "30m", "1h"}
+
 // timeoutLadder returns the candidates for the --timeout of a command.
 func timeoutLadder(d runtime.Descriptor) []string {
 	switch {
@@ -839,28 +850,32 @@ func timeoutLadder(d runtime.Descriptor) []string {
 		return clusterTimeoutSuggestions
 	case d.Name == "create k3k-cluster":
 		return k3kClusterTimeoutSuggestions
+	case d.Name == "create virtual-cluster":
+		return virtualClusterTimeoutSuggestions
 	}
 	return timeoutSuggestions
 }
 
 // timeoutLadderSite reports a --timeout flag-value site on an access command,
-// a delete, a cluster command, node drain, node stop-drain or create
-// k3k-cluster whose descriptor carries the flag: a value-taking flag with no
+// a delete, a cluster command, node drain, node stop-drain, create
+// k3k-cluster or create virtual-cluster whose descriptor carries the flag: a
+// value-taking flag with no
 // enum and no server-side source. Ownership follows the descriptor: a
 // command without the flag gets no ladder.
 func timeoutLadderSite(site CompletionSite, d runtime.Descriptor) bool {
 	return site.Kind == SiteFlagValue && site.FlagName == "timeout" &&
-		(strings.HasPrefix(d.Name, "access ") || strings.HasPrefix(d.Name, "delete ") || strings.HasPrefix(d.Name, "cluster ") || nodeDrainCommand(d.Name) || d.Name == "create k3k-cluster") &&
+		(strings.HasPrefix(d.Name, "access ") || strings.HasPrefix(d.Name, "delete ") || strings.HasPrefix(d.Name, "cluster ") || nodeDrainCommand(d.Name) || k3kCreateCommand(d.Name)) &&
 		slices.ContainsFunc(d.Flags, func(f runtime.ArgSpec) bool { return f.Name == "timeout" })
 }
 
 // timeoutRefused reports whether the words typed so far make a delete, a
-// cluster command, node drain, node stop-drain or create k3k-cluster refuse
+// cluster command, node drain, node stop-drain, create k3k-cluster or create
+// virtual-cluster refuse
 // --timeout: --wait with a value that the parser reads as false (strconv.ParseBool,
 // as for every bool flag). A bool flag takes a value only joined with "=".
 // Words after "--" are arguments, not flags.
 func timeoutRefused(d runtime.Descriptor, tail []string) bool {
-	if !strings.HasPrefix(d.Name, "delete ") && !strings.HasPrefix(d.Name, "cluster ") && !nodeDrainCommand(d.Name) && d.Name != "create k3k-cluster" {
+	if !strings.HasPrefix(d.Name, "delete ") && !strings.HasPrefix(d.Name, "cluster ") && !nodeDrainCommand(d.Name) && !k3kCreateCommand(d.Name) {
 		return false
 	}
 	for _, word := range tail {

@@ -269,7 +269,7 @@ func leafCommand(d runtime.Descriptor) *Command {
 		ArgsUsage:   argsUsage(d.Args),
 		Flags:       flagsFor(d),
 		descriptor:  &d,
-		prime:       d.Capability.Tier == runtime.CapabilityPrime,
+		prime:       d.IsPrime(),
 	}
 	for _, f := range d.Flags {
 		if f.Name == runtime.FlagProject {
@@ -286,7 +286,7 @@ func leafCommand(d runtime.Descriptor) *Command {
 // must never carry the marker). "" leaves the DESCRIPTION: block absent, as
 // for every non-Prime command.
 func primeDescription(d runtime.Descriptor) string {
-	if d.Capability.Tier == runtime.CapabilityPrime {
+	if d.IsPrime() {
 		return runtime.PrimeSentence
 	}
 	return ""

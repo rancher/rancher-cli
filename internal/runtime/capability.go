@@ -93,4 +93,11 @@ type CapabilityDecision struct {
 // to Run as an invocation dependency via IO.Capability.
 type CapabilityChecker interface {
 	Check(ctx context.Context, req CapabilityRequirement) CapabilityDecision
+	// Edition reads the connected server's edition for the edition gate of
+	// a command (Descriptor.Edition), with the server's URL for the details
+	// of PRIME_REQUIRED. A failed read of the edition is EditionUnknown with
+	// an *EditionReadError that carries the read's error; any other error is
+	// the failure to resolve the server and its credential (no profile, not
+	// logged in), which Run returns as it is.
+	Edition(ctx context.Context) (EditionOutcome, string, error)
 }

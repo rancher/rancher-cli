@@ -19,6 +19,16 @@ type stubChecker struct {
 	dec   CapabilityDecision
 	calls int
 	got   CapabilityRequirement
+	// edition is what Edition returns; editionCalls counts the reads.
+	edition      EditionOutcome
+	editionCalls int
+	// editionErr is the error of Edition: a server that cannot be resolved.
+	editionErr error
+}
+
+func (s *stubChecker) Edition(context.Context) (EditionOutcome, string, error) {
+	s.editionCalls++
+	return s.edition, s.dec.Server, s.editionErr
 }
 
 func (s *stubChecker) Check(_ context.Context, req CapabilityRequirement) CapabilityDecision {

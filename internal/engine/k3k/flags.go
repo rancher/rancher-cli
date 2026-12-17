@@ -46,8 +46,8 @@ const (
 	flagTimeout = "timeout"
 )
 
-// defaultTimeout is the default --timeout: the first start of a virtual
-// cluster pulls the K3s server image on the host.
+// defaultTimeout is the default --timeout of create k3k-cluster: the first
+// start of a virtual cluster pulls the K3s server image on the host.
 const defaultTimeout = 10 * time.Minute
 
 // fieldFlags are the flags that set a field of the k3k Cluster, in the order
@@ -115,23 +115,28 @@ type wait struct {
 	text    string
 }
 
-// readWait reads --wait and --timeout: the wait is on unless --wait=false is
-// given, --timeout is a positive duration (default 10m), and --wait=false
-// with --timeout is refused.
+// readWait reads --wait and --timeout of create k3k-cluster: the wait is on
+// unless --wait=false is given, --timeout is a positive duration (default
+// 10m), and --wait=false with --timeout is refused.
 func readWait(in runtime.Input) (wait, error) {
+	return readWaitWith(in, defaultTimeout, "10m")
+}
+
+// readWaitWith is readWait with the default timeout and its text.
+func readWaitWith(in runtime.Input, def time.Duration, defText string) (wait, error) {
 	if in.IsSet(flagWait) && !in.Bool(flagWait) {
 		if in.String(flagTimeout) != "" {
 			return wait{}, clierr.New(clierr.CodeValidation, "--wait=false conflicts with --timeout; remove one")
 		}
 		return wait{}, nil
 	}
-	d, err := runtime.DurationFlag(in, flagTimeout, defaultTimeout, "15m")
+	d, err := runtime.DurationFlag(in, flagTimeout, def, "15m")
 	if err != nil {
 		return wait{}, err
 	}
 	text := in.String(flagTimeout)
 	if text == "" {
-		text = "10m"
+		text = defText
 	}
 	return wait{on: true, timeout: d, text: text}, nil
 }

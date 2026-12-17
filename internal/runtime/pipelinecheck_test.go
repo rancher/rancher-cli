@@ -464,6 +464,7 @@ func TestEveryRefusalOfRunBeforeDispatchIsMarkedOrListed(t *testing.T) {
 // tests and its place among the returns that test that call.
 var pipelineCheckUnmarked = map[string]string{
 	"ValidCapabilityShape#1": "an internal error about the static capability requirement of the descriptor",
+	"checkEdition#1":         "the server's edition, read after the checks of the command line",
 	"ResolveCapability#1":    "the command's own resolver raised it",
 	"ValidCapabilityShape#2": "an internal error about the requirement the command's resolver returned",
 	"checkCapability#1":      "the server's response about the capability",

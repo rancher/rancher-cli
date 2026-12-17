@@ -48,6 +48,7 @@ COMMANDS:
    storageclass, storageclasses, sc:                                           Delete the storageclass
    token, tokens:                                                              Delete the token
    user, users:                                                                Delete the user
+   virtual-cluster:                                                            [Prime] Delete a virtual cluster: its Rancher cluster and its k3k Cluster on the host cluster
    vmwarevsphereconfig, vmwarevsphereconfigs:                                  Delete the vmwarevsphereconfig
 
 FLAGS:

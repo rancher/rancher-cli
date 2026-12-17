@@ -1051,6 +1051,7 @@ const (
 // remedyExceptions are the texts the checks report that stay as they are,
 // recorded text by text; an added, a removed or a swapped text fails.
 var remedyExceptions = []remedyException{
+	{"internal/engine/k3k/virtualapply.go", remedyCheckWord, "; create virtual-cluster stopped, and the objects it created stay: run the same command again to finish the import, ", false, "names the command that is running in its partial-failure message", "create virtual-cluster"},
 	{"internal/testrancher/fidelity/probes.go", remedyCheckWord, "delete user ", false, "a fidelity probe's step name, naming the request the step sends; never printed to a user", "delete user"},
 
 	{"internal/engine/resources/patch.go", remedyCheckWord, "patch operation %d targets %s; the server sets this field and a patch cannot change it", false, whyJSONPatchOperation, "patch operation"},

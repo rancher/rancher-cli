@@ -31,6 +31,11 @@ var objectOutcomeOrder = []string{
 	safety.OutcomeBlocksTheDrain,
 	safety.OutcomeWillBeEvicted,
 	safety.OutcomeSkipped,
+	safety.OutcomeExists,
+	safety.OutcomeWillBeReplaced,
+	safety.OutcomeReplaced,
+	safety.OutcomeWillBeCreated,
+	safety.OutcomeCreated,
 }
 
 // ObjectDetailLines renders the objects of a preview or result as lines, with

@@ -225,9 +225,10 @@ func DecodeCRTCollection(path string, body []byte) ([]CRTObject, error) {
 // FetchDefaultCRT reads a cluster's default registration token -
 // "<managementClusterID>/default-token" on the same Steve /v1 path the
 // get override reads - and returns the policy-neutral decoded object.
-// Narrow by design and used ONLY by inspect cluster's registration
-// section: a single default-token fetch cannot back the collection get,
-// which fetches the whole Steve collection, preserves tokens across
+// Narrow by design and used by inspect cluster's registration section and
+// by create virtual-cluster, which reads the manifest URL of the token of the
+// cluster it created: a single default-token fetch cannot back the collection
+// get, which fetches the whole Steve collection, preserves tokens across
 // namespaces, and filters locally.
 func FetchDefaultCRT(ctx context.Context, root engine.RootClient, managementClusterID string) (CRTObject, error) {
 	path := crtCollectionPath + "/" + managementClusterID + "/default-token"

@@ -82,8 +82,16 @@ func deleteFlags(k kinds.Kind) []runtime.ArgSpec {
 
 // deleteWaitFlags are --wait and --timeout of a delete of k.
 func deleteWaitFlags(k kinds.Kind) []runtime.ArgSpec {
+	return DeleteWaitFlags("the " + k.Name + " is gone")
+}
+
+// DeleteWaitFlags are --wait and --timeout of a delete that waits until gone
+// is true, written as a clause ("the job is gone", "every object it deleted is
+// gone"). A delete that is not generated from a kind uses it so that its
+// flags read as the generated delete's.
+func DeleteWaitFlags(gone string) []runtime.ArgSpec {
 	return []runtime.ArgSpec{
-		{Name: flagWait, Type: "bool", Desc: "wait until the " + k.Name + " is gone before returning (default true; --wait=false returns once the server accepts the request)"},
+		{Name: flagWait, Type: "bool", Desc: "wait until " + gone + " before returning (default true; --wait=false returns once the server accepts the request)"},
 		{Name: flagTimeout, Type: "string", Desc: "wait `timeout`, a positive duration, e.g. 10m (default 5m)"},
 	}
 }
@@ -131,27 +139,36 @@ func (c deleteCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, r
 
 // planWith is Plan with the wait already read from the flags.
 func (c deleteCmd) planWith(ctx context.Context, in runtime.Input, w DeleteWait) (safety.Effect, runtime.ExecuteFunc, error) {
+	eff, exec, _, err := c.planWithObject(ctx, in, w)
+	return eff, exec, err
+}
+
+// planWithObject is planWith that also returns the object the delete read and
+// bound its resourceVersion precondition to. The object is nil for a delete of
+// an object the caller cannot get (the uid precondition), which reads none.
+func (c deleteCmd) planWithObject(ctx context.Context, in runtime.Input, w DeleteWait) (safety.Effect, runtime.ExecuteFunc, *unstructured.Unstructured, error) {
 	client, ns, name, obj, effectCluster, err := c.fetch(ctx, in)
 	if err != nil {
 		if client == nil || !clierr.AuthorizerRefused(err, "get", c.k.GVR.Group, c.k.GVR.Resource, ns, name) {
-			return safety.Effect{}, nil, err
+			return safety.Effect{}, nil, nil, err
 		}
-		return c.planWithUID(ctx, client, ns, name, effectCluster, w, err)
+		eff, exec, err := c.planWithUID(ctx, client, ns, name, effectCluster, w, err)
+		return eff, exec, nil, err
 	}
 	var checkWarnings []string
 	if oc := c.k.ObjectChecks; oc != nil && oc.Delete != nil {
 		verdict := oc.Delete(obj)
 		if verdict.Refusal != "" {
-			return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, verdict.Refusal)
+			return safety.Effect{}, nil, nil, clierr.New(clierr.CodeValidation, verdict.Refusal)
 		}
 		checkWarnings = verdict.Warnings
 	}
 	eff, exec, err := PlanFromFetched(ctx, client, c.k, ns, name, obj, effectCluster, w)
 	if err != nil {
-		return eff, exec, err
+		return eff, exec, nil, err
 	}
 	eff.Warnings = append(eff.Warnings, checkWarnings...)
-	return eff, exec, nil
+	return eff, exec, obj, nil
 }
 
 // RunsObjectChecks marks the command as one that runs the row's ObjectChecks

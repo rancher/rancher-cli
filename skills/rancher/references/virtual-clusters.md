@@ -1,5 +1,7 @@
 # Virtual clusters
 
+For a virtual cluster that Rancher manages, use `rancher create virtual-cluster` (Rancher Prime). Use
+`rancher create k3k-cluster` only for the k3k Cluster object, which Rancher does not import.
 `rancher create k3k-cluster <name> --cluster <c> --namespace <ns>` creates only a k3k
 Cluster (`clusters.k3k.io`), a virtual cluster that k3k runs on the host cluster `<c>`.
 Rancher does not import it: it has no row in `rancher get cluster` and no Rancher kubeconfig.
@@ -10,5 +12,8 @@ Cluster Management > Create > K3K. The extension is not installed by default. To
 `rancher extension add-repository rancher-ui-plugins --dry-run` (skip it when the repository
 is added) and add `--apply` after reading the preview, then run
 `rancher extension install virtual-clusters --dry-run` and add `--apply` after reading the
-preview. The CLI has no k3k-specific import command; tell the user the Rancher UI route and
-the two commands that install the extension.
+preview. On Rancher Prime, `rancher create virtual-cluster <name> --cluster <c> --namespace <ns>`
+creates a virtual cluster and imports it into Rancher without the extension, and
+`rancher create virtual-cluster <name> --cluster <c> --from-k3k-cluster <ns>/<name>` imports a
+k3k Cluster that `create k3k-cluster` created; `rancher delete virtual-cluster <name>` deletes
+both. On any other edition they are refused with PRIME_REQUIRED.

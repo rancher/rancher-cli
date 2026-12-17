@@ -33,6 +33,8 @@ var multiObjectWrites = []struct {
 	{"internal/engine/resources/deleteproject.go", "deleteProjectCmd.execDeleteNamespaces", "TestDeleteProjectFlagNamespaceWhoseDeleteResultIsUnknown"},
 	{"internal/engine/resources/deleteproject.go", "deleteProjectCmd.deleteProject", "TestDeleteProjectFlagProjectWhoseDeleteResultIsUnknown"},
 	{"internal/engine/user/create.go", "createCmd.execute", "TestCreateBindingWhoseResultIsUnknownKeepsOutcomeUnknown"},
+	{"internal/engine/k3k/virtualdelete.go", "execDeleteVirtual", "TestDeleteVirtualClusterWhoseDeleteResultIsUnknownListsItAsUnknown"},
+	{"internal/engine/k3k/virtualapply.go", "createVirtualCmd.execute", "TestCreateVirtualClusterWhoseJobCreateResultIsUnknownListsItAsUnknown"},
 }
 
 // multiWriteHit is one declaration with the number of writes it sends that

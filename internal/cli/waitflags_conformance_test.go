@@ -125,7 +125,8 @@ func wantGetWaitCommands() []string {
 // Rancher's drain. Create cloud-credential declares --wait for its wait until the
 // new credential is readable, with a fixed limit. Create k3k-cluster declares
 // --wait and --timeout for its wait until the k3k controller reports the new
-// k3k Cluster ready.
+// k3k Cluster ready. Create virtual-cluster declares them for its wait until
+// the Rancher cluster is Active.
 func TestOnlyGetDeleteAppAndNodeActionsDeclareTheWaitFlags(t *testing.T) {
 	t.Parallel()
 	wr, err := buildWiredRegistry("v-test")
@@ -152,7 +153,7 @@ func TestOnlyGetDeleteAppAndNodeActionsDeclareTheWaitFlags(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, deletes)
-	want := slices.Concat(wantGetWaitCommands(), deletes, []string{"app install", "app uninstall", "app upgrade", "extension install", "extension upgrade", "extension uninstall", "cluster upgrade", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot", "cluster rotate-certificates", "cluster rotate-encryption-keys", "node drain", "node stop-drain", "create cloud-credential", "create k3k-cluster"})
+	want := slices.Concat(wantGetWaitCommands(), deletes, []string{"app install", "app uninstall", "app upgrade", "extension install", "extension upgrade", "extension uninstall", "cluster upgrade", "cluster save-etcd-snapshot", "cluster restore-etcd-snapshot", "cluster rotate-certificates", "cluster rotate-encryption-keys", "node drain", "node stop-drain", "create cloud-credential", "create k3k-cluster", "create virtual-cluster"})
 	assert.ElementsMatch(t, want, got)
 	assert.Empty(t, commandsDeclaringForWithoutWait(cmds))
 }

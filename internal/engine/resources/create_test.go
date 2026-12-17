@@ -450,6 +450,12 @@ func (f *requestFactory) ResolveCluster(ctx context.Context, s string) (string, 
 // and counts its calls: each one is a request to the server.
 type countingChecker struct{ calls int }
 
+// Edition reads the server's edition as unknown; no command of this test
+// has the edition gate.
+func (*countingChecker) Edition(context.Context) (runtime.EditionOutcome, string, error) {
+	return runtime.EditionUnknown, "", nil
+}
+
 func (c *countingChecker) Check(context.Context, runtime.CapabilityRequirement) runtime.CapabilityDecision {
 	c.calls++
 	return runtime.CapabilityDecision{Outcome: runtime.CapabilityProceed}

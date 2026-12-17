@@ -93,6 +93,35 @@ func (c *capabilityChecker) Check(ctx context.Context, req runtime.CapabilityReq
 	return dec
 }
 
+// Edition implements runtime.CapabilityChecker on the memoized ServerInfo
+// read, the read that ServerEdition and the Prime capability tier use: one
+// unauthenticated GET of the version endpoint per process. A server that
+// cannot be resolved (no profile, not logged in) is that error; a failed
+// read of the edition is EditionUnknown with a *runtime.EditionReadError.
+func (c *capabilityChecker) Edition(ctx context.Context) (runtime.EditionOutcome, string, error) {
+	eff, err := c.f.resolve()
+	if err != nil {
+		return runtime.EditionUnknown, "", err
+	}
+	server := eff.URL
+	// The credential the command runs with: a run that is not logged in
+	// ends with that error before the edition decides anything.
+	if _, err := c.f.Root(); err != nil {
+		return runtime.EditionUnknown, server, err
+	}
+	info, err := c.f.ServerInfo(ctx)
+	if err != nil {
+		return runtime.EditionUnknown, server, &runtime.EditionReadError{Err: err}
+	}
+	switch info.Edition {
+	case provider.EditionPrime:
+		return runtime.EditionPrime, server, nil
+	case provider.EditionCommunity:
+		return runtime.EditionCommunity, server, nil
+	}
+	return runtime.EditionUnknown, server, nil
+}
+
 // extDiscoveryGroup is the API group every ext resource this CLI knows about
 // (tokens, kubeconfigs, and the user-password workflow's
 // passwordchangerequests) lives under.

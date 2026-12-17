@@ -2044,7 +2044,7 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
-      "desc": "Creates one k3k Cluster object (k3k.io) in an existing namespace of the host cluster (--cluster), with a server-side dry-run preview, then waits until the k3k controller reports it ready. A field that is not set by a flag keeps k3k's default. The Rancher UI form also sets storageRequestSize to 5Gi and turns on the sync of StorageClasses; --storage-request-size 5Gi --sync-storage-classes write the same. When the namespace has the label policy.k3k.io/policy-name, the command reads that VirtualClusterPolicy and, as the Rancher UI does, writes its allowed mode, sync settings, default node selector and default affinities into the new object. It refuses a --mode other than the policy's, and refuses --node-selector and the --sync flags, whose fields the policy replaces. The host cluster must serve the k3k.io API (the k3k chart installs its CRDs); the preview warns when no app is installed in the namespace k3k-system. The command creates only the k3k Cluster object. Rancher does not import it: it has no row in get cluster and no Rancher kubeconfig. On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: Cluster Management > Create > K3K. To install the extension, run `rancher extension add-repository rancher-ui-plugins --dry-run` (skip it when the repository is added) and add --apply after reading the preview, then run `rancher extension install virtual-clusters --dry-run` and add --apply after reading the preview. Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs and resources are set from a manifest with `rancher create resource -f <file> --cluster <c> --namespace <ns>`.",
+      "desc": "Creates one k3k Cluster object (k3k.io) in an existing namespace of the host cluster (--cluster), with a server-side dry-run preview, then waits until the k3k controller reports it ready. A field that is not set by a flag keeps k3k's default. The Rancher UI form also sets storageRequestSize to 5Gi and turns on the sync of StorageClasses; --storage-request-size 5Gi --sync-storage-classes write the same. When the namespace has the label policy.k3k.io/policy-name, the command reads that VirtualClusterPolicy and, as the Rancher UI does, writes its allowed mode, sync settings, default node selector and default affinities into the new object. It refuses a --mode other than the policy's, and refuses --node-selector and the --sync flags, whose fields the policy replaces. The host cluster must serve the k3k.io API (the k3k chart installs its CRDs); the preview warns when no app is installed in the namespace k3k-system. The command creates only the k3k Cluster object. Rancher does not import it: it has no row in get cluster and no Rancher kubeconfig. For a virtual cluster that Rancher manages, use `rancher create virtual-cluster` (Rancher Prime), which creates the k3k Cluster and imports it; `rancher create virtual-cluster <name> --cluster <c> --from-k3k-cluster <ns>/<name>` imports a k3k Cluster that this command created. On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: Cluster Management > Create > K3K. To install the extension, run `rancher extension add-repository rancher-ui-plugins --dry-run` (skip it when the repository is added) and add --apply after reading the preview, then run `rancher extension install virtual-clusters --dry-run` and add --apply after reading the preview. Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs and resources are set from a manifest with `rancher create resource -f <file> --cluster <c> --namespace <ns>`.",
       "destructive": "false",
       "examples": [
         "rancher create k3k-cluster vc1 --cluster c-abc12 --namespace vc1 --dry-run",
@@ -2803,6 +2803,199 @@
       "stability": "stable",
       "toolset": "core",
       "usage": "Create a local user and bind its global roles"
+    },
+    {
+      "args": [
+        {
+          "desc": "`name` of the new virtual cluster, its k3k Cluster and its provisioning cluster",
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
+      "desc": "Does what the Rancher UI's Create a Virtual Cluster (K3K) does on Rancher Prime with the SUSE Virtual Clusters extension installed; the command needs no extension. It creates a k3k Cluster (k3k.io) in an existing namespace of the host cluster (--cluster), a provisioning cluster of the same name in fleet-default with the annotations the Rancher UI writes, and on the host the ConfigMap, Secret and Job import-<name> (the Secret has the registration URL, which the Job reads from it), which install the Rancher cluster agent in the virtual cluster. Each object has its own server-side dry-run in the preview; --apply creates them and waits until the k3k Cluster is ready, the Job is complete and the Rancher cluster is Active. The fields of the k3k Cluster come from the flags of `rancher create k3k-cluster`, with the Rancher UI form's defaults: storageRequestSize 5Gi and the sync of StorageClasses on. A namespace under a VirtualClusterPolicy works as for `rancher create k3k-cluster`. --from-k3k-cluster <namespace>/<name> imports an existing k3k Cluster instead, and takes no field flag. The Job verifies Rancher's certificate (with the CA certificates of the setting cacerts when it has a value). Run again after a failure, the command keeps the objects that exist and creates the rest; it replaces an import Job or ConfigMap that differs from the one this CLI writes; writing the Secret or replacing an object needs --yes. A virtual cluster of that name whose Rancher cluster is Active ends with CONFLICT; when the command cannot read that Rancher cluster, it stops with the error of the read before any write. Use `rancher create k3k-cluster` for a k3k Cluster that is not imported into Rancher. `rancher delete virtual-cluster` deletes everything this command creates; a kubeconfig of the virtual cluster comes from `rancher kubeconfig --cluster <name>`.",
+      "destructive": "dependsOnInput",
+      "examples": [
+        "rancher create virtual-cluster vc1 --cluster c-abc12 --namespace vc1 --dry-run",
+        "rancher create virtual-cluster vc1 --cluster c-abc12 --namespace vc1 --mode virtual --agents 1 --apply",
+        "rancher create virtual-cluster vc2 --cluster c-abc12 --from-k3k-cluster vc2/vc2 --dry-run"
+      ],
+      "flags": [
+        {
+          "desc": "host cluster `id|name`, a downstream cluster that is not a virtual cluster",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "aliases": [
+            "n"
+          ],
+          "desc": "existing `namespace` of the host cluster for the k3k Cluster; required without --from-k3k-cluster",
+          "name": "namespace",
+          "type": "string"
+        },
+        {
+          "desc": "import this existing k3k Cluster, `namespace/name`, instead of creating one; its name is the virtual cluster's",
+          "name": "from-k3k-cluster",
+          "type": "string"
+        },
+        {
+          "desc": "virtual cluster `mode`; immutable (default: shared, or the mode that the namespace's policy allows)",
+          "enum": [
+            "shared",
+            "virtual",
+            "hcp"
+          ],
+          "name": "mode",
+          "type": "string"
+        },
+        {
+          "desc": "`number` of K3s server pods, at least 1 (default 1)",
+          "name": "servers",
+          "type": "string"
+        },
+        {
+          "desc": "`number` of K3s agent pods; only with --mode virtual (default 0)",
+          "name": "agents",
+          "type": "string"
+        },
+        {
+          "desc": "K3s `version`, e.g. v1.35.10-k3s1 or v1.35.10+k3s1 (default: the version of the host cluster)",
+          "name": "k8s-version",
+          "type": "string"
+        },
+        {
+          "desc": "server storage `type`: dynamic (a PersistentVolumeClaim) or ephemeral (default dynamic)",
+          "enum": [
+            "dynamic",
+            "ephemeral"
+          ],
+          "name": "persistence-type",
+          "type": "string"
+        },
+        {
+          "desc": "StorageClass `name` of the server's PersistentVolumeClaim; omit for the default StorageClass",
+          "name": "storage-class-name",
+          "type": "string"
+        },
+        {
+          "desc": "storage `size` of the server's PersistentVolumeClaim, a Kubernetes quantity; immutable (default 5Gi)",
+          "name": "storage-request-size",
+          "type": "string"
+        },
+        {
+          "desc": "pod network `cidr` of the virtual cluster; immutable",
+          "name": "cluster-cidr",
+          "type": "string"
+        },
+        {
+          "desc": "service network `cidr` of the virtual cluster; immutable",
+          "name": "service-cidr",
+          "type": "string"
+        },
+        {
+          "desc": "IP `address` of the DNS service of the virtual cluster; immutable",
+          "name": "cluster-dns",
+          "type": "string"
+        },
+        {
+          "desc": "extra `host` name or IP address that the API server's certificate is valid for (repeatable)",
+          "name": "tls-san",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "exposure `type` of the API server outside the host cluster (default none)",
+          "enum": [
+            "none",
+            "ingress",
+            "load-balancer",
+            "node-port"
+          ],
+          "name": "expose",
+          "type": "string"
+        },
+        {
+          "desc": "port `number` that the API server is exposed on; only with --expose load-balancer or node-port",
+          "name": "server-port",
+          "type": "string"
+        },
+        {
+          "desc": "port `number` that etcd is exposed on; only with --expose load-balancer or node-port",
+          "name": "etcd-port",
+          "type": "string"
+        },
+        {
+          "desc": "IngressClass `name` of the API server's Ingress; only with --expose ingress",
+          "name": "ingress-class-name",
+          "type": "string"
+        },
+        {
+          "desc": "extra K3s server argument `text` (repeatable)",
+          "name": "server-arg",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "extra K3s agent argument `text`; only with --mode virtual (repeatable)",
+          "name": "agent-arg",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "environment variable `key=value` of the server pods (repeatable)",
+          "name": "server-env",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "environment variable `key=value` of the agent pods; only with --mode virtual (repeatable)",
+          "name": "agent-env",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "host node label `key=value` that the pods are scheduled on (repeatable); refused in a namespace under a policy",
+          "name": "node-selector",
+          "type": "stringSlice"
+        },
+        {
+          "desc": "turn on k3k's sync of Ingresses; only in shared mode; refused in a namespace under a policy",
+          "name": "sync-ingresses",
+          "type": "bool"
+        },
+        {
+          "desc": "turn on k3k's sync of PriorityClasses; only in shared mode; refused in a namespace under a policy",
+          "name": "sync-priority-classes",
+          "type": "bool"
+        },
+        {
+          "desc": "k3k's sync of StorageClasses; refused in a namespace under a policy (default true)",
+          "name": "sync-storage-classes",
+          "type": "bool"
+        },
+        {
+          "desc": "wait until the Rancher cluster is Active (default true; --wait=false returns once the objects are created)",
+          "name": "wait",
+          "type": "bool"
+        },
+        {
+          "desc": "wait `timeout`, a positive duration, e.g. 30m (default 15m)",
+          "name": "timeout",
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply"
+      ],
+      "group": "create",
+      "learnMore": "https://www.rancher.com/products/rancher-prime",
+      "name": "create virtual-cluster",
+      "prime": true,
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Create a virtual cluster that Rancher manages: a k3k Cluster on a host cluster, imported into Rancher"
     },
     {
       "aliases": [
@@ -5076,6 +5269,50 @@
       "stability": "stable",
       "toolset": "core",
       "usage": "Delete the user"
+    },
+    {
+      "args": [
+        {
+          "desc": "`name` of the virtual cluster, its provisioning cluster in fleet-default",
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
+      "desc": "Deletes a virtual cluster in this order: the provisioning cluster fleet-default/<name>, which is its Rancher cluster, then on the host cluster, in the namespace of its k3k Cluster, the Job import-<name>, the ConfigMap import-<name>, the Secret import-<name> when it has the annotation cli.rancher.io/import-script and the k3k Cluster <name>. The namespace stays. The host cluster and the namespace come from the annotations ui.rancher/parent-cluster and ui.rancher/k3k-namespace of the provisioning cluster, which must have the annotation ui.rancher/provider: k3k. An object that is already gone is a note, and the command goes on with the next one. Every delete carries a resourceVersion precondition from the command's read of the object, and the preview is a server-side dry-run of each delete. A host object that the caller cannot get stops the command before any delete. By default the command waits until every object it deleted is gone, within --timeout (a positive duration, default 5m) from the first delete; --wait=false returns once the server accepts the requests. When a delete fails, the command stops, and the error lists the outcome of every object.",
+      "destructive": "true",
+      "examples": [
+        "rancher delete virtual-cluster vc1 --dry-run",
+        "rancher delete virtual-cluster vc1 --apply --yes"
+      ],
+      "flags": [
+        {
+          "desc": "wait until every object it deleted is gone before returning (default true; --wait=false returns once the server accepts the request)",
+          "name": "wait",
+          "type": "bool"
+        },
+        {
+          "desc": "wait `timeout`, a positive duration, e.g. 10m (default 5m)",
+          "name": "timeout",
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply",
+        "--yes"
+      ],
+      "group": "delete",
+      "learnMore": "https://www.rancher.com/products/rancher-prime",
+      "name": "delete virtual-cluster",
+      "prime": true,
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Delete a virtual cluster: its Rancher cluster and its k3k Cluster on the host cluster"
     },
     {
       "aliases": [
@@ -15850,6 +16087,7 @@
         "create cluster",
         "create machine-config",
         "create k3k-cluster",
+        "create virtual-cluster",
         "create cloud-credential"
       ],
       "desc": "Create Rancher resources. Most commands in this group have their own flags for one kind; `rancher create resource -f <file|->` creates any kind `rancher schema` lists (one document per run; a few kinds must be created with their dedicated command, and the refusal names it).",
@@ -16161,7 +16399,8 @@
         "delete digitaloceanconfig",
         "delete harvesterconfig",
         "delete vmwarevsphereconfig",
-        "delete cloud-credential"
+        "delete cloud-credential",
+        "delete virtual-cluster"
       ],
       "desc": "Delete a resource by name. Generated for kinds that support deletion; some kinds add extra checks or cascade warnings. `rancher delete cloud-credential` is a dedicated command.",
       "name": "delete"
