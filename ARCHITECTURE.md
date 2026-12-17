@@ -1394,6 +1394,99 @@ the variable but never saves it: the profile keeps its saved CA, or none, and th
 **Legacy migration.** There is none: config and credentials are never imported
 from a legacy `cli2.json`. Run `rancher auth login` once per server instead.
 
+## Cryptography
+
+This section lists the cryptography that the CLI uses, one row for each use:
+the place in the code, the algorithm today and whether the use is
+post-quantum. These tests check that Go's TLS defaults stay on and that the
+list is complete: `test/conformance/cryptodefaults_test.go` fails when
+non-test code sets a TLS field that changes the key exchange groups, the
+cipher suites, the TLS versions or the verification callbacks; when a Go file
+has a GODEBUG directive; when a non-test Go file, a script, the Makefile or a
+workflow contains a GODEBUG setting of `crypto/tls`; or when `go.mod` has a
+`godebug` line or a `go` line below 1.26.
+`internal/client/httpx/postquantum_test.go` and
+`internal/client/kube/postquantum_test.go` fail when a client of
+`internal/client/httpx` or the client-go client of `internal/client/kube`
+does not offer the three hybrid key exchange groups of Go in order, or does
+not negotiate TLS 1.3 with X25519MLKEM768, against a server with Go's default
+TLS configuration. `test/conformance/cryptoinventory_test.go` fails when a
+crypto package that non-test code imports has no row in the table of
+packages.
+
+**Go's TLS defaults.** `httpx.New` and `httpx.NewExternal` set a minimum of
+TLS 1.2, and `httpx.New` also sets the CA certificates to trust or, when its
+caller asks, turns certificate verification off; client-go, which builds the
+clients of `internal/client/kube`, sets the same minimum. None of them sets
+anything that changes the key exchange groups, the cipher suites or the
+maximum TLS version. The key exchange groups, the cipher suites and the
+maximum TLS version come from Go. A client built with Go 1.26 or newer offers
+X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, in that order, then
+the groups that are not post-quantum (X25519, P-256, P-384 and P-521), and
+the server chooses one of them. The `go` line of `go.mod` decides these
+defaults for the binary and must stay at 1.26 or newer: a line below 1.26
+turns off the two SecP groups, and a line below 1.24 turns off all three. No
+non-test file of the CLI sets `CurvePreferences`, `MaxVersion`,
+`CipherSuites`, `VerifyConnection` or `VerifyPeerCertificate`, and none has a
+`//go:debug` line. `scripts/build`, `scripts/release-build` and the release
+workflow do not set GODEBUG.
+
+In the Post-quantum column, yes means the client offers a hybrid post-quantum
+key exchange group and the connection uses one when the server accepts it. No
+means the algorithm, as the CLI uses it, does not resist an attack by a
+quantum computer. Not applicable means the CLI does no key exchange,
+signature or encryption in that use.
+
+Uses:
+
+| Id | Use | Where | Algorithm | Post-quantum |
+|---|---|---|---|---|
+| I1 | TLS key exchange to Rancher | `internal/client/httpx` (`New`), `internal/client/kube` (`RESTConfig`, `HTTPClient`, through client-go) | Go default: X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 offered first, then the groups that are not post-quantum (X25519, P-256, P-384 and P-521); the server chooses | yes |
+| I2 | TLS version | `internal/client/httpx` (`New`, `NewExternal`), `internal/client/kube` | TLS 1.2 minimum; TLS 1.3 when the server offers it | not applicable |
+| I3 | Certificate the server presents | `internal/client/httpx`, `internal/client/tlstrust` | Go's `crypto/x509` verifies the chain against the CA stored for the server, or against the operating system's root certificates for an external server, with the algorithms of the server's certificates | no |
+| I4 | Identity provider connections for the browser sign-in | `httpx.NewExternal` in `internal/commands/auth` (`idpClient`) and `internal/token` (`runWithParams`, `pluginInput`) | As I1 and I2 | yes |
+| I5 | Telemetry upload | `internal/telemetrysend` (`newClient`, which calls `httpx.New`) | As I1 and I2 | yes |
+| I6 | Downstream cluster through its Authorized Cluster Endpoint | `internal/token` (`waitDirectReady`, `probeDirect`), through `internal/client/kube` (`HTTPClient`) and client-go | client-go sets a minimum of TLS 1.2 and leaves the key exchange to Go | yes |
+| I7 | Vault or OpenBao credential helper | `cmd/rancher-credential-vault` (`newVaultHandlerFromEnv`) | Go's default HTTP client; the Vault or OpenBao server chooses; applies when the address is https | yes |
+| I8 | TLS from kubectl, which runs the exec plugin | kubectl (outside the CLI) | kubectl's own client | not applicable |
+| I9 | RSA key pair for the browser sign-in | `internal/token` (`samlAuth`) | The CLI generates an RSA-2048 key pair per sign-in, sends the public key in the `publicKey` query parameter and decrypts the token with RSA-OAEP using SHA-256 | no |
+| I10 | CA fingerprint | `internal/client/tlstrust` (`Fingerprint`), `internal/config` (`caFingerprintOf`), `internal/commands/register` (`certificateFingerprints`) | SHA-256 hash of the DER encoding of the certificate; it identifies a CA and is not a trust decision | not applicable |
+| I11 | Credential identity check | `internal/config` (`credentialFingerprint`) | HMAC-SHA-256 of a stored token, with the account id as the key | not applicable |
+| I12 | Hashes in identifiers, file names and skill content | `internal/config` (`keyFileName`, `PluginLoginLockPath`), `internal/telemetry` (`FactsFileName`), `internal/engine/rbac` (`SafeConcatName`, `ProvisionedUserID`), `internal/skillinstall` (`DigestTree`, `lockFilePath`), `internal/token` (`endpointFingerprint`), `cmd/rancher-credential-vault` (`identityHash`) | SHA-256 | not applicable |
+| I13 | OAuth state and code challenge | `internal/token` (`generateState`, `oauthAuthCodeAuth`) | A random state from `crypto/rand`; the S256 code challenge, SHA-256, as RFC 7636 defines | not applicable |
+| I14 | Random values | `internal/config` (`randomHex`), `internal/engine/catalog` (`randomID`), `internal/engine/extres` (`createTokenCmd`, `createKubeconfigCmd`), `internal/skillinstall` (`Lease.install`), `internal/telemetry` (`newUUID`), `internal/token` (`NewOperationMarker`, `generateKey`) | `crypto/rand`, the operating system's random source | not applicable |
+| I15 | Stored credentials | `internal/config` (the operating system keychain through go-keyring; the file store, `credentialsFile`) | The keychain's own scheme; the file store is a YAML file with owner-only permissions and no encryption | not applicable |
+| I16 | Release checksums | `scripts/release-build` (`SHA256SUMS`), `install.sh`, `install.ps1` | SHA-256 | not applicable |
+| I17 | Release attestations | `.github/workflows/release.yaml` (the `attest-build-provenance` and `attest` steps) | Sigstore attestations that GitHub's actions create; GitHub chooses the signing algorithm | not applicable |
+| I18 | Syft download check | `.github/workflows/release.yaml` (the Syft install step) | SHA-256, checked with `sha256sum -c` | not applicable |
+| I19 | Go modules | `go.sum` | SHA-256 module hashes (`h1:`) | not applicable |
+| I20 | TLS to an https proxy from the environment | `internal/client/httpx` (`newTransport`, `http.ProxyFromEnvironment`) | The same TLS configuration as the request | yes |
+| I21 | Certificate parsing outside TLS | `internal/commands/register` (`certificateFingerprints`), `internal/engine/kubeconfig` (`validPEM`) | X.509 parsing only | not applicable |
+
+Packages. `test/conformance/cryptoinventory_test.go` reads the table of
+packages below and fails when a package that non-test code of the CLI imports
+has no row, or when a row is for a package that nothing imports. It also
+fails when two rows of the table of uses have the same id, when an id is not
+the letter I and a number, or when a row of the table of packages lists an id
+that is not in the table of uses. The packages that exist only for tests
+(`internal/commands/cmdtest`, `internal/remedytest` and
+`internal/testrancher` with its subpackages) are left out of both tables.
+
+| Package | Use ids |
+|---|---|
+| `crypto` | I9 |
+| `crypto/hmac` | I11 |
+| `crypto/rand` | I13, I14 |
+| `crypto/rsa` | I9 |
+| `crypto/sha256` | I10, I11, I12 |
+| `crypto/tls` | I1, I2, I3, I4, I5, I20 |
+| `crypto/x509` | I3, I10, I21 |
+
+The table of packages lists the crypto packages that the CLI's non-test code
+imports directly. Cryptography in dependencies (client certificates in
+client-go, the OAuth libraries, the calls that go-keyring makes to the
+operating system) is not listed.
+
 ## Key design decisions
 
 **Scope is explicit and per-invocation.** Config has profiles, kubectl
