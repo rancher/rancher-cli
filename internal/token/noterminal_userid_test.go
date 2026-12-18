@@ -86,8 +86,8 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 					cluster = "<id>"
 				}
 				want := h.head + "; " + strings.TrimPrefix(tc.clause, "; ") + h.choice + "; " + tc.facts + "or to log in without a terminal, pipe an API token of Rancher user '" + user + "' to: " + tc.login +
-					"; or write the kubeconfig again from a profile that has a login with: rancher --profile <name> kubeconfig --cluster " + cluster
-				assert.Equal(t, want, clierr.ExpandRemedies(ce.Message, ""))
+					"; or write the kubeconfig again from the profile 'prod', if it has a login, with: rancher --profile 'prod' kubeconfig --cluster " + cluster
+				assert.Equal(t, want, oneLine(clierr.ExpandRemedies(ce.Message, "")))
 				assert.NotContains(t, ce.Message, "create kubeconfig")
 				assert.NotContains(t, ce.Message, "sets no --name")
 			})

@@ -250,7 +250,7 @@ func refusal(t *testing.T, err error) (*clierr.Error, string) {
 	t.Helper()
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "want a typed error, got %v", err)
-	return ce, clierr.ExpandRemedies(ce.Message, "")
+	return ce, oneLine(clierr.ExpandRemedies(ce.Message, ""))
 }
 
 // TestUserIDEntryOwnerRefusesBeforeAnyRequest asserts the entry the --name
@@ -508,7 +508,7 @@ func TestUserIDNeverReadsOrWritesAnotherUsersPluginLoginEntry(t *testing.T) {
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
 		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in as 'user-carol'; "+
 			"or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
-			"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from a profile that has a login with: rancher --profile <name> kubeconfig --cluster 'c-test'", msg)
+			"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or write the kubeconfig again from the profile 'prod', if it has a login, with: rancher --profile 'prod' kubeconfig --cluster 'c-test'", msg)
 		assert.Equal(t, "rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))
 	})
 }

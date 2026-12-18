@@ -357,20 +357,26 @@ func UnfinishedChangeOf(dir string, cfg *Config) UnfinishedChange {
 // Apply adds the note to err's message, keeping its code and cause. When
 // the record refuses, the error's hint moves into its message, as the
 // command to run once the record is restored, and the status report
-// becomes the hint. An error whose message already carries the note - it
-// was given it where it was raised - or a cancellation is returned as it
-// is.
+// becomes the hint; the note then follows it. The note is the last of the
+// message: on its own line when the message has lines (clierr.AddNote). An
+// error whose message already carries the note - it was given it where it
+// was raised - or a cancellation is returned as it is.
 func (u UnfinishedChange) Apply(err error) error {
 	if err == nil || u.Note == "" || strings.Contains(err.Error(), u.Note) {
 		return err
 	}
 	return clierr.WrapUnlessCanceled(err, func(err error) error {
-		out := clierr.Wrap(err, err.Error()+"; "+u.Note)
+		msg := err.Error()
+		if ce, ok := errors.AsType[*clierr.Error](err); ok && error(ce) == err {
+			msg = ce.Message
+		}
+		out := clierr.Wrap(err, msg)
+		if u.Refuses && out.Hint != "" && !strings.Contains(msg, out.Hint) {
+			msg = clierr.AddNote(msg, "after that: "+out.Hint)
+		}
+		out = out.WithMessage(clierr.AddNote(msg, u.Note))
 		if !u.Refuses {
 			return out
-		}
-		if out.Hint != "" && !strings.Contains(out.Message, out.Hint) {
-			out = out.WithMessage(out.Message + "; after that: " + out.Hint)
 		}
 		return out.WithHintCommand(clierr.NewCommand(StatusWords))
 	})

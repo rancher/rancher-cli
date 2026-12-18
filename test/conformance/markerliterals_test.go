@@ -29,8 +29,11 @@ const (
 
 // markerVariables are the package variables of clierr that hold marker
 // characters, declared once and never assigned: the remedy marker, the remedy
-// command that starts with it, and the removal mark.
-var markerVariables = []string{"RemedyMarker", "Rancher", "RemovalMark"}
+// command that starts with it, the removal mark and the line break.
+var markerVariables = []string{"RemedyMarker", "Rancher", "RemovalMark", "LineBreak"}
+
+// lineBreakName is the variable of markerVariables that holds the line break.
+const lineBreakName = "LineBreak"
 
 // removalMarkName is the variable of markerVariables that code outside
 // clierr may name only where markerRules.markInitializer says.
@@ -262,16 +265,25 @@ func isClierrRemovalMarkFile(name string) bool {
 	return strings.HasSuffix(filepath.ToSlash(name), "/internal/clierr/removalmark.go")
 }
 
+// isClierrLinesFile reports whether name is internal/clierr/lines.go, the one
+// file that may declare LineBreak.
+func isClierrLinesFile(name string) bool {
+	return strings.HasSuffix(filepath.ToSlash(name), "/internal/clierr/lines.go")
+}
+
 // productionMarkerRules are the rules for the module: only remedy.go spells
-// the marker characters, RemedyMarker and Rancher are declared in remedy.go
-// and RemovalMark in removalmark.go, and the one variable that may copy
+// the marker characters, RemedyMarker and Rancher are declared in remedy.go,
+// RemovalMark in removalmark.go and LineBreak in lines.go, and the one variable that may copy
 // RemovalMark is removalMark of internal/runtime, which the writer of a
 // result's output uses to remove the mark.
 var productionMarkerRules = markerRules{
 	literalFile: isClierrRemedyFile,
 	declaringFile: func(variable, file string) bool {
-		if variable == removalMarkName {
+		switch variable {
+		case removalMarkName:
 			return isClierrRemovalMarkFile(file)
+		case lineBreakName:
+			return isClierrLinesFile(file)
 		}
 		return isClierrRemedyFile(file)
 	},
@@ -407,9 +419,9 @@ func TestMarkerLiteralScanFixtures(t *testing.T) {
 }
 
 // TestMarkerDeclaringFilesAndCopies asserts the production rules: RemovalMark
-// is declared in removalmark.go and the other two variables in remedy.go,
-// each in no other file, and only removalMark of internal/runtime may copy
-// RemovalMark.
+// is declared in removalmark.go, LineBreak in lines.go and the other two
+// variables in remedy.go, each in no other file, and only removalMark of
+// internal/runtime may copy RemovalMark.
 func TestMarkerDeclaringFilesAndCopies(t *testing.T) {
 	t.Parallel()
 	rules := productionMarkerRules
@@ -418,6 +430,9 @@ func TestMarkerDeclaringFilesAndCopies(t *testing.T) {
 	assert.True(t, rules.declaringFile("Rancher", "/r/internal/clierr/remedy.go"))
 	assert.True(t, rules.declaringFile("RemedyMarker", "/r/internal/clierr/remedy.go"))
 	assert.False(t, rules.declaringFile("Rancher", "/r/internal/clierr/removalmark.go"))
+	assert.True(t, rules.declaringFile("LineBreak", "/r/internal/clierr/lines.go"))
+	assert.False(t, rules.declaringFile("LineBreak", "/r/internal/clierr/remedy.go"))
+	assert.False(t, rules.declaringFile("Rancher", "/r/internal/clierr/lines.go"))
 	assert.True(t, rules.markInitializer(runtimePath, "removalMark"))
 	assert.False(t, rules.markInitializer(runtimePath, "other"))
 	assert.False(t, rules.markInitializer(modulePrefix+"internal/engine/access", "removalMark"))

@@ -201,7 +201,7 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 				assert.Nil(t, ce.Details, "no login-failure details: nothing was signed in")
 				assert.NotContains(t, ce.Message, "run the kubectl command again")
 				assert.Equal(t, tc.candidates, candidateIDsOrNil(ce.Candidates))
-				require.True(t, strings.HasPrefix(strings.Replace(ce.Message, "<new-name> stands for a name of your choice; ", "", 1), tc.head), "message %q", ce.Message)
+				require.True(t, strings.HasPrefix(strings.Replace(oneLine(ce.Message), "<new-name> stands for a name of your choice; ", "", 1), tc.head), "message %q", ce.Message)
 				require.ErrorContains(t, err, clierr.RancherOwnProfile+" auth login ")
 				require.ErrorContains(t, err, "--token-stdin")
 				if tc.choice == "" {
@@ -210,7 +210,7 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 					require.ErrorContains(t, err, tc.choice)
 				}
 				if tc.tail != "" {
-					assert.True(t, strings.HasSuffix(ce.Message, tc.tail), "message %q", ce.Message)
+					assert.True(t, strings.HasSuffix(oneLine(ce.Message), tc.tail), "message %q", ce.Message)
 				}
 				if !strings.Contains(tc.tail, "unfinished") {
 					assert.NotContains(t, ce.Message, "config status")

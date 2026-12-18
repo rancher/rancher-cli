@@ -2,6 +2,7 @@ package token
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -91,7 +92,13 @@ type noTerminalCall struct {
 //     --name, or one auth login refuses, the message asks for a name; with
 //     an inline CA, for the CA's file. Either way no hint is given, since a
 //     hint is a command that runs as written;
-//   - the kubeconfig written again from a profile that holds a login.
+//   - the kubeconfig written again from a profile that holds a login, only
+//     when the config directory has a profile at the call's server
+//     (kubeconfigSteps).
+//
+// The message is its head, which says what was refused, then one line for each
+// remedy (clierr.HeadAndSteps); the json and yaml forms write the lines as one
+// message with "; " between them.
 //
 // The refusal to choose between several auth configs with no terminal to
 // answer the menu gets the same remedies. It offers, as candidates and in
@@ -156,14 +163,15 @@ func (t tokenCmd) unsupportedConfigRemedy(err error, call noTerminalCall) error 
 		return verr
 	}
 	login := NoTerminalLogin(cfg, call.name, call.clusterID, call.serverURL, call.caCert, call.caFrom, call.shim)
-	msg := ce.Message
+	var steps []string
 	refusal, newer := cfg.IgnoredFileRefusal()
 	switch {
 	case refusal != nil:
-		msg += "; " + ignoredFileSteps("", refusal, newer, login, "to log in with an API token, pipe it", call)
+		steps = ignoredFileSteps("", refusal, newer, login, "to log in with an API token, pipe it", call)
 	case !login.hasHint():
-		msg += "; " + login.Instruction("to log in with an API token, pipe it")
+		steps = login.PluginLines("to log in with an API token, pipe it")
 	}
+	msg := clierr.HeadAndSteps(ce.Message, steps...)
 	out := clierr.New(ce.Code, clierr.NoteOnce(msg)).WithCause(err).WithCandidates(ce.Candidates)
 	if refusal == nil && login.hasHint() {
 		out = out.WithHintCommand(login.Hint())
@@ -173,20 +181,26 @@ func (t tokenCmd) unsupportedConfigRemedy(err error, call noTerminalCall) error 
 
 // ignoredFileSteps is the way to a credential without a sign-in in a
 // directory whose config.yaml another version wrote, which the exec plugin
-// ignores: every other command refuses that file, so its refusal comes first,
-// opened by opening ("" for none), and only the commands that work once it is
-// followed come after it. For an earlier version's file that is the piped
-// login, asked for by prose, then, for the legacy form, which names no
+// ignores, one line for each step: every other command refuses that file, so
+// its refusal comes first, opened by opening ("" for none), and only the
+// commands that work once it is followed come after it. For an earlier
+// version's file that is the piped login, asked for by prose, after the
+// words "After those steps:", then, for the legacy form, which names no
 // profile, the kubeconfig written from the profile the login makes. A newer
-// version's file is used by running the version that wrote it, and no
-// command of this version follows. The text has no hint: no command in it
-// runs as written while the file is there.
-func ignoredFileSteps(opening string, refusal *clierr.Error, newer bool, login LoginRemedy, prose string, call noTerminalCall) string {
-	text := opening + "this directory's config file is refused by every command except the kubectl plugin: " + refusal.Message
+// version's file is used by running the version that wrote it, and no command
+// of this version follows. The text has no hint: no command in it runs as
+// written while the file is there.
+func ignoredFileSteps(opening string, refusal *clierr.Error, newer bool, login LoginRemedy, prose string, call noTerminalCall) []string {
+	steps := []string{opening + "this directory's config file is refused by every command except the kubectl plugin: " + refusal.Message}
 	if newer {
-		return text
+		return steps
 	}
-	text += ". After those steps: " + login.Instruction(prose)
+	if facts := login.Facts(); facts != "" {
+		steps = append(steps, facts)
+	}
+	lines := login.loginLines(prose)
+	lines[0] = "After those steps: " + lines[0]
+	steps = append(steps, lines...)
 	if call.shim && !login.regeneratesKubeconfig {
 		clusterID := call.clusterID
 		if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
@@ -196,9 +210,9 @@ func ignoredFileSteps(opening string, refusal *clierr.Error, newer bool, login L
 		if login.Named {
 			kubeconfig = kubeconfigRemedy(login.name, clusterID)
 		}
-		text = clierr.Text(text+"; then write the kubeconfig", clierr.Lead(" with: "), kubeconfig)
+		steps = append(steps, clierr.Text("then write the kubeconfig again", clierr.Lead(" with: "), kubeconfig))
 	}
-	return text
+	return steps
 }
 
 // remedyConfig is the config in the directory, nil when it cannot be read,
@@ -224,10 +238,10 @@ func (t tokenCmd) remedyConfig() (*config.Config, config.UnfinishedChange, error
 }
 
 // noTerminalError builds the remedies both refusals share: head says what
-// was refused, then the login that takes a piped API token, choice (when
-// set) the auth config to name, the sentence about a terminal sign-in, the
-// kubeconfig the call could use, and note (when set). cause is kept as the
-// new error's cause.
+// was refused, and each line after it is a remedy: the sentence about a
+// terminal sign-in, choice (when set) the auth config to name, the login that
+// takes a piped API token, the kubeconfig the call could use, and note (when
+// set). cause is kept as the new error's cause.
 func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, choice string, candidates []clierr.Candidate, note string) error {
 	cfg, pending, verr := t.remedyConfig()
 	if verr != nil {
@@ -247,46 +261,80 @@ func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, 
 		}
 	}
 	// What works inside kubectl or the kubeconfig comes first; the piped login
-	// and the kubeconfig written again from a profile that holds a login follow.
-	msg := head + "; "
+	// and the kubeconfig written again from a profile that holds a login
+	// follow. Each is a line of its own.
+	var steps []string
 	switch {
 	case call.keepsLogin:
-		msg += "run kubectl once in a terminal and " + signIn
+		steps = append(steps, "run kubectl once in a terminal and "+signIn)
 	case call.name != "" || user != "":
 		// Only the cluster token is kept, under this call's --name or, for
 		// a call with --user-id, under its user.
-		msg += "run kubectl once in a terminal and " + signIn + "; the token it keeps lasts until it expires"
+		steps = append(steps, "run kubectl once in a terminal and "+signIn+"; the token it keeps lasts until it expires")
 	default:
-		msg += "add --name or --user-id to the exec block in the kubeconfig, since a sign-in in a terminal would not be kept"
+		steps = append(steps, "add --name or --user-id to the exec block in the kubeconfig, since a sign-in in a terminal would not be kept")
 	}
 	if choice != "" {
-		msg += "; " + choice
+		steps = append(steps, choice)
 	}
 	refusal, newer := cfg.IgnoredFileRefusal()
 	switch {
 	case refusal != nil:
 		// Every other command refuses the file: the piped login and the
 		// kubeconfig written from a profile work only after its steps.
-		msg += "; " + ignoredFileSteps("or, without a terminal: ", refusal, newer, login, "to log in without a terminal, pipe an API token"+of, call)
+		steps = append(steps, ignoredFileSteps("or, without a terminal: ", refusal, newer, login, "to log in without a terminal, pipe an API token"+of, call)...)
 	default:
-		msg += "; " + login.Instruction("or to log in without a terminal, pipe an API token"+of)
+		steps = append(steps, login.PluginLines("or to log in without a terminal, pipe an API token"+of)...)
 		if !login.regeneratesKubeconfig {
-			clusterID := call.clusterID
-			if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
-				clusterID = ""
-			}
-			msg = clierr.Text(msg+"; or write the kubeconfig again from a profile that has a login",
-				clierr.Lead(" with: "), kubeconfigRemedy("", clusterID))
+			steps = append(steps, kubeconfigSteps(cfg, call)...)
 		}
 	}
 	if note != "" {
-		msg += "; " + note
+		steps = append(steps, note)
 	}
+	msg := clierr.HeadAndSteps(head, steps...)
 	out := clierr.New(code, clierr.NoteOnce(msg)).WithCause(cause).WithCandidates(candidates)
 	if refusal == nil && login.hasHint() {
 		out = out.WithHintCommand(login.Hint())
 	}
 	return pending.Apply(out)
+}
+
+// kubeconfigSteps is the line that writes the kubeconfig again from a profile
+// of the plugin's config directory, for the profiles at the call's server in
+// cfg (nil when config.yaml could not be read): none for a directory with no
+// profile there, which could not run the command; for one profile, the command
+// that names it; for several, the command with the placeholder <name>, after
+// the line that says which profiles it stands for. It reads the profiles of
+// config.yaml and nothing else: whether a profile still has a login is in a
+// credential store, which a call with no terminal does not open.
+func kubeconfigSteps(cfg *config.Config, call noTerminalCall) []string {
+	if cfg == nil {
+		return nil
+	}
+	profiles := cfg.ProfilesAtServer(call.serverURL)
+	if len(profiles) == 0 {
+		return nil
+	}
+	clusterID := call.clusterID
+	if _, ok := clierr.FlagFragmentWord("--cluster", clusterID); !ok {
+		clusterID = ""
+	}
+	if len(profiles) == 1 {
+		return []string{clierr.Text("or write the kubeconfig again from the profile "+clierr.ShellQuote(profiles[0])+", if it has a login,",
+			clierr.Lead(" with: "), kubeconfigRemedy(profiles[0], clusterID))}
+	}
+	shown := profiles[:min(len(profiles), clierr.CandidateLimit)]
+	names := make([]string, len(shown))
+	for i, name := range shown {
+		names[i] = clierr.ShellQuote(name)
+	}
+	fact := "<name> stands for one of " + strings.Join(names, ", ")
+	if more := len(profiles) - len(shown); more > 0 {
+		fact += fmt.Sprintf(" and %d more", more)
+	}
+	return []string{fact, clierr.Text("or write the kubeconfig again from a profile that has a login",
+		clierr.Lead(" with: "), kubeconfigRemedy("", clusterID))}
 }
 
 // The words of auth login's remedy for a refused sign-in, one per form. Each
@@ -421,6 +469,8 @@ type LoginRemedy struct {
 	// regeneratesKubeconfig reports that steps already end with the kubeconfig
 	// written again from the entry the login makes.
 	regeneratesKubeconfig bool
+	// kubeconfig is that step's command when regeneratesKubeconfig is set.
+	kubeconfig clierr.Command
 	// name, serverURL and caPath are what the command was built from; the
 	// sign-in command is built the same way: the entry name (empty for the
 	// placeholder <new-name>), the server URL and the path of the CA file the
@@ -471,6 +521,30 @@ func (l LoginRemedy) String() string {
 // comes last in its clause.
 func (l LoginRemedy) Instruction(prose string) string {
 	return clierr.NoteOnce(clierr.Text(l.WithFacts(prose), clierr.Lead(" to: "), l.steps))
+}
+
+// PluginLines is the login as the exec plugin's no-terminal error prints it,
+// one line for each part: Facts, when there are any, the login asked for by
+// prose, and, for an exec block's entry that auth login refuses, the line
+// that writes the kubeconfig again from the entry the login makes. Each line
+// holds at most one command, at its end.
+func (l LoginRemedy) PluginLines(prose string) []string {
+	var lines []string
+	if facts := l.Facts(); facts != "" {
+		lines = append(lines, facts)
+	}
+	return append(lines, l.loginLines(prose)...)
+}
+
+// loginLines is the login asked for by prose, then, when the login makes the
+// entry the exec block must use, the line that writes the kubeconfig again
+// from it.
+func (l LoginRemedy) loginLines(prose string) []string {
+	lines := []string{clierr.Text(prose, clierr.Lead(" to: "), l.command)}
+	if l.regeneratesKubeconfig {
+		lines = append(lines, clierr.Text("then write the kubeconfig again", clierr.Lead(" with: "), l.kubeconfig))
+	}
+	return lines
 }
 
 // InstructionSignIn is Instruction for a login that can be made by signing in
@@ -572,8 +646,8 @@ func NoTerminalLogin(cfg *config.Config, name, clusterID, serverURL, caCert stri
 	login.command = login.pipedLogin()
 	login.steps = clierr.NewSequence().Then("", login.command)
 	if config.IsExecLoginEntryName(loginEntry) {
-		login.steps = login.steps.
-			Then("then ", kubeconfigRemedyForNewEntry(clusterID))
+		login.kubeconfig = kubeconfigRemedyForNewEntry(clusterID)
+		login.steps = login.steps.Then("then ", login.kubeconfig)
 		login.regeneratesKubeconfig = true
 	}
 	return login

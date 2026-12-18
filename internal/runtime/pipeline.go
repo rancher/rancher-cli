@@ -1552,9 +1552,10 @@ func errorText(ce *clierr.Error, s style.Style, expand func(string) string) stri
 	// values that differ only by a hidden character print differently, except
 	// in the message and hint of a TLS_TRUST error. expand writes the remedy
 	// commands of each escaped text.
-	header := s.Red(prefix) + " " + errorLineText(ce, ce.Message, expand)
+	head, steps := errorLines(ce, ce.Message, expand)
+	header := s.Red(prefix) + " " + head
 
-	var lines []string
+	lines := steps
 	if ce.Hint != "" {
 		lines = append(lines, s.Cyan("hint:")+" "+errorLineText(ce, ce.Hint, expand))
 	}
@@ -1579,17 +1580,32 @@ func errorText(ce *clierr.Error, s style.Style, expand func(string) string) stri
 	return textLinesString(header, lines...)
 }
 
-// errorLineText returns text, the message or the hint of ce, as one line. Each
-// piece that has a hidden character is written with escapes (clierr.LineText),
-// then the remedy commands are expanded, and output.Printable finds nothing to
-// remove. The message and hint of a TLS_TRUST error can have the subject,
+// errorLineText returns text, the message or the hint of ce, as one line: the
+// lines of a message that has them (errorLines) joined with "; ".
+func errorLineText(ce *clierr.Error, text string, expand func(string) string) string {
+	head, steps := errorLines(ce, text, expand)
+	return strings.Join(append([]string{head}, steps...), "; ")
+}
+
+// errorLines returns text, the message or the hint of ce, as its first line
+// and the lines after it: a message the CLI wrote with line breaks
+// (clierr.HeadAndSteps) has one line for each break, and any other text is
+// the first line alone. Each piece that has a hidden character is written with
+// escapes (clierr.LineText), then the remedy commands are expanded, then the
+// text is cut at its line breaks, and output.Printable finds nothing to remove
+// in any line. The message and hint of a TLS_TRUST error can have the subject,
 // issuer and DNS names of a certificate; they are written with their hidden
 // characters removed.
-func errorLineText(ce *clierr.Error, text string, expand func(string) string) string {
-	if ce.Code == clierr.CodeTLSTrust {
-		return output.Printable(expand(text))
+func errorLines(ce *clierr.Error, text string, expand func(string) string) (head string, steps []string) {
+	if ce.Code != clierr.CodeTLSTrust {
+		text = clierr.LineText(text)
 	}
-	return output.Printable(expand(clierr.LineText(text)))
+	head, steps = clierr.SplitSteps(expand(text))
+	head = output.Printable(head)
+	for i, step := range steps {
+		steps[i] = output.Printable(step)
+	}
+	return head, steps
 }
 
 // detailsFallbackLine is the neutral line rendered when a details payload

@@ -383,7 +383,7 @@ func TestNoRemedyBuilderNamesAuthLoginOnAPluginLoginEntry(t *testing.T) {
 	for builder, run := range rows {
 		for _, text := range run() {
 			assert.NotRegexp(t, loginOnPlugin, clierr.ExpandRemedies(text, ""), builder)
-			assertCommandsEndTheirSentence(t, clierr.ExpandRemedies(text, " --config '/d'"))
+			assertCommandsEndTheirSentence(t, oneLine(clierr.ExpandRemedies(text, " --config '/d'")))
 		}
 	}
 }

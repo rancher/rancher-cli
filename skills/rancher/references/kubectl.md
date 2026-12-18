@@ -74,10 +74,10 @@ auth config names a login of the profile with `--token-stdin` (a sign-in
 through the auth config with `auth login <name> --auth-provider <auth
 config>` too, for another auth config), or, for a kubectl login, its removal
 with `auth delete-profile`. Without a terminal the error
-says first to run kubectl once in a terminal and sign in (for an exec block with
-neither `--name` nor `--user-id`, to add one of them), then names a token of that
-user, made through the call's auth config, piped to `auth login`, then
-`rancher kubeconfig`. With no `--name` no remedy names `--config`. No refusal names `create kubeconfig`: for a kubeconfig that
+prints what failed on its first line, then one remedy to a line: to run kubectl once in a terminal and sign in (for an exec block with
+neither `--name` nor `--user-id`, to add one of them), then a token of that
+user, made through the call's auth config, piped to `auth login`, then, when
+the config directory has a profile at the server, `rancher kubeconfig`. With no `--name` no remedy names `--config`. No refusal names `create kubeconfig`: for a kubeconfig that
 carries no token, a person with a working profile can run
 `rancher --profile <name> create kubeconfig`. `--name` values starting with `user-id:` are
 reserved.

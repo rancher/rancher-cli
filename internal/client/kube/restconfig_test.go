@@ -133,7 +133,7 @@ func TestRESTConfigDefaultsAndAuth(t *testing.T) {
 			"; a credential store change is unfinished; see it with: " + clierr.Rancher + " config status"},
 		{"a tokenless server while the change record cannot be read names the report as the hint",
 			"not: [yaml", clierr.Rancher + " config status",
-			"; the credential store change record cannot be read; every auth login, auth logout and auth delete-profile refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status; after that: " + clierr.RancherOwnProfile + " auth login 'qa1'"},
+			"; after that: " + clierr.RancherOwnProfile + " auth login 'qa1'; the credential store change record cannot be read; every auth login, auth logout and auth delete-profile refuses until it is restored or moved aside; see it with: " + clierr.Rancher + " config status"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := RESTConfig(tokenlessWithChange(t, tc.record), "local")
