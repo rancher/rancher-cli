@@ -285,13 +285,36 @@ namespace RancherCliInstall
         return $client
     }
 
+    # Get-RawLocation <response> <request URI>: the Location of a redirect as
+    # the server wrote it. Returns @{ Url; Unfollowed }. Url is an absolute
+    # URL, or $null when there is none. Unfollowed is true when the response
+    # has a Location of a form the installer does not follow. An absolute
+    # Location is returned as it is. A Location that starts with one / is
+    # joined to the scheme and host of the request. Every other relative form,
+    # and a Location that starts with //, is not followed: resolving one with
+    # Uri changes the escapes of its query on .NET Framework, and Windows
+    # PowerShell reads // as a file URI. The Uri.ToString text is never used:
+    # on .NET Framework it turns %2B, %2F, %3D and %3A into +, /, = and :,
+    # which changes the query of a signed link.
+    function Get-RawLocation($Response, [Uri]$RequestUri) {
+        $location = $Response.Headers.Location
+        if (-not $location) { return @{ Url = $null; Unfollowed = $false } }
+        $original = $location.OriginalString
+        if ($original.StartsWith('//')) { return @{ Url = $null; Unfollowed = $true } }
+        if ($original.StartsWith('/')) { return @{ Url = $RequestUri.GetLeftPart([System.UriPartial]::Authority) + $original; Unfollowed = $false } }
+        if ($location.IsAbsoluteUri) { return @{ Url = $original; Unfollowed = $false } }
+        return @{ Url = $null; Unfollowed = $true }
+    }
+
     # Invoke-Http <method> <url> [-Auth] [-Accept a] [-OutFile f] [-NoThrow]:
-    # one request, no redirect following. Returns @{ Code; Location; Body;
-    # Error } where Body is the response text unless -OutFile received a 200
-    # body. -Auth attaches the token when one is set. A request that fails
-    # with no response calls Fail; a body that cannot be read or written
-    # throws; with -NoThrow both return Code 0 and the exception text in
-    # Error instead.
+    # one request, no redirect following. Returns @{ Code; Location;
+    # Unfollowed; Body; Error }. Location is the absolute URL of the redirect
+    # as the server wrote it. Unfollowed is true for a Location the installer
+    # does not follow (see Get-RawLocation). Body is the response text unless
+    # -OutFile received a 200 body. -Auth attaches the token when one is set.
+    # A request that fails with no response calls Fail; a body that cannot be
+    # read or written throws; with -NoThrow both return Code 0 and the
+    # exception text in Error instead.
     function Invoke-Http {
         param(
             [string]$Method,
@@ -312,14 +335,17 @@ namespace RancherCliInstall
         } catch {
             $inner = $_.Exception
             while ($inner.InnerException) { $inner = $inner.InnerException }
-            if ($NoThrow) { return @{ Code = 0; Location = $null; Body = $null; Error = $inner.Message } }
+            if ($NoThrow) { return @{ Code = 0; Location = $null; Unfollowed = $false; Body = $null; Error = $inner.Message } }
             Fail "request failed: $Method $Url - $($inner.Message)"
         }
         $code = 0
         $location = $null
+        $unfollowed = $false
         try {
             $code = [int]$response.StatusCode
-            if ($response.Headers.Location) { $location = $response.Headers.Location.ToString() }
+            $raw = Get-RawLocation $response $request.RequestUri
+            $location = $raw.Url
+            $unfollowed = $raw.Unfollowed
             $body = $null
             if ($OutFile -and $code -eq 200) {
                 $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
@@ -328,14 +354,14 @@ namespace RancherCliInstall
             } elseif ($Method -ne 'HEAD') {
                 $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
             }
-            return @{ Code = $code; Location = $location; Body = $body; Error = $null }
+            return @{ Code = $code; Location = $location; Unfollowed = $unfollowed; Body = $body; Error = $null }
         } catch {
             if (-not $NoThrow) { throw }
             # A status that arrived with an unreadable body is still the status.
-            if ($code -ne 0 -and $code -ne 200) { return @{ Code = $code; Location = $location; Body = $null; Error = $null } }
+            if ($code -ne 0 -and $code -ne 200) { return @{ Code = $code; Location = $location; Unfollowed = $unfollowed; Body = $null; Error = $null } }
             $inner = $_.Exception
             while ($inner.InnerException) { $inner = $inner.InnerException }
-            return @{ Code = 0; Location = $null; Body = $null; Error = $inner.Message }
+            return @{ Code = 0; Location = $null; Unfollowed = $false; Body = $null; Error = $inner.Message }
         } finally {
             $response.Dispose()
         }
@@ -536,43 +562,88 @@ namespace RancherCliInstall
         return $U
     }
 
-    # Get-ReleaseAsset <id> <out>: one download through the API asset
+    # Get-RetryDelay: the seconds to wait before the second try of a download:
+    # 2.0, or the value of RANCHER_CLI_INSTALL_TEST_RETRY_DELAY when it is set.
+    # Half of it is the wait before the first request that is sent again to a
+    # refused download link.
+    function Get-RetryDelay {
+        $delay = 2.0
+        if ($env:RANCHER_CLI_INSTALL_TEST_RETRY_DELAY) { $delay = [double]$env:RANCHER_CLI_INSTALL_TEST_RETRY_DELAY }
+        return $delay
+    }
+
+    # Invoke-SecondRequest <url> <out> <name>: the second request of a download,
+    # to the signed storage URL that a redirect names; it carries no token.
+    # Only an HTTP 403 is sent again here, up to three times, after waits of
+    # half the retry delay, the retry delay and twice the retry delay. Returns
+    # the result of the last request.
+    function Invoke-SecondRequest([string]$Url, [string]$Out, [string]$Name) {
+        $wait = (Get-RetryDelay) / 2
+        $leg = Invoke-Http 'GET' $Url -OutFile $Out -NoThrow
+        $again = 0
+        while ($leg.Code -eq 403 -and $again -lt 3) {
+            $again++
+            Write-Warn "download of $Name failed (HTTP 403 from the download link); sending the request again"
+            Start-Sleep -Milliseconds ([int]($wait * [math]::Pow(2, $again - 1) * 1000))
+            $leg = Invoke-Http 'GET' $Url -OutFile $Out -NoThrow
+        }
+        return $leg
+    }
+
+    # Get-ReleaseAsset <id> <out> <name>: one download through the API asset
     # endpoint. A 200 already wrote the file. A redirect names the signed
     # storage URL, fetched with a second request that carries no token -
     # the token never travels past the API host. Returns @{ Ok; Url; Final;
-    # Code; Error; NoLocation }: the URL requested, the redirect URL without its query
-    # string when one was followed, and the status of the last request (0
-    # with Error when no complete response came back).
-    function Get-ReleaseAsset([string]$Id, [string]$Out) {
+    # Code; Error; NoLocation; Unfollowed }: the URL requested, the redirect URL
+    # without its query string when one was followed, and the status of the
+    # last request (0 with Error when no complete response came back).
+    function Get-ReleaseAsset([string]$Id, [string]$Out, [string]$Name) {
         $api = "$($S.ApiUrl)/repos/$Repo/releases/assets/$Id"
         $r = Invoke-Http 'GET' $api -Auth -Accept 'application/octet-stream' -OutFile $Out -NoThrow
-        $res = @{ Ok = ($r.Code -eq 200); Url = $api; Final = $null; Code = $r.Code; Error = $r.Error; NoLocation = ($r.Code -ge 300 -and $r.Code -le 399 -and -not $r.Location) }
+        $res = @{ Ok = ($r.Code -eq 200); Url = $api; Final = $null; Code = $r.Code; Error = $r.Error; NoLocation = ($r.Code -ge 300 -and $r.Code -le 399 -and -not $r.Location -and -not $r.Unfollowed); Unfollowed = $r.Unfollowed }
         if ($r.Code -ge 300 -and $r.Code -le 399 -and $r.Location) {
             $res.Final = Get-UrlWithoutQuery $r.Location
-            $leg = Invoke-Http 'GET' $r.Location -OutFile $Out -NoThrow
+            $leg = Invoke-SecondRequest $r.Location $Out $Name
             $res.Ok = ($leg.Code -eq 200)
             $res.Code = $leg.Code
             $res.Error = $leg.Error
-            $res.NoLocation = ($leg.Code -ge 300 -and $leg.Code -le 399 -and -not $leg.Location)
+            $res.NoLocation = ($leg.Code -ge 300 -and $leg.Code -le 399 -and -not $leg.Location -and -not $leg.Unfollowed)
+            $res.Unfollowed = $leg.Unfollowed
         }
         return $res
     }
 
-    # Get-DirectAsset <url> <out>: one download from a release download URL,
-    # following one redirect without the token. Returns the same table as
+    # Get-DirectAsset <url> <out> <name>: one download from a release download
+    # URL, following one redirect without the token. Returns the same table as
     # Get-ReleaseAsset.
-    function Get-DirectAsset([string]$Url, [string]$Out) {
+    function Get-DirectAsset([string]$Url, [string]$Out, [string]$Name) {
         $r = Invoke-Http 'GET' $Url -Auth -OutFile $Out -NoThrow
-        $res = @{ Ok = ($r.Code -eq 200); Url = $Url; Final = $null; Code = $r.Code; Error = $r.Error; NoLocation = ($r.Code -ge 300 -and $r.Code -le 399 -and -not $r.Location) }
+        $res = @{ Ok = ($r.Code -eq 200); Url = $Url; Final = $null; Code = $r.Code; Error = $r.Error; NoLocation = ($r.Code -ge 300 -and $r.Code -le 399 -and -not $r.Location -and -not $r.Unfollowed); Unfollowed = $r.Unfollowed }
         if ($r.Code -ge 300 -and $r.Code -le 399 -and $r.Location) {
             $res.Final = Get-UrlWithoutQuery $r.Location
-            $leg = Invoke-Http 'GET' $r.Location -OutFile $Out -NoThrow
+            $leg = Invoke-SecondRequest $r.Location $Out $Name
             $res.Ok = ($leg.Code -eq 200)
             $res.Code = $leg.Code
             $res.Error = $leg.Error
-            $res.NoLocation = ($leg.Code -ge 300 -and $leg.Code -le 399 -and -not $leg.Location)
+            $res.NoLocation = ($leg.Code -ge 300 -and $leg.Code -le 399 -and -not $leg.Location -and -not $leg.Unfollowed)
+            $res.Unfollowed = $leg.Unfollowed
         }
         return $res
+    }
+
+    # Test-LinkRefused <result>: true when the second request of a download,
+    # the one to the signed storage URL, ended with HTTP 403.
+    function Test-LinkRefused($Res) {
+        return [bool]($Res.Final -and $Res.Code -eq 403)
+    }
+
+    # Get-RefusedLinkAdvice <result>: what the user can do after the download
+    # link was refused, or an empty string for any other failure.
+    function Get-RefusedLinkAdvice($Res) {
+        if (-not (Test-LinkRefused $Res)) { return '' }
+        $advice = ' - the download link was refused; wait a minute, then try again'
+        if ($PSVersionTable.PSVersion.Major -lt 6) { $advice += ', or run the installer in PowerShell 7 (pwsh)' }
+        return $advice
     }
 
     # Get-AssetFailure <api|browser> <name> <result> <first try was a 404 from
@@ -590,6 +661,9 @@ namespace RancherCliInstall
         if ($Res.NoLocation) {
             $what += "; redirect with no Location"
         }
+        if ($Res.Unfollowed) {
+            $what += '; redirect to a Location the installer does not follow'
+        }
         if ($First404 -and $Kind -eq 'browser' -and $Res.Code -eq 404 -and -not $Res.Final) {
             $what += "; tag '$($S.Tag)' has no asset with this name"
         }
@@ -597,7 +671,7 @@ namespace RancherCliInstall
             $what += "; the download used the token from $($S.TokenSource)"
         }
         $msg += " ($what)"
-        if ($Kind -eq 'browser' -and $S.Token -and $S.MetadataFailCode) {
+        if ($Kind -eq 'browser' -and $S.Token -and $S.MetadataFailCode -and -not (Test-LinkRefused $Res)) {
             $msg += " - or the GitHub token is expired or lacks access; release metadata was also unreadable (HTTP $($S.MetadataFailCode))"
         }
         return $msg
@@ -609,11 +683,10 @@ namespace RancherCliInstall
     # the same retry and the same error. A failed first try can leave a
     # partial file; the retry creates the file again.
     function Save-Asset([string]$Kind, [string]$Name, [string]$Source, [string]$Out) {
-        $pause = 2.0
-        if ($env:RANCHER_CLI_INSTALL_TEST_RETRY_DELAY) { $pause = [double]$env:RANCHER_CLI_INSTALL_TEST_RETRY_DELAY }
+        $pause = Get-RetryDelay
         $first404 = $false
         for ($try = 1; $try -le 2; $try++) {
-            if ($Kind -eq 'api') { $res = Get-ReleaseAsset $Source $Out } else { $res = Get-DirectAsset $Source $Out }
+            if ($Kind -eq 'api') { $res = Get-ReleaseAsset $Source $Out $Name } else { $res = Get-DirectAsset $Source $Out $Name }
             if ($res.Ok) { return }
             if ($try -eq 1) {
                 if ($Kind -eq 'browser' -and $res.Code -eq 404 -and -not $res.Final) { $first404 = $true }
@@ -625,7 +698,7 @@ namespace RancherCliInstall
                 Start-Sleep -Milliseconds ([int]($pause * 1000))
             }
         }
-        Fail (Get-AssetFailure $Kind $Name $res $first404)
+        Fail ((Get-AssetFailure $Kind $Name $res $first404) + (Get-RefusedLinkAdvice $res))
     }
 
     # Read-Sums parses the downloaded SHA256SUMS once: asset name (compared

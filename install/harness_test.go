@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/stretchr/testify/assert"
@@ -52,6 +53,19 @@ type stub struct {
 	browserRedirect  bool                 // when true, release download URLs 302 to /cdn/download/<tag>/<name>
 	failRules        map[string]*failRule // request path -> how its next requests fail
 	pathRequests     map[string]int       // request path -> requests seen
+
+	// redirectLocation, when set, makes the two redirect handlers answer
+	// with the Location it returns for the Location they would send.
+	redirectLocation func(defaultLocation string) string
+	cdnRequests      []cdnRequest // every request to a /cdn/ path, failed ones included, in arrival order
+}
+
+// cdnRequest is one request to the storage endpoints: the path, the request
+// target exactly as it arrived on the wire, and the time the stub received it.
+type cdnRequest struct {
+	path   string
+	target string
+	at     time.Time
 }
 
 // dropConnection as a status in a failRule closes the connection without a
@@ -81,6 +95,53 @@ func (s *stub) failPathTimes(path string, n, status int) {
 	s.failPath(path, statuses...)
 }
 
+// setRedirectLocation makes the redirect handlers send the Location that f
+// returns for the one they would send. The returned text is written as it
+// is: no Go code cleans or encodes it. nil restores the default.
+func (s *stub) setRedirectLocation(f func(defaultLocation string) string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.redirectLocation = f
+}
+
+// redirect answers a request with a 302 to location, or to the Location that
+// the override of setRedirectLocation returns for it.
+func (s *stub) redirect(w http.ResponseWriter, r *http.Request, location string) {
+	s.mu.Lock()
+	f := s.redirectLocation
+	s.mu.Unlock()
+	if f == nil {
+		http.Redirect(w, r, location, http.StatusFound)
+		return
+	}
+	w.Header().Set("Location", f(location))
+	w.WriteHeader(http.StatusFound)
+}
+
+// cdnRequestsFor lists the requests the stub received for the storage path,
+// in arrival order.
+func (s *stub) cdnRequestsFor(path string) []cdnRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []cdnRequest
+	for _, req := range s.cdnRequests {
+		if req.path == path {
+			out = append(out, req)
+		}
+	}
+	return out
+}
+
+// cdnTargets lists the request targets, as they arrived on the wire, of the
+// requests the stub received for the storage path.
+func (s *stub) cdnTargets(path string) []string {
+	var out []string
+	for _, req := range s.cdnRequestsFor(path) {
+		out = append(out, req.target)
+	}
+	return out
+}
+
 // pathRequestCount is the number of requests the stub saw for path.
 func (s *stub) pathRequestCount(path string) int {
 	s.mu.Lock()
@@ -93,6 +154,9 @@ func (s *stub) pathRequestCount(path string) int {
 func (s *stub) applyFailRule(w http.ResponseWriter, r *http.Request) bool {
 	s.mu.Lock()
 	s.pathRequests[r.URL.Path]++
+	if strings.HasPrefix(r.URL.Path, "/cdn/") {
+		s.cdnRequests = append(s.cdnRequests, cdnRequest{path: r.URL.Path, target: r.RequestURI, at: time.Now()})
+	}
 	if strings.HasPrefix(r.URL.Path, "/cdn/assets/") && r.Header.Get("Authorization") != "" {
 		s.cdnAuthorized++
 	}
@@ -229,7 +293,7 @@ func newStub(t *testing.T) *stub {
 		}
 		if redirect {
 			// The query stands in for a signed storage URL's credential.
-			http.Redirect(w, r, s.srv.URL+"/cdn/download/"+key+"?sig=SECRETSIG", http.StatusFound)
+			s.redirect(w, r, s.srv.URL+"/cdn/download/"+key+"?sig=SECRETSIG")
 			return
 		}
 		_, _ = w.Write(body)
@@ -287,7 +351,7 @@ func newStub(t *testing.T) *stub {
 		}
 		if redirect {
 			// The query stands in for a signed storage URL's credential.
-			http.Redirect(w, r, s.srv.URL+"/cdn/assets/"+id+"?sig=SECRETSIG", http.StatusFound)
+			s.redirect(w, r, s.srv.URL+"/cdn/assets/"+id+"?sig=SECRETSIG")
 			return
 		}
 		_, _ = w.Write(body)

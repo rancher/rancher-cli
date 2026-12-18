@@ -66,10 +66,12 @@ func templateFragments(text string, variable *regexp.Regexp) []string {
 
 // TestDownloadErrorTemplatesMatchInBothScripts asserts install.sh and
 // install.ps1 build the failed-download error and the retry warning from the
-// same literal text, in the same order, so the two scripts print the same
-// message for every status case. Only the transport error text that follows
-// the clause differs: curl's in one, the .NET message in the other. It reads
-// both files and needs no Windows host.
+// same literal text, in the same order. The texts that follow the shared
+// message differ, and the test does not read them: curl's transport error in
+// one and the .NET message in the other, the advice that install.ps1 adds
+// after a final HTTP 403 of the download link, and its note for a Location it
+// does not follow; install.sh has neither. It reads both files and needs no
+// Windows host.
 func TestDownloadErrorTemplatesMatchInBothScripts(t *testing.T) {
 	t.Parallel()
 	sh := templateFragments(

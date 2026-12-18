@@ -184,6 +184,12 @@ var powerShellAttempts = []string{"Get-ReleaseAsset", "Get-DirectAsset"}
 
 const powerShellRetry = "Save-Asset"
 
+// powerShellSecondRequests are the install.ps1 functions that send the second
+// request of a download, the one to the signed storage URL that a redirect
+// names, and write the asset file. They are called only from the attempt
+// functions.
+var powerShellSecondRequests = []string{"Invoke-SecondRequest"}
+
 // powerShellRequestAllowlist names every install.ps1 function that may call
 // Invoke-Http without writing a file, with the reason.
 var powerShellRequestAllowlist = map[string]string{
@@ -209,7 +215,7 @@ func TestInstallPs1AssetDownloadsAllGoThroughTheRetry(t *testing.T) {
 	t.Parallel()
 	funcs, outside := powerShellFunctions(t, "install.ps1")
 	require.Contains(t, funcs, powerShellRetry)
-	for _, name := range powerShellAttempts {
+	for _, name := range slices.Concat(powerShellAttempts, powerShellSecondRequests) {
 		require.Contains(t, funcs, name)
 	}
 	request := regexp.MustCompile(`\bInvoke-Http\b`)
@@ -217,7 +223,7 @@ func TestInstallPs1AssetDownloadsAllGoThroughTheRetry(t *testing.T) {
 	scanned := map[string]string{"(outside any phase function)": outside}
 	maps.Copy(scanned, funcs)
 	for name, body := range scanned {
-		if slices.Contains(powerShellAttempts, name) || name == "Invoke-Http" {
+		if slices.Contains(powerShellAttempts, name) || slices.Contains(powerShellSecondRequests, name) || name == "Invoke-Http" {
 			continue
 		}
 		if request.MatchString(body) {
@@ -249,5 +255,18 @@ func TestInstallPs1AssetDownloadsAllGoThroughTheRetry(t *testing.T) {
 			}
 			assert.NotRegexp(t, call, body, "%s calls %s; only %s may", name, a, powerShellRetry)
 		}
+	}
+	for _, secondRequest := range powerShellSecondRequests {
+		call := regexp.MustCompile(`\b` + regexp.QuoteMeta(secondRequest) + `\b`)
+		for _, a := range powerShellAttempts {
+			assert.Regexp(t, call, funcs[a], "%s must send its second request through %s", a, secondRequest)
+		}
+		for name, body := range scanned {
+			if slices.Contains(powerShellAttempts, name) || name == secondRequest {
+				continue
+			}
+			assert.NotRegexp(t, call, body, "%s calls %s; only %s may", name, secondRequest, strings.Join(powerShellAttempts, " and "))
+		}
+		assert.Regexp(t, powerShellFileWrite, funcs[secondRequest], "%s no longer writes the asset file; update powerShellSecondRequests", secondRequest)
 	}
 }

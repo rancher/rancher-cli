@@ -783,8 +783,12 @@ instead; if a download then fails, the error also says the release metadata was
 unreadable and gives its HTTP status. The installer retries a failed asset
 download once; the error gives the HTTP status of the last request, or why no
 response came back, and, when a GitHub token was used, where it came from
-(`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`). Anonymous `--pre` lookups use
-the GitHub API, which limits requests to 60 per hour per address; a
+(`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`). On Windows, `install.ps1` also
+sends the request for the signed download link again when it gets HTTP 403, up
+to three times, after waits of 1, 2 and 4 seconds. If the download link still
+gets HTTP 403, the error says to wait and try again; in Windows PowerShell 5.1
+it also says to run the installer in PowerShell 7 (`pwsh`). Anonymous `--pre`
+lookups use the GitHub API, which limits requests to 60 per hour per address; a
 GitHub token raises the limit.
 
 After creating the links, the installer warns about any other `rancher` or
