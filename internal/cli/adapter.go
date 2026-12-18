@@ -538,6 +538,26 @@ var notFoundHints = []hintEntry[notFoundInput]{
 		match: func(in notFoundInput) bool { return in.name == "help" || in.name == "h" },
 		hint:  helpHint,
 	},
+	{
+		// `auth list` and `auth ls`: the command that lists profiles has a
+		// longer name.
+		match: func(in notFoundInput) bool {
+			p := in.c.Path()
+			return len(p) == 2 && p[1] == "auth" && (in.name == "list" || in.name == "ls")
+		},
+		detail: func(in notFoundInput) string {
+			return clierr.Text("there is no auth "+in.name+" command; ", clierr.Lead("`"), clierr.NewCommand("auth list-profiles"), "` lists the profiles")
+		},
+		hint: constText[notFoundInput](helpOf("auth")),
+	},
+	{
+		// `login` at the top level: logging in is a command of the auth group.
+		match: func(in notFoundInput) bool { return in.name == "login" && in.c == in.c.Root() },
+		detail: func(notFoundInput) string {
+			return clierr.Text("there is no login command; ", clierr.Lead("`"), clierr.NewCommand("auth login"), "` logs in to a Rancher server")
+		},
+		hint: constText[notFoundInput](helpOf("auth", "login")),
+	},
 }
 
 // kindVerbWithoutCommand returns the create or delete entry, in the schema
@@ -553,6 +573,11 @@ func kindVerbWithoutCommand(in notFoundInput) (runtime.VerbState, bool) {
 	}
 	vs := kindVerbs(k, kindOverrides()[k.Key])[in.c.Name]
 	return vs, vs.NoCommandDetail != ""
+}
+
+// helpOf is the `--help` command of the command whose words are given.
+func helpOf(words ...string) string {
+	return clierr.DirectoryFree(strings.Join(append(words, "--help"), " "))
 }
 
 // helpHint returns the runnable `--help` command for a mistyped `help` (or
@@ -632,11 +657,44 @@ var allNamespacesEntry = hintEntry[usageErrorInput]{
 	},
 }
 
+// isGetProject reports whether c is the `get project` command.
+func isGetProject(c *Command) bool {
+	p := c.Path()
+	return len(p) == 3 && p[1] == "get" && p[2] == "project"
+}
+
+// projectsListedDetail is the message detail for -A, --all-namespaces and
+// --all-clusters on `get project`: the command lists the projects of every
+// cluster the caller can read when --cluster is not given, and `access
+// projects` shows the memberships behind the projects. flag is the sentence
+// that says which flag does not exist.
+func projectsListedDetail(flag string) string {
+	return clierr.Text(flag+" - get project lists the projects of every cluster you can read when --cluster is not given; pass --cluster <cluster> for one cluster, ",
+		clierr.Lead("or run `"), clierr.NewCommand("access projects"), "` to see the memberships behind the projects")
+}
+
+// getProjectAllNamespacesEntry is the -A/--all-namespaces entry for `get
+// project`; it sits before allNamespacesEntry, which every other command
+// keeps, since the first matching entry wins.
+var getProjectAllNamespacesEntry = hintEntry[usageErrorInput]{
+	match:  func(in usageErrorInput) bool { return isAllNamespacesFlag(in.err) && isGetProject(in.c) },
+	detail: func(usageErrorInput) string { return projectsListedDetail(noAllNamespacesFlag) },
+}
+
+// getProjectAllClustersEntry is the --all-clusters entry for `get project`:
+// the flag exists on `images` only.
+var getProjectAllClustersEntry = hintEntry[usageErrorInput]{
+	match: func(in usageErrorInput) bool {
+		return in.err.class == undefinedFlag && in.err.word == "all-clusters" && isGetProject(in.c)
+	},
+	detail: func(usageErrorInput) string { return projectsListedDetail("there is no all-clusters flag") },
+}
+
 // usageErrorHints is the registration table for targeted flag-parse
 // guidance: the first matching entry's detail is appended to the message;
 // callers fall back to just the base message plus the generic schema hint
 // when nothing matches. Register new targeted entries here, not in the seam.
-var usageErrorHints = []hintEntry[usageErrorInput]{allNamespacesEntry}
+var usageErrorHints = []hintEntry[usageErrorInput]{getProjectAllNamespacesEntry, getProjectAllClustersEntry, allNamespacesEntry}
 
 // usageErrorGuidance returns the flag error message detail (possibly "")
 // and hint for err.
@@ -665,7 +723,37 @@ func reportUnknownCommand(c *Command, name string, after []string) *clierr.Error
 // flag has parsed successfully yet (an unknown command, a flag error) or
 // that no command rendered.
 func renderRawArgvError(c *Command, ce *clierr.Error) {
-	runtime.WriteError(c.Root().ErrWriter, scanOutputFormat(rawArgv), ce, errStyle(c, scanColorFlag(rawArgv)), "")
+	runtime.WriteErrorFor(c.Root().ErrWriter, scanOutputFormat(rawArgv), ce, errStyle(c, scanColorFlag(rawArgv)), rawArgvRemedy())
+}
+
+// rawArgvRemedy is the config directory and the profile that the commands in
+// the remedy of an error raised from the captured command line carry. No flag
+// has parsed yet; they come from a scan of that line (scanGlobalFlag), as the
+// output format does.
+//
+// The directory is --config, else RANCHER_CLI_CONFIG_DIR, else the platform
+// default. A command carries it unless the command pasted without --config
+// would open the same directory. A blank --config value is read as not typed.
+// A directory that cannot be resolved leaves it out.
+//
+// The profile is the --profile value as typed, with no check that the config
+// file has it: the config file is not read here. A pasted command then acts
+// with the profile of the typed line. RANCHER_CLI_PROFILE is not read, because
+// a command pasted in the same shell inherits it. A blank --profile value
+// leaves it out.
+func rawArgvRemedy() runtime.IO {
+	var remedy runtime.IO
+	if profile := scanGlobalFlag(rawArgv, "profile"); strings.TrimSpace(profile) != "" {
+		remedy.RemedyProfile = profile
+	}
+	flag := scanGlobalFlag(rawArgv, "config")
+	if strings.TrimSpace(flag) == "" {
+		flag = ""
+	}
+	if dir, err := config.ResolveDir(flag); err == nil {
+		remedy.RemedyDir = remedyDirOf(runtime.Descriptor{}, nil, dir)
+	}
+	return remedy
 }
 
 // text is the message of the flag error: the undefined flag, the flag that

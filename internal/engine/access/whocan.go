@@ -539,7 +539,7 @@ func whoCanSARRefusal(clusterID string) *clierr.Error {
 		where = "the management cluster"
 	}
 	return clierr.New(clierr.CodeRBAC,
-		fmt.Sprintf("cannot ask the authorizer about other subjects on %s: you lack create subjectaccessreviews there", where)).
+		fmt.Sprintf("cannot ask the authorizer about other subjects on %s: you lack create subjectaccessreviews there; the answer cannot be computed without it", where)).
 		WithHintCommand(clierr.NewCommand("get globalroles"))
 }
 

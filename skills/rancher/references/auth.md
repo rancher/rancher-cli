@@ -155,8 +155,9 @@ with the keychain reachable, then run the command again.
 - Created ≠ logged in: a profile that `auth logout` logged out keeps its
   server and has no stored credential (`NOT_LOGGED_IN` until you log in
   again). `auth login` never sets the default
-  profile unless `--default` is typed; agents never pass `--default` and never
-  run `auth set-default-profile`: pass `--profile <name>` instead. Its JSON
+  profile unless `--default` is typed; agents pass `--default` or run
+  `auth set-default-profile` only when the user asks for a default, and otherwise pass
+  `--profile <name>`. Its JSON
   result has `defaultProfile` (the default profile after the login, empty when
   none is set) and `madeDefault` (true when this login set it).
 - `rancher auth delete-profile <name>` revokes the tokens the CLI created for

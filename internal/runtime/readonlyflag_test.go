@@ -112,7 +112,7 @@ func TestRunTypedReadOnlyRefusalPrecedesDryRunRefusal(t *testing.T) {
 	_, ce = Run(t.Context(), cmd, mapInput{}, IO{Out: &out, Err: &errBuf, Format: "json", DryRun: true}, safety.Binding{})
 	require.NotNil(t, ce)
 	assert.Equal(t, clierr.CodeDryRunNotApplicable, ce.Code)
-	assert.Equal(t, "config path is a local command; re-run without --dry-run", ce.Message)
+	assert.Equal(t, "config path is a local command; re-run without --dry-run; it needs no --apply or --yes either", ce.Message)
 	assert.Zero(t, calls)
 }
 

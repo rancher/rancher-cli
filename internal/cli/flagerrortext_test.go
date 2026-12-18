@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,4 +249,83 @@ func typeableFlags(c *Command) []*Flag {
 		add(root.Flags)
 	}
 	return out
+}
+
+// TestGetProjectAllNamespacesAndAllClustersSayHowProjectsAreListed asserts
+// that -A, --all-namespaces and --all-clusters on get project say that the
+// command lists the projects of every cluster the caller can read when
+// --cluster is not given, that --cluster gives one cluster, and that access
+// projects shows the memberships behind the projects. It also asserts that
+// every other get command keeps the text it had (-A) or the base message alone
+// (--all-clusters), and that the get project entry sits before the entry every
+// other command keeps. Not parallel: the functions under test read the
+// captured command line, which is process-wide.
+func TestGetProjectAllNamespacesAndAllClustersSayHowProjectsAreListed(t *testing.T) {
+	restoreRawArgv(t)
+	root, err := BuildRoot("v-test")
+	require.NoError(t, err)
+
+	const listed = "get project lists the projects of every cluster you can read when --cluster is not given; pass --cluster <cluster> for one cluster, or run `rancher access projects` to see the memberships behind the projects"
+	const getDetail = "there is no all-namespaces flag - a get command lists every namespace when you omit --namespace, except for a kind with a default namespace (fleet-default); use --namespace for a kind that takes one"
+	for _, row := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"get", "project", "-A"}, "flag provided but not defined: -A; there is no all-namespaces flag - " + listed},
+		{[]string{"get", "project", "--all-namespaces"}, "flag provided but not defined: --all-namespaces; there is no all-namespaces flag - " + listed},
+		{[]string{"get", "project", "--all-clusters"}, "flag provided but not defined: --all-clusters; there is no all-clusters flag - " + listed},
+		{[]string{"get", "pod", "-A"}, "flag provided but not defined: -A; " + getDetail},
+		{[]string{"get", "pod", "--all-clusters"}, "flag provided but not defined: --all-clusters"},
+		{[]string{"access", "projects", "--all-clusters"}, "flag provided but not defined: --all-clusters"},
+	} {
+		msg, hint := flagErrorOf(t, root, row.argv)
+		assert.Equal(t, row.want+flagErrorPointer, plainText(msg), "line %q", row.argv)
+		assert.Equal(t, flagErrorHint, hint, "line %q", row.argv)
+	}
+}
+
+// TestHintDetailsGiveOnlyCommandsAndFlagsThatExist asserts that every
+// command a detail or a hint of the unknown-command and flag-error tables
+// gives for get project, auth list, auth ls and login is a command of the
+// built tree, that every flag the detail gives is a flag of the command the
+// error is about, and that each detail gives at least one command.
+func TestHintDetailsGiveOnlyCommandsAndFlagsThatExist(t *testing.T) {
+	nodes := levelCommands(t)
+	// A command is written as marked rancher text in backticks.
+	commandRE := regexp.MustCompile("`rancher ([a-z][a-z -]*)`")
+	flagRE := regexp.MustCompile(`--[a-z][a-z-]*`)
+	check := func(t *testing.T, c *Command, detail, hint string) {
+		t.Helper()
+		plain := plainText(detail)
+		found := commandRE.FindAllStringSubmatch(plain, -1)
+		require.NotEmpty(t, found, plain)
+		for _, m := range found {
+			_, ok := nodes[m[1]]
+			assert.True(t, ok, "%q is a command", m[1])
+		}
+		for _, f := range flagRE.FindAllString(plain, -1) {
+			assert.Contains(t, levelFlags(c), strings.TrimPrefix(f, "--"), f)
+		}
+		if path, ok := strings.CutSuffix(strings.TrimPrefix(hint, "rancher "), " --help"); ok {
+			_, ok := nodes[path]
+			assert.True(t, ok, "the hint %q is a command", hint)
+		}
+	}
+	for _, row := range []struct {
+		name string
+		word string
+	}{{"all-namespaces", "A"}, {"all-clusters", "all-clusters"}} {
+		t.Run("get project "+row.name, func(t *testing.T) {
+			c := nodes["get project"]
+			detail, hint := usageErrorGuidance(c, usageError{class: undefinedFlag, word: row.word})
+			check(t, c, detail, hint)
+		})
+	}
+	for _, row := range []struct{ path, word string }{{"auth", "list"}, {"auth", "ls"}, {"", "login"}} {
+		t.Run(row.path+" "+row.word, func(t *testing.T) {
+			c := nodes[row.path]
+			detail, hint := notFoundGuidance(c, row.word, nil)
+			check(t, c, detail, hint)
+		})
+	}
 }

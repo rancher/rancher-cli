@@ -300,20 +300,25 @@ func impersonationRefusal(resolved ResolvedSubject, clusterID string) *clierr.Er
 }
 
 // sarRefusal is the refusal when the review endpoint refuses the caller's
-// SubjectAccessReview.
-func sarRefusal(resolved ResolvedSubject, clusterID string) *clierr.Error {
+// SubjectAccessReview. own is the command that asks the same question about
+// the caller; a question about the caller needs no create right on
+// subjectaccessreviews. The zero Command leaves it out.
+func sarRefusal(resolved ResolvedSubject, clusterID string, own clierr.Command) *clierr.Error {
 	where := "cluster " + clusterID
 	right := "create subjectaccessreviews on " + where
+	needs := "without it"
 	switch {
 	case clusterID == engine.LocalCluster || resolved.Subject.Kind == KindGroup:
 		// local never impersonates; a group has nothing to impersonate.
 	case resolved.Subject.Kind == KindServiceAccount:
 		right += ", or impersonate on serviceaccounts on the management cluster"
+		needs = "without one of them"
 	default:
 		right += ", or impersonate on users on the management cluster"
+		needs = "without one of them"
 	}
-	return clierr.New(clierr.CodeRBAC,
-		fmt.Sprintf("cannot ask about %s on %s: you lack %s", resolved.Subject.Name, where, right)).
+	msg := fmt.Sprintf("cannot ask about %s on %s: you lack %s; the answer cannot be computed %s", resolved.Subject.Name, where, right, needs)
+	return clierr.New(clierr.CodeRBAC, clierr.Text(msg, clierr.Lead("; for your own rights, run: "), own)).
 		WithHintCommand(clierr.NewCommand("get globalroles"))
 }
 

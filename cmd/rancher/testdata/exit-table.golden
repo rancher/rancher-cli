@@ -348,7 +348,7 @@ $ rancher get cluster
 config.yaml: "version: 2\nprofiles:\n  a:\n    url: https://127.0.0.1:1\n  b:\n    url: https://127.0.0.1:1\n"
 exit: 2
 stderr:
-> error (NO_DEFAULT_PROFILE): no default profile; the profiles are a, b; name one with --profile <name>; or make it the default with: rancher --config '<TMP>/cfg' auth set-default-profile <name>; or: rancher --config '<TMP>/cfg' auth login <name> --default
+> error (NO_DEFAULT_PROFILE): no default profile; the profiles are a, b; name one with --profile <name> or set RANCHER_CLI_PROFILE to <name>; or make it the default with: rancher --config '<TMP>/cfg' auth set-default-profile <name>; or: rancher --config '<TMP>/cfg' auth login <name> --default
 >   candidates: a (a), b (b)
 
 $ rancher --profile gone get cluster

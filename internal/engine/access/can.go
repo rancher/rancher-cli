@@ -195,6 +195,32 @@ func parseQuestion(in runtime.Input, allowAll, takesProject bool) (parsedCan, er
 	return p, nil
 }
 
+// ownRightsCommand is the command the caller typed, without --as and --type.
+// It asks the same question about the caller, and a question about the caller
+// needs no create right on subjectaccessreviews. The question is the typed verb
+// and resource with the flags that narrow it. A non-resource URL gives the zero
+// Command.
+func ownRightsCommand(in runtime.Input, clusterID string) clierr.Command {
+	args := in.Args()
+	if in.String(flagNonResourceURL) != "" || len(args) < 2 {
+		return clierr.Command{}
+	}
+	cmd := clierr.NewCommand("access can").Arg(args[0], args[1]).FlagValue("--cluster", clusterID)
+	if v := in.String(flagGroup); v != "" {
+		cmd = cmd.FlagValue("--group", v)
+	}
+	if v := in.String(flagSubresource); v != "" {
+		cmd = cmd.FlagValue("--subresource", v)
+	}
+	if v := in.String(flagNamespace); v != "" {
+		cmd = cmd.FlagValue("--namespace", v)
+	}
+	if v := in.String(flagProject); v != "" {
+		cmd = cmd.FlagValue("--project", v)
+	}
+	return cmd
+}
+
 // localClient is the management cluster client a command resolves --as
 // with: the injected one when a test supplied it, else the factory's.
 func localClient(ctx context.Context, clients engine.ClusterClientFactory, local engine.ClusterClient) (engine.ClusterClient, error) {
@@ -312,7 +338,7 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 		case outcomeAnswer:
 		case outcomeTerminal:
 			if r.resp.Status == 403 && plan.Identity == IdentitySAR {
-				return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID)
+				return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID, ownRightsCommand(in, clusterID))
 			}
 			return runtime.Result{}, budgetError(ctx, r.err, "the review", reviewsProgress(0, 1))
 		default:
@@ -342,7 +368,7 @@ func (c *canCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Prompt
 		// time limit, cancellation, and protocol errors pass through as they
 		// are.
 		if failure.Kind == outcomeTerminal && failure.Status == 403 && plan.Identity == IdentitySAR {
-			return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID)
+			return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID, ownRightsCommand(in, clusterID))
 		}
 		return runtime.Result{}, failure.Err
 	}

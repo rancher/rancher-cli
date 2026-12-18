@@ -281,7 +281,7 @@ func checkLine(cmd Command, d Descriptor, in Input, streams IO) *clierr.Error {
 			kind = "local"
 		}
 		return clierr.New(clierr.CodeDryRunNotApplicable,
-			fmt.Sprintf("%s is a %s command; re-run without --dry-run", d.Name, kind))
+			fmt.Sprintf("%s is a %s command; re-run without --dry-run; it needs no --apply or --yes either", d.Name, kind))
 	}
 
 	if ce := checkProjectFlag(cmd, d, in); ce != nil {

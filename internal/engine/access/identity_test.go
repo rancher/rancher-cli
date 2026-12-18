@@ -244,15 +244,21 @@ func TestRefusalMessagesNameTheMissingRight(t *testing.T) {
 	assert.Equal(t, clierr.Rancher+" get globalroles", err.Hint)
 	require.ErrorContains(t, impersonationRefusal(sa, "c-phmj7"), "lack impersonate on serviceaccounts on the management cluster")
 
-	err = sarRefusal(user, "c-phmj7")
+	own := clierr.NewCommand("access can").Arg("get", "pods").FlagValue("--cluster", "c-phmj7")
+	ownText := "; for your own rights, run: " + clierr.Rancher + " access can 'get' 'pods' --cluster 'c-phmj7'"
+	err = sarRefusal(user, "c-phmj7", own)
 	assert.Equal(t, clierr.CodeRBAC, err.Code)
-	assert.Equal(t, "cannot ask about u-abc12 on cluster c-phmj7: you lack create subjectaccessreviews on cluster c-phmj7, or impersonate on users on the management cluster", err.Message)
+	assert.Equal(t, "cannot ask about u-abc12 on cluster c-phmj7: you lack create subjectaccessreviews on cluster c-phmj7, or impersonate on users on the management cluster; the answer cannot be computed without one of them"+ownText, err.Message)
 	assert.Equal(t, clierr.Rancher+" get globalroles", err.Hint)
-	require.ErrorContains(t, sarRefusal(sa, "c-phmj7"), "or impersonate on serviceaccounts on the management cluster")
+	require.ErrorContains(t, sarRefusal(sa, "c-phmj7", own), "or impersonate on serviceaccounts on the management cluster; the answer cannot be computed without one of them")
+	// Without a command that asks the same question about the caller, the
+	// message ends at the sentence that says the answer cannot be computed.
+	assert.Equal(t, "cannot ask about u-abc12 on cluster c-phmj7: you lack create subjectaccessreviews on cluster c-phmj7, or impersonate on users on the management cluster; the answer cannot be computed without one of them",
+		sarRefusal(user, "c-phmj7", clierr.Command{}).Message)
 	// A group has nothing to impersonate, and local never impersonates:
-	// only the review right is named.
-	assert.Equal(t, "cannot ask about eng on cluster c-phmj7: you lack create subjectaccessreviews on cluster c-phmj7", sarRefusal(group, "c-phmj7").Message)
-	assert.Equal(t, "cannot ask about u-abc12 on cluster local: you lack create subjectaccessreviews on cluster local", sarRefusal(user, engine.LocalCluster).Message)
+	// only the review right is in the message, and it is the only right that can be missing.
+	assert.Equal(t, "cannot ask about eng on cluster c-phmj7: you lack create subjectaccessreviews on cluster c-phmj7; the answer cannot be computed without it"+ownText, sarRefusal(group, "c-phmj7", own).Message)
+	assert.Equal(t, "cannot ask about u-abc12 on cluster local: you lack create subjectaccessreviews on cluster local; the answer cannot be computed without it", sarRefusal(user, engine.LocalCluster, clierr.Command{}).Message)
 
 	assert.Equal(t, "no server operation lists a group's rules; <verb> and <resource> are what to ask and <cluster> is the cluster; ask a point question with: "+
 		clierr.Rancher+" access can <verb> <resource> --cluster <cluster> --as 'github_org://eng' --type group",

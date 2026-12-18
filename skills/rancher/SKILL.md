@@ -29,13 +29,14 @@ read a topic before you work in its area.
 rancher auth status -o json
 ```
 
-Reports server, server version, `identity`/`token` metadata, and credential-store state.
-A `null` `identity` or `token` field plus a `warnings` entry is a normal degradation, not
-an error condition. If it fails with `AUTH` or `NOT_LOGGED_IN`, establish a session: the
-error's hint is the login command when the CLI knows it, and in a script you pipe an API
-token to `rancher auth login <name> --url <url> --token-stdin`. Logins, credential
-stores, the kinds of token and the login errors are in the topic `auth`;
-`CREDENTIAL_STORE_UNAVAILABLE` is in the topic `errors`.
+Reports server and version, `identity`/`token` metadata and credential-store state.
+A `null` `identity` or `token` plus `warnings` is a normal degradation, not an
+error. If it fails with `AUTH` or `NOT_LOGGED_IN`, establish a session: the error's hint
+is the login command when the CLI knows it; in a script, pipe an API token to
+`rancher auth login <name> --url <url> --token-stdin`. Without a default profile, name one:
+`--profile <name>` or `RANCHER_CLI_PROFILE`. Run `auth login <name> --default`
+only when the user asks for a default. Topic `auth`: logins, credential stores, tokens, login errors;
+`CREDENTIAL_STORE_UNAVAILABLE` is in topic `errors`.
 
 ### 2. Discover, don't guess
 

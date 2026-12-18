@@ -11,6 +11,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
+
+	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/config"
 )
 
 // lineOutcome is what one command line did: what it wrote, the exit code
@@ -169,6 +173,100 @@ func TestKnownCommandLinesKeepTheirResult(t *testing.T) {
 			}
 			assert.Empty(t, got.stderr)
 			assert.Regexp(t, row.stdout, got.stdout)
+		})
+	}
+}
+
+// TestWrongGuessesOfTheAuthCommandsPointAtTheRealOnes asserts that auth
+// list, auth ls and a top-level login are unknown commands whose message
+// says which command does the job, with a hint that shows the help of the
+// group or the command, and that the guess of another command keeps the
+// generic hint. Not parallel: the captured argv is process-wide.
+func TestWrongGuessesOfTheAuthCommandsPointAtTheRealOnes(t *testing.T) {
+	restoreRawArgv(t)
+	dir := t.TempDir()
+	t.Setenv(config.EnvConfigDir, dir)
+	t.Setenv(config.EnvProfile, "")
+	dirFragment, ok := clierr.FlagFragment("--config", config.CanonicalDir(dir))
+	require.True(t, ok)
+	for _, row := range []struct {
+		argv []string
+		want string
+		hint string
+	}{
+		{[]string{"-o", "json", "auth", "list"}, `unknown command "list"; there is no auth list command; ` + "`rancher " + dirFragment + " auth list-profiles`" + " lists the profiles", "rancher auth --help"},
+		{[]string{"-o", "json", "auth", "ls"}, `unknown command "ls"; there is no auth ls command; ` + "`rancher " + dirFragment + " auth list-profiles`" + " lists the profiles", "rancher auth --help"},
+		{[]string{"-o", "json", "login"}, `unknown command "login"; there is no login command; ` + "`rancher " + dirFragment + " auth login`" + " logs in to a Rancher server", "rancher auth login --help"},
+		{[]string{"-o", "json", "auth", "bogus"}, `unknown command "bogus"`, "rancher schema"},
+		{[]string{"-o", "json", "get", "login"}, `unknown command "login"`, "rancher schema"},
+	} {
+		t.Run(strings.Join(row.argv, " "), func(t *testing.T) {
+			stdout, stderr, code := runHelpArgvAsMain(t, row.argv...)
+			assert.Equal(t, 2, code)
+			assert.Empty(t, stdout)
+			var env errEnvelope
+			require.NoError(t, json.Unmarshal([]byte(stderr), &env), stderr)
+			assert.Equal(t, "VALIDATION", env.Data.Error.Code)
+			assert.Equal(t, row.want, env.Data.Error.Message)
+			assert.Equal(t, row.hint, env.Data.Error.Hint)
+		})
+	}
+}
+
+// TestRawArgvErrorCommandsCarryTheConfigDirectoryAndProfileOfTheRun asserts
+// that a command in the message of an unknown command or of a flag error (both
+// raised before any flag has parsed) carries the --config of the line (in each
+// spelling of the flag) or of RANCHER_CLI_CONFIG_DIR, and the --profile of the
+// line as typed; that pasting the command then opens the same directory; that
+// a blank --profile value leaves --profile out and a blank --config value is
+// read as not typed; and that RANCHER_CLI_PROFILE is not read. Not parallel:
+// the captured argv is process-wide.
+func TestRawArgvErrorCommandsCarryTheConfigDirectoryAndProfileOfTheRun(t *testing.T) {
+	restoreRawArgv(t)
+	keyring.MockInit()
+	t.Setenv(config.EnvConfigDir, "")
+	t.Setenv(config.EnvProfile, "")
+	dir := t.TempDir()
+	dirFragment, ok := clierr.FlagFragment("--config", config.CanonicalDir(dir))
+	require.True(t, ok)
+
+	listProfiles := "`rancher " + dirFragment + " auth list-profiles`"
+	login := "`rancher " + dirFragment + " auth login`"
+	projects := "`rancher " + dirFragment + " access projects`"
+	plainProjects := "`rancher access projects`"
+	profileFragment, ok := clierr.ProfileFragment("work")
+	require.True(t, ok)
+	listProfilesOfProfile := "`rancher " + dirFragment + " " + profileFragment + " auth list-profiles`"
+	projectsOfProfile := "`rancher " + dirFragment + " " + profileFragment + " access projects`"
+	for _, row := range []struct {
+		name     string
+		env      map[string]string
+		argv     []string
+		contains string
+	}{
+		{"unknown command, --config", nil, []string{"-o", "json", "--config", dir, "auth", "list"}, listProfiles},
+		{"unknown command, -c", nil, []string{"-o", "json", "-c", dir, "auth", "ls"}, listProfiles},
+		{"unknown command, --config=", nil, []string{"-o", "json", "--config=" + dir, "login"}, login},
+		{"unknown command, --config after the words", nil, []string{"-o", "json", "auth", "list", "--config", dir}, listProfiles},
+		{"flag error, -A", nil, []string{"-o", "json", "--config", dir, "get", "project", "-A"}, projects},
+		{"flag error, --all-clusters", nil, []string{"-o", "json", "--config", dir, "get", "project", "--all-clusters"}, projects},
+		{"RANCHER_CLI_CONFIG_DIR", map[string]string{config.EnvConfigDir: dir}, []string{"-o", "json", "get", "project", "-A"}, projects},
+		{"unknown command, --profile", nil, []string{"-o", "json", "--config", dir, "--profile", "work", "auth", "list"}, listProfilesOfProfile},
+		{"unknown command, --profile=", nil, []string{"-o", "json", "--config", dir, "--profile=work", "auth", "list"}, listProfilesOfProfile},
+		{"flag error, --profile", nil, []string{"-o", "json", "--config", dir, "--profile", "work", "get", "project", "-A"}, projectsOfProfile},
+		{"flag error, --profile after the words", nil, []string{"-o", "json", "--config", dir, "get", "project", "-A", "--profile", "work"}, projectsOfProfile},
+		{"RANCHER_CLI_PROFILE", map[string]string{config.EnvProfile: "work"}, []string{"-o", "json", "--config", dir, "get", "project", "-A"}, projects},
+		{"a blank --profile", nil, []string{"-o", "json", "--config", dir, "--profile", " ", "get", "project", "-A"}, projects},
+		{"a blank --config", nil, []string{"-o", "json", "--config", " ", "get", "project", "-A"}, plainProjects},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			for name, value := range row.env {
+				t.Setenv(name, value)
+			}
+			got := runLine(t, row.argv)
+			assert.Equal(t, 2, got.exit, "stderr: %s", got.stderr)
+			assert.Equal(t, "VALIDATION", got.code, "stderr: %s", got.stderr)
+			assert.Contains(t, got.message, row.contains)
 		})
 	}
 }

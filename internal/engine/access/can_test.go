@@ -238,6 +238,54 @@ func TestCanSARRefusedIsRBACRefusal(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeRBAC, ce.Code)
 	assert.Equal(t, clierr.Rancher+" get globalroles", ce.Hint)
+	require.ErrorContains(t, ce, "the answer cannot be computed without it; for your own rights, run: "+clierr.Rancher+" access can 'get' 'pods' --cluster 'c-phmj7' --namespace 'team-a'")
+}
+
+// TestOwnRightsCommandAsksTheTypedQuestion asserts that the command in the
+// refusal of a SubjectAccessReview is the typed verb and resource with the
+// flags that narrow the question and without --as, that a non-resource URL
+// has no such command, and that a value that no supported shell reads as
+// written leaves the command out. On the local cluster the command has
+// --cluster local, as it has the cluster id of any other.
+func TestOwnRightsCommandAsksTheTypedQuestion(t *testing.T) {
+	t.Parallel()
+	base := clierr.Rancher + " access can"
+	rows := []struct {
+		name    string
+		cluster string
+		in      fakeInput
+		want    string
+	}{
+		{"verb and resource", "c-1", canInput(nil, "get", "pods"), base + " 'get' 'pods' --cluster 'c-1'"},
+		{"resource with a name", "c-1", canInput(nil, "delete", "pods/web"), base + " 'delete' 'pods/web' --cluster 'c-1'"},
+		{"namespace", "c-1", canInput(map[string]string{"namespace": "team-a"}, "get", "pods"), base + " 'get' 'pods' --cluster 'c-1' --namespace 'team-a'"},
+		{"project", "c-1", canInput(map[string]string{"project": "p-cvrp4"}, "list", "pods"), base + " 'list' 'pods' --cluster 'c-1' --project 'p-cvrp4'"},
+		{"group and subresource", "c-1", canInput(map[string]string{"group": "apps", "subresource": "scale", "as": "alice", "type": "user"}, "get", "deployments"),
+			base + " 'get' 'deployments' --cluster 'c-1' --group 'apps' --subresource 'scale'"},
+		{"local cluster", engine.LocalCluster, canInput(map[string]string{"namespace": "cattle-system"}, "get", "pods"),
+			base + " 'get' 'pods' --cluster '" + engine.LocalCluster + "' --namespace 'cattle-system'"},
+		{"non-resource URL", "c-1", canInput(map[string]string{"non-resource-url": "/healthz"}, "get"), ""},
+		{"value left out", "c-1", canInput(map[string]string{"subresource": "a'b"}, "get", "pods"), clierr.LeftOutNote},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, row.want, clierr.Text(ownRightsCommand(row.in, row.cluster)))
+		})
+	}
+}
+
+// TestExplainSARRefusedGivesNoOwnRightsCommand asserts that the refusal of
+// access explain says the answer cannot be computed and gives no command.
+func TestExplainSARRefusedGivesNoOwnRightsCommand(t *testing.T) {
+	t.Parallel()
+	f := canFactory("m-54pdw", scripted{resp: http403(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"subjectaccessreviews.authorization.k8s.io is forbidden"}`)})
+	_, err := NewExplain(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a", "as": "github_org://eng"}, "get", "pods"), nil)
+	ce, ok := errors.AsType[*clierr.Error](err)
+	require.True(t, ok)
+	assert.Equal(t, clierr.CodeRBAC, ce.Code)
+	assert.True(t, strings.HasSuffix(ce.Message, "; the answer cannot be computed without it"), ce.Message)
+	assert.NotContains(t, ce.Message, "for your own rights")
 }
 
 // TestCanSingleScopeTerminalPassesThroughUnchanged asserts the refusal
@@ -444,7 +492,8 @@ func TestCanProjectSARRefusedIsRBACRefusal(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeRBAC, ce.Code)
-	assert.Equal(t, "cannot ask about u-abc12 on cluster c-phmj7: you lack create subjectaccessreviews on cluster c-phmj7, or impersonate on users on the management cluster", ce.Message)
+	assert.Equal(t, "cannot ask about u-abc12 on cluster c-phmj7: you lack create subjectaccessreviews on cluster c-phmj7, or impersonate on users on the management cluster; the answer cannot be computed without one of them; "+
+		"for your own rights, run: "+clierr.Rancher+" access can 'get' 'pods' --cluster 'c-phmj7' --project 'p-cvrp4'", ce.Message)
 	assert.Equal(t, clierr.Rancher+" get globalroles", ce.Hint)
 }
 

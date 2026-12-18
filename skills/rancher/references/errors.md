@@ -102,8 +102,9 @@
   same call. It is not retryable.
 
 - `NO_DEFAULT_PROFILE` (exit `2`): the directory has profiles and no default and
-  the run named none; pass `--profile <name>` (never run
-  `auth set-default-profile` or `auth login --default` for the user).
+  the run named none; pass `--profile <name>` or set `RANCHER_CLI_PROFILE` to
+  a name from the profiles in the message. Run `auth set-default-profile` or
+  `auth login --default` only when the user asks for a default.
 
 - `HELPER_CANNOT_STORE` (exit `2`): `auth login` signed in, the directory's
   credential helper cannot store a credential, nothing was stored and the

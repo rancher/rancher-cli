@@ -74,7 +74,7 @@ func TestPlaceholderClashFindsOneNameForTwoProfiles(t *testing.T) {
 		{"a login that shares <name> with a profile delete", "<name> stands for a name of your choice; " + login + "; or remove a profile with: rancher auth delete-profile <name>", true},
 		{"a login that shares <name> with a change of a server's CA", "<name> stands for a name of your choice; " + login + "; or change the CA of a server with: rancher auth set-server-ca <name> --cacert <file>", true},
 		{"a login with --url that shares <name> with a logout, with no explanation of <name>", login + "; or for each other kubectl login run: rancher auth logout <name>", true},
-		{"a login of a listed profile that makes it the default, with --profile", "no default profile; the profiles are prod and staging; name one with --profile <name>; or make it the default with: rancher auth set-default-profile <name>; or: rancher auth login <name> --default", false},
+		{"a login of a listed profile that makes it the default, with --profile", "no default profile; the profiles are prod and staging; name one with --profile <name> or set RANCHER_CLI_PROFILE to <name>; or make it the default with: rancher auth set-default-profile <name>; or: rancher auth login <name> --default", false},
 		{"a login alone with the explanation of <name>", "<name> stands for a name of your choice; " + login, true},
 		{"a login alone with no explanation of <name>", login, true},
 		{"a login alone with <new-name>", "<new-name> stands for a name of your choice; " + strings.ReplaceAll(login, "<name>", "<new-name>"), false},

@@ -222,7 +222,8 @@ func ErrNoServerFor(profiles, pluginLogins map[string]string, withCA map[string]
 // errNoDefaultProfile is the NO_DEFAULT_PROFILE error for a directory whose
 // profiles are profiles, sorted, and whose default is empty or names no
 // profile. Its remedies come in the order that writes nothing first:
-// --profile, then the two commands that set the default.
+// --profile or RANCHER_CLI_PROFILE, then the two commands that set the
+// default.
 func errNoDefaultProfile(profiles []string, dangling string) *clierr.Error {
 	msg := "no default profile"
 	if dangling != "" {
@@ -243,7 +244,7 @@ func errNoDefaultProfile(profiles []string, dangling string) *clierr.Error {
 		msg += "; the only profile is " + clierr.ShellQuote(profiles[0])
 		use = ""
 		if frag, ok := clierr.ProfileFragment(profiles[0]); ok {
-			use = "; name it with " + frag
+			use = "; name it with " + frag + " or set " + EnvProfile + " to " + clierr.ShellQuote(profiles[0])
 		} else if clierr.ProfileNameIsFlagSpelling(profiles[0]) {
 			use = "; --profile cannot name it, because its name is also a flag of the CLI"
 		}
@@ -251,7 +252,7 @@ func errNoDefaultProfile(profiles []string, dangling string) *clierr.Error {
 		login = clierr.NewCommand(LoginWords).Arg(profiles[0]).Flag("--default")
 	} else {
 		msg += "; the profiles are " + list
-		use = "; name one with --profile <name>"
+		use = "; name one with --profile <name> or set " + EnvProfile + " to <name>"
 		set = clierr.NewCommand("auth set-default-profile").Placeholder("<name>")
 		login = clierr.NewCommand(LoginWords).Placeholder("<name>").Flag("--default")
 	}

@@ -172,7 +172,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	}
 	if r.kind != outcomeAnswer {
 		if r.kind == outcomeTerminal && r.resp.Status == 403 && plan.Identity == IdentitySAR {
-			return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID)
+			return runtime.Result{}, sarRefusal(ResolvedSubject{Subject: plan.Subject}, clusterID, clierr.Command{})
 		}
 		return runtime.Result{}, budgetError(ctx, r.err, "the review", reviewsProgress(0, 1))
 	}

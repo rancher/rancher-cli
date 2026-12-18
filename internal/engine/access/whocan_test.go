@@ -686,7 +686,7 @@ func TestWhoCanRefusals(t *testing.T) {
 
 	f = whoCanFactory(scripted{resp: http403(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"subjectaccessreviews.authorization.k8s.io is forbidden","reason":"Forbidden","code":403}`)})
 	_, err = NewWhoCan(f, attrRootsFor(f.caller), f.caller).(runtime.ReadCommand).Execute(t.Context(), canInput(map[string]string{"namespace": "team-a"}, "get", "pods"), nil)
-	require.ErrorContains(t, err, "you lack create subjectaccessreviews")
+	require.ErrorContains(t, err, "you lack create subjectaccessreviews there; the answer cannot be computed without it")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeRBAC, ce.Code)
