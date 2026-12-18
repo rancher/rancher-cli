@@ -32,7 +32,7 @@ import (
 //     support tests are left out: their strings are fixtures and fake
 //     server replies.
 //   - README.md, COMMANDS.md, REFERENCE.md, MIGRATING.md, SURFACE.md,
-//     every file under skills/rancher/ and CREDENTIAL_HELPERS.md, one paragraph at
+//     BEHAVIOR.md, every file under skills/rancher/ and CREDENTIAL_HELPERS.md, one paragraph at
 //     a time: a run of non-blank lines outside code fences, joined with
 //     single spaces, so a phrase wrapped across two lines is found. A
 //     heading is a paragraph of its own and names the section of the lines
@@ -253,7 +253,7 @@ func TestRejectedWordingTables(t *testing.T) {
 // module root and every file of the rancher skill.
 func wordingDocs(t *testing.T) []string {
 	t.Helper()
-	docs := []string{"README.md", "COMMANDS.md", "REFERENCE.md", "MIGRATING.md", "SURFACE.md"}
+	docs := []string{"README.md", "COMMANDS.md", "REFERENCE.md", "MIGRATING.md", "SURFACE.md", "BEHAVIOR.md"}
 	docs = append(docs, skillFiles(t)...)
 	return append(docs, "CREDENTIAL_HELPERS.md")
 }

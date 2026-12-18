@@ -56,8 +56,8 @@ var configEditDocumentAllowed = map[string]requestAllowance{
 }
 
 // removalDocuments lists the documents the scan reads: REFERENCE.md,
-// COMMANDS.md, README.md, MIGRATING.md, ARCHITECTURE.md, SURFACE.md and every
-// topic file of the skill.
+// COMMANDS.md, README.md, MIGRATING.md, ARCHITECTURE.md, SURFACE.md,
+// BEHAVIOR.md and every topic file of the skill.
 func removalDocuments(t *testing.T) []string {
 	t.Helper()
 	files, err := repositoryFiles()
@@ -66,7 +66,7 @@ func removalDocuments(t *testing.T) []string {
 	for _, path := range files {
 		switch {
 		case path == "REFERENCE.md", path == "COMMANDS.md", path == "README.md",
-			path == "MIGRATING.md", path == "ARCHITECTURE.md", path == "SURFACE.md", strings.HasPrefix(path, skillDirectory+"references/"):
+			path == "MIGRATING.md", path == "ARCHITECTURE.md", path == "SURFACE.md", path == "BEHAVIOR.md", strings.HasPrefix(path, skillDirectory+"references/"):
 			out = append(out, path)
 		}
 	}

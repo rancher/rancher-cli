@@ -164,6 +164,14 @@ Gotchas:
   test names it. The tests in `internal/cli/surfaceconventions_test.go` each
   have an allowlist: a row, with a reason, for each flag, argument or command
   that does not follow the rule.
+- **The behavior follows BEHAVIOR.md.** A new or changed command follows the
+  rules in [`BEHAVIOR.md`](BEHAVIOR.md) for what it does and returns; if it
+  cannot, the same commit changes the rule, its test and every command the rule
+  covers. Every rule has the tests that check it and the allowlists that those
+  tests read: a row, with a reason, for each command or call that does not
+  follow the rule. `TestBehaviorRulesHaveTestsThatExist` checks that each test
+  and allowlist of a rule exists, and that each allowlist that a test of the
+  rule reads and that has the words of an allowlist in its name is on the rule.
 - **One safety pipeline for every mutation.** Server-side dry-run → an `Effect` →
   explicit gates (`--apply`, `--yes` for destructive, `--allow-deprecated`) →
   execute. An update is bound to its preview by the resourceVersion of the

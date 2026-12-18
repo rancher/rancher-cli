@@ -386,6 +386,10 @@ type scrubFake struct {
 	// noClusters makes resolving a cluster typed as one of its names return
 	// NOT_FOUND.
 	noClusters map[string]bool
+	// existsOnCreate makes every Create of the row's kind with a name, dry-run
+	// creates included, return the 409 AlreadyExists that the API server
+	// returns for a name in use.
+	existsOnCreate bool
 }
 
 // scrubRequest is one request the fake received: the verb, the resource,
@@ -602,6 +606,9 @@ func (f *scrubFake) List(_ context.Context, gvr schema.GroupVersionResource, ns,
 
 func (f *scrubFake) Create(_ context.Context, gvr schema.GroupVersionResource, ns string, obj *unstructured.Unstructured, _ bool) (*unstructured.Unstructured, error) {
 	f.record(&f.writes, "create", gvr, ns, obj.GetName())
+	if f.existsOnCreate && f.isKind(gvr) && obj.GetName() != "" {
+		return nil, scrubAlreadyExists(gvr, obj.GetName())
+	}
 	out := obj.DeepCopy()
 	if out.GetName() == "" {
 		if gn := out.GetGenerateName(); gn != "" {

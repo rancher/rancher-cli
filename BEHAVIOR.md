@@ -1,0 +1,261 @@
+# Behavior conventions
+
+The conventions that every command of `rancher` follows: what each command of a class does and returns in one situation.
+[`SURFACE.md`](SURFACE.md) covers commands, flags and arguments; this file covers what happens when a command runs. A
+new or changed command follows these rules; if it cannot, the same commit changes the rule, its test and every command
+that the rule covers.
+
+A rule is worded for every case of its class, and says only what its tests assert. Its tests run commands against test
+servers, or read the source of the CLI and fail on code that would break the rule. Each rule has one or more
+`Checked by:` lines, each with its tests and the file that declares them. It also has `Exceptions:` lines: either
+`Exceptions: none.` or the allowlists of its tests, each with the file that declares it. An allowlist has one row,
+with its reason, for each command or call that does not follow the rule today. A rule has no `Not checked yet:` line,
+because a rule comes with the test that checks it.
+
+`TestBehaviorRulesHaveTestsThatExist` in `test/conformance/behaviorrules_test.go` checks these lines. It also reads
+each test of a rule, and the functions of its package that the test calls, and fails on a variable or constant that
+looks like an allowlist (its name has a word that `behaviorExceptionWord` matches) and that is neither on an
+`Exceptions:` line of the rule nor in `behaviorNotAllowlists`, which gives each name its reason. It also fails on a
+name on an `Exceptions:` line that no test of the rule reads. It cannot see an exception that a test writes inline, an
+allowlist whose name has none of those words, one that a test reads from another package, or one that a test reads
+only through a method. A name on an `Exceptions:` line passes when a test of the rule reads it, whether or not it is
+an allowlist.
+
+## Terms
+
+- Error code and exit code: the `code` of the error in the envelope and the exit code of the process, as the error
+  code table of REFERENCE.md lists them (`CONFLICT` exits 5, `NOT_FOUND` 4, `RBAC` 6, `VALIDATION` 2).
+- Mutating command: a command whose command type in the schema manifest (`rancher schema --all -o json`) is
+  `mutating`.
+- Dry-run preview (the rules say "the preview"): what a mutating command prints with `--dry-run`; its `Effect` is in the
+  envelope with `-o json` and `-o yaml`.
+- Gate flags: `--apply`, `--yes` and `--allow-deprecated`, listed per command in the `gates` of the schema manifest.
+- Create command: a command whose name starts with `create `, and every other mutating command whose preview creates
+  an object (for example `grant`); the test of rule 3 finds them.
+- Delete command: a command whose name starts with `delete `. Other commands that delete objects (for example
+  `revoke` or `app uninstall`) are not delete commands in these rules.
+
+## 1. The preview lists the gate flags
+
+With `--dry-run`, every mutating command that reaches its preview lists the gate flags that its change needs:
+`--apply` first, `--yes` when the change is destructive, `--allow-deprecated` when the command is deprecated, in
+the order of the schema manifest. The last line of the text preview lists them, and so does `gates` in the `Effect` of
+the json preview. A command whose every test row is refused before the preview reaches no preview and is not checked;
+the test fails when the number of those commands changes.
+
+Checked by: `TestEveryMutatingCommandPreviewNamesItsGates` (internal/cli/previewgates_conformance_test.go)
+
+Exceptions: `refusalOnlyCommandCount` (internal/cli/previewgates_conformance_test.go)
+
+## 2. The preview says where it comes from
+
+With `--dry-run`, the `Effect` of every mutating command that reaches one says `previewSource: serverDryRun`, except a
+command in `serverReadsCommands` or a row in `serverReadsRows`, which say `previewSource: serverReads`. An update or a
+delete whose `Effect` says `conflictDetection: true` has a `resourceVersion`, and one with a `uid` says
+`conflictDetection: false`. A command whose every test row is refused before the preview is not checked.
+
+Checked by: `TestEveryMutatingCommandNamesItsPreviewSource` (internal/cli/previewsource_conformance_test.go)
+
+Exceptions: `serverReadsCommands`, `serverReadsRows` (internal/cli/previewsource_conformance_test.go)
+
+Exceptions: `deleteNeedsGet` (internal/cli/deletecannotget_conformance_test.go)
+
+Exceptions: `dedicatedDeletes` (internal/cli/deletewait_conformance_test.go)
+
+## 3. A create of an object that exists ends with CONFLICT
+
+A create command whose object already exists on the server ends with `CONFLICT` (exit 5) and sends no create of that
+object after the one that was refused. It ends with `CONFLICT` whether a read that the command makes or the
+server-side dry-run create refuses the name. The test makes the server refuse every create of the object's kind that
+has a name, dry-run creates included, with the 409 AlreadyExists of a Kubernetes API server. For `app install`,
+`extension install` and `grant`, which read before they create, it sets up what the command reads: a deployed release,
+a deployed App and a GlobalRoleBinding of the subject to the role. `extension add-repository` reads the ClusterRepos
+before it creates and is tested with the refused create only. `grant` is tested only with a global role; its cluster
+and project scopes are not run. `create user` is not run with a `username` that is in use. The commands in
+`createsWithoutAnExistingName` do not follow the rule today: the server generates the name of the object, the object
+has no name, or, for `create cloud-credential`, the command refuses a display name that is in use, with `VALIDATION`
+(exit 2). Each row has the ending that the command has today and its reason, and the test asserts that ending.
+
+The one exception to the rule: a create that writes several objects and that stopped part way continues, when it is
+run again, with the objects that its first run created, once it has checked the creator and the uid of each. Run again
+after it completed, it ends with `CONFLICT`. Each such command has a row in `createsThatContinueAnInterruptedRun` with
+the test that asserts the continuation.
+
+Checked by: `TestEveryCreateRefusesAnExistingName` (internal/cli/objectexists_conformance_test.go)
+
+Exceptions: `createsWithoutAnExistingName`, `createsThatContinueAnInterruptedRun` (internal/cli/objectexists_conformance_test.go)
+
+## 4. A delete command of an object that does not exist ends with NOT_FOUND
+
+A delete command whose object does not exist ends with `NOT_FOUND` (exit 4) and sends no write to an object of that
+kind.
+
+Checked by: `TestEveryDeleteOfAMissingObjectIsNotFound` (internal/cli/objectexists_conformance_test.go)
+
+Exceptions: `deletesWithoutAMissingObject` (internal/cli/objectexists_conformance_test.go)
+
+## 5. A refused read before a write ends with RBAC
+
+With `--dry-run`, a command whose run stops at a GET that the Kubernetes authorizer refuses (HTTP 403), and that sends
+no write, ends with `RBAC` (exit 6) and a hint for `get` on the resource of the first refused GET; the commands in
+`dedicatedReadsBeforeWrite` have the hint that is written there. A command listed there that a refused GET does not
+stop fails the test. `cluster upgrade` and `cluster set-upgrade-strategy` of an imported cluster, which read the
+management Cluster through the Steve API, end with `RBAC` when that read is refused, have a message that says which
+read was refused, give `rancher access clusters` as the hint and send no write, not even a server-side dry-run. Delete
+commands, the rows refused before the preview and the commands in `readsNotRunHere` are not run; rule 6 covers
+deletes.
+
+Checked by: `TestEveryCommandThatReadsBeforeItWritesNamesTheMissingVerb`, `TestACommandThatReadsThroughSteveBeforeItWritesNamesTheRead` (internal/cli/readbeforewrite_conformance_test.go)
+
+Exceptions: `readsNotRunHere` (internal/cli/readbeforewrite_conformance_test.go)
+
+## 6. A delete of an object that the caller cannot get is bound by its uid
+
+When the Kubernetes authorizer refuses the caller `get` on the object (HTTP 403), a delete command sends a dry-run
+delete with no precondition, then the delete with the uid from the dry-run response as its precondition. Its `Effect`
+has `uid`, no `resourceVersion`, `conflictDetection: false` and a warning; its result says `deletion started` and that
+the command did not wait. After a 403 that is not the authorizer's refusal of `get`, a refused dry-run delete or a
+dry-run response with no uid, the command sends no delete. The commands in `deleteNeedsGet` return the refusal with
+the hint for the missing verb and send no delete. The cluster client refuses a delete that is not a server-side
+dry-run and has no precondition, before any request, and only the functions in `uidDeleteCallers` call the delete with
+a uid precondition.
+
+Checked by: `TestEveryDeleteDeletesAnObjectTheCallerCannotGet`, `TestADeleteOfAnObjectTheCallerCannotGetWhenARequestFails` (internal/cli/deletecannotget_conformance_test.go)
+
+Checked by: `TestEveryDeleteIsBoundByAPrecondition` (internal/client/provider/deleteprecondition_guard_test.go)
+
+Checked by: `TestTheUIDPreconditionIsChosenOnlyByTheAuthorizersRefusal` (test/conformance/deletesenders_test.go)
+
+Exceptions: `deleteNeedsGet` (internal/cli/deletecannotget_conformance_test.go)
+
+Exceptions: `dedicatedDeletes` (internal/cli/deletewait_conformance_test.go)
+
+Exceptions: `uidDeleteCallers` (test/conformance/deletesenders_test.go)
+
+## 7. A delete command waits until the object is gone
+
+After its delete, a delete command reads the object until the response is `NOT_FOUND` or, when the object had a uid,
+until an object of that name has a different uid from the one the command read before the delete. With `--wait=false`
+it sends nothing after the delete. A timeout, an interrupt, or an authentication or certificate failure during the
+wait ends with an error whose details say `committed: true`. After a timeout, `recovery` in the details is a get
+command that reads the object. After an authentication or certificate failure, `recovery` starts with `rancher get`. A
+refused read (a 403 with an empty body) ends the wait with a warning. `delete management-token` of the token that the
+command uses, when Rancher marks it as derived (`isDerived` is true), does not wait and says that the deletion
+started; so does the delete of an object that the caller cannot get (rule 6). Every call of `Delete` or
+`DeleteWithUID` with six arguments, whose last argument is not the literal `true`, in a non-test file under
+`internal/engine`, is in a function that waits for what it deleted, except the functions in `deleteCallsWithoutWait`.
+
+The rule also has a `Checked by:` line with `TestCloudCredentialDeleteWait`
+(internal/engine/provisioning/cloudcreddelete_test.go), which asserts the wait of `delete cloud-credential`, the one
+delete command in `dedicatedDeletes`.
+
+Checked by: `TestEveryDeleteWaitsUntilTheObjectIsGone`, `TestDeleteOfTheCommandsOwnTokenDoesNotWait` (internal/cli/deletewait_conformance_test.go)
+
+Checked by: `TestEveryDeleteUnderTheEngineWaitsOrIsListed` (test/conformance/deletewaitcalls_test.go)
+
+Checked by: `TestCloudCredentialDeleteWait` (internal/engine/provisioning/cloudcreddelete_test.go)
+
+Exceptions: `dedicatedDeletes` (internal/cli/deletewait_conformance_test.go)
+
+Exceptions: `deleteCallsWithoutWait` (test/conformance/deletewaitcalls_test.go)
+
+## 8. A delete through the cluster client asks for background propagation
+
+Every delete that the cluster client sends sets `propagationPolicy: Background`. Every other DELETE in the source of
+the CLI is in `deletePropagationAllowlist` with its reason.
+
+Checked by: `TestEveryClusterClientDeleteSendsTheBackgroundPropagationPolicy` (internal/client/provider/deletepropagation_test.go)
+
+Checked by: `TestEveryDeleteSendsTheBackgroundPropagationPolicyOrIsListed` (test/conformance/deletepropagation_test.go)
+
+Exceptions: `deletePropagationAllowlist` (test/conformance/deletepropagation_test.go)
+
+## 9. Every Kubernetes write sets the field manager
+
+`kube.NewWriteRequest` adds the field manager `cli.rancher.io` to a write request. Every other request with a write
+method in the source of the CLI is in `fieldManagerRequestAllowlist`, and each of those is a request to something that
+is not a Kubernetes API (a Rancher login or logout, Norman, Vault, telemetry) or the builder itself. Every create,
+update, patch and apply options value in the source sets `kube.FieldManager`. No production file imports the client
+packages that send no field manager (controller-runtime, except `pkg/envtest` imported from `internal/envtestlog`, and
+the client-go packages `tools/record`, `tools/events` and `tools/leaderelection`).
+
+Checked by: `TestFieldManagerIsTheCLIDomain`, `TestNewWriteRequestAddsTheFieldManager` (internal/client/kube/fieldmanager_test.go)
+
+Checked by: `TestEveryKubernetesWriteRequestGoesThroughTheOneBuilder`, `TestEveryWriteOptionNamesTheFieldManager`, `TestNoKubernetesClientThatSendsNoFieldManagerIsImported` (test/conformance/fieldmanager_test.go)
+
+Exceptions: `fieldManagerRequestAllowlist` (test/conformance/fieldmanager_test.go)
+
+## 10. A get of several names fails as a whole
+
+SURFACE.md rule 21 states what a get of several names returns when a name does not exist and when the read of a name
+fails for another reason. Every get that takes several names follows it, and the tests of this rule check it for each
+such get: a missing name ends the get with `NOT_FOUND` (exit 4), and a refused read ends it with `RBAC` (exit 6), with
+no name read after the refused one, whether a name that does not exist comes before it or after it. A `--cluster` that
+no cluster has ends the get with the error of a get of one name, and no name is read. Each get that the kind table
+does not generate and that takes a name reads every name and returns the objects in the order typed.
+
+Checked by: `TestGetSeveralNamesFailsWhenANameIsMissing`, `TestGetSeveralNamesARefusalIsTheOnlyErrorShown`, `TestGetSeveralNamesAFailureOfRoutingIsTheOnlyErrorShown`, `TestDedicatedGetsReadEveryName` (internal/cli/getseveralnames_conformance_test.go)
+
+Exceptions: `getUnrowedCommands` (internal/cli/getscrub_conformance_test.go)
+
+## 11. Output does not show a value that the kind hides
+
+The output of every get of the kind table with `-o json`, `-o yaml`, `-o name` and a template that prints the whole
+object does not show a value that the redaction of the kind hides; a get of the `secret` kind shows its `data` and
+`stringData`. No column of a kind reads a path that its redaction hides. The json and yaml result of every mutating
+command run with `--apply` does not show a value that the redaction hides, except the one secret that a row of the
+class `classOnce` shows once on purpose (the token of `create token`, the kubeconfig of `create kubeconfig`, the
+client secret of `create oidc-client`, `oidc-client add-secret` and `oidc-client rotate-secret`).
+
+Checked by: `TestGetOutputHidesWhatThePreviewHides`, `TestNoColumnShowsAValueAReadHides` (internal/cli/getscrub_conformance_test.go)
+
+Checked by: `TestApplyResultHidesWhatThePreviewHides` (internal/cli/resultscrub_conformance_test.go)
+
+Exceptions: `getShownAllowlist`, `getUnrowedCommands`, `getColumnCountAllowlist` (internal/cli/getscrub_conformance_test.go)
+
+Exceptions: `classOnce` (internal/cli/resultscrub_conformance_test.go)
+
+## 12. An error with candidates is built with them
+
+In the source of the CLI, an `AMBIGUOUS_SELECTION` error is built with its candidates. A list of candidates in an
+error is either complete or cut to `clierr.CandidateLimit` with the size of the full list recorded, and a `NOT_FOUND`
+error with candidates has a cut list.
+
+Checked by: `TestAmbiguousSelectionCarriesCandidates` (test/conformance/ambiguousselection_test.go)
+
+Checked by: `TestNoCutCandidateListWithoutItsTotal`, `TestNotFoundCandidatesAreCut` (test/conformance/cutcandidates_test.go)
+
+Exceptions: `ambiguousSelectionAllowlist` (test/conformance/ambiguousselection_test.go)
+
+Exceptions: `uncutCandidateAllowlist` (test/conformance/cutcandidates_test.go)
+
+## 13. A hint has at most one command, and a command in a hint or a message matches the schema manifest
+
+The text of a hint in the source of the CLI has no `run:`, no ` OR `, no part in square brackets, no placeholder in
+angle brackets and at most one `rancher` command. A `rancher` command that the source builds with `clierr.Rancher` for
+a hint or a message is a command of the schema manifest with flags of that command and its required flags and
+arguments; a mutating one has `--dry-run` and none of its gate flags; text follows the command only after a semicolon,
+a line break or a closing backtick or single quote.
+
+Checked by: `TestHintGrammarConformance` (test/conformance/hint_grammar_test.go)
+
+Checked by: `TestEveryMutatingRemedyCarriesDryRun`, `TestEveryRemedyCommandMatchesTheCommandSchema`, `TestEveryRemedyCommandEndsItsSentence` (test/conformance/remedypaste_test.go)
+
+Exceptions: `pasteGatedList`, `pasteUnresolvedList`, `pasteLocalTextExceptions` (test/conformance/remedypaste_test.go)
+
+## 14. Text from the server does not drive the terminal
+
+Each planted control, escape, format or separator character of `terminalSequences` in text from the server reaches the
+terminal as follows: a text print and a notice remove it, and a table cell, a name, a candidate, a details value, a
+warning, the summary line and a prompt label show it as an escape. json, a template, logs and raw bytes keep the text
+as the server sent it; yaml keeps it too, except that it writes DEL, U+0080 to U+009F, U+FFFE and U+FFFF as escapes.
+Each writer in the five writer lists of `test/conformance/outputwrites_test.go` has a reason that starts with
+`filtered:`, `raw:` or `no text:`. A `filtered:` writer has rows of `TestServerTextCannotDriveTheTerminal` that run
+it, a `no text:` writer has none and a `raw:` writer may have some; a row that no reason names, and a `filtered:`
+writer with no row, both fail.
+
+Checked by: `TestServerTextCannotDriveTheTerminal` (test/conformance/terminaltext_test.go)
+
+Checked by: `TestEveryListedWriterNamesItsTerminalTextRows` (test/conformance/outputwrites_test.go)
+
+Exceptions: none.
