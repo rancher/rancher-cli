@@ -25,6 +25,7 @@ const (
 	evKinds        = "internal/engine/kinds"
 	evFixturesDir  = "test/conformance/testdata/exactvalue"
 	evBuilderFile  = "internal/clierr/command.go"
+	evLinesFile    = "internal/clierr/lines.go"
 	evTypedLineUse = "internal/cli/linerefusal.go"
 )
 
@@ -552,17 +553,18 @@ var (
 )
 
 const (
-	evText        = "internal/clierr.Text"
-	evShellQuote  = "internal/clierr.ShellQuote"
-	evMarkRemedy  = "internal/clierr.MarkRemedy"
-	evDirFree     = "internal/clierr.DirectoryFree"
-	evRancherVar  = "internal/clierr.Rancher"
-	evMarkerVar   = "internal/clierr.RemedyMarker"
-	evKindWord    = "internal/engine/kinds.Kind.Word"
-	evKindAlias   = "internal/engine/kinds.Kind.AliasWord"
-	evNewCommand  = "internal/clierr.NewCommand"
-	evFileCommand = "internal/clierr.FileCommand"
-	evFileCmdIn   = "internal/clierr.FileCommandIn"
+	evText         = "internal/clierr.Text"
+	evHeadAndSteps = "internal/clierr.HeadAndSteps"
+	evShellQuote   = "internal/clierr.ShellQuote"
+	evMarkRemedy   = "internal/clierr.MarkRemedy"
+	evDirFree      = "internal/clierr.DirectoryFree"
+	evRancherVar   = "internal/clierr.Rancher"
+	evMarkerVar    = "internal/clierr.RemedyMarker"
+	evKindWord     = "internal/engine/kinds.Kind.Word"
+	evKindAlias    = "internal/engine/kinds.Kind.AliasWord"
+	evNewCommand   = "internal/clierr.NewCommand"
+	evFileCommand  = "internal/clierr.FileCommand"
+	evFileCmdIn    = "internal/clierr.FileCommandIn"
 )
 
 // evShellQuoteArgs are the spellings of the positional quoting helper, before
@@ -746,7 +748,7 @@ func (p *evProgram) kindOf(f *evFile, e ast.Expr, depth int) (evKind, bool) {
 			return evBuilder, true
 		case evFragmentFuncs[key]:
 			return evFragment, true
-		case key == evText:
+		case key == evText || key == evHeadAndSteps:
 			return evTextCall, false
 		case key == evMarkRemedy:
 			return evRancher, true

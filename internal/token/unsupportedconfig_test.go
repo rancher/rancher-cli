@@ -168,7 +168,7 @@ func TestAnUnsupportedAuthConfigWithNoIDIsNamedByItsProviderName(t *testing.T) {
 	_, err := loginAndGenerateCred(t.Context(), srv.Client(), &loginInput{caFlag: "--cacert", server: srv.URL, authProvider: "githubProvider"}, noTerminal())
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "got %v", err)
-	assert.True(t, strings.HasPrefix(ce.Message, "--auth-provider githubProvider names an auth config this CLI cannot sign in with: github (githubProvider); "), ce.Message)
+	assert.True(t, strings.HasPrefix(oneLine(ce.Message), "--auth-provider githubProvider names an auth config this CLI cannot sign in with: github (githubProvider); "), ce.Message)
 }
 
 // execRefusal runs the exec plugin for c against x and returns the refusal,
@@ -253,7 +253,7 @@ func TestTheExecPluginRefusesAnUnsupportedAuthConfigInEveryForm(t *testing.T) {
 				t.Run(tc.name+", token reuse "+map[bool]string{false: "off", true: "on"}[reuse]+", --no-input "+map[bool]string{false: "off", true: "on"}[noInput], func(t *testing.T) {
 					tc.call.noInput = noInput
 					ce := execRefusal(t, x, tc.call)
-					assert.True(t, strings.HasPrefix(ce.Message, "--auth-provider "+tc.call.authConfig+" names an auth config this CLI cannot sign in with: github (githubProvider); "), ce.Message)
+					assert.True(t, strings.HasPrefix(oneLine(ce.Message), "--auth-provider "+tc.call.authConfig+" names an auth config this CLI cannot sign in with: github (githubProvider); "), ce.Message)
 					assert.Equal(t, login, ce.Hint)
 					assert.NotContains(t, ce.Message, "kubectl", "a terminal does not make the auth config usable")
 				})
@@ -261,7 +261,7 @@ func TestTheExecPluginRefusesAnUnsupportedAuthConfigInEveryForm(t *testing.T) {
 			t.Run("an unnamed call, token reuse "+map[bool]string{false: "off", true: "on"}[reuse], func(t *testing.T) {
 				ce := execRefusal(t, x, authCall{cluster: "c-test", authConfig: "github", noInput: noInput})
 				assert.Empty(t, ce.Hint, "the login names an entry of the operator's choice")
-				assert.True(t, strings.HasSuffix(ce.Message, unnamed), ce.Message)
+				assert.True(t, strings.HasSuffix(oneLine(ce.Message), unnamed), ce.Message)
 			})
 		}
 	}
@@ -272,7 +272,7 @@ func TestTheExecPluginRefusesAnUnsupportedAuthConfigInEveryForm(t *testing.T) {
 			x := newOwnerFixture(t, reuse, testrancher.Options{ExtraProviders: []string{"githubProvider"}})
 			ce := execRefusal(t, x, authCall{cluster: "c-test", name: "n", authConfig: "github", cacert: pemCA, noInput: true})
 			assert.Empty(t, ce.Hint, "the login needs the CA from a file, which no hint can name")
-			assert.True(t, strings.HasSuffix(ce.Message, "; this exec block carries the CA inline and --cacert needs a file; "+config.CAFileMeaning+"; "+
+			assert.True(t, strings.HasSuffix(oneLine(ce.Message), "; this exec block carries the CA inline and --cacert needs a file; "+config.CAFileMeaning+"; "+
 				"to log in with an API token, pipe it to: "+clierr.RancherOwnProfile+" auth login 'n' --url '"+x.serverID()+"' --cacert <file> --token-stdin"), "token reuse %t: %s", reuse, ce.Message)
 			assert.NotContains(t, ce.Message, "-----BEGIN", "token reuse %t", reuse)
 		}
@@ -290,7 +290,7 @@ func TestTheExecPluginRefusesAnUnsupportedAuthConfigInEveryForm(t *testing.T) {
 		assert.Equal(t, clierr.CodeCapabilityUnsupported, ce.Code)
 		assert.Equal(t, 11, ce.ExitCode())
 		assert.Empty(t, ce.Hint, "the shim's slot is no name auth login accepts")
-		assert.True(t, strings.HasSuffix(ce.Message,
+		assert.True(t, strings.HasSuffix(oneLine(ce.Message),
 			"; <new-name> stands for a name of your choice; to log in with an API token, pipe it to: "+clierr.RancherOwnProfile+" auth login <new-name> --url '"+config.CanonicalServerIdentity(srv.URL)+"' --token-stdin"), ce.Message)
 	})
 }

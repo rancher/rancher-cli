@@ -462,7 +462,7 @@ func assertFirstRemedy(t *testing.T, text, first string) {
 // decodeEnvelope renders ce as the envelope's error object and decodes it.
 func decodeEnvelope(t *testing.T, ce *clierr.Error) (code, message, hint string) {
 	t.Helper()
-	raw, err := json.Marshal(ce)
+	raw, err := json.Marshal(ce.WithMessage(clierr.FlattenBreak(ce.Message)))
 	require.NoError(t, err)
 	var env struct {
 		Code    string `json:"code"`
@@ -473,13 +473,24 @@ func decodeEnvelope(t *testing.T, ce *clierr.Error) (code, message, hint string)
 	return env.Code, clierr.ExpandRemedies(env.Message, ""), clierr.ExpandRemedies(env.Hint, "")
 }
 
-// TestEveryPluginRefusalPutsItsWayInsideKubectlFirst asserts, for each error
-// site of auth get-token and token that a way inside kubectl or the
-// kubeconfig answers, the class and the first remedy decoded from the
-// envelope; the sites no such way answers carry class "none" and a row of the
-// allowlist; the sites reachable only after a login stored with auth login
-// carry that class.
-func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
+// pluginRefusalRow is one error site of auth get-token and token with the
+// class and the first remedy its text must carry.
+type pluginRefusalRow struct {
+	name  string
+	err   error
+	code  string
+	class clierr.Class
+	// first is the way inside kubectl the text says before any rancher
+	// command; "" for a class that has none.
+	first string
+	// says are further words the text must hold.
+	says []string
+}
+
+// pluginRefusalRows are the error sites of auth get-token and token that the
+// tests of the plugin's refusals walk.
+func pluginRefusalRows(t *testing.T) []pluginRefusalRow {
+	t.Helper()
 	const (
 		serverURL = "https://r.example.com"
 		user      = "u-abc12"
@@ -516,18 +527,7 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 	unrecordable := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}, UserID: user, AuthConfig: strings.Repeat("c", 300)}
 	unrecordableGone := &freshToken{create: unrecordable, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultRevoked} }}
 
-	type row struct {
-		name  string
-		err   error
-		code  string
-		class clierr.Class
-		// first is the way inside kubectl the text says before any rancher
-		// command; "" for a class that has none.
-		first string
-		// says are further words the text must hold.
-		says []string
-	}
-	rows := []row{
+	rows := []pluginRefusalRow{
 		{name: "no terminal, the legacy form", err: noTerminalRow(needs, noTerminalCall{name: config.LegacyCachePrefix + "alice", shim: true}),
 			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "run kubectl once in a terminal and sign in"},
 		{name: "no terminal, a --name", err: noTerminalRow(needs, noTerminalCall{name: "prod-c-1"}),
@@ -613,7 +613,17 @@ func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
 			err:  userCheck{userID: user, authConfig: "corp-ldap", clusterID: clusterID}.refuseOtherAuthConfig(t.Context(), &config.Config{}, unrecordable, unrecordableGone, storedCredential{name: "prod"}),
 			code: clierr.CodeAuth, class: clierr.ClassFixInKubeconfig, first: "leave --auth-provider out of the exec block"},
 	}
-	for _, tc := range rows {
+	return rows
+}
+
+// TestEveryPluginRefusalPutsItsWayInsideKubectlFirst asserts, for each error
+// site of auth get-token and token that a way inside kubectl or the
+// kubeconfig answers, the class and the first remedy decoded from the
+// envelope; the sites no such way answers carry class "none" and a row of the
+// allowlist; the sites reachable only after a login stored with auth login
+// carry that class.
+func TestEveryPluginRefusalPutsItsWayInsideKubectlFirst(t *testing.T) {
+	for _, tc := range pluginRefusalRows(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := classifyPluginError(tc.err)
 			ce, ok := errors.AsType[*clierr.Error](err)

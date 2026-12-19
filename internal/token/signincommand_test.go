@@ -449,7 +449,7 @@ func TestExecPluginSignInWithoutATerminalRefusesBeforeAnyToken(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.True(t, strings.HasPrefix(ce.Message, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in; the token it keeps lasts until it expires; or to log in without a terminal, pipe an API token to: "), ce.Message)
+	assert.True(t, strings.HasPrefix(oneLine(ce.Message), "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in; the token it keeps lasts until it expires; or to log in without a terminal, pipe an API token to: "), ce.Message)
 	assert.Nil(t, ce.Details)
 	assert.Zero(t, x.f.LoginCount())
 	assert.Zero(t, x.f.TokenCount())

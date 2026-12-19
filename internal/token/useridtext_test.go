@@ -97,7 +97,7 @@ func textOfEnvelope(t *testing.T, st sourceText) (hidden, all []string, exact []
 	t.Helper()
 	var env *output.Envelope
 	if st.err != nil {
-		env = output.ErrorEnvelope(st.err)
+		env = output.ErrorEnvelope(st.err.WithMessage(clierr.FlattenBreak(st.err.Message)))
 	} else {
 		env = output.NewEnvelope("Result", map[string]any{})
 		env.Warnings = []string{st.warning}

@@ -5833,9 +5833,11 @@ A sign-in in a terminal is kept as for a call with a cluster: as a kubectl
 login with token reuse on, else the token until it expires. `--cluster` is
 required without `--user-id`.
 
-Without a terminal, the plugin's error says first what to do in kubectl or the
-kubeconfig: run kubectl once in a terminal and sign in, as that user when the
-call names one.
+Without a terminal, the plugin's error prints what failed on its first line and
+each remedy on a line of its own; with `-o json` the message is the same text on
+one line, with its lines joined by `; `. The first remedy is what to
+do in kubectl or the kubeconfig: run kubectl once in a terminal and sign in, as
+that user when the call names one.
 The sign-in is kept as a kubectl login with token reuse on, and lasts
 until the cached token expires when token reuse is off. For an exec block with
 neither `--name` nor `--user-id` the first remedy is to add one of them to the
@@ -5847,7 +5849,12 @@ no terminal follow:
 - for an exec block whose `--name` stands for a kubectl login, which `auth
   login` refuses, the login of a new profile and the kubeconfig written again
   from it;
-- the kubeconfig written again from a profile that has a login.
+- when the config directory has a profile at the call's server, the kubeconfig
+  written again from a profile that has a login: the command names the profile
+  when there is one, and has the placeholder `<name>` after a line that lists
+  the profiles at that server when there are several. When the one profile has a
+  name that cannot be written in a command, a line says that a command is left
+  out instead.
 
 Every error of `auth get-token` and `token` follows one rule. A refusal
 that a change in kubectl or the kubeconfig answers says that first and may name

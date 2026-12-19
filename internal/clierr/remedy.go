@@ -109,31 +109,63 @@ func ExpandRemediesProfile(s, dir, profile string) string {
 // holds it). The clause starts at the last "; " or " (" outside quotes after
 // the last remedy kept, so a value in that remedy that holds one is never cut;
 // with none, it starts right after that remedy's last flag, value or placeholder.
+// A text with lines is cut one line at a time: a line with such a remedy loses
+// the text from its clause to its end, the lines after it stay, and the note
+// is the last line.
 func ExpandRemediesLeavingProfile(s, dir, note string) string {
-	pieces, openers := SplitRemedies(s)
+	if !strings.Contains(s, Rancher) {
+		return ExpandRemediesProfile(s, dir, "")
+	}
+	head, steps := SplitSteps(s)
+	lines := make([]string, 0, 1+len(steps))
+	removed := false
+	for _, line := range append([]string{head}, steps...) {
+		kept, left := leaveRemediesInLine(line, dir)
+		removed = removed || left
+		if kept != "" {
+			lines = append(lines, kept)
+		}
+	}
+	text := strings.Join(lines, LineBreak)
+	if len(steps) > 0 {
+		return AddNoteLine(s, text, note)
+	}
+	if !removed {
+		return text
+	}
+	return AddNote(text, note)
+}
+
+// leaveRemediesInLine is line, one line of a text, with the commands that open
+// with RancherOwnProfile written with dir and the text from the clause of the
+// first command that opens with Rancher on left out; left is true when that
+// text was cut. A line that has no such command comes back with its commands
+// written.
+func leaveRemediesInLine(line, dir string) (kept string, left bool) {
+	pieces, openers := SplitRemedies(line)
 	first := slices.Index(openers, Rancher)
 	if first < 0 {
-		return ExpandRemediesProfile(s, dir, "")
+		return ExpandRemediesProfile(line, dir, ""), false
 	}
 	var b strings.Builder
 	for k := range first {
 		b.WriteString(pieces[k])
 		b.WriteString(openers[k])
 	}
-	kept, last := b.String(), pieces[first]
+	before, last := b.String(), pieces[first]
 	if first == 0 {
 		cut := lastSeparator(last, quotedMask(last), 0)
 		if cut <= 0 {
-			return note
+			return "", true
 		}
-		return withNote(last[:cut], note)
+		return last[:cut], true
 	}
 	// The text after the opener of the last kept remedy starts with that
 	// remedy; the clause of the next one starts after it.
 	mask := quotedMask(last)
 	from := commandEnd(last, mask, clauseEnd(last, mask))
 	cut := max(from, lastSeparator(last, mask, from))
-	return withNote(ExpandRemediesProfile(kept+last[:cut], dir, ""), note)
+	return ExpandRemediesProfile(before+last[:cut], dir, ""), true
 }
 
 // quotedMask marks the bytes of s that are inside a quoted value or are a

@@ -359,7 +359,7 @@ func (c Command) String() string {
 	if !c.leftOut {
 		return c.text()
 	}
-	return withNote(c.fallback(), c.note())
+	return AddNote(c.fallback(), c.note())
 }
 
 // Field is the command for a field that holds only a command: the command,
@@ -499,7 +499,7 @@ func (s Sequence) note() string {
 // sequence gives its fallback and LeftOutNote.
 func (s Sequence) String() string {
 	if !s.OK() {
-		return withNote(s.fallback(), s.note())
+		return AddNote(s.fallback(), s.note())
 	}
 	parts := make([]string, 0, len(s.steps))
 	for _, st := range s.steps {
@@ -586,11 +586,12 @@ func noteOnce(text, note string) string {
 		return text
 	}
 	text = strings.ReplaceAll(text, "; "+note, "")
+	text = strings.ReplaceAll(text, LineBreak+note, "")
 	if rest, ok := strings.CutPrefix(text, note); ok {
 		// The note led the text: drop the separator that followed it too.
-		text = strings.TrimPrefix(rest, "; ")
+		text = strings.TrimPrefix(strings.TrimPrefix(rest, "; "), LineBreak)
 	}
-	return withNote(strings.ReplaceAll(text, note, ""), note)
+	return AddNote(strings.ReplaceAll(text, note, ""), note)
 }
 
 // FlagFragment is "<spelling> '<value>'" for text that asks the reader to add
@@ -673,18 +674,7 @@ func FlagFragmentAfterWord(spelling, prefix CommandWord, value string) (string, 
 // WithLeftOutNote is text with "; " and LeftOutNote added, unless it already
 // holds the note. A site whose fragment function reports false drops the
 // clause that holds the fragment and calls it.
-func WithLeftOutNote(text string) string { return withNote(text, LeftOutNote) }
-
-// withNote is text with "; " and note added, unless it already holds the note.
-func withNote(text, note string) string {
-	switch {
-	case strings.Contains(text, note):
-		return text
-	case text == "":
-		return note
-	}
-	return text + "; " + note
-}
+func WithLeftOutNote(text string) string { return AddNote(text, LeftOutNote) }
 
 // WithHintCommand sets the hint to c.Field() and adds LeftOutNote to the
 // message once whenever c is left out. The hint of a left-out revoke is its
@@ -692,7 +682,7 @@ func withNote(text, note string) string {
 func (e *Error) WithHintCommand(c Command) *Error {
 	e.Hint = c.Field()
 	if !c.OK() {
-		e.Message = withNote(e.Message, c.note())
+		e.Message = AddNote(e.Message, c.note())
 	}
 	return e
 }
@@ -701,7 +691,7 @@ func (e *Error) WithHintCommand(c Command) *Error {
 func (p PrimaryFailure) WithHintCommand(c Command) PrimaryFailure {
 	p.Hint = c.Field()
 	if !c.OK() {
-		p.Message = withNote(p.Message, c.note())
+		p.Message = AddNote(p.Message, c.note())
 	}
 	return p
 }

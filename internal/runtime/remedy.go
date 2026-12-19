@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -70,19 +71,23 @@ func (streams IO) remedyParts() (dir, profile, note string, printable, leaving b
 
 // keptBeforeCommand is the text kept from s when its remedy commands are left
 // out: the text up to the clause that holds the first one (a clause opens
-// after "; " or " ("), empty when the first clause holds it. found is false
-// for a text with no command.
-func keptBeforeCommand(s string) (kept string, found bool) {
+// after "; " or " ("), empty when the first clause holds it. When a line
+// break comes before that command, the lines before the line that holds it
+// are kept and byLine is true. found is false for a text with no command.
+func keptBeforeCommand(s string) (kept string, found, byLine bool) {
 	pieces, _ := clierr.SplitRemedies(s)
 	before, found := pieces[0], len(pieces) > 1
 	if !found {
-		return s, false
+		return s, false, false
+	}
+	if cut, ok := clierr.LastBreakBefore(before, len(before)); ok {
+		return before[:cut], true, true
 	}
 	cut := max(strings.LastIndex(before, "; "), strings.LastIndex(before, " ("))
 	if cut <= 0 {
-		return "", true
+		return "", true, false
 	}
-	return before[:cut], true
+	return before[:cut], true, false
 }
 
 // withoutCommands is s with its remedy commands left out, for a directory
@@ -94,10 +99,12 @@ func withoutCommands(s string) string { return withoutCommandsNote(s, Unprintabl
 // withoutCommandsNote is withoutCommands with the note for the value that
 // cannot be printed.
 func withoutCommandsNote(s, note string) string {
-	kept, found := keptBeforeCommand(s)
+	kept, found, byLine := keptBeforeCommand(s)
 	switch {
 	case !found:
 		return s
+	case byLine:
+		return clierr.AddNoteLine(s, kept, note)
 	case kept == "":
 		return note
 	}
@@ -127,12 +134,22 @@ func (streams IO) ExpandText(s string) string {
 func (streams IO) ExpandError(ce *clierr.Error) *clierr.Error {
 	dir, profile, note, printable, leaving := streams.remedyParts()
 	if leaving {
-		return leavingError(ce, dir, note)
+		return flattenMessage(leavingError(ce, dir, note))
 	}
 	if printable {
-		return ce.MapText(func(s string) string { return clierr.ExpandRemediesProfile(s, dir, profile) })
+		return ce.MapText(func(s string) string { return clierr.FlattenBreak(clierr.ExpandRemediesProfile(s, dir, profile)) })
 	}
-	return withoutErrorCommands(ce, note)
+	return flattenMessage(withoutErrorCommands(ce, note))
+}
+
+// flattenMessage is ce with the line breaks of its message written as "; ",
+// for the one-line message of the json and yaml envelopes. It is applied after
+// a cut, which reads the lines.
+func flattenMessage(ce *clierr.Error) *clierr.Error {
+	if flat := clierr.FlattenBreak(ce.Message); flat != ce.Message {
+		return ce.WithMessage(flat)
+	}
+	return ce
 }
 
 // leavingError is ce with every remedy command written for a profile that is
@@ -183,10 +200,24 @@ func withoutErrorCommandsBy(ce *clierr.Error, note string, cut func(string) stri
 	for _, w := range out.Warnings() {
 		said = said || strings.Contains(w, note)
 	}
-	if !said {
-		out.Message += "; " + note
+	if !said && holdsCommand(ce) {
+		out.Message = clierr.AddNote(out.Message, note)
 	}
 	return out
+}
+
+// holdsCommand reports whether a text of ce that is mapped can hold a remedy
+// command: its message, hint or a warning has one, or its details payload can
+// hold one. When none can, there is nothing to leave out.
+func holdsCommand(ce *clierr.Error) bool {
+	if clierr.HasRemedy(ce.Message) || clierr.HasRemedy(ce.Hint) || slices.ContainsFunc(ce.Warnings(), clierr.HasRemedy) {
+		return true
+	}
+	switch ce.Details.(type) {
+	case clierr.RemedyText, clierr.RemedyCommands:
+		return true
+	}
+	return false
 }
 
 // forErrorText is ce and notices ready for the text of an error, before the
@@ -250,7 +281,7 @@ func (streams IO) ExpandLines(s string) string {
 		}
 		body, newline := strings.CutSuffix(line, "\n")
 		body, carriageReturn := strings.CutSuffix(body, "\r")
-		kept, _ := keptBeforeCommand(body)
+		kept, _, _ := keptBeforeCommand(body)
 		out := withoutCommandsNote(body, note)
 		if strings.Contains(body[len(kept):], resetCode) {
 			out += resetCode

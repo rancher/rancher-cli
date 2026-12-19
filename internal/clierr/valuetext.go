@@ -9,9 +9,9 @@ import (
 // written as IDText writes it. A clause is the text before the first boundary,
 // between two boundaries, or after the last boundary; a line with no boundary
 // is one clause. A boundary is Rancher (the remedy marker followed by
-// "rancher"), "; " or " (". keptBeforeCommand in internal/runtime reads "; "
-// and " (" as clause boundaries and Rancher as the start of a command. The
-// scan takes the earliest boundary each time: in "; (" the boundary is "; ",
+// "rancher"), a line break (LineBreak), "; " or " (". keptBeforeCommand in
+// internal/runtime reads "; ", " (" and a line break as clause boundaries and
+// Rancher as the start of a command. The scan takes the earliest boundary each time: in "; (" the boundary is "; ",
 // and the next clause starts with "(". Every boundary stays as written and
 // outside any quotes: remedy expansion needs Rancher to find each command, and
 // "; " and " (" to find the clause that holds the first one. No string
@@ -39,6 +39,9 @@ func LineText(s string) string {
 		}
 		if i := strings.Index(rest, RancherOwnProfile); i >= 0 && i < end {
 			end, width = i, len(RancherOwnProfile)
+		}
+		if i := strings.Index(rest, LineBreak); i >= 0 && i < end {
+			end, width = i, len(LineBreak)
 		}
 		if i := strings.Index(rest, "; "); i >= 0 && i < end {
 			end, width = i, len("; ")

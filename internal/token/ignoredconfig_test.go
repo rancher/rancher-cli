@@ -325,7 +325,7 @@ func TestTheNoTerminalRefusalInADirectoryOfAnotherVersionNamesItsSteps(t *testin
 				clierr.CodeAuth, true, "to log in without a terminal, pipe an API token of Rancher user 'u-abc12' to: rancher auth login 'prod' --url '" + url + "' --token-stdin", ""},
 			{"the legacy form", interactiveLoginRequired("local", false), noTerminalCall{serverURL: url, clusterID: "c-1", shim: true},
 				clierr.CodeAuth, true, "to log in without a terminal, pipe an API token to: rancher auth login <new-name> --url '" + url + "' --token-stdin",
-				"; then write the kubeconfig with: rancher --profile <new-name> kubeconfig --cluster 'c-1'"},
+				"; then write the kubeconfig again with: rancher --profile <new-name> kubeconfig --cluster 'c-1'"},
 			{"an auth config this CLI cannot sign in with", unsupported, noTerminalCall{name: "prod-c-1", serverURL: url, clusterID: "c-1"},
 				clierr.CodeCapabilityUnsupported, false, "to log in with an API token, pipe it to: rancher auth login 'prod' --url '" + url + "' --token-stdin", ""},
 		} {
@@ -360,7 +360,7 @@ func TestTheNoTerminalRefusalInADirectoryOfAnotherVersionNamesItsSteps(t *testin
 				assert.Contains(t, message, "an earlier release of the CLI wrote it")
 				assert.Contains(t, message, "run with the earlier release first: rancher auth logout --all; then remove the directory "+clierr.ShellQuote(dir))
 				assert.Less(t, strings.Index(message, "remove the directory"), strings.Index(message, tc.login), "the login follows the steps")
-				assert.Contains(t, message, ". After those steps: ")
+				assert.Contains(t, message, "; after those steps: ")
 				assert.Contains(t, message, tc.login)
 				if tc.kubeconfig != "" {
 					assert.True(t, strings.HasSuffix(message, tc.kubeconfig), message)
@@ -399,8 +399,8 @@ func TestTheNoTerminalRefusalInADirectoryAnEarlierVersionWroteOverNamesNoTokenLi
 	assert.True(t, strings.HasSuffix(message, " The tokens of the profiles that the earlier release dropped stay valid on the server until they expire, if they expire, "+
 		"and the earlier release's logout does not know them. Revoke such a token in the Rancher UI only when nothing uses it (kubectl, on this machine or another, may still use some of them); "+
 		"to use this release, run with the earlier release first: rancher auth logout --all; then remove the directory "+clierr.ShellQuote(dir)+
-		", log in again, and set the settings the old file had again: readOnly, telemetry, completion, the credential store and token reuse. "+
-		"After those steps: to log in without a terminal, pipe an API token of Rancher user 'u-abc12' to: rancher auth login 'prod' --url '"+url+"' --token-stdin"),
+		", log in again, and set the settings the old file had again: readOnly, telemetry, completion, the credential store and token reuse; "+
+		"after those steps: to log in without a terminal, pipe an API token of Rancher user 'u-abc12' to: rancher auth login 'prod' --url '"+url+"' --token-stdin"),
 		"the web UI, the earlier version's logout and the directory removed, then the piped login last: %s", message)
 	assert.NotContains(t, message, "get tokens", "no token list")
 }

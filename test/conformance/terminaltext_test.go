@@ -608,6 +608,19 @@ var terminalRows = []terminalRow{
 		}
 		assert.Contains(t, errOut, strconv.Quote(terminalHostile("error details")), "a details value shows its hidden characters as escapes")
 	}},
+	{"error block with lines", func(e terminalEnv) {
+		t := e.t
+		planted := func(p string) string { return terminalHostile(p) + terminalForeignMarker + "\nforged line" }
+		failure := clierr.New(clierr.CodeGeneric, clierr.HeadAndSteps("head "+planted("lines head"), "or run "+clierr.Rancher+" auth status; "+planted("lines step")))
+		out, errOut, ce := e.runFailing(terminalRead{d: terminalDescriptor(runtime.ShapeText), err: failure}, nil)
+		require.NotNil(t, ce)
+		assertBothClean(t, out, errOut, terminalSequences)
+		assertNoForgedLine(t, "standard error", errOut)
+		lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
+		require.Len(t, lines, 2, "the values add no line to the two the error wrote: %q", errOut)
+		assert.True(t, strings.HasPrefix(lines[0], "error (GENERIC): "), lines[0])
+		assert.True(t, strings.HasPrefix(lines[1], "  or run "+e.expanded+"; "), lines[1])
+	}},
 	{"notice", func(e terminalEnv) {
 		t := e.t
 		for _, format := range []string{"", "json", "yaml"} {

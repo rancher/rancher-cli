@@ -293,6 +293,7 @@ var builtOnRancherCarriers = map[string]string{
 // builtOnRancherReviewed is every variable built on clierr.Rancher that
 // holds a remedy command, which the hint flattener has to read.
 var builtOnRancherReviewed = []string{
+	"internal/clierr.LineBreak",
 	"internal/config.unfinishedChangeNote",
 	"internal/config.unreadableChangeNote",
 	"internal/engine/access.anonymousListMessage",

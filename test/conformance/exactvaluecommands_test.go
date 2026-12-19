@@ -54,7 +54,7 @@ func evReportRule(t *testing.T, rule string) {
 	}
 }
 
-func (p *evProgram) exempt(f *evFile) bool { return f.path == evBuilderFile }
+func (p *evProgram) exempt(f *evFile) bool { return f.path == evBuilderFile || f.path == evLinesFile }
 
 // scanWordOrigins is rule 4.1 for clierr.CommandWord and clierr.Lead,
 // outside internal/clierr.

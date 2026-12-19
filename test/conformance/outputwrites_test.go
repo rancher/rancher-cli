@@ -689,7 +689,7 @@ var ioErrReferences = map[string][]string{
 		"filtered: the warnings of a dry-run preview envelope that is not json or yaml, written with escapes for a hidden character (rows: warnings preview envelope)",
 	},
 	"internal/runtime.renderErrDrained -> internal/runtime.WriteErrorFor": {
-		"filtered: the error block and the warnings of a failed run (rows: warnings failed run, error block)",
+		"filtered: the error block and the warnings of a failed run (rows: warnings failed run, error block, error block with lines)",
 	},
 	"internal/runtime.writeFilterNote -> internal/runtime.mirrorWarnings": {
 		"filtered: the filter note, one constant line after a result text a filter changed (rows: filter note)",

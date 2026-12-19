@@ -45,7 +45,7 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, name)
 		if strings.Contains(ce.Message, "rancher") {
-			texts[name+" message"] = ce.Message
+			texts[name+" message"] = clierr.FlattenBreak(ce.Message)
 		}
 		if ce.Hint != "" {
 			texts[name+" hint"] = ce.Hint
@@ -138,6 +138,18 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 		noTerminalCall{serverURL: "https://r.example.com", userID: "u-abc12", keepsLogin: true}))
 	add("no terminal, --user-id without --cluster, token reuse off", tokenCmd{dir: logged, store: config.NewFileStore(logged)}.withNoTerminalRemedies(
 		interactiveLoginRequired("local", false), noTerminalCall{serverURL: "https://r.example.com", userID: "u-abc12"}))
+
+	// Two profiles at the call's server: the kubeconfig remedy keeps the
+	// placeholder <name> and a line says which profiles it stands for.
+	several := t.TempDir()
+	sc := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{
+		"prod":    {URL: "https://r.example.com", User: config.UserByID("u-abc12")},
+		"staging": {URL: "https://r.example.com", User: config.UserByID("u-abc12")},
+	}}
+	sc.SetPath(config.FilePath(several))
+	require.NoError(t, sc.Write())
+	add("no terminal, several profiles at the server", tokenCmd{dir: several}.withNoTerminalRemedies(
+		interactiveLoginRequired("local", false), noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: "https://r.example.com", userID: "u-abc12"}))
 	add("no terminal, a provider choice, --user-id without --name", nt.withNoTerminalRemedies(choice,
 		noTerminalCall{clusterID: "c-1", serverURL: "https://r.example.com", userID: "u-abc12", keepsLogin: true}))
 	add("no terminal, with --user-id", nt.withNoTerminalRemedies(interactiveLoginRequired("local", false),

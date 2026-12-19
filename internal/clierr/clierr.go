@@ -319,7 +319,8 @@ type Error struct {
 
 func New(code, message string) *Error { return &Error{Code: code, Message: message} }
 
-func (e *Error) Error() string { return e.Message }
+// Error is the message on one line: a line break is written as "; ".
+func (e *Error) Error() string { return FlattenBreak(e.Message) }
 func (e *Error) Unwrap() error { return e.cause }
 
 // ExitCode returns the process exit status for this error's code.
