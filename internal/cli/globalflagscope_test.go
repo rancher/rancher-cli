@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"slices"
 	"strings"
@@ -405,14 +404,14 @@ func TestACommandsOwnFlagNamedLikeAGlobalFlagIsOffered(t *testing.T) {
 	assert.NotContains(t, other, "--yes:global yes")
 }
 
-// TestAGlobalFlagTypedWhereItIsNotOfferedKeepsItsResult asserts that a flag
-// a command does not offer or list still gives its result when typed:
-// --dry-run on a read-only or local command is refused with
-// DRY_RUN_NOT_APPLICABLE, also when typed before the command's name,
-// --read-only on a local command is refused with VALIDATION, and --apply,
-// --yes and --allow-deprecated are ignored there. Not parallel: it sets the
-// process environment and the captured command line.
-func TestAGlobalFlagTypedWhereItIsNotOfferedKeepsItsResult(t *testing.T) {
+// TestAGlobalFlagTypedWhereItIsNotOfferedIsRefused asserts that a flag
+// a command does not offer or list is refused when typed: --dry-run on a
+// read-only or local command with DRY_RUN_NOT_APPLICABLE, also when typed
+// before the command's name; --read-only, and --apply, --yes and
+// --allow-deprecated typed together, on a local command, with VALIDATION.
+// Not parallel: it sets the process environment and the captured command
+// line.
+func TestAGlobalFlagTypedWhereItIsNotOfferedIsRefused(t *testing.T) {
 	restoreRawArgv(t)
 	extraArgsEnv(t)
 	for _, row := range []struct {
@@ -424,6 +423,8 @@ func TestAGlobalFlagTypedWhereItIsNotOfferedKeepsItsResult(t *testing.T) {
 		{[]string{"get", "--dry-run", "pod", "-o", "json"}, clierr.CodeDryRunNotApplicable, "get pod is a read-only command"},
 		{[]string{"config", "--dry-run", "path", "-o", "json"}, clierr.CodeDryRunNotApplicable, "config path is a local command"},
 		{[]string{"config", "--read-only", "path", "-o", "json"}, clierr.CodeValidation, "config path is a local command"},
+		{[]string{"config", "path", "--apply", "--yes", "--allow-deprecated", "-o", "json"}, clierr.CodeValidation,
+			"config path: --apply, --yes and --allow-deprecated do not apply to a local command"},
 	} {
 		t.Run(strings.Join(row.argv, " "), func(t *testing.T) {
 			root, err := BuildRoot("v-test")
@@ -435,18 +436,6 @@ func TestAGlobalFlagTypedWhereItIsNotOfferedKeepsItsResult(t *testing.T) {
 			assert.Contains(t, ce.Message, row.message)
 		})
 	}
-
-	root, err := BuildRoot("v-test")
-	require.NoError(t, err)
-	stdout, stderr, code := runBounded(t, root, []string{"config", "path", "--apply", "--yes", "--allow-deprecated", "-o", "json"})
-	require.Equal(t, 0, code, stderr)
-	var env struct {
-		Data struct {
-			Path string `json:"path"`
-		} `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(stdout), &env), "stdout: %s", stdout)
-	assert.NotEmpty(t, env.Data.Path)
 }
 
 // TestTheVersionFlagTypedOnACommandIsRefused asserts that --version and -v

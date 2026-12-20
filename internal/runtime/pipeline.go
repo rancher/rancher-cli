@@ -277,16 +277,17 @@ func checkLine(cmd Command, d Descriptor, in Input, streams IO) *clierr.Error {
 				d.Name))
 	}
 
-	if streams.DryRun && d.CommandType != Mutating {
-		kind := string(d.CommandType)
-		switch d.CommandType {
-		case ReadOnly:
-			kind = "read-only"
-		case Local:
-			kind = "local"
+	// A flag that only a mutating command takes is refused on any other
+	// command. The check reads whether the flag was typed (IsSet), not its
+	// value, so a typed --dry-run=false or --apply=false is refused too.
+	if d.CommandType != Mutating {
+		if streams.DryRun || in.IsSet(FlagDryRun) {
+			return clierr.New(clierr.CodeDryRunNotApplicable,
+				fmt.Sprintf("%s is a %s command; re-run without --dry-run; it needs no --apply, --yes or --allow-deprecated either", d.Name, commandKind(d.CommandType)))
 		}
-		return clierr.New(clierr.CodeDryRunNotApplicable,
-			fmt.Sprintf("%s is a %s command; re-run without --dry-run; it needs no --apply or --yes either", d.Name, kind))
+		if typed := typedGateFlags(in); len(typed) > 0 {
+			return clierr.New(clierr.CodeValidation, gateFlagsRefusal(d, typed)).WithHint(helpHint(d))
+		}
 	}
 
 	if ce := checkProjectFlag(cmd, d, in); ce != nil {
@@ -652,6 +653,64 @@ func firstWords(words []string, sep string) string {
 		return strings.Join(words, sep)
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(words[:maxNamedWords], sep), len(words)-maxNamedWords)
+}
+
+// commandKind is the word a refusal uses for a command type: "read-only"
+// or "local".
+func commandKind(t CommandType) string {
+	switch t {
+	case ReadOnly:
+		return "read-only"
+	case Local:
+		return "local"
+	}
+	return string(t)
+}
+
+// gateFlags returns the long names, without the dashes, of the global flags
+// that only a mutating command takes, other than --dry-run, in registry
+// order. A read-only or local command refuses each of them when typed.
+func gateFlags() []string {
+	var names []string
+	for _, f := range GlobalFlags() {
+		if f.AppliesTo != "mutating" {
+			continue
+		}
+		name := f.Name
+		if i := strings.LastIndex(name, "--"); i >= 0 {
+			name = name[i+2:]
+		}
+		if name != FlagDryRun {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// typedGateFlags returns the flags of gateFlags that the input reports as
+// typed, with their dashes, in registry order. It reads only IsSet, never a
+// value.
+func typedGateFlags(in Input) []string {
+	var typed []string
+	for _, name := range gateFlags() {
+		if in.IsSet(name) {
+			typed = append(typed, "--"+name)
+		}
+	}
+	return typed
+}
+
+// gateFlagsRefusal is the text of the refusal of typed flags (each with its
+// dashes) on the read-only or local command d.
+func gateFlagsRefusal(d Descriptor, typed []string) string {
+	list := typed[0]
+	verb := "does"
+	if n := len(typed); n > 1 {
+		list = strings.Join(typed[:n-1], ", ") + " and " + typed[n-1]
+		verb = "do"
+	}
+	return fmt.Sprintf("%s: %s %s not apply to a %s command; run it without %s",
+		d.Name, list, verb, commandKind(d.CommandType), list)
 }
 
 // helpHint is the hint that points at d's help.

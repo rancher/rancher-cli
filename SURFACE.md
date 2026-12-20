@@ -248,10 +248,15 @@ added with the change that makes every kind accept every spelling.
 A command lists, in help and in the schema manifest, only the gate and mode flags that change what it does: `--apply`
 and `--dry-run` on every mutating command; `--yes` on a command whose `gates` list `--yes` or whose `destructive` is
 `dependsOnInput`; `--allow-deprecated` on a command whose `gates` list it; and `-o` with only the values the command
-accepts. Such a flag typed where it is not listed is refused with a usage error that names the flag and the command's
-`gates`. `--no-input` is on every command.
+accepts. Such a flag typed where it is not listed is refused with a usage error. On a read-only or local command, which
+has no gates, the error says the flag and whether the command is read-only or local; on a mutating command it says the
+flag and the command's `gates`. `--no-input` is on every command.
 
-Not checked yet: a test is added with the change that removes the gate flags a command does not use.
+Checked by: `TestEveryNonMutatingCommandRefusesAGateFlag` (internal/cli/gateflagrefusal_test.go) and
+`TestNoCompletionOffersAGateFlagWhereItIsRefused` (internal/cli/gateflagrefusal_test.go)
+
+Not checked yet: `--yes` and `--allow-deprecated` on a mutating command that does not use them, and `-o` values the
+command does not accept. A test is added with the change that refuses them.
 
 ## 15. Waiting and timeouts
 

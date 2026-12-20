@@ -569,20 +569,20 @@ func TestRunReadCommandDryRunRejected(t *testing.T) {
 		IO{Out: &out, Err: &errBuf, Format: "json", DryRun: true}, safety.Binding{})
 	require.NotNil(t, ce)
 	assert.Equal(t, clierr.CodeDryRunNotApplicable, ce.Code)
-	assert.Equal(t, "get thing is a read-only command; re-run without --dry-run; it needs no --apply or --yes either", ce.Message)
+	assert.Equal(t, "get thing is a read-only command; re-run without --dry-run; it needs no --apply, --yes or --allow-deprecated either", ce.Message)
 }
 
 // TestDryRunRefusalClaimMatchesTheGateFlags asserts the dry-run refusal of a
-// read-only or local command says it needs no --apply or --yes, and that
-// the flag registry declares --dry-run, --apply and --yes for mutating
-// commands only.
+// read-only or local command says it needs no --apply, --yes or
+// --allow-deprecated, and that the flag registry declares --dry-run,
+// --apply, --yes and --allow-deprecated for mutating commands only.
 func TestDryRunRefusalClaimMatchesTheGateFlags(t *testing.T) {
 	t.Parallel()
 	declared := map[string]string{}
 	for _, f := range GlobalFlags() {
 		declared[f.Name] = f.AppliesTo
 	}
-	for _, name := range []string{"--dry-run", "--apply", "--yes"} {
+	for _, name := range []string{"--dry-run", "--apply", "--yes", "--allow-deprecated"} {
 		assert.Equal(t, "mutating", declared[name], name)
 	}
 	for _, kind := range []CommandType{ReadOnly, Local} {
@@ -591,7 +591,7 @@ func TestDryRunRefusalClaimMatchesTheGateFlags(t *testing.T) {
 		_, ce := Run(t.Context(), cmd, mapInput{}, IO{Out: &out, Err: &errBuf, Format: "json", DryRun: true}, safety.Binding{})
 		require.NotNil(t, ce, kind)
 		assert.Equal(t, clierr.CodeDryRunNotApplicable, ce.Code, kind)
-		assert.True(t, strings.HasSuffix(ce.Message, "; re-run without --dry-run; it needs no --apply or --yes either"), "%s: %s", kind, ce.Message)
+		assert.True(t, strings.HasSuffix(ce.Message, "; re-run without --dry-run; it needs no --apply, --yes or --allow-deprecated either"), "%s: %s", kind, ce.Message)
 	}
 }
 

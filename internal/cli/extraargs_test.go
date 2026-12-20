@@ -382,7 +382,7 @@ func TestBoolLookingArgumentsTheRuleLeavesAlone(t *testing.T) {
 	for name, argv := range map[string][]string{
 		"before the flags":                 {"auth", "delete-token", "true", "--no-input", "-o", "json"},
 		"after --":                         {"auth", "delete-token", "--no-input", "-o", "json", "--", "true"},
-		"after a joined bool value":        {"auth", "delete-token", "--yes=true", "true", "-o", "json"},
+		"after a joined bool value":        {"auth", "delete-token", "--no-input=true", "true", "-o", "json"},
 		"a value the flag does not accept": {"auth", "delete-token", "--no-input", "maybe", "-o", "json"},
 	} {
 		t.Run(name, func(t *testing.T) {

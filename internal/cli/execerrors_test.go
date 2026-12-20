@@ -51,6 +51,7 @@ var execExitRows = []execExitRow{
 	{"empty config flag", "", raisedBeforeTheCommand, nil},
 	{"directory", "", raisedBeforeTheCommand, nil},
 	{"run", clierr.CodeValidation, raisedBeforeTheCommand + " (the pipeline's checks of the command line, which carry its marker)", isPipelineCheck},
+	{"run", clierr.CodeDryRunNotApplicable, raisedBeforeTheCommand + " (the pipeline's refusal of a typed --dry-run, which carries its marker)", isPipelineCheck},
 	{"run", clierr.CodeGeneric, "a plain error that reaches kubectl as GENERIC with its own text, and whose cause is a cancelled context, a network failure or a failure the plugin marked where it received it (the credential store, a credential helper, the config file, the sign-in flow): no change in the exec block answers it",
 		func(ce *clierr.Error) bool { return token.PluginErrorClass(ce) != clierr.ClassUnset }},
 	{"run", clierr.CodeInterrupted, "the run was interrupted while the command ran; nothing is wrong with the exec entry", nil},
@@ -239,6 +240,8 @@ func TestThePipelineChecksOfTheExecPluginCommandsPassTheHookByTheirMarker(t *tes
 			row{name: name + ": an extra argument", command: name, in: extraArg},
 			row{name: name + ": --project", command: name, in: with(map[string]string{"project": "p"})},
 			row{name: name + ": a typed --read-only", command: name, in: with(map[string]string{"read-only": "true"})},
+			row{name: name + ": a typed --dry-run", command: name, in: with(map[string]string{"dry-run": "true"})},
+			row{name: name + ": a typed --apply", command: name, in: with(map[string]string{"apply": "true"})},
 			row{name: name + ": a flag typed empty", command: name, in: with(map[string]string{emptyFlag: ""})},
 			row{name: name + ": a flag outside its values", command: name, in: with(map[string]string{"auth-flow": "x"})},
 		)

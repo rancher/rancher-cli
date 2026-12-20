@@ -11,11 +11,13 @@ import (
 )
 
 // FlagProject is the global --project flag; FlagCluster names the cluster
-// a project is resolved on; FlagReadOnly is the global --read-only flag.
+// a project is resolved on; FlagReadOnly is the global --read-only flag;
+// FlagDryRun is the global --dry-run flag.
 const (
 	FlagProject  = "project"
 	FlagCluster  = "cluster"
 	FlagReadOnly = "read-only"
+	FlagDryRun   = "dry-run"
 )
 
 // ProjectFlag is the entry a command lists in Descriptor.Flags to take the

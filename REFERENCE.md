@@ -4993,6 +4993,8 @@ then `--allow-deprecated` for a command whose stability is `deprecated`.
 `CONFIRMATION_REQUIRED` message names the ones the run was not given. For a
 command whose `destructive` is `dependsOnInput`, `rancher schema` lists
 `--apply` only, and the preview adds `--yes` when the change is destructive.
+A read-only or local command refuses a typed `--apply`, `--yes` or `--allow-deprecated`, whatever its value
+(`--apply=false` too), with `VALIDATION` (exit 2). Only a mutating command takes them.
 
 `data.error.outcomeUnknown` is `true` on the error of a write the server may
 have received whole and whose result the CLI does not know: the connection

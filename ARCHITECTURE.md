@@ -735,7 +735,8 @@ All other writes are deferred into the exec closure and run only after the `--ap
 
 **Read flow** (`ReadCommand`, e.g. `get pod`): `validateInput` → `Execute(ctx, in,
 prompter)` → render. `--dry-run` on a read command is rejected with
-`DRY_RUN_NOT_APPLICABLE`.
+`DRY_RUN_NOT_APPLICABLE`, and a typed `--apply`, `--yes` or `--allow-deprecated` is rejected with
+`VALIDATION`: only a mutating command takes them.
 
 **Text-mode results.** A command may set `runtime.Result.Text` for a user-facing plain
 default rendering (e.g. `logs`): under format `""`/`table` the pipeline writes `Text`
