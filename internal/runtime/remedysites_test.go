@@ -15,6 +15,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/auth"
+	"github.com/rancher/rancher-cli/internal/engine/k3k"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/output/style"
@@ -192,6 +193,16 @@ var errorRows = []errorRow{
 	{"DeleteProjectPartialFailure.CommittedContextDetails.Recovery", false, false, func(s string) *clierr.Error {
 		return withDetails(resources.DeleteProjectPartialFailure{Objects: []safety.Object{},
 			CommittedContextDetails: &clierr.CommittedContextDetails{Committed: true, ResourceKind: "project", ResourceName: "p", Recovery: s}})
+	}},
+	{"VirtualClusterObjects.Objects.Message", false, false, func(s string) *clierr.Error {
+		return withDetails(k3k.VirtualClusterObjects{Objects: []safety.Object{{Kind: "job", Name: "vc/import-vc1", Outcome: safety.OutcomeFailed, Code: clierr.CodeGeneric, Message: s}}})
+	}},
+	{"VirtualClusterDeleteFailure.Objects.Message", false, false, func(s string) *clierr.Error {
+		return withDetails(k3k.VirtualClusterDeleteFailure{Objects: []safety.Object{{Kind: "job", Name: "vc/import-vc1", Outcome: safety.OutcomeFailed, Code: clierr.CodeGeneric, Message: s}}})
+	}},
+	{"VirtualClusterDeleteFailure.CommittedContextDetails.Recovery", false, false, func(s string) *clierr.Error {
+		return withDetails(k3k.VirtualClusterDeleteFailure{Objects: []safety.Object{},
+			CommittedContextDetails: &clierr.CommittedContextDetails{Committed: true, ResourceKind: "provisioning-cluster", ResourceName: "vc1", Recovery: s}})
 	}},
 	{"RevocationReport.NotRevoked.Error", false, false, func(s string) *clierr.Error {
 		return withDetails(token.RevocationReport{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Error = s })}})
@@ -418,8 +429,8 @@ var siteRowCounts = map[string]int{
 	"internal/runtime.renderEffect ExpandText":    1,
 	"internal/runtime.renderEffect ExpandLines":   1,
 	"internal/runtime.renderEffect expandData":    1,
-	"internal/runtime.RenderErrorFor ExpandError": 23,
-	"internal/runtime.RenderErrorFor ExpandText":  23,
+	"internal/runtime.RenderErrorFor ExpandError": 26,
+	"internal/runtime.RenderErrorFor ExpandText":  26,
 	"internal/runtime.RenderErrorFor expandAll":   1,
 	"internal/runtime.WriteErrorFor ExpandText":   1,
 	"internal/cli.completionDebugf ExpandText":    1,

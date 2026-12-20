@@ -431,6 +431,12 @@ func TestCreateExecTimeoutIsNonRetryable(t *testing.T) {
 // wiring, not the capability stage (covered elsewhere).
 type alwaysProceedCapability struct{}
 
+// Edition reads the server's edition as unknown; no command of this test
+// has the edition gate.
+func (alwaysProceedCapability) Edition(context.Context) (runtime.EditionOutcome, string, error) {
+	return runtime.EditionUnknown, "", nil
+}
+
 func (alwaysProceedCapability) Check(context.Context, runtime.CapabilityRequirement) runtime.CapabilityDecision {
 	return runtime.CapabilityDecision{Outcome: runtime.CapabilityProceed}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/catalog"
 	"github.com/rancher/rancher-cli/internal/engine/extres"
@@ -26,6 +27,8 @@ import (
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // createPlannerCallersFile lists the functions that use a create planner;
@@ -248,6 +251,22 @@ func createPreviewRows(t *testing.T) []createPreviewRow {
 			present: map[string]any{"/spec/mode": "virtual", "/spec/version": "v1.35.10-k3s1", "/spec/persistence/type": "dynamic"},
 			absent:  []string{"/spec/storageRequestSize", "/spec/sync"},
 		}}},
+		{"create virtual-cluster", "internal/engine/k3k.planObjectCreate", []previewCase{{
+			name: "with field flags",
+			plan: func(t *testing.T) previewResult {
+				t.Helper()
+				in := fieldCoverageInput{args: []string{"vc1"}, values: map[string]string{
+					"cluster": "c-x", "namespace": "vc", "mode": "virtual", "k8s-version": "v1.35.10+k3s1",
+				}, bools: map[string]bool{"wait": false}}
+				return planPreview(t, t.Context(), k3k.NewCreateVirtualCluster(&virtualPreviewRecorder{}, virtualHostRoots{}), in)
+			},
+			present: map[string]any{
+				"k3k-cluster:/spec/mode":    "virtual",
+				"k3k-cluster:/spec/version": "v1.35.10-k3s1",
+				"provisioning-cluster:/metadata/annotations/ui.rancher~1k3k-namespace": "vc",
+			},
+			absent: []string{"k3k-cluster:/spec/agents"},
+		}}},
 		{"create namespace", "internal/engine/projects.createNamespaceCmd.Plan", []previewCase{{
 			name: "in a project",
 			plan: func(t *testing.T) previewResult {
@@ -364,6 +383,26 @@ func createPreviewRows(t *testing.T) []createPreviewRow {
 			absent: []string{"/metadata/generateName", "/kind", "/apiVersion"},
 		}}},
 	}
+}
+
+// virtualPreviewRecorder is the client and client factory of the preview of
+// create virtual-cluster: none of the objects that it creates exists yet, and the
+// namespace of the k3k Cluster does.
+type virtualPreviewRecorder struct{ fieldRecorder }
+
+func (r *virtualPreviewRecorder) Get(ctx context.Context, gvr schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
+	if gvr.Resource == "namespaces" {
+		return r.fieldRecorder.Get(ctx, gvr, ns, name)
+	}
+	return nil, clierr.New(clierr.CodeNotFound, gvr.Resource+" "+name+" not found")
+}
+
+func (r *virtualPreviewRecorder) Cluster(context.Context, string) (engine.ClusterClient, error) {
+	return r, nil
+}
+
+func (r *virtualPreviewRecorder) ImpersonatedCluster(context.Context, string, engine.Impersonation) (engine.ClusterClient, error) {
+	return r, nil
 }
 
 // TestCreatePreviewListsTheFieldsEveryCreateSets runs every create command's

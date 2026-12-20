@@ -222,6 +222,11 @@ type Descriptor struct {
 	// bespoke command declares it here directly. Registry.Validate rejects a
 	// set Tier with no detector Feature key and an unknown Tier value.
 	Capability CapabilityRequirement
+	// Edition is the command's Rancher Prime gate when the server has no
+	// Feature for it (the zero value means none). Run checks it before the
+	// capability requirement. Go-only; the manifest carries it as prime and
+	// learnMore.
+	Edition EditionRequirement `json:"-"`
 	// SuccessExitCodes declares every exit status a SUCCESSFUL result may
 	// carry. Empty means {0}. When declared it must contain 0 exactly once;
 	// additional values must be positive, unique, and disjoint from the

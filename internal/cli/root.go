@@ -113,6 +113,7 @@ func buildEntries() []entry {
 		{group: "create", make: func(d runDeps) runtime.Command { return provisioning.NewCreateCluster(d.clients, d.roots) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return provisioning.NewCreateMachineConfig(d.clients) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return k3k.NewCreate(d.clients) }},
+		{group: "create", make: func(d runDeps) runtime.Command { return k3k.NewCreateVirtualCluster(d.clients, d.roots) }},
 		{group: "create", make: func(d runDeps) runtime.Command {
 			return provisioning.NewCreateCloudCredential(d.clients, d.cloudCreds, d.src)
 		}},
@@ -214,6 +215,9 @@ func buildEntries() []entry {
 	}})
 	entries = append(entries, entry{group: "delete", make: func(d runDeps) runtime.Command {
 		return provisioning.NewDeleteCloudCredential(d.clients, d.roots, d.cloudCreds)
+	}})
+	entries = append(entries, entry{group: "delete", make: func(d runDeps) runtime.Command {
+		return k3k.NewDeleteVirtualCluster(d.clients, d.roots)
 	}})
 	return entries
 }
@@ -374,6 +378,11 @@ var kindOverrideTable = map[string]kindOverride{
 	// user ID (SelfUser probe via the local cluster client).
 	"user": {
 		del: func(k kinds.Kind, d runDeps) runtime.Command { return rbac.NewDeleteUser(k, d.clients) },
+	},
+	// k3kcluster: the generated delete, with a warning when a Rancher
+	// cluster imports the k3k Cluster as a virtual cluster.
+	"k3kcluster": {
+		del: func(k kinds.Kind, d runDeps) runtime.Command { return k3k.NewDeleteK3kCluster(k, d.clients, d.roots) },
 	},
 	// project: delete lists the namespaces Rancher deletes and keeps, and
 	// --delete-namespaces deletes them with the project.
@@ -763,6 +772,8 @@ var derivedOpKinds = map[string]string{
 	"create secret":                  "secret",
 	"create cluster":                 "provisioningcluster",
 	"create k3k-cluster":             "k3kcluster",
+	"create virtual-cluster":         "k3kcluster",
+	"delete virtual-cluster":         "k3kcluster",
 	"create oidc-client":             "oidcclient",
 	"oidc-client add-secret":         "oidcclient",
 	"oidc-client rotate-secret":      "oidcclient",

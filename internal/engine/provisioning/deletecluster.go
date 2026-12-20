@@ -11,12 +11,14 @@ package provisioning
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // cascadeWarning is the advisory note appended to every non-refused
@@ -28,6 +30,10 @@ import (
 // management.cattle.io Cluster (rancher provisioningv2 remove paths).
 const cascadeWarning = "deleting this provisioning cluster also deletes other objects: the provisioning controller deletes the linked CAPI Cluster, which deletes its Machines and RKEControlPlane, and it separately deletes the corresponding management.cattle.io Cluster"
 
+// CascadeWarning is the warning that every delete of a provisioning cluster
+// carries, for the delete of the Rancher cluster of a virtual cluster.
+const CascadeWarning = cascadeWarning
+
 // localClusterName is the literal argument value NewDeleteProvisioningCluster
 // refuses. A plain string comparison against the CLI argument; the guard runs
 // after inner.Plan confirms the object's existence, so the refusal requires
@@ -38,7 +44,8 @@ const localClusterName = "local"
 // provisioningcluster row. clients is passed straight through to
 // resources.NewGuardedDelete, which performs the entire real sequence
 // (Route/Get/rv/dry-run/exec) unmodified; this command only wraps that
-// Plan with the local-refusal check and the cascade warning.
+// Plan with the local-refusal check and the cascade warning, and for a virtual
+// cluster the warning that the delete leaves the objects on its host cluster.
 func NewDeleteProvisioningCluster(k kinds.Kind, clients engine.ClusterClientFactory) runtime.Command {
 	guard := func(_ context.Context, in runtime.Input) error {
 		if args := in.Args(); len(args) > 0 && args[0] == localClusterName {
@@ -47,5 +54,45 @@ func NewDeleteProvisioningCluster(k kinds.Kind, clients engine.ClusterClientFact
 		}
 		return nil
 	}
-	return resources.NewGuardedDelete(k, clients, guard, cascadeWarning)
+	virtualWarning := func(ctx context.Context, obj *unstructured.Unstructured, _ string) []string {
+		vc, ok := ReadVirtualCluster(obj)
+		if !ok {
+			return nil
+		}
+		return []string{leftOnHostWarning(vc, serverEdition(ctx, clients))}
+	}
+	return resources.NewGuardedDeleteWithObjectWarnings(k, clients, guard, virtualWarning, cascadeWarning)
+}
+
+// serverEdition reads the edition of the server, which is unknown when the
+// factory cannot report it or the read fails.
+func serverEdition(ctx context.Context, clients engine.ClusterClientFactory) engine.Edition {
+	if provider, ok := clients.(engine.ServerEditionProvider); ok {
+		if edition, err := provider.ServerEdition(ctx); err == nil {
+			return edition
+		}
+	}
+	return engine.EditionUnknown
+}
+
+// leftOnHostWarning is the warning of a delete of the provisioning cluster of
+// a virtual cluster: the k3k Cluster and the import Job and ConfigMap on the
+// host cluster stay, and so does the import Secret when there is one. The
+// command that deletes them together with the provisioning cluster is delete
+// virtual-cluster, which is offered on Rancher Prime only; on any other
+// edition the k3k Cluster is deleted with delete k3k-cluster.
+func leftOnHostWarning(vc VirtualCluster, edition engine.Edition) string {
+	if vc.Host == "" || vc.Namespace == "" {
+		return fmt.Sprintf("provisioning cluster %s is a virtual cluster: this delete leaves its k3k Cluster, the Job and ConfigMap import-%s, and the Secret import-%s when there is one, on its host cluster; "+
+			"this command cannot tell where, because the annotation %s or %s has no value",
+			vc.Name, vc.Name, vc.Name, AnnotationParentCluster, AnnotationK3kNamespace)
+	}
+	leaves := fmt.Sprintf("provisioning cluster %s is a virtual cluster: this delete leaves its k3k Cluster %s/%s, the Job and ConfigMap import-%s, and the Secret import-%s when there is one, on host cluster %s",
+		vc.Name, vc.Namespace, vc.Name, vc.Name, vc.Name, vc.Host)
+	if edition == engine.EditionPrime {
+		return clierr.Text(leaves, clierr.Lead("; to delete them together with the provisioning cluster, run: "),
+			clierr.NewCommand("delete virtual-cluster").Arg(vc.Name).Flag("--dry-run"))
+	}
+	return clierr.Text(leaves, clierr.Lead("; to delete the k3k Cluster, run: "),
+		clierr.NewCommand("delete k3k-cluster").Arg(vc.Name).FlagValue("--cluster", vc.Host).FlagValue("--namespace", vc.Namespace).Flag("--dry-run"))
 }

@@ -16,6 +16,12 @@ import (
 // checker wired, regardless of what the check would actually decide.
 type alwaysProceedCapabilityChecker struct{}
 
+// Edition reads the server's edition as unknown; no command of this test
+// has the edition gate.
+func (alwaysProceedCapabilityChecker) Edition(context.Context) (runtime.EditionOutcome, string, error) {
+	return runtime.EditionUnknown, "", nil
+}
+
 func (alwaysProceedCapabilityChecker) Check(context.Context, runtime.CapabilityRequirement) runtime.CapabilityDecision {
 	return runtime.CapabilityDecision{Outcome: runtime.CapabilityProceed}
 }

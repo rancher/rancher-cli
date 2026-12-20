@@ -21,6 +21,8 @@ var deleteCallsWithoutWait = []struct {
 }{
 	{"internal/engine/rbac/revoke.go", "revokeCmd.Plan", "revoke is not a delete command; it deletes role bindings"},
 	{"internal/engine/resources/delete.go", "deleteCmd.planWithUID", "the caller cannot get the object: every read of it would be refused, and the result says the command does not wait for it"},
+	{"internal/engine/k3k/virtualdelete.go", "execDeleteVirtual", "it deletes five objects in order and then waits for each of them in a loop of its own, within one time limit that starts at the first delete; TestDeleteVirtualClusterWaitsUntilEveryObjectIsGone asserts the wait"},
+	{"internal/engine/k3k/virtualapply.go", "previewReplace", "the delete of an import ConfigMap or Job that the run replaces: the run creates the replacement under the same name right after, and does not wait for the old object to be gone"},
 }
 
 // funcDeclName is the name of a function declaration: "Type.Method" for a

@@ -25,6 +25,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/client/tlstrust"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/auth"
+	"github.com/rancher/rancher-cli/internal/engine/k3k"
 	"github.com/rancher/rancher-cli/internal/engine/observe"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
@@ -755,6 +756,22 @@ var detailsRows = map[string]detailsRow{
 		},
 		notShown: map[string]string{"Objects[].Code": detailsNeverPrinted, "CommittedContextDetails.SecretName": detailsNeverPrinted},
 	},
+	"internal/engine/k3k VirtualClusterObjects": {
+		typ: reflect.TypeFor[k3k.VirtualClusterObjects](),
+		variants: []detailsVariant{
+			{name: "default"},
+			{name: "a failed object shows its message", sets: []string{"Objects[].Outcome"}, set: setDetails("Objects[].Outcome", safety.OutcomeFailed)},
+		},
+		notShown: map[string]string{"Objects[].Code": detailsNeverPrinted},
+	},
+	"internal/engine/k3k VirtualClusterDeleteFailure": {
+		typ: reflect.TypeFor[k3k.VirtualClusterDeleteFailure](),
+		variants: []detailsVariant{
+			{name: "default"},
+			{name: "a failed object shows its message", sets: []string{"Objects[].Outcome"}, set: setDetails("Objects[].Outcome", safety.OutcomeFailed)},
+		},
+		notShown: map[string]string{"Objects[].Code": detailsNeverPrinted, "CommittedContextDetails.SecretName": detailsNeverPrinted},
+	},
 	"internal/skillinstall Report": {
 		typ: reflect.TypeFor[skillinstall.Report](),
 		variants: []detailsVariant{
@@ -951,7 +968,7 @@ func TestEveryDetailsPayloadShowsItsValuesAsEscapes(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	require.Len(t, keys, 16, "the scan found the 16 payload types: %v", keys)
+	require.Len(t, keys, 18, "the scan found the 18 payload types: %v", keys)
 	for _, key := range keys {
 		assert.Contains(t, detailsRows, key, "%s has no row in detailsRows", key)
 	}
@@ -1331,7 +1348,7 @@ func TestNoDetailsBodyEscapesOrFiltersAValue(t *testing.T) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(loads)) {
 		findings, roots, labels := scanDetailsText(loads[name])
-		assert.Equal(t, 17, roots, "%s: the scan started from every TextDetails method of the production tree", name)
+		assert.Equal(t, 19, roots, "%s: the scan started from every TextDetails method of the production tree", name)
 		assert.Positive(t, labels, "%s: the scan read labels", name)
 		for _, f := range findings {
 			t.Errorf("%s: %s", name, f)

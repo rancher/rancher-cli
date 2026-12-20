@@ -82,6 +82,12 @@ func argumentsFor(d runtime.Descriptor) []string {
 // supportedCapability reports every capability requirement as met.
 type supportedCapability struct{}
 
+// Edition reads the server as Rancher Prime: a command with the edition gate
+// runs as it does when every requirement is met.
+func (supportedCapability) Edition(context.Context) (runtime.EditionOutcome, string, error) {
+	return runtime.EditionPrime, "", nil
+}
+
 func (supportedCapability) Check(context.Context, runtime.CapabilityRequirement) runtime.CapabilityDecision {
 	return runtime.CapabilityDecision{Outcome: runtime.CapabilityProceed}
 }

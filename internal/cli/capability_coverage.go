@@ -34,6 +34,10 @@ var capabilityCoverageExtraOps = map[string][]string{
 	// requirement - mapped here so a future Capability gate on the user
 	// kind itself would also flag this op for review, same as inspect user.
 	"create user": {"user"},
+	// The virtual cluster commands write objects of both rows: the k3k
+	// Cluster on the host cluster and the provisioning cluster.
+	"create virtual-cluster": {"k3kcluster", "provisioningcluster"},
+	"delete virtual-cluster": {"k3kcluster", "provisioningcluster"},
 }
 
 // capabilityCoverageAllowlist is the closed, reviewed set of registered ops
@@ -214,7 +218,15 @@ func checkCapabilityCoverage(in capabilityCoverageInput) capabilityCoverageResul
 			return
 		}
 		cmd, ok := in.registered[op]
-		if ok && (cmd.capability.IsSet() || cmd.resolver) {
+		switch {
+		case ok && cmd.resolver:
+			return
+		case ok && cmd.capability.IsSet() && (cmd.capability.Tier != row.Capability.Tier || cmd.capability.Group != row.Capability.Group):
+			res.uncoveredGated = append(res.uncoveredGated,
+				fmt.Sprintf("%s: targets Capability-bearing kind %q, whose requirement is tier %q group %q, but carries tier %q group %q", op, key,
+					row.Capability.Tier, row.Capability.Group, cmd.capability.Tier, cmd.capability.Group))
+			return
+		case ok && cmd.capability.IsSet():
 			return
 		}
 		res.uncoveredGated = append(res.uncoveredGated,

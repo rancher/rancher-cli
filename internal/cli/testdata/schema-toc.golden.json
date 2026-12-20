@@ -1,6 +1,6 @@
 {
   "cliVersion": "golden",
-  "commandCount": 279,
+  "commandCount": 281,
   "commonViewHint": "rancher schema --common",
   "effectSchema": {
     "actions": [
@@ -139,7 +139,7 @@
       "name": "telemetry"
     },
     {
-      "commandCount": 13,
+      "commandCount": 14,
       "desc": "Create Rancher resources. Most commands in this group have their own flags for one kind; `rancher create resource -f <file|->` creates any kind `rancher schema` lists (one document per run; a few kinds must be created with their dedicated command, and the refusal names it).",
       "name": "create"
     },
@@ -243,7 +243,7 @@
       "name": "patch"
     },
     {
-      "commandCount": 44,
+      "commandCount": 45,
       "desc": "Delete a resource by name. Generated for kinds that support deletion; some kinds add extra checks or cascade warnings. `rancher delete cloud-credential` is a dedicated command.",
       "generated": {
         "count": 43,

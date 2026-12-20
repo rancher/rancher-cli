@@ -365,6 +365,11 @@ func (e commentLineEntry) matches(h commentLineHit) bool {
 //     must exist in the package and call the command it covers.
 var commentLineLiterals = []commentLineEntry{
 	{
+		file: "internal/engine/k3k/importjob.go", class: classGenerated,
+		text:   "#!/bin/sh",
+		reason: "generated: the import script that the Job runs on the host cluster, built from package constants and the fixed path of the CA file; no server value enters",
+	},
+	{
 		file: "internal/commands/configcmd/config_edit.go", class: classConstant,
 		text:   "# No rancher CLI config file exists yet at this path.",
 		reason: "constant: the text a new config file is seeded with in the editor; no value enters",

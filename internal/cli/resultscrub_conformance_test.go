@@ -390,6 +390,8 @@ type scrubFake struct {
 	// creates included, return the 409 AlreadyExists that the API server
 	// returns for a name in use.
 	existsOnCreate bool
+	// absent makes a Get of an object in it return NOT_FOUND.
+	absent func(gvr schema.GroupVersionResource, ns, name string) bool
 }
 
 // scrubRequest is one request the fake received: the verb, the resource,
@@ -504,6 +506,9 @@ func (f *scrubFake) Get(_ context.Context, gvr schema.GroupVersionResource, ns, 
 		return nil, kinds.NotFoundCurated(*f.kind, name, scrubCluster)
 	case f.isKind(gvr) && f.refusedNames[name]:
 		return nil, scrubRefusal(gvr, ns, name)
+	}
+	if f.absent != nil && f.absent(gvr, ns, name) {
+		return nil, clierr.New(clierr.CodeNotFound, name+" not found")
 	}
 	if f.refuseGets {
 		f.record(&f.refused, "get", gvr, ns, name)
@@ -719,6 +724,12 @@ func (scrubProjects) ResolveProject(_ context.Context, _ runtime.Input, _ string
 
 // scrubAllowAll is a capability checker that allows every command.
 type scrubAllowAll struct{}
+
+// Edition reads the server as Rancher Prime: a command with the edition gate
+// runs as it does when every requirement is met.
+func (scrubAllowAll) Edition(context.Context) (runtime.EditionOutcome, string, error) {
+	return runtime.EditionPrime, "", nil
+}
 
 func (scrubAllowAll) Check(context.Context, runtime.CapabilityRequirement) runtime.CapabilityDecision {
 	return runtime.CapabilityDecision{Outcome: runtime.CapabilityProceed}
@@ -1042,6 +1053,34 @@ const appResultReason = "the result is built from names: the release, the operat
 // built from names, never from a server object.
 const extensionResultReason = "the result is built from names: the extension chart, the operation Rancher names in its response and the request id; no server object"
 
+// virtualClusterAnnotated makes the provisioning cluster that the fake serves a
+// virtual cluster on a host cluster, with the annotations that delete
+// virtual-cluster reads.
+func virtualClusterAnnotated(f *scrubFake, _ *plantSet) {
+	f.decorate = func(obj *unstructured.Unstructured) {
+		annotations := obj.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations["ui.rancher/provider"] = "k3k"
+		annotations["ui.rancher/parent-cluster"] = "c-host"
+		annotations["ui.rancher/k3k-namespace"] = "team-a"
+		obj.SetAnnotations(annotations)
+	}
+}
+
+// virtualObjectsAbsent makes every object that create virtual-cluster writes
+// absent from the fake: the command plans to create all of them.
+func virtualObjectsAbsent(f *scrubFake, _ *plantSet) {
+	f.absent = func(gvr schema.GroupVersionResource, _, name string) bool {
+		switch gvr.Resource {
+		case "clusters", "configmaps", "secrets", "jobs":
+			return true
+		}
+		return false
+	}
+}
+
 // handWrittenScrubRows are the rows of the mutating commands that are not
 // generated from the kind table.
 func handWrittenScrubRows() []scrubRow {
@@ -1065,7 +1104,18 @@ func handWrittenScrubRows() []scrubRow {
 		{command: "create k3k-cluster", kind: "k3kcluster", class: classEcho, input: func(*plantSet) fieldCoverageInput {
 			return fieldCoverageInput{args: []string{"vc1"}, values: map[string]string{"cluster": scrubCluster, "namespace": "team-a"}, bools: map[string]bool{"wait": false}}
 		}},
+		{command: "create virtual-cluster", variant: "dry-run", kind: "provisioningcluster", class: classNames, reason: dryRunReason, dryRun: true,
+			input: func(*plantSet) fieldCoverageInput {
+				return fieldCoverageInput{args: []string{"vc1"}, values: map[string]string{"cluster": scrubCluster, "namespace": "team-a"}, bools: map[string]bool{"wait": false}}
+			},
+			setup: virtualObjectsAbsent, deps: virtualHostScrubDeps},
+		{command: "delete virtual-cluster", variant: "dry-run", kind: "provisioningcluster", class: classNames, reason: dryRunReason, dryRun: true,
+			input: in([]string{"vc1"}, nil), setup: virtualClusterAnnotated},
+		{command: "delete virtual-cluster", variant: "apply", kind: "provisioningcluster", class: classNames,
+			reason: "the result is {deleted: name, waited: bool, objects}: each object is a kind, a namespace and name, and an outcome; the command never copies an object that it read",
+			input:  in([]string{"vc1"}, nil), setup: virtualClusterAnnotated},
 		{command: "extension add-repository", kind: "clusterrepo", class: classEcho, input: in([]string{"partner-extensions"}, map[string]string{})},
+
 		{command: "create secret", variant: "namespace", kind: "secret", class: classEcho,
 			input: in([]string{"app"}, map[string]string{"cluster": scrubCluster, "namespace": "team-a", "from-literal": "k=submittedSecret1"}),
 			extra: func(*plantSet) []string { return []string{"submittedSecret1"} }},

@@ -1,16 +1,26 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/engine/k3k"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 )
 
 // k3kOps returns, for every kind row of the k3k.io group, the ops any
@@ -145,4 +155,109 @@ func TestTheK3kRequirementIsReadOnTheTypedCluster(t *testing.T) {
 			assert.Equal(t, c.wantID, dec.Cluster)
 		})
 	}
+}
+
+// TestDeleteVirtualClusterOnAHostWithoutK3kIsUnsupported asserts, through the
+// real CLI on a Rancher Prime server, that delete virtual-cluster of a
+// provisioning cluster whose host cluster does not serve k3k.io fails with
+// CAPABILITY_UNSUPPORTED at exit 11, with the host's id and the install text of
+// create k3k-cluster, and that the command sends no DELETE and nothing to the
+// host after reading its API groups.
+func TestDeleteVirtualClusterOnAHostWithoutK3kIsUnsupported(t *testing.T) {
+	keyring.MockInit()
+	const bearer = "u-owner:secret"
+	var mu sync.Mutex
+	var requests, hostRequests []string
+	record := func(r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if strings.HasPrefix(r.URL.Path, "/k8s/clusters/c-") {
+			hostRequests = append(hostRequests, r.Method+" "+r.URL.Path)
+		}
+	}
+	const provisioningListPath = "/k8s/clusters/local/apis/provisioning.cattle.io/v1/namespaces/fleet-default/clusters"
+	const provisioningPath = provisioningListPath + "/vc1"
+	const provisioningCluster = `{"apiVersion":"provisioning.cattle.io/v1","kind":"Cluster","metadata":{"name":"vc1","namespace":"fleet-default","uid":"u-1","resourceVersion":"7",` +
+		`"annotations":{"ui.rancher/provider":"k3k","ui.rancher/parent-cluster":"c-abc","ui.rancher/k3k-namespace":"team-a"}},"status":{"clusterName":"c-vc1"}}`
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/rancherversion":
+			_, _ = w.Write([]byte(`{"Version":"v2.16.0","RancherPrime":"true"}`))
+		case r.Method == http.MethodGet && r.URL.Path == provisioningPath:
+			_, _ = w.Write([]byte(provisioningCluster))
+		case r.Method == http.MethodGet && r.URL.Path == provisioningListPath:
+			_, _ = w.Write([]byte(`{"apiVersion":"provisioning.cattle.io/v1","kind":"ClusterList","items":[` + provisioningCluster + `]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/k8s/clusters/c-abc/apis":
+			_, _ = w.Write([]byte(`{"kind":"APIGroupList","apiVersion":"v1","groups":[{"name":"apps","versions":[{"groupVersion":"apps/v1","version":"v1"}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	f := testrancher.New(testrancher.Options{
+		SeedToken: bearer,
+		ClusterVisibility: func(b string) ([]testrancher.ClusterFixture, bool) {
+			return []testrancher.ClusterFixture{{ID: "c-abc", DisplayName: "prod"}}, b == bearer
+		},
+		RequestHook: record,
+		Fallthrough: handler,
+	})
+	hs := httptest.NewTLSServer(f)
+	t.Cleanup(hs.Close)
+
+	cfgDir, home := t.TempDir(), t.TempDir()
+	t.Setenv(config.EnvConfigDir, cfgDir)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("KUBECONFIG", filepath.Join(home, "kubeconfig"))
+	t.Setenv(config.EnvCredentialStore, "file")
+	t.Setenv(config.EnvURL, "")
+	t.Setenv(config.EnvToken, "")
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "x", Profiles: map[string]config.Server{"x": {URL: hs.URL, CA: string(pemFromServer(t, hs))}}}
+	cfg.SetPath(config.FilePath(cfgDir))
+	require.NoError(t, cfg.Write())
+	require.NoError(t, config.NewFileStore(cfgDir).SetToken(config.ServerRef{Name: "x", URL: hs.URL}, bearer))
+
+	root, err := BuildRoot("v-test")
+	require.NoError(t, err)
+	var out, errOut bytes.Buffer
+	root.Writer, root.ErrWriter = &out, &errOut
+	root.Reader = strings.NewReader("")
+	argv := []string{"delete", "virtual-cluster", "vc1", "--apply", "--yes", "-o", "json"}
+	CaptureArgv(argv)
+	t.Cleanup(func() { CaptureArgv(nil) })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	runErr := root.Run(ctx, append([]string{"rancher"}, argv...))
+	status := exitCodeOf(root, runErr)
+
+	i := strings.Index(errOut.String(), "{")
+	require.GreaterOrEqual(t, i, 0, "no JSON in %q (stdout %q)", errOut.String(), out.String())
+	var env struct {
+		Data struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(errOut.String()[i:]), &env), errOut.String())
+	e := env.Data.Error
+	assert.Equal(t, 11, status)
+	assert.Equal(t, "CAPABILITY_UNSUPPORTED", e.Code)
+	for _, want := range []string{
+		"cluster c-abc has no k3k controller (the k3k.io API is not served); install k3k on that cluster. ",
+		"extension install virtual-clusters --dry-run`",
+		"app install k3k --cluster c-abc --namespace k3k-system --repo <repo> --chart k3k --dry-run`",
+	} {
+		assert.Contains(t, e.Message, want)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, r := range requests {
+		assert.False(t, strings.HasPrefix(r, "DELETE "), "no delete is sent: %s", r)
+	}
+	assert.Equal(t, []string{"GET /k8s/clusters/c-abc/apis"}, hostRequests, "the command reads the API groups of the host and sends nothing after")
 }

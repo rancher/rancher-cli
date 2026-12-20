@@ -12,6 +12,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/engine/k3k"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
@@ -50,6 +51,12 @@ func TestPartialFailureDetailsNameTheDirectoryInTheCommandTheyCarry(t *testing.T
 	for name, details := range map[string]clierr.TextDetails{
 		"delete project": resources.DeleteProjectPartialFailure{Objects: []safety.Object{
 			{Kind: "namespace", Name: "ns-1", Outcome: safety.OutcomeFailed, Code: clierr.CodeGeneric, Message: "the read timed out (check with: " + clierr.Text(clierr.NewCommand("inspect cluster").Arg("c-m-x")) + ")"},
+		}},
+		"create virtual-cluster": k3k.VirtualClusterObjects{Objects: []safety.Object{
+			{Kind: "job", Name: "vc/import-vc1", Outcome: safety.OutcomeFailed, Code: clierr.CodeGeneric, Message: "the read timed out (check with: " + clierr.Text(clierr.NewCommand("inspect cluster").Arg("c-m-x")) + ")"},
+		}},
+		"delete virtual-cluster": k3k.VirtualClusterDeleteFailure{Objects: []safety.Object{
+			{Kind: "job", Name: "vc/import-vc1", Outcome: safety.OutcomeFailed, Code: clierr.CodeGeneric, Message: "the read timed out (check with: " + clierr.Text(clierr.NewCommand("inspect cluster").Arg("c-m-x")) + ")"},
 		}},
 		"revoke": rbac.RevokePartialFailure{
 			Deleted: []string{"b-1"},

@@ -55,7 +55,9 @@ var createsWithoutAnExistingName = map[string]allowlistRow{
 // checked the creator and the uid of each. Run again after a run that
 // completed, they end with CONFLICT like every other create. Each row has
 // the name of the test that asserts the continuation.
-var createsThatContinueAnInterruptedRun = map[string]string{}
+var createsThatContinueAnInterruptedRun = map[string]string{
+	"create virtual-cluster": "TestCreateVirtualClusterContinuesAnInterruptedRunAndRefusesACompleteOne",
+}
 
 // deletesWithoutAMissingObject are the commands that
 // TestEveryDeleteOfAMissingObjectIsNotFound covers and that do not end with

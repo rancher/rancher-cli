@@ -175,6 +175,11 @@ func Run(ctx context.Context, cmd Command, in Input, streams IO, b safety.Bindin
 	if problem := ValidCapabilityShape(d.Capability, d.Name); problem != "" {
 		return 0, renderErr(streams, clierr.New(clierr.CodeGeneric, "internal error: "+problem))
 	}
+	// The edition gate comes first: on a server that is not Rancher Prime,
+	// the command sends no request but the edition read.
+	if ce := checkEdition(ctx, d, streams); ce != nil {
+		return 0, renderErr(streams, ce)
+	}
 	req := d.Capability
 	if !req.IsSet() {
 		if r, ok := cmd.(CapabilityResolver); ok {
@@ -778,6 +783,18 @@ func missingFlagError(f ArgSpec) *clierr.Error {
 	return ce
 }
 
+// primeRequired is the PRIME_REQUIRED refusal of the command name on a server
+// that is not Rancher Prime: one message, the details PrimeRequiredDetails
+// and the learn-more link, and no hint. The capability check and the edition
+// gate both return it; every Rancher Prime command is therefore refused the
+// same way.
+func primeRequired(name, feature, server string) *clierr.Error {
+	return clierr.New(clierr.CodePrimeRequired,
+		fmt.Sprintf("%s requires Rancher Prime; the connected server does not have Rancher Prime; %s",
+			name, clierr.LearnMorePrimeURL)).
+		WithDetails(clierr.PrimeRequiredDetails{Feature: feature, Server: server})
+}
+
 // checkCapability runs the capability stage for a command whose resolved
 // requirement (static or deferred) is set. A nil streams.Capability here is
 // harness mis-wiring, not signal unavailability: only unknown SIGNALS may
@@ -815,10 +832,7 @@ func checkCapability(ctx context.Context, d Descriptor, req CapabilityRequiremen
 			fmt.Sprintf("%s is disabled on the connected server, which decides whether it is available - %s",
 				req.Feature, clierr.LearnMorePrimeURL))
 	case CapabilityPrimeRequired:
-		return clierr.New(clierr.CodePrimeRequired,
-			fmt.Sprintf("%s requires Rancher Prime; the connected server does not have Rancher Prime; %s",
-				d.Name, clierr.LearnMorePrimeURL)).
-			WithDetails(clierr.PrimeRequiredDetails{Feature: req.Feature, Server: dec.Server})
+		return primeRequired(d.Name, req.Feature, dec.Server)
 	case CapabilityUnsupported:
 		if req.Downstream {
 			cluster := dec.Cluster

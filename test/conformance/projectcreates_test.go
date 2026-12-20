@@ -40,6 +40,7 @@ var plannerProjectReview = map[string]string{
 	"internal/engine/extres.createPasswordChangeRequestCmd.Plan": createsNoProject + "a password change request",
 	"internal/engine/extres.createTokenCmd.Plan":                 createsNoProject + "an ext.cattle.io token",
 	"internal/engine/k3k.createCmd.Plan":                         createsNoProject + "a k3k Cluster",
+	"internal/engine/k3k.planObjectCreate":                       createsNoProject + "a k3k Cluster, a provisioning cluster, a ConfigMap and a Job",
 	"internal/engine/oidcclient.createCmd.Plan":                  createsNoProject + "an OIDCClient",
 	"internal/engine/projects.createCmd.Plan":                    createsAProject + "create project",
 	"internal/engine/projects.createNamespaceCmd.Plan":           createsNoProject + "a namespace",
@@ -107,6 +108,9 @@ var createCallRows = []createCallRow{
 	{"internal/engine/provisioning/createcluster.go", "stampCreatorID", 1, "a SelfUser"},
 	{"internal/engine/rbac/deleteuser.go", "guardSelfDelete", 1, "a SelfUser"},
 	{"internal/engine/user/create.go", "createCmd.execute", 3, "a user, its password Secret and its global role bindings"},
+	{"internal/engine/k3k/virtualapply.go", "planConfigMap", 1, "an import ConfigMap on the host cluster, which is not a Project"},
+	{"internal/engine/k3k/virtualapply.go", "createVirtualCmd.execute", 2, "a k3k Cluster, a provisioning cluster, an import ConfigMap, an import Secret and an import Job, none of them a Project"},
+	{"internal/engine/provisioning/virtualcluster.go", "CallerID", 1, "a SelfUser"},
 }
 
 // writeRequestRows lists every function outside tests, under internal/, that

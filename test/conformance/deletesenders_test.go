@@ -172,7 +172,7 @@ type uidDeleteCaller struct {
 // not scanned. A call through reflection is not seen.
 var uidDeleteCallers = []uidDeleteCaller{
 	{"internal/engine/resources/delete.go", "deleteCmd.planWithUID", "DeleteWithUID", "the dry-run delete and the delete of an object the Kubernetes authorizer refuses the caller permission to get"},
-	{"internal/engine/resources/delete.go", "deleteCmd.planWith", "planWithUID", "the one function that may call it; that it calls it only after clierr.AuthorizerRefused matched the error of the read is asserted by TestEveryDeleteDeletesAnObjectTheCallerCannotGet"},
+	{"internal/engine/resources/delete.go", "deleteCmd.planWithObject", "planWithUID", "the one function that may call it; that it calls it only after clierr.AuthorizerRefused matched the error of the read is asserted by TestEveryDeleteDeletesAnObjectTheCallerCannotGet"},
 }
 
 // uidDeleteHit is one use of a method named DeleteWithUID or planWithUID.

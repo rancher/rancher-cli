@@ -474,6 +474,7 @@ var createFieldCoverageTable = map[string]createFieldCoverage{
 var createFieldCoverageOutOfScope = map[string]string{
 	"create cloud-credential": "its fields come from the node driver annotations the server serves and from fixed rows for s3 and alibaba, not from the Rancher API types",
 	"create k3k-cluster":      "builds a k3k Cluster (k3k.io), not a Rancher API type; the tests of internal/engine/k3k check its fields against the recorded k3k CRD",
+	"create virtual-cluster":  "builds a k3k Cluster (k3k.io), a provisioning cluster with the annotations that the Rancher UI writes, and the ConfigMap, Secret and Job of the import; the tests of internal/engine/k3k check the k3k Cluster against the recorded k3k CRD",
 	"create machine-config":   "its fields come from each node driver's schema, which the server generates, not from the Rancher API types",
 	"create namespace":        "builds a core Kubernetes Namespace, not a Rancher API type",
 	"create secret":           "builds a core Kubernetes Secret, not a Rancher API type",

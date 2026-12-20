@@ -1,0 +1,115 @@
+{"line":["create","virtual-cluster","--cluster","v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster":"v"},"exit":0}
+{"line":["create","virtual-cluster","--cluster=v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster":"v"},"exit":0}
+{"line":["create","virtual-cluster","-cluster","v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster":"v"},"exit":0}
+{"line":["create","virtual-cluster","--cluster"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --cluster; pass --help for usage","  hint: rancher schema"]}
+{"line":["create","virtual-cluster","--namespace","v"],"kind":"runs","command":"create virtual-cluster","flags":{"namespace":"v"},"exit":0}
+{"line":["create","virtual-cluster","--namespace=v"],"kind":"runs","command":"create virtual-cluster","flags":{"namespace":"v"},"exit":0}
+{"line":["create","virtual-cluster","-n","v"],"kind":"runs","command":"create virtual-cluster","flags":{"namespace":"v"},"exit":0}
+{"line":["create","virtual-cluster","--from-k3k-cluster","v"],"kind":"runs","command":"create virtual-cluster","flags":{"from-k3k-cluster":"v"},"exit":0}
+{"line":["create","virtual-cluster","--from-k3k-cluster=v"],"kind":"runs","command":"create virtual-cluster","flags":{"from-k3k-cluster":"v"},"exit":0}
+{"line":["create","virtual-cluster","-from-k3k-cluster","v"],"kind":"runs","command":"create virtual-cluster","flags":{"from-k3k-cluster":"v"},"exit":0}
+{"line":["create","virtual-cluster","--mode","v"],"kind":"runs","command":"create virtual-cluster","flags":{"mode":"v"},"exit":0}
+{"line":["create","virtual-cluster","--mode=v"],"kind":"runs","command":"create virtual-cluster","flags":{"mode":"v"},"exit":0}
+{"line":["create","virtual-cluster","-mode","v"],"kind":"runs","command":"create virtual-cluster","flags":{"mode":"v"},"exit":0}
+{"line":["create","virtual-cluster","--servers","v"],"kind":"runs","command":"create virtual-cluster","flags":{"servers":"v"},"exit":0}
+{"line":["create","virtual-cluster","--servers=v"],"kind":"runs","command":"create virtual-cluster","flags":{"servers":"v"},"exit":0}
+{"line":["create","virtual-cluster","-servers","v"],"kind":"runs","command":"create virtual-cluster","flags":{"servers":"v"},"exit":0}
+{"line":["create","virtual-cluster","--agents","v"],"kind":"runs","command":"create virtual-cluster","flags":{"agents":"v"},"exit":0}
+{"line":["create","virtual-cluster","--agents=v"],"kind":"runs","command":"create virtual-cluster","flags":{"agents":"v"},"exit":0}
+{"line":["create","virtual-cluster","-agents","v"],"kind":"runs","command":"create virtual-cluster","flags":{"agents":"v"},"exit":0}
+{"line":["create","virtual-cluster","--k8s-version","v"],"kind":"runs","command":"create virtual-cluster","flags":{"k8s-version":"v"},"exit":0}
+{"line":["create","virtual-cluster","--k8s-version=v"],"kind":"runs","command":"create virtual-cluster","flags":{"k8s-version":"v"},"exit":0}
+{"line":["create","virtual-cluster","-k8s-version","v"],"kind":"runs","command":"create virtual-cluster","flags":{"k8s-version":"v"},"exit":0}
+{"line":["create","virtual-cluster","--persistence-type","v"],"kind":"runs","command":"create virtual-cluster","flags":{"persistence-type":"v"},"exit":0}
+{"line":["create","virtual-cluster","--persistence-type=v"],"kind":"runs","command":"create virtual-cluster","flags":{"persistence-type":"v"},"exit":0}
+{"line":["create","virtual-cluster","-persistence-type","v"],"kind":"runs","command":"create virtual-cluster","flags":{"persistence-type":"v"},"exit":0}
+{"line":["create","virtual-cluster","--storage-class-name","v"],"kind":"runs","command":"create virtual-cluster","flags":{"storage-class-name":"v"},"exit":0}
+{"line":["create","virtual-cluster","--storage-class-name=v"],"kind":"runs","command":"create virtual-cluster","flags":{"storage-class-name":"v"},"exit":0}
+{"line":["create","virtual-cluster","-storage-class-name","v"],"kind":"runs","command":"create virtual-cluster","flags":{"storage-class-name":"v"},"exit":0}
+{"line":["create","virtual-cluster","--storage-request-size","v"],"kind":"runs","command":"create virtual-cluster","flags":{"storage-request-size":"v"},"exit":0}
+{"line":["create","virtual-cluster","--storage-request-size=v"],"kind":"runs","command":"create virtual-cluster","flags":{"storage-request-size":"v"},"exit":0}
+{"line":["create","virtual-cluster","-storage-request-size","v"],"kind":"runs","command":"create virtual-cluster","flags":{"storage-request-size":"v"},"exit":0}
+{"line":["create","virtual-cluster","--cluster-cidr","v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster-cidr":"v"},"exit":0}
+{"line":["create","virtual-cluster","--cluster-cidr=v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster-cidr":"v"},"exit":0}
+{"line":["create","virtual-cluster","-cluster-cidr","v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster-cidr":"v"},"exit":0}
+{"line":["create","virtual-cluster","--service-cidr","v"],"kind":"runs","command":"create virtual-cluster","flags":{"service-cidr":"v"},"exit":0}
+{"line":["create","virtual-cluster","--service-cidr=v"],"kind":"runs","command":"create virtual-cluster","flags":{"service-cidr":"v"},"exit":0}
+{"line":["create","virtual-cluster","-service-cidr","v"],"kind":"runs","command":"create virtual-cluster","flags":{"service-cidr":"v"},"exit":0}
+{"line":["create","virtual-cluster","--cluster-dns","v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster-dns":"v"},"exit":0}
+{"line":["create","virtual-cluster","--cluster-dns=v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster-dns":"v"},"exit":0}
+{"line":["create","virtual-cluster","-cluster-dns","v"],"kind":"runs","command":"create virtual-cluster","flags":{"cluster-dns":"v"},"exit":0}
+{"line":["create","virtual-cluster","--tls-san","v"],"kind":"runs","command":"create virtual-cluster","flags":{"tls-san":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--tls-san=v"],"kind":"runs","command":"create virtual-cluster","flags":{"tls-san":["v"]},"exit":0}
+{"line":["create","virtual-cluster","-tls-san","v"],"kind":"runs","command":"create virtual-cluster","flags":{"tls-san":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--expose","v"],"kind":"runs","command":"create virtual-cluster","flags":{"expose":"v"},"exit":0}
+{"line":["create","virtual-cluster","--expose=v"],"kind":"runs","command":"create virtual-cluster","flags":{"expose":"v"},"exit":0}
+{"line":["create","virtual-cluster","-expose","v"],"kind":"runs","command":"create virtual-cluster","flags":{"expose":"v"},"exit":0}
+{"line":["create","virtual-cluster","--server-port","v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-port":"v"},"exit":0}
+{"line":["create","virtual-cluster","--server-port=v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-port":"v"},"exit":0}
+{"line":["create","virtual-cluster","-server-port","v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-port":"v"},"exit":0}
+{"line":["create","virtual-cluster","--etcd-port","v"],"kind":"runs","command":"create virtual-cluster","flags":{"etcd-port":"v"},"exit":0}
+{"line":["create","virtual-cluster","--etcd-port=v"],"kind":"runs","command":"create virtual-cluster","flags":{"etcd-port":"v"},"exit":0}
+{"line":["create","virtual-cluster","-etcd-port","v"],"kind":"runs","command":"create virtual-cluster","flags":{"etcd-port":"v"},"exit":0}
+{"line":["create","virtual-cluster","--ingress-class-name","v"],"kind":"runs","command":"create virtual-cluster","flags":{"ingress-class-name":"v"},"exit":0}
+{"line":["create","virtual-cluster","--ingress-class-name=v"],"kind":"runs","command":"create virtual-cluster","flags":{"ingress-class-name":"v"},"exit":0}
+{"line":["create","virtual-cluster","-ingress-class-name","v"],"kind":"runs","command":"create virtual-cluster","flags":{"ingress-class-name":"v"},"exit":0}
+{"line":["create","virtual-cluster","--server-arg","v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-arg":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--server-arg=v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-arg":["v"]},"exit":0}
+{"line":["create","virtual-cluster","-server-arg","v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-arg":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-arg","v"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-arg":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-arg=v"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-arg":["v"]},"exit":0}
+{"line":["create","virtual-cluster","-agent-arg","v"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-arg":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--server-env","v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-env":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--server-env=v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-env":["v"]},"exit":0}
+{"line":["create","virtual-cluster","-server-env","v"],"kind":"runs","command":"create virtual-cluster","flags":{"server-env":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-env","v"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-env":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-env=v"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-env":["v"]},"exit":0}
+{"line":["create","virtual-cluster","-agent-env","v"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-env":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--node-selector","v"],"kind":"runs","command":"create virtual-cluster","flags":{"node-selector":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--node-selector=v"],"kind":"runs","command":"create virtual-cluster","flags":{"node-selector":["v"]},"exit":0}
+{"line":["create","virtual-cluster","-node-selector","v"],"kind":"runs","command":"create virtual-cluster","flags":{"node-selector":["v"]},"exit":0}
+{"line":["create","virtual-cluster","--sync-ingresses"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-ingresses":true},"exit":0}
+{"line":["create","virtual-cluster","--sync-ingresses="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-ingresses= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-ingresses or --sync-ingresses=true|false"]}
+{"line":["create","virtual-cluster","--sync-ingresses=false"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-ingresses":false},"exit":0}
+{"line":["create","virtual-cluster","--sync-ingresses= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-ingresses= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-ingresses or --sync-ingresses=true|false"]}
+{"line":["create","virtual-cluster","-sync-ingresses"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-ingresses":true},"exit":0}
+{"line":["create","virtual-cluster","--sync-priority-classes"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-priority-classes":true},"exit":0}
+{"line":["create","virtual-cluster","--sync-priority-classes="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-priority-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-priority-classes or --sync-priority-classes=true|false"]}
+{"line":["create","virtual-cluster","--sync-priority-classes=false"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-priority-classes":false},"exit":0}
+{"line":["create","virtual-cluster","--sync-priority-classes= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-priority-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-priority-classes or --sync-priority-classes=true|false"]}
+{"line":["create","virtual-cluster","-sync-priority-classes"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-priority-classes":true},"exit":0}
+{"line":["create","virtual-cluster","--sync-storage-classes"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-storage-classes":true},"exit":0}
+{"line":["create","virtual-cluster","--sync-storage-classes="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-storage-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-storage-classes or --sync-storage-classes=true|false"]}
+{"line":["create","virtual-cluster","--sync-storage-classes=false"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-storage-classes":false},"exit":0}
+{"line":["create","virtual-cluster","--sync-storage-classes= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --sync-storage-classes= has an empty value; a bool flag typed with = takes true or false","  hint: write --sync-storage-classes or --sync-storage-classes=true|false"]}
+{"line":["create","virtual-cluster","-sync-storage-classes"],"kind":"runs","command":"create virtual-cluster","flags":{"sync-storage-classes":true},"exit":0}
+{"line":["create","virtual-cluster","--wait"],"kind":"runs","command":"create virtual-cluster","flags":{"wait":true},"exit":0}
+{"line":["create","virtual-cluster","--wait="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["create","virtual-cluster","--wait=false"],"kind":"runs","command":"create virtual-cluster","flags":{"wait":false},"exit":0}
+{"line":["create","virtual-cluster","--wait= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["create","virtual-cluster","-wait"],"kind":"runs","command":"create virtual-cluster","flags":{"wait":true},"exit":0}
+{"line":["create","virtual-cluster","--timeout","v"],"kind":"runs","command":"create virtual-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["create","virtual-cluster","--timeout=v"],"kind":"runs","command":"create virtual-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["create","virtual-cluster","-timeout","v"],"kind":"runs","command":"create virtual-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["create","virtual-cluster"],"kind":"runs","command":"create virtual-cluster","exit":0}
+{"line":["create","virtual-cluster","--help"],"kind":"help","command":"create virtual-cluster","exit":0,"helpPath":"create-virtual-cluster.txt"}
+{"line":["create","virtual-cluster","x"],"kind":"runs","command":"create virtual-cluster","args":["x"],"exit":0}
+{"line":["create","virtual-cluster","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}
+{"line":["create","virtual-cluster","--tls-san","a,b"],"kind":"runs","command":"create virtual-cluster","flags":{"tls-san":["a,b"]},"exit":0}
+{"line":["create","virtual-cluster","--tls-san","a,b","--tls-san","c"],"kind":"runs","command":"create virtual-cluster","flags":{"tls-san":["a,b","c"]},"exit":0}
+{"line":["create","virtual-cluster","--tls-san=a","--tls-san","b"],"kind":"runs","command":"create virtual-cluster","flags":{"tls-san":["a","b"]},"exit":0}
+{"line":["create","virtual-cluster","--server-arg","a,b"],"kind":"runs","command":"create virtual-cluster","flags":{"server-arg":["a,b"]},"exit":0}
+{"line":["create","virtual-cluster","--server-arg","a,b","--server-arg","c"],"kind":"runs","command":"create virtual-cluster","flags":{"server-arg":["a,b","c"]},"exit":0}
+{"line":["create","virtual-cluster","--server-arg=a","--server-arg","b"],"kind":"runs","command":"create virtual-cluster","flags":{"server-arg":["a","b"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-arg","a,b"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-arg":["a,b"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-arg","a,b","--agent-arg","c"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-arg":["a,b","c"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-arg=a","--agent-arg","b"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-arg":["a","b"]},"exit":0}
+{"line":["create","virtual-cluster","--server-env","a,b"],"kind":"runs","command":"create virtual-cluster","flags":{"server-env":["a,b"]},"exit":0}
+{"line":["create","virtual-cluster","--server-env","a,b","--server-env","c"],"kind":"runs","command":"create virtual-cluster","flags":{"server-env":["a,b","c"]},"exit":0}
+{"line":["create","virtual-cluster","--server-env=a","--server-env","b"],"kind":"runs","command":"create virtual-cluster","flags":{"server-env":["a","b"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-env","a,b"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-env":["a,b"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-env","a,b","--agent-env","c"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-env":["a,b","c"]},"exit":0}
+{"line":["create","virtual-cluster","--agent-env=a","--agent-env","b"],"kind":"runs","command":"create virtual-cluster","flags":{"agent-env":["a","b"]},"exit":0}
+{"line":["create","virtual-cluster","--node-selector","a,b"],"kind":"runs","command":"create virtual-cluster","flags":{"node-selector":["a,b"]},"exit":0}
+{"line":["create","virtual-cluster","--node-selector","a,b","--node-selector","c"],"kind":"runs","command":"create virtual-cluster","flags":{"node-selector":["a,b","c"]},"exit":0}
+{"line":["create","virtual-cluster","--node-selector=a","--node-selector","b"],"kind":"runs","command":"create virtual-cluster","flags":{"node-selector":["a","b"]},"exit":0}

@@ -52,8 +52,10 @@ type TextDetails interface {
 }
 
 // PrimeRequiredDetails is PRIME_REQUIRED's structured details payload: the
-// detector key and the server the check ran against, so an agent gets a
-// stable machine shape rather than prose parsing.
+// key of the capability and the server the check ran against, which gives an
+// agent a fixed shape instead of prose to parse. Feature is the name of the v3
+// Feature that the capability check read; for a command with an edition
+// requirement it is a fixed key that the CLI does not read from the server.
 type PrimeRequiredDetails struct {
 	Feature string `json:"feature"`
 	Server  string `json:"server"`

@@ -57,13 +57,16 @@ const localClustersPath = "/k8s/clusters/local/apis/management.cattle.io/v3/clus
 // callerRow is one command line. args may hold {base} (the server URL) and
 // {manifest} (a ConfigMap manifest). kindErr, set on a generated verb that
 // keeps kubectl semantics on the local proxy, is the error it must end in;
-// own is the request the row may send under localClustersPath.
+// own is the request that the row may send under localClustersPath. prime makes
+// the version endpoint say Rancher Prime for the row, which a command with
+// the edition gate needs; every other row runs against a community server.
 type callerRow struct {
 	args    string
 	target  callerTarget
 	plugin  bool
 	kindErr *callerError
 	own     string
+	prime   bool
 }
 
 type callerError struct {
@@ -96,6 +99,7 @@ var callerBespokeRows = map[string]callerRow{
 	"auth get-token":           {args: "auth get-token --server {base} --cluster prod --name x -o json", target: targetLocalExt, plugin: true},
 	"token":                    {args: "token --server {base} --user kube --cluster prod -o json", target: targetLocalExt, plugin: true},
 	"create k3k-cluster":       {args: "create k3k-cluster vc1 --cluster prod --namespace default --wait=false --dry-run -o json", target: targetDownstream},
+	"create virtual-cluster":   {args: "create virtual-cluster vc1 --cluster prod --namespace default --wait=false --dry-run -o json", target: targetDownstream, prime: true},
 	"create kubeconfig":        {args: "create kubeconfig --clusters prod --dry-run", target: targetLocalExt},
 	"create namespace":         {args: "create namespace ns1 --cluster prod --dry-run -o json", target: targetDownstream},
 	"create project":           {args: "create project web2 --cluster prod --dry-run -o json", target: targetManagement},
@@ -191,8 +195,10 @@ type callerScopeServer struct {
 	// projectMiss makes the local proxy answer a GET of one named project
 	// with NOT_FOUND, as it does for a name that is no project's id.
 	projectMiss atomic.Bool
-	mu          sync.Mutex
-	reqs        []callerRequest
+	// prime makes the version endpoint respond RancherPrime "true".
+	prime atomic.Bool
+	mu    sync.Mutex
+	reqs  []callerRequest
 }
 
 func (s *callerScopeServer) clusters() []testrancher.ClusterFixture {
@@ -358,6 +364,11 @@ func newCallerHarnessWith(t *testing.T, collide bool, adjust func(*testrancher.O
 		},
 		RequestHook: s.record,
 		Fallthrough: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/rancherversion" && s.prime.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"Version": "v2.13.0", "GitCommit": "x", "RancherPrime": "true"})
+				return
+			}
 			rest, ok := strings.CutPrefix(r.URL.Path, "/k8s/clusters/local/apis/management.cattle.io/v3/namespaces/")
 			if segs := strings.Split(rest, "/"); ok && s.projectMiss.Load() && r.Method == http.MethodGet && len(segs) == 3 && segs[1] == "projects" {
 				w.Header().Set("Content-Type", "application/json")
@@ -528,7 +539,7 @@ func callerRows(t *testing.T) map[string]callerRow {
 			rows[d.Name] = row
 		}
 	}
-	assert.Equal(t, 139, taking, "the commands that take a cluster or clusters flag")
+	assert.Equal(t, 140, taking, "the commands that take a cluster or clusters flag")
 	for name, row := range callerBespokeRows {
 		if _, ok := rows[name]; !ok {
 			rows[name] = row
@@ -634,6 +645,8 @@ func (h *callerHarness) checkRow(t *testing.T, row callerRow, id string, collide
 	if row.plugin && args[0] == "token" {
 		h.addPluginLogin(t)
 	}
+	h.srv.prime.Store(row.prime)
+	defer h.srv.prime.Store(false)
 	r := h.run(t, args)
 	var sent []string
 	for _, q := range r.requests {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +58,10 @@ type missingRow struct {
 	code   string
 	last   string
 	reason string
+	// prime makes the version endpoint say Rancher Prime for the row, which
+	// a command with the edition gate needs; every other row runs against a
+	// community server.
+	prime bool
 }
 
 const (
@@ -221,6 +226,8 @@ func missingRows() []missingRow {
 	return append(rows,
 		missingRow{name: "create k3k-cluster", class: classChecks, argv: slices.Concat([]string{"create", "k3k-cluster", "vc1", "--dry-run", "--cluster", "c-abc"}, ns),
 			code: clierr.CodeNotFound, last: "GET " + downstream + "/api/v1/namespaces/" + missingNamespace},
+		missingRow{name: "create virtual-cluster", class: classChecks, argv: slices.Concat([]string{"create", "virtual-cluster", "vc1", "--dry-run", "--cluster", "c-abc"}, ns),
+			code: clierr.CodeNotFound, last: "GET " + downstream + "/api/v1/namespaces/" + missingNamespace, prime: true},
 		missingRow{name: "create secret", class: classChecks, argv: slices.Concat([]string{"create", "secret", "s", "--from-literal", "a=b", "--dry-run", "--cluster", "c-abc"}, ns),
 			code: clierr.CodeNotFound, last: "POST " + downstream + "/api/v1/namespaces/" + missingNamespace + "/secrets"},
 		missingRow{name: "create resource", class: classChecks, argv: slices.Concat([]string{"create", "resource", "-f", "{manifest}", "--dry-run", "--cluster", "c-abc"}, ns),
@@ -275,6 +282,8 @@ func missingRows() []missingRow {
 type missingServer struct {
 	mu   sync.Mutex
 	reqs []string
+	// prime makes the version endpoint respond RancherPrime "true".
+	prime atomic.Bool
 }
 
 func (s *missingServer) record(r *http.Request) {
@@ -310,6 +319,10 @@ func missingFallthrough(w http.ResponseWriter, r *http.Request) {
 	notFound := func(what string) {
 		write(http.StatusNotFound, map[string]any{"kind": "Status", "apiVersion": "v1", "metadata": map[string]any{},
 			"status": "Failure", "message": what + " not found", "reason": "NotFound", "code": 404})
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(p, "/provisioning.cattle.io/v1/namespaces/fleet-default/clusters/vc1") {
+		notFound("clusters vc1")
+		return
 	}
 	if p == crtCollection && r.Method == http.MethodGet {
 		write(http.StatusOK, map[string]any{"type": "collection", "revision": "1", "count": 0, "data": []any{}})
@@ -378,7 +391,14 @@ func newMissingHarness(t *testing.T) *missingHarness {
 		},
 		NamespaceVisibility: func(string, string) ([]testrancher.NamespaceFixture, bool) { return nil, true },
 		RequestHook:         s.record,
-		Fallthrough:         http.HandlerFunc(missingFallthrough),
+		Fallthrough: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/rancherversion" && s.prime.Load() {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{"Version": "v2.13.0", "GitCommit": "x", "RancherPrime": "true"})
+				return
+			}
+			missingFallthrough(w, r)
+		}),
 	})
 	hs := httptest.NewTLSServer(f)
 	t.Cleanup(hs.Close)
@@ -480,12 +500,14 @@ func TestEveryNamespaceCommandHasAMissingNamespaceRow(t *testing.T) {
 			"add its row to "+table+" in this file, saying what it does with a namespace that does not exist")
 	}
 	commands, rowCount := len(declaring), len(rows)
-	assert.Equal(t, 143, commands, "the commands that declare --namespace; uncovered: %v", uncovered)
-	assert.Equal(t, 188, rowCount, "the rows; uncovered commands: %v", uncovered)
+	assert.Equal(t, 144, commands, "the commands that declare --namespace; uncovered: %v", uncovered)
+	assert.Equal(t, 189, rowCount, "the rows; uncovered commands: %v", uncovered)
 
 	h := newMissingHarness(t)
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
+			h.srv.prime.Store(row.prime)
+			defer h.srv.prime.Store(false)
 			code, requests := h.run(t, row.argv)
 			switch row.class {
 			case classRefused:

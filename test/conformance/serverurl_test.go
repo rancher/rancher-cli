@@ -42,6 +42,7 @@ var serverURLShown = map[string]bool{"DisplayServerURL": true, "CanonicalServerI
 // through config.DisplayServerURL.
 var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/cli/capability.go:Check":                              {1, "the capability details; Effective refused an unusable URL before this read"},
+	"internal/cli/capability.go:Edition":                            {1, "the details of the PRIME_REQUIRED refusal; Effective refused an unusable URL before this read"},
 	"internal/cli/completion_token.go:completionCacheProfile":       {1, "comparison with the server the line completes for"},
 	"internal/cli/completion_token.go:fileStoreTokenSilentFor":      {2, "comparison with the effective URL"},
 	"internal/cli/completion_token.go:resolveCompletionConnection":  {2, "completion's connection; completionServerURL refuses an unusable URL and the trace shows the display form"},

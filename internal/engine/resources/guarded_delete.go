@@ -7,6 +7,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 type guardedDeleteCmd struct {
@@ -32,6 +33,9 @@ type guardedDeleteCmd struct {
 	// that kind bespoke rather than grow this flag.
 	prePlan  bool
 	warnings []string
+	// objectWarnings, when set, returns warnings for the object that the
+	// inner delete read, after the guard and warnings above.
+	objectWarnings func(ctx context.Context, obj *unstructured.Unstructured, effectCluster string) []string
 }
 
 // NewGuardedDelete wraps the generic delete for kinds whose deletion needs a
@@ -55,6 +59,16 @@ func NewGuardedDeletePrePlan(k kinds.Kind, clients engine.ClusterClientFactory, 
 	return newGuardedDelete(k, clients, true, guard, warnings...)
 }
 
+// NewGuardedDeleteWithObjectWarnings is NewGuardedDelete with warnings that
+// depend on the object that the delete read. After the guard and the plan
+// succeed, objectWarnings is called with that object and the cluster of the
+// Effect, and the warnings that it returns follow the others. A delete of an
+// object that the caller cannot get (the uid precondition) reads no object and adds
+// none.
+func NewGuardedDeleteWithObjectWarnings(k kinds.Kind, clients engine.ClusterClientFactory, guard func(ctx context.Context, in runtime.Input) error, objectWarnings func(ctx context.Context, obj *unstructured.Unstructured, effectCluster string) []string, warnings ...string) runtime.Command {
+	return &guardedDeleteCmd{inner: deleteCmd{k: k, clients: clients}, guard: guard, warnings: warnings, objectWarnings: objectWarnings}
+}
+
 func newGuardedDelete(k kinds.Kind, clients engine.ClusterClientFactory, prePlan bool, guard func(ctx context.Context, in runtime.Input) error, warnings ...string) runtime.Command {
 	return &guardedDeleteCmd{inner: deleteCmd{k: k, clients: clients}, guard: guard, prePlan: prePlan, warnings: warnings}
 }
@@ -74,7 +88,7 @@ func (c *guardedDeleteCmd) Plan(ctx context.Context, in runtime.Input) (safety.E
 			return safety.Effect{}, nil, err
 		}
 	}
-	eff, exec, err := c.inner.planWith(ctx, in, w)
+	eff, exec, obj, err := c.inner.planWithObject(ctx, in, w)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -84,6 +98,9 @@ func (c *guardedDeleteCmd) Plan(ctx context.Context, in runtime.Input) (safety.E
 		}
 	}
 	eff.Warnings = append(eff.Warnings, c.warnings...)
+	if obj != nil && c.objectWarnings != nil {
+		eff.Warnings = append(eff.Warnings, c.objectWarnings(ctx, obj, eff.Cluster)...)
+	}
 	return eff, exec, nil
 }
 

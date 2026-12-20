@@ -42,6 +42,12 @@ func (gatedCommand) Execute(context.Context, runtime.Input, runtime.Prompter) (r
 // fixedCapability answers every check with one decision.
 type fixedCapability struct{ dec runtime.CapabilityDecision }
 
+// Edition reads the server's edition as unknown; no command of this test
+// has the edition gate.
+func (fixedCapability) Edition(context.Context) (runtime.EditionOutcome, string, error) {
+	return runtime.EditionUnknown, "", nil
+}
+
 func (f fixedCapability) Check(context.Context, runtime.CapabilityRequirement) runtime.CapabilityDecision {
 	return f.dec
 }

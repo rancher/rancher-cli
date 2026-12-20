@@ -486,6 +486,7 @@ func registeredRows(rows []dwRow) int {
 // the reason the table skips it.
 var dedicatedDeletes = map[string]string{
 	"delete cloud-credential": "a dedicated command with no kind row; its wait is asserted by TestCloudCredentialDeleteWait",
+	"delete virtual-cluster":  "a dedicated command that deletes five objects in two clusters, with no kind row; its waits, its time limit and the outcome of every object are asserted by TestDeleteVirtualClusterWaitsUntilEveryObjectIsGone and TestDeleteVirtualClusterTimesOutWithTheOutcomeOfEveryObject in internal/engine/k3k; a host object that the caller cannot get stops it before any delete, asserted by TestDeleteVirtualClusterStopsBeforeAnyDeleteWhenAHostObjectCannotBeRead",
 }
 
 // dwRows is every entry whose command name starts with "delete " and that has
@@ -718,7 +719,11 @@ func TestEveryDeleteWaitsUntilTheObjectIsGone(t *testing.T) {
 					}
 				}
 				for _, req := range s.requests() {
-					if req.name == dwObject {
+					// delete k3k-cluster reads the provisioning cluster of the
+					// same name on the local cluster, for its warning about a
+					// Rancher cluster that imports the k3k Cluster.
+					warningRead := r.command == "delete k3k-cluster" && req.verb == "get" && req.cluster == engine.LocalCluster && req.gvr.Group == "provisioning.cattle.io"
+					if req.name == dwObject && !warningRead {
 						assert.Equal(t, r.cluster, req.cluster, "%s %s", req.verb, req.name)
 					}
 					if req.verb == "delete" {

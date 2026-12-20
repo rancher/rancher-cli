@@ -42,6 +42,11 @@ const (
 var errorCopies = []struct {
 	file, function, kind, reason string
 }{
+	{"internal/engine/k3k/virtualapply.go", "withoutURL", rebuiltError, "keeps OutcomeUnknown: it copies the field after it builds the error"},
+	{"internal/engine/k3k/virtualapply.go", "stopped", rebuiltError, "keeps OutcomeUnknown: it copies the field after it builds the error"},
+	{"internal/engine/k3k/virtualcreate.go", "checkCreator", rebuiltError, "drops OutcomeUnknown; it rebuilds the error of the SelfUser request that reads the caller's user ID, a request that writes nothing"},
+	{"internal/runtime/edition.go", "checkEdition", fieldsAssigned, "drops OutcomeUnknown: it copies the code, the retryable flag and the message of a failed read of the edition into the refusal, and nothing was written"},
+	{"internal/engine/k3k/virtualdelete.go", "execDeleteVirtual", fieldsAssigned, "keeps OutcomeUnknown as the outcome: it copies the code and message of a failed delete into that object's item, whose outcome is unknown for a delete with the field, and withObjects keeps the field on the error"},
 	{"internal/engine/userworkflow.go", "CommittedPartialSuccess", rebuiltError, "keeps OutcomeUnknown: it copies the field after it builds the error"},
 	{"internal/engine/valuefilter.go", "FilterError", rebuiltError, "keeps OutcomeUnknown: it copies the field before it sets the retry advice"},
 	{"internal/engine/valuefilter.go", "RefusedError", rebuiltError, "drops OutcomeUnknown; it rebuilds a refusal of the action and Norman clients, which is never an unknown result"},

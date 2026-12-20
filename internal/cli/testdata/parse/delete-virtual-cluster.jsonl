@@ -1,0 +1,13 @@
+{"line":["delete","virtual-cluster","--wait"],"kind":"runs","command":"delete virtual-cluster","flags":{"wait":true},"exit":0}
+{"line":["delete","virtual-cluster","--wait="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["delete","virtual-cluster","--wait=false"],"kind":"runs","command":"delete virtual-cluster","flags":{"wait":false},"exit":0}
+{"line":["delete","virtual-cluster","--wait= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["delete","virtual-cluster","-wait"],"kind":"runs","command":"delete virtual-cluster","flags":{"wait":true},"exit":0}
+{"line":["delete","virtual-cluster","--timeout","v"],"kind":"runs","command":"delete virtual-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["delete","virtual-cluster","--timeout=v"],"kind":"runs","command":"delete virtual-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["delete","virtual-cluster","-timeout","v"],"kind":"runs","command":"delete virtual-cluster","flags":{"timeout":"v"},"exit":0}
+{"line":["delete","virtual-cluster","--timeout"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --timeout; pass --help for usage","  hint: rancher schema"]}
+{"line":["delete","virtual-cluster"],"kind":"runs","command":"delete virtual-cluster","exit":0}
+{"line":["delete","virtual-cluster","--help"],"kind":"help","command":"delete virtual-cluster","exit":0,"helpPath":"delete-virtual-cluster.txt"}
+{"line":["delete","virtual-cluster","x"],"kind":"runs","command":"delete virtual-cluster","args":["x"],"exit":0}
+{"line":["delete","virtual-cluster","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}

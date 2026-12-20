@@ -271,6 +271,7 @@ var clusterValueWiringsWithoutSites = map[string]string{
 	"kind user":                              "the commands that carry it take no --cluster",
 	"command create cluster":                 "the command takes no --cluster",
 	"command create user":                    "the command takes no --cluster",
+	"command delete virtual-cluster":         "the command takes no --cluster",
 	"command auth login":                     "the command takes no --cluster",
 	"command inspect cluster":                "the command takes no --cluster",
 	"command cluster scale":                  "the command takes no --cluster",
@@ -295,7 +296,8 @@ var clusterValueWiringsWithoutSites = map[string]string{
 	"command extension upgrade":              "the command takes no --cluster",
 	"command extension uninstall":            "the command takes no --cluster",
 
-	"flag --cluster on access projects": "the command's own source claims the flag",
+	"flag --cluster on access projects":        "the command's own source claims the flag",
+	"flag --cluster on create virtual-cluster": "the command's own source claims the flag",
 
 	"flag --namespace on get projectroletemplatebinding":    "the namespace is the project's backing namespace on the local cluster; no source offers it",
 	"flag --namespace on patch projectroletemplatebinding":  "the namespace is the project's backing namespace on the local cluster; no source offers it",

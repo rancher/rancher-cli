@@ -355,6 +355,30 @@ func ProvisioningClustersAfterForbidden(ctx context.Context, roots engine.RootCl
 	})
 }
 
+// ProvisioningClusterAfterForbidden reads the provisioning cluster ns/name
+// through Steve, as the caller, after the Kubernetes Get of it failed with
+// k8sErr, under the conditions and with the results of
+// ManagementClustersAfterForbidden: Rancher gives a cluster's owner and
+// members get on its provisioning cluster through Steve only. A Steve 403 or
+// 404 returns k8sErr; any other error is that of steve.GetTypeObject.
+func ProvisioningClusterAfterForbidden(ctx context.Context, roots engine.RootClientFactory, ns, name string, k8sErr error) (*unstructured.Unstructured, error) {
+	k, ok := kinds.ByKey("provisioningcluster")
+	if !ok {
+		return nil, clierr.New(clierr.CodeGeneric, "internal error: the provisioning-cluster kind is missing; report this as a defect in rancher-cli")
+	}
+	items, err := steveListAfterForbidden(k, roots, k8sErr, func(get steve.Getter) ([]unstructured.Unstructured, error) {
+		obj, err := steve.GetTypeObject(ctx, get, k.SteveType(), ns, name)
+		if err != nil {
+			return nil, err
+		}
+		return []unstructured.Unstructured{*obj}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &items[0], nil
+}
+
 // steveListAfterForbidden is the common part of the readers above for the row
 // k: it calls read with the Steve getter only after a Kubernetes 403 and while
 // the row sets SteveReadOnForbidden, and returns the objects in the Kubernetes

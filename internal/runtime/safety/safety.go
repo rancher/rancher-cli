@@ -191,6 +191,11 @@ const (
 	OutcomeWillBeEvicted   = "will be evicted"
 	OutcomeSkipped         = "skipped"
 	OutcomeBlocksTheDrain  = "blocks the drain"
+	OutcomeWillBeCreated   = "will be created"
+	OutcomeCreated         = "created"
+	OutcomeExists          = "exists"
+	OutcomeWillBeReplaced  = "will be replaced"
+	OutcomeReplaced        = "replaced"
 )
 
 // Effect is the preview of a mutation (from Plan): its Diff lists the fields

@@ -1,0 +1,8 @@
+env RANCHER_CLI_URL=$TEST_RANCHER_URL
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+
+# The harness responds that the server is not Rancher Prime: the command ends
+# with PRIME_REQUIRED before any request but the edition read, and has no hint.
+! exec rancher delete virtual-cluster pvc1 --dry-run -o json
+jsonquery stderr data.error.code PRIME_REQUIRED
+jsonquery stderr data.error.hint ''

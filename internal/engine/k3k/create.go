@@ -44,6 +44,8 @@ func (createCmd) Describe() runtime.Descriptor {
 			"It refuses a --mode other than the policy's, and refuses --node-selector and the --sync flags, whose fields the policy replaces. " +
 			"The host cluster must serve the k3k.io API (the k3k chart installs its CRDs); the preview warns when no app is installed in the namespace " +
 			AppNamespace + ". The command creates only the k3k Cluster object. Rancher does not import it: it has no row in get cluster and no Rancher kubeconfig. " +
+			"For a virtual cluster that Rancher manages, use `rancher create virtual-cluster` (Rancher Prime), which creates the k3k Cluster and imports it; " +
+			"`rancher create virtual-cluster <name> --cluster <c> --from-k3k-cluster <ns>/<name>` imports a k3k Cluster that this command created. " +
 			"On Rancher Prime, with the SUSE Virtual Clusters extension installed, the Rancher UI creates a virtual cluster and imports it in one step: " + UIRoute + ". " +
 			"To install the extension, run `rancher extension add-repository rancher-ui-plugins --dry-run` (skip it when the repository is added) and add --apply after reading the preview, then run `rancher extension install virtual-clusters --dry-run` and add --apply after reading the preview. " +
 			"Secret mounts, affinities, annotations, the load balancer class, the token Secret, custom CAs and resources are set from a manifest " +
@@ -133,21 +135,33 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 			eff.Warnings = append(eff.Warnings, warning)
 		}
 	}
+	importLine := importHint(name, namespace, typed)
 	return eff, func(ctx context.Context) (runtime.Result, error) {
 		res, err := exec(ctx)
 		if err != nil {
 			return res, err
 		}
+		lines := []string{importLine}
 		if w.on {
 			if err := waitReady(ctx, client, namespace, name, typed, w); err != nil {
 				return runtime.Result{}, err
 			}
-			text := runtime.MutationText(k.Name, name, "created", "ready: the Ready condition of the k3k Cluster is True")
-			res.Text, res.StyledText = text.Text, text.StyledText
+			lines = []string{"ready: the Ready condition of the k3k Cluster is True", importLine}
 		}
+		text := runtime.MutationText(k.Name, name, "created", lines...)
+		res.Text, res.StyledText = text.Text, text.StyledText
 		res.Warnings = append(res.Warnings, NotImportedWarning)
 		return res, nil
 	}, nil
+}
+
+// importHint is the result line of create k3k-cluster that gives the command
+// that imports the k3k Cluster into Rancher, a Rancher Prime command. It is
+// written on every edition, without a read of the edition; NotImportedWarning
+// says that Rancher does not import the k3k Cluster.
+func importHint(name, namespace, cluster string) string {
+	return clierr.Text(clierr.Lead("to import it on Rancher Prime, run: "),
+		clierr.NewCommand("create virtual-cluster").Arg(name).FlagValue("--cluster", cluster).FlagValue("--"+flagFromK3kCluster, namespace+"/"+name).Flag("--dry-run"))
 }
 
 // checkServerPort refuses --server-port with --expose load-balancer on a host

@@ -67,8 +67,19 @@ var createEffectAllowlist = map[string]string{
 	"internal/engine/catalog/upgrade.go":                    "a Rancher catalog action the CLI previews from server reads: the Effect is built from server reads (previewSource serverReads) and its diff lists the release, its chart and version, the Helm options sent and the value paths that are added, removed or changed, never a value except those the CLI adds and the registry host",
 	"internal/engine/catalog/uninstall.go":                  "a Rancher catalog action the CLI previews from server reads: the Effect is built from server reads (previewSource serverReads) and its diff lists the release, its chart and version, the Helm options sent and what Helm removes; no value paths",
 	"internal/engine/nodes/normanpath.go":                   "the drain and stop-drain path for a caller without access to Rancher's local cluster: the Effect is built from server reads (previewSource serverReads) and its diff lists desiredNodeUnschedulable and nodeDrainInput from the Steve read to what Rancher's action writes",
+	"internal/engine/k3k/virtualcreate.go":                  "create virtual-cluster previews five objects on two clusters: each object's diff comes from engine.PlanCreate through planObjectCreate and the Effect joins them with the kind of the object before each path; it is the one entry of joinedCreatePreviewFiles",
 	"internal/engine/provisioning/cloudcredwrite.go":        "the cloud credential write through Norman, previewed from server reads (previewSource serverReads): the Effect is built from the checked fields and its diff lists each field the request sends, with the value of a secret field hidden",
 }
+
+// joinedCreatePreviewFiles are the files that join the previews of several
+// planned creates into one create Effect: they build a create Effect and use
+// a create planner, or a function of the key file, in the same file. One file
+// may do it on its own. A second file that does it means a shared function
+// that joins the previews of several creates is due: write it first, then
+// move both files onto it and empty this list. The scan reads one file at a
+// time: it sees the planner calls that are in the file that builds the
+// Effect, and not those of a helper in another file or of a function value.
+var joinedCreatePreviewFiles = []string{"internal/engine/k3k/virtualcreate.go"}
 
 // plannerCallKeys returns the sorted keys of the functions of pkg that use a
 // create planner or the walk: a call, or any other reference to one. A use in
@@ -400,6 +411,121 @@ func TestNoCommandBuildsACreateEffectOrItsDiff(t *testing.T) {
 		for _, finding := range scanCreateEffects(pkg, wd, createEffectAllowlist) {
 			t.Error(finding)
 		}
+	}
+}
+
+// joinedCreatePreviews returns the files of pkg, relative to wd, that build a
+// create Effect (a finding of scanCreateEffects) and, in the same file, plan
+// more than one create: two or more calls of engine.PlanCreate,
+// engine.PlanCreateObserved or a function whose key is in listed, or one such
+// call inside a loop. engine.CreateDiff, the walk alone, plans no create.
+func joinedCreatePreviews(pkg *packages.Package, wd string, listed []string) []string {
+	builds := map[string]bool{}
+	for _, finding := range scanCreateEffects(pkg, wd, nil) {
+		file, _, _ := strings.Cut(finding, ":")
+		builds[file] = true
+	}
+	info := pkg.TypesInfo
+	base := strings.TrimPrefix(pkg.PkgPath, modulePrefix)
+	plans := func(call *ast.CallExpr) bool {
+		var id *ast.Ident
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			id = fun
+		case *ast.SelectorExpr:
+			id = fun.Sel
+		default:
+			return false
+		}
+		fn, ok := info.Uses[id].(*types.Func)
+		if !ok || fn.Pkg() == nil {
+			return false
+		}
+		if fn.Pkg().Path() == enginePath {
+			return fn.Name() == "PlanCreate" || fn.Name() == "PlanCreateObserved"
+		}
+		if fn.Pkg().Path() != pkg.PkgPath {
+			return false
+		}
+		key := base + "." + fn.Name()
+		if recv := receiverName(fn); recv != "" {
+			key = base + "." + recv + "." + fn.Name()
+		}
+		return slices.Contains(listed, key)
+	}
+	var out []string
+	for _, f := range pkg.Syntax {
+		rel, err := filepath.Rel(wd, pkg.Fset.Position(f.Pos()).Filename)
+		if err != nil {
+			rel = pkg.Fset.Position(f.Pos()).Filename
+		}
+		rel = filepath.ToSlash(rel)
+		if !builds[rel] {
+			continue
+		}
+		calls, inLoop := 0, false
+		var walk func(n ast.Node, loop bool)
+		walk = func(n ast.Node, loop bool) {
+			ast.Inspect(n, func(m ast.Node) bool {
+				switch m := m.(type) {
+				case *ast.ForStmt:
+					if m != n {
+						walk(m.Body, true)
+						return false
+					}
+				case *ast.RangeStmt:
+					if m != n {
+						walk(m.Body, true)
+						return false
+					}
+				case *ast.CallExpr:
+					if plans(m) {
+						calls++
+						inLoop = inLoop || loop
+					}
+				}
+				return true
+			})
+		}
+		walk(f, false)
+		if calls > 1 || inLoop {
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
+// TestOnlyOneFileJoinsTheDryRunsOfSeveralCreates asserts that the files that
+// join the previews of several planned creates into one create Effect are
+// exactly joinedCreatePreviewFiles, which has one file: a second file that
+// does it fails here until a shared join function exists and both files use
+// it.
+func TestOnlyOneFileJoinsTheDryRunsOfSeveralCreates(t *testing.T) {
+	t.Parallel()
+	pkgs, err := fieldManagerPackages()
+	require.NoError(t, err)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	listed, err := readPlannerCallerKeys(createPlannerCallers)
+	require.NoError(t, err)
+	require.Len(t, joinedCreatePreviewFiles, 1, "joinedCreatePreviewFiles has one file: a second file that joins the previews of several creates needs a shared join function first")
+	var found []string
+	for _, pkg := range pkgs {
+		if pkg.PkgPath == enginePath || strings.HasPrefix(pkg.PkgPath, testrancherPath) {
+			continue
+		}
+		found = append(found, joinedCreatePreviews(pkg, wd, listed)...)
+	}
+	slices.Sort(found)
+	for _, file := range found {
+		if !slices.Contains(joinedCreatePreviewFiles, file) {
+			t.Errorf("%s builds one create preview from the previews of several creates, as %s does: write a shared function in internal/engine that joins the previews of several creates first, and move both files onto it; do not add %s to joinedCreatePreviewFiles",
+				file, joinedCreatePreviewFiles[0], file)
+		}
+	}
+	for _, file := range joinedCreatePreviewFiles {
+		assert.Contains(t, found, file, "joinedCreatePreviewFiles lists %s, which joins no previews of several creates: remove it", file)
+		assert.Contains(t, createEffectAllowlist, file, "a file of joinedCreatePreviewFiles has its row in createEffectAllowlist")
 	}
 }
 

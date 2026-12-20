@@ -32,8 +32,10 @@ var createCommandKinds = map[clierr.CommandWord][]string{
 }
 
 // createCommandsWithoutAKind maps each create command that creates objects of
-// no kind row to the reason.
+// no kind row, or only of rows whose create command is another command, to
+// the reason.
 var createCommandsWithoutAKind = map[clierr.CommandWord]string{
+	"create virtual-cluster":         "it creates a k3k Cluster, a provisioning cluster, an import ConfigMap, an import Secret and an import Job, whose kinds have other create commands",
 	"create resource":                "it creates an object of any kind row from a manifest; the create note of every row that accepts a manifest gives it",
 	"create cloud-credential":        "no kind row: cloud credentials have commands of their own (get, patch and delete cloud-credential)",
 	"create password-change-request": "no kind row: a PasswordChangeRequest completes when it is created",

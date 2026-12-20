@@ -112,6 +112,8 @@ var scriptOptions = map[string]func(*testrancher.Options){
 	"charts": func(o *testrancher.Options) { o.Fallthrough = chartIndexRoute(o.Fallthrough) },
 	// The version document, responding that the server is not Rancher Prime.
 	"extension-add-repository": func(o *testrancher.Options) { o.Fallthrough = rancherVersionRoute(o.Fallthrough, "false") },
+	"create-virtual-cluster":   func(o *testrancher.Options) { o.Fallthrough = rancherVersionRoute(o.Fallthrough, "false") },
+	"delete-virtual-cluster":   func(o *testrancher.Options) { o.Fallthrough = rancherVersionRoute(o.Fallthrough, "false") },
 	// The extension list reads the ClusterRepo collection of steve, the index of
 	// a ClusterRepo and the local management Cluster, which the envtest
 	// apiserver and the facade do not serve.
