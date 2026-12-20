@@ -730,8 +730,9 @@ func (s *Store) walk(visit func(StoredEvent) bool) error {
 	})
 }
 
-// List returns every stored event, oldest first, skipping what does not
-// parse and removing duplicates by record id.
+// List returns every stored event, oldest hour first, compacted files before
+// slots inside an hour, skipping what does not parse and removing duplicates
+// by record id.
 func (s *Store) List() ([]StoredEvent, error) {
 	var out []StoredEvent
 	err := s.walk(func(ev StoredEvent) bool {

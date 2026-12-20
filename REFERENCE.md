@@ -741,7 +741,10 @@ can be missing, and running the installer again creates it.
 An install receipt at `~/.config/rancher-cli/install-receipt.json` records what
 is installed; running the installer again replaces the links it created without
 a message, and prints a notice when it replaces an existing file or link it did
-not create.
+not create. The installer adds the group and other write bits to the umask it
+runs under. A directory or regular file it creates is therefore never writable
+by the group or others. A stricter umask is kept. An existing directory is not
+changed.
 
 `install.ps1` keeps the same layout under `%LOCALAPPDATA%\rancher-cli`: each
 release is unpacked into `versions\<tag>\` as `rancher.exe` and
@@ -5279,6 +5282,17 @@ including `identity` under a read-only-RBAC token, since the identity probe is
 itself a create-verb request. `auth status`'s connectivity result (`ok`) never
 depends on them.
 
+`token.kind` is Rancher's own kind of token: `session` for a login token,
+`derived` for any other token, an API key pasted at login included. For a
+`management.cattle.io/v3` token, Rancher reports `current` as true only for a
+login token; a pasted API key shows `current: false`.
+`credential.provenance` is the CLI's own record of who created the stored
+token: `derived`, `legacySession` or `execLogin` for a token that a CLI login
+created, `userSupplied` for a pasted token. It decides whether `auth logout`
+and `auth delete-profile` delete the token from the server; they leave a
+`userSupplied` token in place. The two fields are separate facts, and both can
+read `derived`.
+
 When the profile records a user id and the server's SelfUser response names
 another user, `auth status` fails with `AUTH` (exit 3) and prints no report:
 a profile is for one user. The message names both user ids, and `details`
@@ -6105,7 +6119,7 @@ development build with the `telemetryupload` experiment sends them; see
 | `rancher telemetry on` | Writes `telemetry: "true"` to config.yaml. Creates the config directory when it is missing and deletes nothing. |
 | `rancher telemetry off` | Writes `telemetry: "false"`, then deletes the recorded events, the server facts, the config directory id and the upload state (the upload lock and the state file in `telemetry/upload`). Creates the config directory when it is missing. |
 | `rancher telemetry reset` | Deletes the recorded events, the server facts, the config directory id and the upload state (the upload lock and the state file in `telemetry/upload`), and keeps the `telemetry` key. |
-| `rancher telemetry show` | Lists the recorded events, oldest first; the HOUR column is the hour in UTC, the only time an event stores; `-o json` carries every stored field of each event. In a development build with the `telemetryupload` experiment, a sent event is listed until the file that holds it is deleted. |
+| `rancher telemetry show` | Lists the recorded events, oldest hour first; the order inside one hour is not recorded; the HOUR column is the hour in UTC, the only time an event stores; `-o json` carries every stored field of each event. In a development build with the `telemetryupload` experiment, a sent event is listed until the file that holds it is deleted. |
 | `rancher telemetry upload` | Sends the stored events of finished hours and of the current hour to the `telemetryupload` experiment endpoint now, without waiting for the hourly limit. Development builds only, at most 30 seconds, never from the kubectl exec plugin; see [Experiments](#experiments). |
 
 Only `rancher telemetry upload` makes a request, to the experiment endpoint,

@@ -30,11 +30,11 @@ const maxTokenBody = 1 << 20
 // token) `auth status`'s token probe reads back for the EFFECTIVE token (eff.Token, never the
 // stored credential directly - RANCHER_CLI_TOKEN overrides the store and this
 // must report on whichever one is actually authenticating the request).
-// Kind carries the RAW spec.kind value ("session" for Rancher's own login
-// flow, empty for CLI-derived tokens per createTokenCmd) - the command
-// layer, not this probe, turns it into a display label, the same
-// fetch-raw/interpret-in-the-command split RancherVersion uses for
-// checkMinRancherVersion.
+// Kind carries the RAW spec.kind value ("session" for a login token; the
+// empty string, which is Rancher's default, or any other value for a
+// derived token) - the command layer, not this probe, turns it into a
+// display label, the same fetch-raw/interpret-in-the-command split
+// RancherVersion uses for checkMinRancherVersion.
 type TokenMetadata struct {
 	Name      string
 	Kind      string

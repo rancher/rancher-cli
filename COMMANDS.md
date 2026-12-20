@@ -192,7 +192,7 @@ Read nodes with `get node --cluster <cluster>` and the drain state with
 | `telemetry on` | Set the `telemetry` key to `true`; creates the config directory when it is missing and deletes nothing |
 | `telemetry off` | Set the `telemetry` key to `false`, then delete the recorded events, the server facts, the config directory id and the upload state (the upload lock and the state file in `telemetry/upload`); creates the config directory when it is missing |
 | `telemetry reset` | Delete the recorded events, the server facts, the config directory id and the upload state (the upload lock and the state file in `telemetry/upload`); keeps the `telemetry` key |
-| `telemetry show` | List the recorded events, oldest first; the HOUR column is the hour in UTC, the only time an event stores; `-o json` carries every stored field of each event; in a development build with the `telemetryupload` experiment, a sent event is listed until the file that holds it is deleted |
+| `telemetry show` | List the recorded events, oldest hour first; the order inside one hour is not recorded; the HOUR column is the hour in UTC, the only time an event stores; `-o json` carries every stored field of each event; in a development build with the `telemetryupload` experiment, a sent event is listed until the file that holds it is deleted |
 | `telemetry upload` | Send the stored events of finished hours and of the current hour to the `telemetryupload` experiment endpoint now, without waiting for the hourly limit; development builds only, at most 30 seconds, never from the kubectl exec plugin; exits 0 whatever the endpoint answered; `sent` counts every event in a request the endpoint answered with a 2xx, including the ones it refused |
 
 ## Discovery & tooling

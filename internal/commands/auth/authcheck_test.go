@@ -268,9 +268,10 @@ func TestAuthCheckIdentityAndTokenHappyPath(t *testing.T) {
 }
 
 // TestAuthCheckTokenKindLabelsAnythingButSessionAsDerived asserts the
-// spec.kind display-label rule: "session" (Rancher's own login flow) is the
-// only raw value shown verbatim; every other value (including the empty
-// string createTokenCmd leaves for CLI-derived tokens) is labeled "derived".
+// spec.kind display-label rule: "session" (a login token) is the only raw
+// value shown verbatim; every other value (including the empty string, which
+// is Rancher's default for a token that is not a login token) is labeled
+// "derived".
 func TestAuthCheckTokenKindLabelsAnythingButSessionAsDerived(t *testing.T) {
 	t.Setenv("RANCHER_CLI_TOKEN", "ext/name1:secret")
 	dir := seedAuthedDir(t)
@@ -288,6 +289,64 @@ func TestAuthCheckTokenKindLabelsAnythingButSessionAsDerived(t *testing.T) {
 	require.NoError(t, err)
 	token := res.Data.(map[string]any)["token"].(map[string]any)
 	assert.Equal(t, "derived", token["kind"])
+}
+
+// TestAuthCheckTokenKindIsRanchersKind asserts the kind shown for an
+// ext.cattle.io token is Rancher's: session only for a login token, derived
+// for every other value of spec.kind, whether Rancher knows the value (the
+// empty default, kubeconfig) or not. The management.cattle.io/v3 rows assert
+// that the kind the provider reads from isDerived reaches the report as is;
+// the mapping itself is asserted in the provider package.
+func TestAuthCheckTokenKindIsRanchersKind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ext  bool
+		kind string
+		want string
+	}{
+		{"ext empty kind", true, "", "derived"},
+		{"ext kubeconfig kind", true, "kubeconfig", "derived"},
+		{"ext session kind", true, "session", "session"},
+		{"ext kind that no release uses", true, "a-kind-no-release-uses", "derived"},
+		{"v3 derived token passes through", false, "derived", "derived"},
+		{"v3 login token passes through", false, "session", "session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := func(_ context.Context, _ config.Effective, name string) (provider.TokenMetadata, error) {
+				return provider.TokenMetadata{Name: name, Kind: tc.kind}, nil
+			}
+			cmd := &authCheckCmd{
+				preflight:      alwaysOKPreflight,
+				rancherVersion: alwaysOKVersion,
+				identity:       func(context.Context, config.Effective) (string, error) { return "u-1", nil },
+			}
+			if tc.ext {
+				t.Setenv("RANCHER_CLI_TOKEN", "ext/name1:secret")
+				cmd.token = meta
+			} else {
+				t.Setenv("RANCHER_CLI_TOKEN", "token-abc:secret")
+				cmd.v3token = meta
+			}
+			dir := seedAuthedDir(t)
+			cmd.dir, cmd.store = dir, config.NewFileStore(dir)
+
+			res, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
+			require.NoError(t, err)
+			token, ok := res.Data.(map[string]any)["token"].(map[string]any)
+			require.True(t, ok, "token must be a populated object")
+			assert.Equal(t, tc.want, token["kind"])
+		})
+	}
+}
+
+// TestAuthStatusDescribesTokenKindAndProvenance asserts the description tells
+// a reader that token.kind is Rancher's kind of token and that
+// credential.provenance is the CLI's own record, two facts that share the
+// word derived.
+func TestAuthStatusDescribesTokenKindAndProvenance(t *testing.T) {
+	desc := authCheckCmd{}.Describe().Desc
+	assert.Contains(t, desc, "token.kind is Rancher's kind of token")
+	assert.Contains(t, desc, "credential.provenance is the CLI's record of who created the stored token")
 }
 
 // TestAuthCheckTokenEnvOverrideWinsOverStore proves the token probe is asked

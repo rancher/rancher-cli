@@ -19,7 +19,7 @@ const (
 	keyExitCode = "process.exit.code"
 )
 
-// eventList is the recorded events, oldest first. Each item holds the keys
+// eventList is the recorded events, oldest hour first. Each item holds the keys
 // of the stored event. It renders as a table of the fields people read most.
 type eventList []map[string]any
 
@@ -55,7 +55,7 @@ func cell(v any) string {
 
 type showCmd struct{ dir string }
 
-// NewShow builds `telemetry show` (local): the recorded events, oldest
+// NewShow builds `telemetry show` (local): the recorded events, oldest hour
 // first.
 func NewShow(dir string) runtime.Command { return &showCmd{dir: dir} }
 
@@ -63,7 +63,7 @@ func (showCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:  "telemetry show",
 		Usage: "List the recorded events",
-		Desc: "Lists the recorded events, oldest first. The table shows the hour (UTC; each event stores only the hour), event name, command, outcome and exit " +
+		Desc: "Lists the recorded events, oldest hour first; the order inside one hour is not recorded, because an event stores only the hour. The table shows the hour (UTC), event name, command, outcome and exit " +
 			"code; -o json and -o yaml carry every stored field of each event. " +
 			"Events that cannot be read are skipped. " +
 			"In a development build with the telemetryupload experiment, a sent event is listed until the file that holds it is deleted. " +

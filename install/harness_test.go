@@ -554,9 +554,28 @@ func registerRelease(s *stub, tag string, draft bool, binaries []stubAsset) {
 // a controlled PATH, pointed at the stub.
 func runInstall(t *testing.T, s *stub, extraEnv []string, args ...string) (string, string, int) {
 	t.Helper()
-	home := t.TempDir()
 	script, err := filepath.Abs("../install.sh")
 	require.NoError(t, err)
+	return runInstallCommand(t, s, extraEnv, append([]string{script}, args...))
+}
+
+// runInstallUnderUmask runs install.sh like runInstall, from a shell that has
+// set the umask to mask (an octal string such as "002") first. The umask is
+// set in the child shell only: a test never changes the umask of the test
+// process, which every parallel test shares.
+func runInstallUnderUmask(t *testing.T, s *stub, mask string, extraEnv []string, args ...string) (string, string, int) {
+	t.Helper()
+	script, err := filepath.Abs("../install.sh")
+	require.NoError(t, err)
+	shellArgs := append([]string{"-c", `umask "$1"; shift; exec sh "$@"`, "sh", mask, script}, args...)
+	return runInstallCommand(t, s, extraEnv, shellArgs)
+}
+
+// runInstallCommand runs sh with shellArgs in the hermetic environment that
+// runInstall and runInstallUnderUmask share.
+func runInstallCommand(t *testing.T, s *stub, extraEnv []string, shellArgs []string) (string, string, int) {
+	t.Helper()
+	home := t.TempDir()
 	// A fake tool script that interpolates a host path instead of expanding a
 	// quoted env var mangles the separators and writes relative to the CWD;
 	// comparing the package directory before and after catches the stray file.
@@ -564,7 +583,7 @@ func runInstall(t *testing.T, s *stub, extraEnv []string, args ...string) (strin
 	// concurrently running test's comparison - the diff still names the stray
 	// file, which is what identifies the offending fake.
 	before := packageDirNames(t)
-	cmd := exec.Command("sh", append([]string{script}, args...)...)
+	cmd := exec.Command("sh", shellArgs...)
 	// Hermetic PATH by default: baseTools only, so a developer's real
 	// logged-in gh (or stray jq) can never leak into a test - a capable
 	// real gh would attempt live attestation calls against stub assets.

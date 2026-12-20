@@ -1,6 +1,9 @@
 #!/bin/sh
 # rancher CLI installer. POSIX sh. Canonical invocation: README "Install".
 set -eu
+# No directory or regular file this script creates is writable by the group or
+# others, whatever the umask of the caller; a stricter umask is kept.
+umask "$(printf '%03o' "$(( 0$(umask) | 022 ))")"
 
 REPO="rancher/rancher-cli"
 TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.(0|[1-9][0-9]*))?$'

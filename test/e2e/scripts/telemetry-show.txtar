@@ -1,5 +1,5 @@
-# telemetry show lists the recorded events oldest first; an empty store is an
-# empty list.
+# telemetry show lists the recorded events oldest hour first; an empty store
+# is an empty list.
 env RANCHER_CLI_TELEMETRY=
 
 mkdir $RANCHER_CLI_CONFIG_DIR/telemetry/events/2026102010

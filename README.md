@@ -109,6 +109,17 @@ Uninstall on Linux and macOS: remove the `rancher` and
 `%APPDATA%\rancher-cli\install-receipt.json`; and remove the `PATH` entry
 you added.
 
+With the default directories, these commands do the Linux and macOS steps
+above, then remove each of the three directories that is empty; that can be a
+directory that the installer did not create. `rmdir` prints an error for a
+directory that has files and leaves it in place, and prints an error for a
+directory that does not exist; both errors are expected:
+
+    rm ~/.local/bin/rancher ~/.local/bin/rancher-credential-vault
+    rm -r ~/.local/share/rancher-cli
+    rm ~/.config/rancher-cli/install-receipt.json
+    rmdir ~/.config/rancher-cli ~/.local/bin ~/.local/share
+
 </details>
 
 ## Quickstart
