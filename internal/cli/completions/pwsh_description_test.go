@@ -77,7 +77,7 @@ foreach ($m in $r.CompletionMatches) { Write-Output ('MATCH:' + $m.CompletionTex
 		t.Fatalf("writing driver.ps1: %v", err)
 	}
 	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-File", driverPath)
-	cmd.Env = testfs.EnvWithoutGit()
+	cmd.Env = testfs.PowerShellEnv(t, testfs.EnvWithoutGit())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("pwsh driver: %v\n%s", err, out)

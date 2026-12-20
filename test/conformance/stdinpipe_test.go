@@ -83,12 +83,12 @@ func logStdinRun(t *testing.T, run stdinRun) {
 }
 
 // runStdinPipe writes script to a script file of the shell in dir, runs it
-// with dir first on PATH, the helper mode on and env added, and returns what
-// rancher received. The run ends after stdinPipeTimeout. WaitDelay closes the
-// pipes of a killed shell when a child process still has them open; the copy
-// of the test binary can then be removed when the test ends. The shell's stdin
-// is the null device. Every line the script prints that is not the helper's
-// json line goes to the log.
+// with the environment of the shell, dir first on PATH, the helper mode on and
+// env added, and returns what rancher received. The run ends after
+// stdinPipeTimeout. WaitDelay closes the pipes of a killed shell when a child
+// process still has them open; the copy of the test binary can then be
+// removed when the test ends. The shell's stdin is the null device. Every line
+// the script prints that is not the helper's json line goes to the log.
 func runStdinPipe(t *testing.T, sh pasteShell, dir, script string, env []string) stdinRun {
 	t.Helper()
 	file := filepath.Join(dir, "line"+sh.suffix)
@@ -97,7 +97,7 @@ func runStdinPipe(t *testing.T, sh pasteShell, dir, script string, env []string)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, sh.program, sh.args(file)...)
 	cmd.Dir = dir
-	cmd.Env = append(testfs.EnvWithoutGit(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), stdinHelperEnv+"=1")
+	cmd.Env = append(sh.environment(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), stdinHelperEnv+"=1")
 	cmd.Env = append(cmd.Env, env...)
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
@@ -469,7 +469,7 @@ func TestPowerShellExampleIsInTheSkill(t *testing.T) {
 func TestStdinPipePwsh(t *testing.T) {
 	t.Parallel()
 	program, err := exec.LookPath("pwsh")
-	testPowerShellStdin(t, powerShell(pasteShellOrSkip(t, "pwsh", program, err), ""), false)
+	testPowerShellStdin(t, powerShell(t, pasteShellOrSkip(t, "pwsh", program, err), ""), false)
 }
 
 // TestStdinPipePowerShell51 asserts under Windows PowerShell 5.1 that it sends
@@ -487,7 +487,7 @@ func TestStdinPipePowerShell51(t *testing.T) {
 		t.Skip("Windows PowerShell 5.1 runs on Windows only")
 	}
 	program, err := exec.LookPath("powershell.exe")
-	testPowerShellStdin(t, powerShell(pasteShellOrSkip(t, "powershell.exe", program, err), ""), true)
+	testPowerShellStdin(t, powerShell(t, pasteShellOrSkip(t, "powershell.exe", program, err), ""), true)
 }
 
 // pipeSpan is a code span or fenced line of a Markdown file that pipes into

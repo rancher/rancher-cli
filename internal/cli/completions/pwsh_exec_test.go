@@ -79,7 +79,7 @@ Write-Output ('MARKER:' + (Test-Path %s))
 	}
 
 	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-File", driverPath)
-	cmd.Env = testfs.EnvWithoutGit()
+	cmd.Env = testfs.PowerShellEnv(t, testfs.EnvWithoutGit())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("running pwsh driver: %v\noutput:\n%s", err, out)
@@ -194,7 +194,7 @@ $null = TabExpansion2 -inputScript $line -cursorColumn %d
 				t.Fatalf("writing driver.ps1: %v", err)
 			}
 			cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-File", driverPath)
-			cmd.Env = testfs.EnvWithoutGit()
+			cmd.Env = testfs.PowerShellEnv(t, testfs.EnvWithoutGit())
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("pwsh driver: %v\n%s", err, out)
@@ -301,7 +301,7 @@ $null = TabExpansion2 -inputScript $line -cursorColumn $line.Length
 		t.Fatalf("writing driver.ps1: %v", err)
 	}
 	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-File", driverPath)
-	cmd.Env = testfs.EnvWithoutGit()
+	cmd.Env = testfs.PowerShellEnv(t, testfs.EnvWithoutGit())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("running pwsh driver: %v\noutput:\n%s", err, out)
 	}
@@ -364,7 +364,7 @@ Write-Output ('GLOB:' + (($rg.CompletionMatches | Where-Object { $_.ResultType -
 		t.Fatalf("writing driver.ps1: %v", err)
 	}
 	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-File", driverPath)
-	cmd.Env = testfs.EnvWithoutGit()
+	cmd.Env = testfs.PowerShellEnv(t, testfs.EnvWithoutGit())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("running pwsh driver: %v\noutput:\n%s", err, out)

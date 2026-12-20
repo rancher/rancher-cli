@@ -52,13 +52,24 @@ func escapeNonASCII(text string) string {
 }
 
 // pasteShell is one shell the tests paste a printed command into: the program
-// that runs a script file, the script's file name suffix and the text it
-// starts with.
+// that runs a script file, the script's file name suffix, the text it starts
+// with and the environment it starts with. A shell with no environment of its
+// own starts with the environment of the test process without the git
+// variables.
 type pasteShell struct {
 	program string
 	args    func(script string) []string
 	suffix  string
 	header  string
+	env     []string
+}
+
+// environment returns the environment a run of the shell starts from.
+func (s pasteShell) environment() []string {
+	if s.env != nil {
+		return s.env
+	}
+	return testfs.EnvWithoutGit()
 }
 
 // pasteRun is one run of a script: the arguments the program received, and
@@ -98,7 +109,7 @@ func runPaste(t *testing.T, sh pasteShell, dir, line string) pasteRun {
 	require.NoError(t, os.WriteFile(script, []byte(sh.header+line+"\n"), 0o600))
 	cmd := exec.CommandContext(t.Context(), sh.program, sh.args(script)...)
 	cmd.Dir = dir
-	cmd.Env = append(testfs.EnvWithoutGit(),
+	cmd.Env = append(sh.environment(),
 		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		pasteHelperEnv+"=1")
 	out, err := cmd.Output()
@@ -132,9 +143,14 @@ func posixShell(program string) pasteShell {
 	return pasteShell{program: program, args: func(script string) []string { return []string{script} }}
 }
 
-func powerShell(program, header string) pasteShell {
+// powerShell returns a PowerShell that starts with a cache directory of the
+// test t. On macOS and Linux a run of it never writes the cache of the user's
+// PowerShell.
+func powerShell(t *testing.T, program, header string) pasteShell {
+	t.Helper()
+	env := testfs.PowerShellEnv(t, testfs.EnvWithoutGit())
 	return pasteShell{
-		program: program, suffix: ".ps1", header: bom + header,
+		program: program, suffix: ".ps1", header: bom + header, env: env,
 		args: func(script string) []string {
 			return []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script}
 		},
@@ -395,8 +411,8 @@ func TestExactValuePasteFish(t *testing.T) {
 
 func testPwshPaste(t *testing.T, program string) {
 	t.Helper()
-	sh := powerShell(program, "")
-	legacy := powerShell(program, legacyArguments)
+	sh := powerShell(t, program, "")
+	legacy := powerShell(t, program, legacyArguments)
 	dir := newPasteDir(t)
 	sentinel := filepath.Join(dir, "sentinel")
 	assertAcceptedRows(t, sh, dir, sentinel, powerShellInjection(sentinel))
@@ -455,7 +471,7 @@ func TestExactValuePastePowerShell51(t *testing.T) {
 		t.Skip("Windows PowerShell 5.1 runs on Windows only")
 	}
 	program, err := exec.LookPath("powershell.exe")
-	sh := powerShell(pasteShellOrSkip(t, "powershell.exe", program, err), "")
+	sh := powerShell(t, pasteShellOrSkip(t, "powershell.exe", program, err), "")
 	dir := newPasteDir(t)
 	sentinel := filepath.Join(dir, "sentinel")
 	assertAcceptedRows(t, sh, dir, sentinel, powerShellInjection(sentinel))

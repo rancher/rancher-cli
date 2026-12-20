@@ -62,7 +62,8 @@ func TestMain(m *testing.M) {
 
 // tabSession is a hermetic place to press TAB in: the real rancher binary on
 // PATH, a config directory and a working directory that start empty, and a
-// server the environment names that counts the requests it receives.
+// server the environment names that counts the requests it receives. The
+// environment also gives PowerShell a cache directory of its own.
 type tabSession struct {
 	cfgDir   string
 	workDir  string
@@ -82,7 +83,7 @@ func newTabSession(t *testing.T) *tabSession {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	t.Cleanup(srv.Close)
-	s.env = append(testfs.EnvWithoutGit(),
+	s.env = append(testfs.PowerShellEnv(t, testfs.EnvWithoutGit()),
 		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"HOME="+t.TempDir(),
 		"RANCHER_CLI_CONFIG_DIR="+s.cfgDir,

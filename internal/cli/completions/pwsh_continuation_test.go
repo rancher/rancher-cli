@@ -61,7 +61,7 @@ Write-Output ('EQUALS:' + (($re.CompletionMatches | ForEach-Object { '[' + $_.Co
 		t.Fatalf("writing driver.ps1: %v", err)
 	}
 	cmd := exec.CommandContext(t.Context(), shell, "-NoProfile", "-NonInteractive", "-File", driverPath)
-	cmd.Env = testfs.EnvWithoutGit()
+	cmd.Env = testfs.PowerShellEnv(t, testfs.EnvWithoutGit())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("running pwsh driver: %v\noutput:\n%s", err, out)
