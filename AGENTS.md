@@ -214,9 +214,11 @@ Gotchas:
 ## Conventions
 
 - `docs/` is gitignored - never stage anything under it.
-- **Commits:** sentence-style subject, no Conventional-Commits prefix; a body that
-  states the prior behavior, then the change. History is linear - no merge
-  commits.
+- **Commits:** sentence-style subject, no Conventional-Commits prefix. The
+  body has two or three short paragraphs: the prior behavior, the change
+  and, when it applies, how the change was checked. It describes behavior
+  and has no list of files, functions or tests. A sentence has one fact and
+  at most 25 words. History is linear - no merge commits.
 - **No attribution.** Nothing names an assistant, model, or automated tool as
   an author or contributor: not in source, docs, reviews, generated artifacts,
   or commit messages (no Co-Authored-By or similar trailers). Dependency
