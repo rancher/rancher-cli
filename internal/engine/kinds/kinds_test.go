@@ -40,7 +40,8 @@ var cliOnlyKinds = map[string]bool{
 var mcpNotYetKinds = map[string]bool{
 	"aiagentconfig": true, "auditpolicy": true, "bundlenamespacemapping": true,
 	"clusterproxyconfig": true, "crd": true, "csidriver": true, "csinode": true,
-	"customresourcedefinition": true, "endpointslice": true, "flowschema": true,
+	"customresourcedefinition": true, "destinationrule": true,
+	"endpointslice": true, "flowschema": true, "gateway": true,
 	"gitreporestriction": true, "group": true, "groupmember": true,
 	"imagescan": true, "ingressclass": true, "kontainerdriver": true,
 	"mutatingwebhookconfiguration": true, "node.metrics.k8s.io": true,
@@ -52,7 +53,8 @@ var mcpNotYetKinds = map[string]bool{
 	"validatingadmissionpolicy": true, "validatingadmissionpolicybinding": true,
 	"validatingwebhookconfiguration": true, "virtualmachine": true,
 	"virtualmachineclusterpreference": true, "virtualmachineinstance": true,
-	"virtualmachinepreference": true, "volumeattachment": true, "vpa": true,
+	"virtualmachinepreference": true, "virtualservice": true,
+	"volumeattachment": true, "vpa": true,
 }
 
 // mcpKindsFixture is the file testdata/mcp-kinds.json: the map of kind keys

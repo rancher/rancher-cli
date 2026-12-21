@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.20.0
+    controller-gen.kubebuilder.io/version: v0.23.0
     helm.sh/resource-policy: keep
   name: clusters.k3k.io
 spec:
@@ -580,15 +580,19 @@ spec:
                 x-kubernetes-validations:
                 - message: invalid value for agents
                   rule: self >= 0
+              allowedHostSchedulers:
+                items:
+                  type: string
+                type: array
               clusterCIDR:
                 type: string
                 x-kubernetes-validations:
-                - message: clusterCIDR is immutable
+                - message: field is immutable
                   rule: self == oldSelf
               clusterDNS:
                 type: string
                 x-kubernetes-validations:
-                - message: clusterDNS is immutable
+                - message: field is immutable
                   rule: self == oldSelf
               customCAs:
                 properties:
@@ -671,10 +675,18 @@ spec:
                       etcdPort:
                         format: int32
                         type: integer
+                      loadBalancerClass:
+                        type: string
+                        x-kubernetes-validations:
+                        - message: field is immutable
+                          rule: self == oldSelf
                       serverPort:
                         format: int32
                         type: integer
                     type: object
+                    x-kubernetes-validations:
+                    - message: field loadBalancerClass is immutable once set
+                      rule: '!has(oldSelf.loadBalancerClass) || has(self.loadBalancerClass)'
                   nodePort:
                     properties:
                       etcdPort:
@@ -702,7 +714,7 @@ spec:
                 - hcp
                 type: string
                 x-kubernetes-validations:
-                - message: mode is immutable
+                - message: field is immutable
                   rule: self == oldSelf
               nodeSelector:
                 additionalProperties:
@@ -720,12 +732,17 @@ spec:
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                     x-kubernetes-validations:
-                    - message: storageRequestSize is immutable
+                    - message: field is immutable
                       rule: self == oldSelf
+                    - message: storageRequestSize must be greater than zero
+                      rule: quantity(string(self)).isGreaterThan(quantity('0'))
                   type:
                     default: dynamic
                     type: string
                 type: object
+                x-kubernetes-validations:
+                - message: field storageRequestSize is immutable once set
+                  rule: '!has(oldSelf.storageRequestSize) || has(self.storageRequestSize)'
               podSecurityContext:
                 properties:
                   appArmorProfile:
@@ -815,6 +832,9 @@ spec:
                     defaultMode:
                       format: int32
                       type: integer
+                    defaultUser:
+                      format: int64
+                      type: integer
                     items:
                       items:
                         properties:
@@ -825,6 +845,9 @@ spec:
                             type: integer
                           path:
                             type: string
+                          user:
+                            format: int64
+                            type: integer
                         required:
                         - key
                         - path
@@ -1501,7 +1524,7 @@ spec:
               serviceCIDR:
                 type: string
                 x-kubernetes-validations:
-                - message: serviceCIDR is immutable
+                - message: field is immutable
                   rule: self == oldSelf
               sync:
                 default: {}
@@ -1513,6 +1536,72 @@ spec:
                       enabled:
                         default: true
                         type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
+                      selector:
+                        additionalProperties:
+                          type: string
+                        type: object
+                    required:
+                    - enabled
+                    type: object
+                  endpointSlices:
+                    default:
+                      enabled: false
+                    properties:
+                      enabled:
+                        default: false
+                        type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
                       selector:
                         additionalProperties:
                           type: string
@@ -1530,6 +1619,32 @@ spec:
                       enabled:
                         default: false
                         type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
                       selector:
                         additionalProperties:
                           type: string
@@ -1544,6 +1659,32 @@ spec:
                       enabled:
                         default: true
                         type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
                       selector:
                         additionalProperties:
                           type: string
@@ -1558,6 +1699,32 @@ spec:
                       enabled:
                         default: false
                         type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
                       selector:
                         additionalProperties:
                           type: string
@@ -1572,6 +1739,32 @@ spec:
                       enabled:
                         default: true
                         type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
                       selector:
                         additionalProperties:
                           type: string
@@ -1584,6 +1777,32 @@ spec:
                       enabled:
                         default: true
                         type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
                       selector:
                         additionalProperties:
                           type: string
@@ -1598,6 +1817,32 @@ spec:
                       enabled:
                         default: false
                         type: boolean
+                      labelSelector:
+                        properties:
+                          matchExpressions:
+                            items:
+                              properties:
+                                key:
+                                  type: string
+                                operator:
+                                  type: string
+                                values:
+                                  items:
+                                    type: string
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                              required:
+                              - key
+                              - operator
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          matchLabels:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        type: object
+                        x-kubernetes-map-type: atomic
                       selector:
                         additionalProperties:
                           type: string
@@ -1662,9 +1907,25 @@ spec:
                     type: object
                 type: object
             type: object
+            x-kubernetes-validations:
+            - message: field mode is immutable once set
+              rule: '!has(oldSelf.mode) || has(self.mode)'
+            - message: field clusterCIDR is immutable once set
+              rule: '!has(oldSelf.clusterCIDR) || has(self.clusterCIDR)'
+            - message: field serviceCIDR is immutable once set
+              rule: '!has(oldSelf.serviceCIDR) || has(self.serviceCIDR)'
+            - message: field clusterDNS is immutable once set
+              rule: '!has(oldSelf.clusterDNS) || has(self.clusterDNS)'
           status:
             default: {}
             properties:
+              activeRestoreRef:
+                properties:
+                  name:
+                    default: ""
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
               clusterCIDR:
                 type: string
               clusterDNS:
@@ -1715,6 +1976,7 @@ spec:
                 - Pending
                 - Provisioning
                 - Ready
+                - Restoring
                 - Failed
                 - Terminating
                 - Unknown
@@ -2160,6 +2422,10 @@ spec:
                             x-kubernetes-list-type: atomic
                         type: object
                     type: object
+                  allowedHostSchedulers:
+                    items:
+                      type: string
+                    type: array
                   hostUsers:
                     type: boolean
                   name:
@@ -2772,6 +3038,72 @@ spec:
                           enabled:
                             default: true
                             type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          selector:
+                            additionalProperties:
+                              type: string
+                            type: object
+                        required:
+                        - enabled
+                        type: object
+                      endpointSlices:
+                        default:
+                          enabled: false
+                        properties:
+                          enabled:
+                            default: false
+                            type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
                           selector:
                             additionalProperties:
                               type: string
@@ -2789,6 +3121,32 @@ spec:
                           enabled:
                             default: false
                             type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
                           selector:
                             additionalProperties:
                               type: string
@@ -2803,6 +3161,32 @@ spec:
                           enabled:
                             default: true
                             type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
                           selector:
                             additionalProperties:
                               type: string
@@ -2817,6 +3201,32 @@ spec:
                           enabled:
                             default: false
                             type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
                           selector:
                             additionalProperties:
                               type: string
@@ -2831,6 +3241,32 @@ spec:
                           enabled:
                             default: true
                             type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
                           selector:
                             additionalProperties:
                               type: string
@@ -2843,6 +3279,32 @@ spec:
                           enabled:
                             default: true
                             type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
                           selector:
                             additionalProperties:
                               type: string
@@ -2857,6 +3319,32 @@ spec:
                           enabled:
                             default: false
                             type: boolean
+                          labelSelector:
+                            properties:
+                              matchExpressions:
+                                items:
+                                  properties:
+                                    key:
+                                      type: string
+                                    operator:
+                                      type: string
+                                    values:
+                                      items:
+                                        type: string
+                                      type: array
+                                      x-kubernetes-list-type: atomic
+                                  required:
+                                  - key
+                                  - operator
+                                  type: object
+                                type: array
+                                x-kubernetes-list-type: atomic
+                              matchLabels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                            type: object
+                            x-kubernetes-map-type: atomic
                           selector:
                             additionalProperties:
                               type: string

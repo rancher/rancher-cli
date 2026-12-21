@@ -1,5 +1,5 @@
 {
-  "commit": "5830495e1010eaf521ef4a5ac5562d07563c1915",
+  "commit": "65697cc4eb74a9a38f6af7fbb9cf3329dd03cf1b",
   "kinds": {
     "aiagentconfig": {
       "group": "ai.cattle.io",
@@ -126,6 +126,11 @@
       "version": "v1",
       "resource": "deployments"
     },
+    "destinationrule": {
+      "group": "networking.istio.io",
+      "version": "v1",
+      "resource": "destinationrules"
+    },
     "endpointslice": {
       "group": "discovery.k8s.io",
       "version": "v1",
@@ -160,6 +165,11 @@
       "group": "flowcontrol.apiserver.k8s.io",
       "version": "v1",
       "resource": "flowschemas"
+    },
+    "gateway": {
+      "group": "networking.istio.io",
+      "version": "v1",
+      "resource": "gateways"
     },
     "gitrepo": {
       "group": "fleet.cattle.io",
@@ -485,6 +495,11 @@
       "group": "instancetype.kubevirt.io",
       "version": "v1beta1",
       "resource": "virtualmachinepreferences"
+    },
+    "virtualservice": {
+      "group": "networking.istio.io",
+      "version": "v1",
+      "resource": "virtualservices"
     },
     "volumeattachment": {
       "group": "storage.k8s.io",

@@ -1,6 +1,6 @@
 {
-  "tag": "v1.2.1",
-  "commit": "9dfd5b2fd32dac8a9263b279fc325111739a2fce",
+  "tag": "v1.3.0",
+  "commit": "ffc48aaa21be75c286b2b7ccec7021872e430e86",
   "modes": [
     "dynamic",
     "ephemeral"
