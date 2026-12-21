@@ -29,7 +29,7 @@ func TestAuthStatusShowsAnOwnerWithHiddenRunesAsEscapes(t *testing.T) {
 			line := userLine(user, false)
 			assert.Equal(t, "recorded user: "+tc.shown+" (no login name recorded)", line.Marked())
 
-			text := renderAuthCheckText(true, "default", "v1", nil, nil, map[string]any{"userID": tc.id}, nil, storeReport{policy: "auto"},
+			text := renderAuthCheckText(true, "default", "v1", nil, nil, tlsReport{}, map[string]any{"userID": tc.id}, nil, storeReport{policy: "auto"},
 				credentialReport(config.ReportCredential(s, "auto")), line).Marked()
 			assert.Contains(t, text, "  userID: "+tc.shown+"\n")
 			if tc.id != tc.shown {

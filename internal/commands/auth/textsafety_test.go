@@ -314,7 +314,7 @@ func TestAuthStatusKeepsStoredCredentialValuesOnTheirLines(t *testing.T) {
 
 	cred, user := config.ReportCredential(planted, "auto"), config.ReportUser(planted)
 	line, userText := credentialReport(cred), userLine(user, false)
-	text := renderAuthCheckText(true, "default", "v1", nil, nil, nil, nil, storeReport{policy: "auto"}, line, userText).Marked()
+	text := renderAuthCheckText(true, "default", "v1", nil, nil, tlsReport{}, nil, nil, storeReport{policy: "auto"}, line, userText).Marked()
 	assertLineRule(t, line.Marked())
 	assertLineRule(t, userText.Marked())
 	assertLineRule(t, text)
@@ -378,7 +378,7 @@ func TestAuthStatusKeepsServerValuesOnTheirLines(t *testing.T) {
 		marks int
 	}{
 		{"server version", func(c *authCheckCmd, v string) {
-			c.preflight = func(context.Context, config.Effective) (string, error) { return v, nil }
+			c.preflight = func(context.Context, config.Effective) (provider.PreflightResult, error) { return probeResult(v), nil }
 		}, "serverVersion", 1},
 		{"rancher version", func(c *authCheckCmd, v string) {
 			c.rancherVersion = func(context.Context, config.Effective) (string, error) { return v, nil }
@@ -453,7 +453,9 @@ func TestAuthStatusJSONAndYAMLKeepServerValuesAsTheyAre(t *testing.T) {
 
 	build := func() *authCheckCmd {
 		cmd := checkCmd(dir, store)
-		cmd.preflight = func(context.Context, config.Effective) (string, error) { return hostileValue("serverVersion"), nil }
+		cmd.preflight = func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return probeResult(hostileValue("serverVersion")), nil
+		}
 		cmd.rancherVersion = func(context.Context, config.Effective) (string, error) { return hostileValue("rancherVersion"), nil }
 		cmd.identity = func(context.Context, config.Effective) (string, error) { return hostileValue("identity.userID"), nil }
 		cmd.token = func(context.Context, config.Effective, string) (provider.TokenMetadata, error) {

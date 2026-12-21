@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"strconv"
 	"sync"
@@ -48,16 +49,17 @@ func RetryWaitGrantedForTest(ctx context.Context) time.Duration {
 	return a.budget.spent
 }
 
-// answers is what one call learned from its responses: the status of the
-// response to the request in flight, or to the last request when none is, and
-// the time it has agreed to wait for 429 answers. The state belongs to the
-// call, never to a transport or a client, which serve many calls at once.
-// Requests of one call that run at the same time must not share the status:
-// each gets a record of its own (WithNewAnswers), and the records of one call
-// share its budget.
+// answers is what one call learned from its responses: the status and the
+// TLS state of the response to the request in flight, or to the last request
+// when none is, and the time that it has agreed to wait for 429 answers. The
+// state belongs to the call, never to a transport or a client, which serve many
+// calls at once. Requests of one call that run at the same time must not share
+// the status or the state: each gets a record of its own (WithNewAnswers), and
+// the records of one call share its budget.
 type answers struct {
 	mu     sync.Mutex
 	last   int
+	tls    *tls.ConnectionState
 	budget *budget
 }
 
@@ -117,26 +119,42 @@ func LastAnsweredStatus(ctx context.Context) (int, bool) {
 	return a.last, a.last != 0
 }
 
+// LastAnsweredTLS is the TLS state of the connection that carried the
+// response to the request that the call sent last, nil when that request received
+// no response (it ran out of time, or failed), the response came over plain
+// http, or ctx carries no record. It is read like LastAnsweredStatus.
+func LastAnsweredTLS(ctx context.Context) *tls.ConnectionState {
+	a := answersOf(ctx)
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.tls
+}
+
 // begin forgets the answer to the request before it, so that a request that
-// gets none does not read as answered with that status; a nil record keeps
-// nothing.
+// gets none does not read as answered with that status or that TLS state; a
+// nil record keeps nothing.
 func (a *answers) begin() {
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
 	a.last = 0
+	a.tls = nil
 	a.mu.Unlock()
 }
 
-// record keeps status as the answer to the request in flight; a nil record
-// keeps nothing.
-func (a *answers) record(status int) {
+// record keeps status and the TLS state of its connection (nil for plain
+// http) as the answer to the request in flight; a nil record keeps nothing.
+func (a *answers) record(status int, state *tls.ConnectionState) {
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
 	a.last = status
+	a.tls = state
 	a.mu.Unlock()
 }
 
@@ -182,7 +200,7 @@ func (t *answeredTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		return resp, err
 	}
 	httpx.RecordAnswered(req.URL, t.next)
-	calls.record(resp.StatusCode)
+	calls.record(resp.StatusCode, resp.TLS)
 	switch {
 	case resp.StatusCode >= http.StatusInternalServerError:
 		resp.Header.Del("Retry-After")

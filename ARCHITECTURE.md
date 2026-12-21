@@ -1467,6 +1467,7 @@ Uses:
 | I19 | Go modules | `go.sum` | SHA-256 module hashes (`h1:`) | not applicable |
 | I20 | TLS to an https proxy from the environment | `internal/client/httpx` (`newTransport`, `http.ProxyFromEnvironment`) | The same TLS configuration as the request | yes |
 | I21 | Certificate parsing outside TLS | `internal/commands/register` (`certificateFingerprints`), `internal/engine/kubeconfig` (`validPEM`) | X.509 parsing only | not applicable |
+| I22 | TLS details in auth status | `internal/client/httpx` (`TLSDetailsOf`), `internal/commands/auth` (`auth status`) | Reads the TLS version, key exchange group, cipher suite and the type and size of the leaf certificate's key from the connection state; no cryptographic operation | not applicable |
 
 Packages. `test/conformance/cryptoinventory_test.go` reads the table of
 packages below and fails when a package that non-test code of the CLI imports
@@ -1480,12 +1481,14 @@ that is not in the table of uses. The packages that exist only for tests
 | Package | Use ids |
 |---|---|
 | `crypto` | I9 |
+| `crypto/ecdsa` | I22 |
 | `crypto/hmac` | I11 |
+| `crypto/mldsa` | I22 |
 | `crypto/rand` | I13, I14 |
-| `crypto/rsa` | I9 |
+| `crypto/rsa` | I9, I22 |
 | `crypto/sha256` | I10, I11, I12 |
-| `crypto/tls` | I1, I2, I3, I4, I5, I20 |
-| `crypto/x509` | I3, I10, I21 |
+| `crypto/tls` | I1, I2, I3, I4, I5, I20, I22 |
+| `crypto/x509` | I3, I10, I21, I22 |
 
 The table of packages lists the crypto packages that the CLI's non-test code
 imports directly. Cryptography in dependencies (client certificates in

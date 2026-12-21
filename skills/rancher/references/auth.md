@@ -68,10 +68,11 @@ with the keychain reachable, then run the command again.
   login name is recorded: a v3 token, `--no-verify`, or a server that reported
   none).
 - `rancher auth status <name> -o json` checks the connection and credential
-  of one profile and reports the `user` it records; it fails with `AUTH`
-  (exit 3) when the server reports another user. `token.kind` is Rancher's kind
-  of token: `session` for a login token, `derived` for any other token, a
-  pasted API key included;
+  of one profile and reports the `user` it records and the TLS details of the
+  connection (`tls`: version, key exchange, cipher suite, certificate key); it
+  fails with `AUTH` (exit 3) when the server reports another user.
+  `token.kind` is Rancher's kind of token: `session` for a login token,
+  `derived` for any other token, a pasted API key included;
   `credential.provenance` is the CLI's record of who created the stored token.
 - A credential helper that cannot store (`HELPER_CANNOT_STORE`, exit 2): the
   user logs in with `rancher auth login <name> --url <url> --from-helper`,

@@ -34,7 +34,9 @@ func TestAuthStatusReportsTheCredentialStoreChange(t *testing.T) {
 	t.Setenv(config.EnvToken, "")
 	t.Setenv(config.EnvURL, "")
 	t.Setenv(config.EnvCredentialStore, "")
-	okPreflight := func(context.Context, config.Effective) (string, error) { return "v1.31.0", nil }
+	okPreflight := func(context.Context, config.Effective) (provider.PreflightResult, error) {
+		return probeResult("v1.31.0"), nil
+	}
 	loggedIn := func(t *testing.T) string {
 		t.Helper()
 		dir := seedAuthedDir(t)
@@ -70,7 +72,7 @@ func TestAuthStatusReportsTheCredentialStoreChange(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		setup     func(t *testing.T, dir string)
-		preflight func(context.Context, config.Effective) (string, error)
+		preflight func(context.Context, config.Effective) (provider.PreflightResult, error)
 		// code and hint are the error's own; empty code is an error the
 		// store returns unclassified.
 		code string
@@ -92,8 +94,8 @@ func TestAuthStatusReportsTheCredentialStoreChange(t *testing.T) {
 				require.NoError(t, os.WriteFile(config.CredentialsFilePath(dir), []byte("not: [yaml"), 0o600))
 			}},
 		{name: "the server refuses", code: clierr.CodeAuth, hint: clierr.RancherOwnProfile + " auth login 'default'",
-			preflight: func(context.Context, config.Effective) (string, error) {
-				return "", clierr.New(clierr.CodeAuth, "login rejected").WithHint(clierr.RancherOwnProfile + " auth login 'default'")
+			preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
+				return provider.PreflightResult{}, clierr.New(clierr.CodeAuth, "login rejected").WithHint(clierr.RancherOwnProfile + " auth login 'default'")
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

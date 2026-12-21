@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 
@@ -11,6 +12,14 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine"
 	"k8s.io/client-go/rest"
 )
+
+// PreflightResult is what a successful Preflight learned: the version of the
+// server and the TLS state of the connection that carried the version
+// request, nil when that response came over plain http.
+type PreflightResult struct {
+	GitVersion string
+	TLS        *tls.ConnectionState
+}
 
 // Preflight verifies connectivity and credentials by asking the server for
 // its version. It owns rest.Config construction and error mapping so
@@ -22,26 +31,26 @@ import (
 // server is otherwise bounded by discoveryConfig's request timeout. The
 // caller's own cancellation passes through unmapped, never as a retryable
 // connectivity failure.
-func Preflight(ctx context.Context, eff config.Effective) (string, error) {
+func Preflight(ctx context.Context, eff config.Effective) (PreflightResult, error) {
 	ctx = kube.WithAnswers(ctx)
 	rc, err := localRESTConfig(eff)
 	if err != nil {
-		return "", err
+		return PreflightResult{}, err
 	}
 	disc, err := kube.Discovery(discoveryConfig(rc))
 	if err != nil {
-		return "", clierr.From(err)
+		return PreflightResult{}, clierr.From(err)
 	}
 	ver, err := serverVersion(ctx, disc)
 	if err != nil {
-		return "", clierr.WrapUnlessCanceled(err, func(err error) error {
+		return PreflightResult{}, clierr.WrapUnlessCanceled(err, func(err error) error {
 			return mapPreflightErr(ctx, http.MethodGet, eff, err)
 		})
 	}
 	if ver == nil {
-		return "", clierr.New(clierr.CodeGeneric, "server returned no version info")
+		return PreflightResult{}, clierr.New(clierr.CodeGeneric, "server returned no version info")
 	}
-	return ver.GitVersion, nil
+	return PreflightResult{GitVersion: ver.GitVersion, TLS: kube.LastAnsweredTLS(ctx)}, nil
 }
 
 // localRESTConfig is the rest.Config of the local cluster's path for eff,

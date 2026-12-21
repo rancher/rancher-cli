@@ -435,7 +435,7 @@ func requireHelperCannotStore(t *testing.T, err error) {
 
 // authedCheck builds the status command for a server entry with a stored
 // token, the connectivity check injected.
-func authedCheck(t *testing.T, url, ca string, preflight func(context.Context, config.Effective) (string, error)) *authCheckCmd {
+func authedCheck(t *testing.T, url, ca string, preflight func(context.Context, config.Effective) (provider.PreflightResult, error)) *authCheckCmd {
 	t.Helper()
 	dir := t.TempDir()
 	cfg, err := config.Load(config.FilePath(dir))
@@ -448,7 +448,9 @@ func authedCheck(t *testing.T, url, ca string, preflight func(context.Context, c
 	return &authCheckCmd{dir: dir, store: store, preflight: preflight}
 }
 
-func passingPreflight(context.Context, config.Effective) (string, error) { return "v1.31.0", nil }
+func passingPreflight(context.Context, config.Effective) (provider.PreflightResult, error) {
+	return probeResult("v1.31.0"), nil
+}
 
 // TestAuthStatusRegistersTheTokenItCheckedWithoutTheSkip asserts a status
 // run whose connectivity check passed registers the stored token, with the
@@ -499,8 +501,8 @@ func TestAuthStatusRegistersNothingWhenTheCheckFailsOrThereIsNoServer(t *testing
 	t.Run("the connectivity check fails", func(t *testing.T) {
 		httpx.ClearRecords()
 		srv, fix := pastedServer(t)
-		cmd := authedCheck(t, srv.URL, fix.pem, func(context.Context, config.Effective) (string, error) {
-			return "", clierr.New(clierr.CodeAuth, "bad token")
+		cmd := authedCheck(t, srv.URL, fix.pem, func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return provider.PreflightResult{}, clierr.New(clierr.CodeAuth, "bad token")
 		})
 		_, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 		require.Error(t, err)
@@ -510,9 +512,9 @@ func TestAuthStatusRegistersNothingWhenTheCheckFailsOrThereIsNoServer(t *testing
 		httpx.ClearRecords()
 		dir := t.TempDir()
 		var called atomic.Bool
-		cmd := &authCheckCmd{dir: dir, store: config.NewFileStore(dir), preflight: func(context.Context, config.Effective) (string, error) {
+		cmd := &authCheckCmd{dir: dir, store: config.NewFileStore(dir), preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
 			called.Store(true)
-			return "v1.31.0", nil
+			return probeResult("v1.31.0"), nil
 		}}
 		_, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 		require.Error(t, err)

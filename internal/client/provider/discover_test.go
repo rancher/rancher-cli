@@ -123,9 +123,9 @@ func discoveryServer(t *testing.T) (srv *httptest.Server, caPEM string) {
 func TestPreflightDecodesTheServedVersion(t *testing.T) {
 	t.Parallel()
 	srv, caPEM := discoveryServer(t)
-	ver, err := Preflight(t.Context(), config.Effective{URL: srv.URL, CA: caPEM, Token: "id:secret"})
+	got, err := Preflight(t.Context(), config.Effective{URL: srv.URL, CA: caPEM, Token: "id:secret"})
 	require.NoError(t, err)
-	assert.Equal(t, "v1.33.4+k3s1", ver)
+	assert.Equal(t, "v1.33.4+k3s1", got.GitVersion)
 }
 
 // TestServerGroupsDecodesThePreferredVersion asserts that the group list

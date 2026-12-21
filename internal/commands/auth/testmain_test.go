@@ -17,6 +17,9 @@ import (
 // a test uses its server's own client.
 func TestMain(m *testing.M) {
 	cmdtest.UnsetResolutionEnv()
+	// The tests that count warnings must not see a GODEBUG setting of the
+	// machine that runs them.
+	_ = os.Setenv("GODEBUG", "")
 	cleanup := cmdtest.IsolateConfigDir()
 	since := cmdtest.NewFiles()
 	restore := testtransport.GuardDefaultTransport()

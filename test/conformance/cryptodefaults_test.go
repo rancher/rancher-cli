@@ -201,7 +201,9 @@ func scanGoDebugDirective(path, text string) []string {
 // settingNameAllowlist maps the path of a file that may write a GODEBUG
 // setting name of crypto/tls, as a word of its own, to the reason. Each row
 // must be for a file that exists and is not a test file.
-var settingNameAllowlist = map[string]string{}
+var settingNameAllowlist = map[string]string{
+	"internal/client/httpx/tlskex.go": "the one file that spells the GODEBUG settings of crypto/tls; it reads them and returns the text of the warning and of the note",
+}
 
 // settingNamePattern matches a setting name as a whole word; an identifier
 // that only contains a name (tlsAuthority) does not match.

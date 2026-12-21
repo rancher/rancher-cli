@@ -5259,8 +5259,29 @@ authConfig, tokenRef, expiresAt}`, with `source` one of `stored`, `helper`,
 store, and the record's values `null` under `RANCHER_CLI_TOKEN`),
 `rancherVersion`/`supported` (the version-floor check above),
 `identity` (the caller's `userID`, from a create-verb identity probe against
-`ext.cattle.io`), and `token` (the effective token's
-name/kind/provider/expiry/`current` marker). An `ext.cattle.io` token is read
+`ext.cattle.io`), `token` (the effective token's
+name/kind/provider/expiry/`current` marker), and `tls`, the TLS details of the
+connection that carried the version request to the server that the command used (the
+URL of the profile, or `RANCHER_CLI_URL`):
+`{version, keyExchange, postQuantum, cipherSuite, certificateKey, godebug}`.
+`keyExchange` is the name of the key exchange group (`X25519MLKEM768`,
+`X25519`, and `secp256r1`, `secp384r1` and `secp521r1` for the P-256, P-384
+and P-521 curves), `postQuantum` is true when the group has a post-quantum
+part, `certificateKey` is the type and size of the key in the certificate that the
+server presented (for example `RSA 2048`, `ECDSA P-256`, `Ed25519` or
+`ML-DSA` with its parameter set), and `godebug` lists the settings of the
+`GODEBUG` environment variable that turn off a post-quantum key exchange group
+(`tlsmlkem=0`, `tlssecpmlkem=0`) or restrict the key exchange groups or the
+certificate keys (`tlskex` and `tlsauth` with the value `no256ecc` or `pq`),
+each as `name=value` (an empty array when none is set). `keyExchange` and
+`certificateKey` are `null` when the connection does not report them. `tls`
+describes the server that answered the CLI: Rancher itself when nothing sits in
+front of it, otherwise the load balancer or proxy that ends the TLS. `tls` is
+`null`, with a warning, for an `http` server URL and when the connection gives no
+TLS details. A `GODEBUG` setting that
+turns off a post-quantum key exchange group also gives a warning that says which
+setting it is and to remove it from `GODEBUG`; a setting that only restricts
+the handshake gives a note line in the text view. An `ext.cattle.io` token is read
 through the Kubernetes API of Rancher's local cluster. A
 `management.cattle.io/v3` token is read with `GET /v3/tokens/<name>` on the
 Norman token API, which Rancher lets the token's owner call with no further

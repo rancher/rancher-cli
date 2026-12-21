@@ -55,7 +55,7 @@ var storedURLReadAllowed = map[string]requestAllowance{
 	"internal/client/kube/restconfig.go:RequireLogin":               {1, "emptiness check"},
 	"internal/client/provider/version.go:fetchVersionResponse":      {1, "request building, after Effective refused an unusable URL"},
 	"internal/clierr/loginfailure.go:text":                          {1, "the prior entry's URL, set from config.DisplayServerURL by its only producer"},
-	"internal/commands/auth/authcheck.go:Execute":                   {2, "emptiness check, and the URL the install id request is built from, after Preflight reached it"},
+	"internal/commands/auth/authcheck.go:Execute":                   {3, "emptiness check, the URL the install id request is built from, after Preflight reached it, and its scheme, which only chooses the words of the warning for a connection with no TLS details"},
 	"internal/commands/auth/deleteprofile.go:Execute":               {2, "the removed entry's stored URL, handed to remainingPluginLogins and onlyPluginLoginLine, which match it against the other entries and check it; the text shows the display form"},
 	"internal/commands/auth/deleteprofile.go:remainingPluginLogins": {1, "the URL of a kubectl login left at the server, checked so an entry the exec plugin never reads is left out of the list; never shown"},
 	"internal/commands/auth/logintarget.go:entryLoginTarget":        {3, "the stored URL is checked (userinfo, parse), and is the login's target"},

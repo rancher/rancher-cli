@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -60,9 +61,11 @@ func TestAuthCheckFailsOnAStoreConflict(t *testing.T) {
 	store, serr := config.NewLazyStore(&config.Config{CredentialStore: "file"}, dir, false)
 	require.NoError(t, serr)
 	cmd := &authCheckCmd{
-		dir:       dir,
-		store:     store,
-		preflight: func(context.Context, config.Effective) (string, error) { return "v1.31.0", nil },
+		dir:   dir,
+		store: store,
+		preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return probeResult("v1.31.0"), nil
+		},
 	}
 	_, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.Error(t, err)
@@ -82,9 +85,11 @@ func TestAuthCheckReportsAStoreConflictUnderAnEnvToken(t *testing.T) {
 	store, serr := config.NewLazyStore(&config.Config{CredentialStore: "file"}, dir, false)
 	require.NoError(t, serr)
 	cmd := &authCheckCmd{
-		dir:       dir,
-		store:     store,
-		preflight: func(context.Context, config.Effective) (string, error) { return "v1.31.0", nil },
+		dir:   dir,
+		store: store,
+		preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return probeResult("v1.31.0"), nil
+		},
 	}
 	res, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)

@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -31,7 +33,10 @@ type authCheckCmd struct {
 	resolved func(config.Effective)
 	// preflight is the server probe, injectable for tests; defaults to
 	// provider.Preflight in NewAuthCheck.
-	preflight func(ctx context.Context, eff config.Effective) (string, error)
+	preflight func(ctx context.Context, eff config.Effective) (provider.PreflightResult, error)
+	// godebug returns the value of GODEBUG for the TLS note and warning,
+	// injectable for tests; when nil, the value comes from the environment.
+	godebug func() string
 	// rancherVersion reads the server's stamped version from GET /rancherversion
 	// for the minimum-version check, injectable for tests; defaults to
 	// provider.RancherVersion in NewAuthCheck.
@@ -80,6 +85,7 @@ func (authCheckCmd) Describe() runtime.Descriptor {
 		Name:  "auth status",
 		Usage: "Check the connection and credential of a profile (the default when none is named)",
 		Desc: "Checks the profile named by the argument, else by --profile or RANCHER_CLI_PROFILE, else the default profile, against the server of the profile, or the server RANCHER_CLI_URL names: connectivity, the credential, and the server and Rancher versions, the user id the server reports (identity), the token and the credential store. " +
+			"Reports the TLS version, key exchange, cipher suite and certificate key that the connection to the server URL negotiated, as tls (the details are those of the server that answered, which is Rancher itself when nothing sits in front of it; a load balancer or proxy may end the TLS there); tls is null, with a warning, for an http URL or when the connection gives no TLS details, and a GODEBUG setting that turns off the post-quantum key exchange groups gives a warning. " +
 			"Reports the user the profile records (kind, id and login name as the server reported it at login; the login name is null when none is recorded: a v3 token, --no-verify, or a server that reported none; the whole user is null under RANCHER_CLI_TOKEN) and the credential, whose source is stored, helper, none or RANCHER_CLI_TOKEN. " +
 			"When the profile records a user id and the server reports another user, it fails with AUTH (exit 3) and prints no report: both user ids are in the message and in details. " +
 			"A name argument conflicts with RANCHER_CLI_TOKEN, with RANCHER_CLI_URL when it names another server, and with a --profile that has another value, whether or not that value names a profile; RANCHER_CLI_PROFILE has no effect. " +
@@ -160,10 +166,11 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 	if eff.URL == "" {
 		return runtime.Result{}, change.Pending().Apply(cfg.ErrNotLoggedIn())
 	}
-	ver, err := a.preflight(ctx, eff)
+	probe, err := a.preflight(ctx, eff)
 	if err != nil {
 		return runtime.Result{}, change.Pending().Apply(err)
 	}
+	ver := probe.GitVersion
 	// The user and the credential come from the profile record, from the
 	// load this command made; under RANCHER_CLI_TOKEN the credential is not
 	// the profile's and nothing of the record is reported.
@@ -237,7 +244,8 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 	if storeConflict != nil {
 		conflict = storeConflict.Error()
 	}
-	text := renderAuthCheckText(true, eff.ServerName, ver, rancherVersion, supported, identity, token,
+	tlsInfo, tlsWarnings := a.describeTLS(eff.URL, probe.TLS)
+	text := renderAuthCheckText(true, eff.ServerName, ver, rancherVersion, supported, tlsInfo, identity, token,
 		storeReport{policy: credentialPolicy, pinned: pinned, inUse: inUse, err: storeError, conflict: conflict}, credentialLine, userLine(user, fromToken)).
 		AppendString(renderChangeSection(change))
 	store := map[string]any{
@@ -256,6 +264,7 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 	data := map[string]any{
 		"ok": true, "server": eff.ServerName, "serverVersion": ver,
 		"rancherVersion": rancherVersion, "supported": supported,
+		"tls":      tlsInfo.details,
 		"identity": identity, "token": token,
 		"credentialStore": store,
 		"user":            user, "credential": credential,
@@ -269,12 +278,47 @@ func (a authCheckCmd) Execute(ctx context.Context, _ runtime.Input, _ runtime.Pr
 		Text:       text.Marked(),
 		StyledText: func(s style.Style) string { return styleAuthCheckText(text.WithoutMark(), true, s) },
 	}
-	for _, w := range []string{warning, idWarning, tokenWarn} {
+	for _, w := range append([]string{warning, idWarning, tokenWarn}, tlsWarnings...) {
 		if w != "" {
 			res.Warnings = append(res.Warnings, w)
 		}
 	}
 	return res, nil
+}
+
+// tlsReport is what the TLS section shows: the details of the connection, nil
+// when there are none, and the note about a GODEBUG setting that restricts
+// the connection, empty when there is none.
+type tlsReport struct {
+	details *httpx.TLSDetails
+	note    string
+}
+
+// describeTLS reports the TLS state of the version request. With no state it
+// returns no details and one warning; the scheme of the server URL only chooses
+// the words of that warning (an http URL: the connection is not encrypted; an
+// https URL: the connection reported no TLS details). With a state it returns
+// the details and reads the settings of the GODEBUG value that change what a
+// handshake may use (the four settings are listed in the comment of
+// GodebugEffect.Settings in the httpx package): a note when they only restrict
+// it, and a warning when one turns off a post-quantum group.
+func (a authCheckCmd) describeTLS(serverURL string, state *tls.ConnectionState) (tlsReport, []string) {
+	if state == nil {
+		if u, err := url.Parse(serverURL); err == nil && u.Scheme == "http" {
+			return tlsReport{}, []string{"the server URL is http: the connection is not encrypted"}
+		}
+		return tlsReport{}, []string{"the connection reported no TLS details"}
+	}
+	value := os.Getenv("GODEBUG")
+	if a.godebug != nil {
+		value = a.godebug()
+	}
+	effect := httpx.ReadGodebug(value)
+	report := tlsReport{details: httpx.TLSDetailsOf(state, effect.Settings), note: effect.Note}
+	if effect.Warning == "" {
+		return report, nil
+	}
+	return report, []string{effect.Warning}
 }
 
 // storeReport is the CREDENTIAL STORE section: the policy, the pin, and
@@ -301,6 +345,7 @@ func renderAuthCheckText(
 	serverName, serverVersion string,
 	rancherVersion *string,
 	supported *bool,
+	tlsInfo tlsReport,
 	identity, token any,
 	store storeReport,
 	credentialLine, user clierr.Filtered,
@@ -336,6 +381,26 @@ func renderAuthCheckText(
 	b.Printf("  serverVersion: %s\n", output.FilterValue(serverVersion))
 	b.Printf("  rancherVersion: %s\n", output.FilterValue(ptrStr(rancherVersion)))
 	b.Printf("  supported: %s\n", ptrBool(supported))
+
+	b.Printf("\nTLS\n")
+	if d := tlsInfo.details; d != nil {
+		b.Printf("  version: %s\n", d.Version)
+		keyExchange := "-"
+		if d.KeyExchange != nil {
+			keyExchange = *d.KeyExchange + " (not post-quantum)"
+			if d.PostQuantum {
+				keyExchange = *d.KeyExchange + " (post-quantum)"
+			}
+		}
+		b.Printf("  keyExchange: %s\n", keyExchange)
+		b.Printf("  cipherSuite: %s\n", d.CipherSuite)
+		b.Printf("  certificateKey: %s\n", ptrStr(d.CertificateKey))
+		if tlsInfo.note != "" {
+			b.Printf("  note: %s\n", tlsInfo.note)
+		}
+	} else {
+		b.Printf("  tls: unavailable\n")
+	}
 
 	b.Printf("\nIDENTITY\n")
 	if !user.IsEmpty() {
@@ -405,7 +470,7 @@ func renderChangeSection(change *config.ChangeRecordStatus) string {
 // every one renderAuthCheckText writes, every call, regardless of which
 // sub-objects came back null, and the change section when there is one.
 var authCheckSectionHeaders = map[string]bool{
-	"AUTH STATUS": true, "VERSIONS": true, "IDENTITY": true,
+	"AUTH STATUS": true, "VERSIONS": true, "TLS": true, "IDENTITY": true,
 	"TOKEN": true, "CREDENTIAL STORE": true, "CREDENTIAL STORE CHANGE": true,
 }
 

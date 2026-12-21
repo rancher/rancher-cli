@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
@@ -27,7 +28,7 @@ import (
 // live server.
 func TestAuthCheckUsesInjectedPreflight(t *testing.T) {
 	t.Parallel()
-	run := func(t *testing.T, pf func(context.Context, config.Effective) (string, error)) (runtime.Result, error) {
+	run := func(t *testing.T, pf func(context.Context, config.Effective) (provider.PreflightResult, error)) (runtime.Result, error) {
 		t.Helper()
 		dir := seedAuthedDir(t)
 		cmd := &authCheckCmd{dir: dir, store: config.NewFileStore(dir), preflight: pf}
@@ -36,8 +37,8 @@ func TestAuthCheckUsesInjectedPreflight(t *testing.T) {
 
 	t.Run("success returns an AuthCheck result", func(t *testing.T) {
 		t.Parallel()
-		res, err := run(t, func(context.Context, config.Effective) (string, error) {
-			return "v1.31.0", nil
+		res, err := run(t, func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return probeResult("v1.31.0"), nil
 		})
 		require.NoError(t, err)
 		assert.Equal(t, "AuthCheck", res.Kind)
@@ -46,8 +47,8 @@ func TestAuthCheckUsesInjectedPreflight(t *testing.T) {
 
 	t.Run("auth failure propagates the AUTH code", func(t *testing.T) {
 		t.Parallel()
-		_, err := run(t, func(context.Context, config.Effective) (string, error) {
-			return "", clierr.New(clierr.CodeAuth, "bad token")
+		_, err := run(t, func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return provider.PreflightResult{}, clierr.New(clierr.CodeAuth, "bad token")
 		})
 		var ce *clierr.Error
 		require.ErrorAs(t, err, &ce)
@@ -56,8 +57,8 @@ func TestAuthCheckUsesInjectedPreflight(t *testing.T) {
 
 	t.Run("unreachable server propagates GENERIC retryable", func(t *testing.T) {
 		t.Parallel()
-		_, err := run(t, func(context.Context, config.Effective) (string, error) {
-			return "", clierr.New(clierr.CodeGeneric, "cannot reach server").WithRetryable(true)
+		_, err := run(t, func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return provider.PreflightResult{}, clierr.New(clierr.CodeGeneric, "cannot reach server").WithRetryable(true)
 		})
 		var ce *clierr.Error
 		require.ErrorAs(t, err, &ce)
@@ -71,9 +72,11 @@ func TestAuthCheckSurfacesCredentialStorePin(t *testing.T) {
 	dir := seedAuthedDir(t)
 	require.NoError(t, config.WritePin(dir, "file"))
 	cmd := &authCheckCmd{
-		dir:       dir,
-		store:     config.NewFileStore(dir),
-		preflight: func(context.Context, config.Effective) (string, error) { return "v1.31.0", nil },
+		dir:   dir,
+		store: config.NewFileStore(dir),
+		preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
+			return probeResult("v1.31.0"), nil
+		},
 	}
 	res, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	require.NoError(t, err)
@@ -97,8 +100,8 @@ func TestAuthCheckRancherVersionSupportPayload(t *testing.T) {
 		cmd := &authCheckCmd{
 			dir:   dir,
 			store: config.NewFileStore(dir),
-			preflight: func(context.Context, config.Effective) (string, error) {
-				return "v1.31.0", nil
+			preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
+				return probeResult("v1.31.0"), nil
 			},
 			rancherVersion: rv,
 		}
@@ -207,8 +210,10 @@ func TestAuthCheckHitsServerVersion(t *testing.T) {
 // preflight/rancherVersion probes in the identity/token tests below, which
 // exercise the identity and token probes and have nothing to do with the
 // version floor check.
-func alwaysOKPreflight(context.Context, config.Effective) (string, error) { return "v1.31.0", nil }
-func alwaysOKVersion(context.Context, config.Effective) (string, error)   { return "v2.15.0", nil }
+func alwaysOKPreflight(context.Context, config.Effective) (provider.PreflightResult, error) {
+	return probeResult("v1.31.0"), nil
+}
+func alwaysOKVersion(context.Context, config.Effective) (string, error) { return "v2.15.0", nil }
 
 // writeAuthCheckConfig gives Effective() a resolvable current context/server
 // (needed only when a test cares about the STORED token, e.g. proving env wins
@@ -749,6 +754,7 @@ func TestAuthCheckTextViewHappyPath(t *testing.T) {
 	text := renderAuthCheckText(
 		true, "my-server", "v1.31.0",
 		&ver, &supported,
+		tlsReport{details: httpx.TLSDetailsOf(fakeTLSState(), nil), note: "GODEBUG note"},
 		map[string]any{"userID": "u-abc"},
 		map[string]any{"name": "tok-1", "kind": "derived", "provider": "local", "expiresAt": "2030-01-01T00:00:00Z", "current": true},
 		storeReport{policy: "auto", pinned: "file"}, clierr.Filtered{}, clierr.Filtered{},
@@ -758,6 +764,7 @@ func TestAuthCheckTextViewHappyPath(t *testing.T) {
 	assert.Contains(t, text, "serverVersion: v1.31.0")
 	assert.Contains(t, text, "rancherVersion: v2.15.0")
 	assert.Contains(t, text, "supported: true")
+	assert.Contains(t, text, "\nTLS\n  version: TLS 1.3\n  keyExchange: X25519MLKEM768 (post-quantum)\n  cipherSuite: TLS_AES_128_GCM_SHA256\n  certificateKey: ECDSA P-256\n  note: GODEBUG note\n\nIDENTITY\n")
 	assert.Contains(t, text, "userID: u-abc")
 	assert.Contains(t, text, "name: tok-1")
 	assert.Contains(t, text, "kind: derived")
@@ -777,11 +784,13 @@ func TestAuthCheckTextViewNullFields(t *testing.T) {
 	text := renderAuthCheckText(
 		true, "s", "v1.31.0",
 		nil, nil,
+		tlsReport{},
 		nil, nil,
 		storeReport{policy: "keychain"}, clierr.Filtered{}, clierr.Filtered{},
 	).Marked()
 	assert.Contains(t, text, "rancherVersion: -")
 	assert.Contains(t, text, "supported: -")
+	assert.Contains(t, text, "\nTLS\n  tls: unavailable\n")
 	assert.Contains(t, text, "identity: unavailable")
 	assert.Contains(t, text, "token: unavailable")
 	assert.Contains(t, text, "pinned: -", "empty pinned renders as dash, not blank")
@@ -792,7 +801,7 @@ func TestAuthCheckTextViewNullFields(t *testing.T) {
 // plain - plus the strip invariant and the inactive-style identity.
 func TestStyleAuthCheckTextStripInvariant(t *testing.T) {
 	t.Parallel()
-	text := renderAuthCheckText(true, "my-server", "v1.31.0", nil, nil, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}, clierr.Filtered{}).Marked()
+	text := renderAuthCheckText(true, "my-server", "v1.31.0", nil, nil, tlsReport{}, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}, clierr.Filtered{}).Marked()
 	enabled := style.Style{Enabled: true}
 
 	styled := styleAuthCheckText(text, true, enabled)
@@ -800,7 +809,7 @@ func TestStyleAuthCheckTextStripInvariant(t *testing.T) {
 	assert.Equal(t, text, style.Unstyled(styled))
 	assert.Equal(t, text, styleAuthCheckText(text, true, style.Style{}), "disabled style returns text unchanged")
 
-	for _, header := range []string{"AUTH STATUS", "VERSIONS", "IDENTITY", "TOKEN", "CREDENTIAL STORE"} {
+	for _, header := range []string{"AUTH STATUS", "VERSIONS", "TLS", "IDENTITY", "TOKEN", "CREDENTIAL STORE"} {
 		assert.Contains(t, styled, "\x1b[1m"+header+"\x1b[0m\n", "%s must be bold, whole line", header)
 	}
 	assert.NotContains(t, styled, "\x1b[33m", "a healthy ok: true row must not be yellow")
@@ -811,7 +820,7 @@ func TestStyleAuthCheckTextStripInvariant(t *testing.T) {
 // unhealthy "ok: false" row turns yellow, never "ok: true".
 func TestStyleAuthCheckTextAccentsFalseOK(t *testing.T) {
 	t.Parallel()
-	text := renderAuthCheckText(false, "my-server", "v1.31.0", nil, nil, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}, clierr.Filtered{}).Marked()
+	text := renderAuthCheckText(false, "my-server", "v1.31.0", nil, nil, tlsReport{}, nil, nil, storeReport{policy: "auto"}, clierr.Filtered{}, clierr.Filtered{}).Marked()
 	enabled := style.Style{Enabled: true}
 
 	styled := styleAuthCheckText(text, false, enabled)
@@ -926,9 +935,9 @@ func TestAuthCheckNotLoggedInNamesKnownServers(t *testing.T) {
 	require.NoError(t, cfg.Write())
 
 	cmd := &authCheckCmd{dir: dir, store: config.NewFileStore(dir),
-		preflight: func(context.Context, config.Effective) (string, error) {
+		preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
 			t.Fatal("preflight must not run when not logged in")
-			return "", nil
+			return provider.PreflightResult{}, nil
 		}}
 	_, err = cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 	var ce *clierr.Error

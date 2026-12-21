@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -30,7 +31,9 @@ func TestAuthCheckOnAnUnpinnedDirectory(t *testing.T) {
 		require.NoError(t, serr)
 		cmd := &authCheckCmd{
 			dir: dir, store: store,
-			preflight: func(context.Context, config.Effective) (string, error) { return "v1.31.0", nil },
+			preflight: func(context.Context, config.Effective) (provider.PreflightResult, error) {
+				return probeResult("v1.31.0"), nil
+			},
 		}
 		res, err := cmd.Execute(t.Context(), cmdtest.Input{}, ui.Discard())
 		if err != nil {
