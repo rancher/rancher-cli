@@ -37,6 +37,26 @@ const (
 	AnnotationImportedVersionManagement = "rancher.io/imported-cluster-version-management"
 )
 
+// The labels that create virtual-cluster writes on each object that it creates
+// on the host cluster of a virtual cluster, and the values that a preview shows
+// in their place while the run has not read them.
+const (
+	// LabelVirtualClusterID is the key of the label whose value is the Rancher
+	// cluster id of the virtual cluster: the status.clusterName of its
+	// provisioning cluster.
+	LabelVirtualClusterID = "cli.rancher.io/virtual-cluster-id"
+	// LabelVirtualClusterUID is the key of the label whose value is the
+	// metadata.uid of the provisioning cluster.
+	LabelVirtualClusterUID = "cli.rancher.io/virtual-cluster-uid"
+	// PlaceholderRancherClusterID is the value of LabelVirtualClusterID in a
+	// preview of a run that has not read the Rancher cluster id.
+	PlaceholderRancherClusterID = "the-rancher-cluster-id"
+	// PlaceholderProvisioningClusterUID is the value of
+	// LabelVirtualClusterUID in a preview of a run that creates the
+	// provisioning cluster.
+	PlaceholderProvisioningClusterUID = "the-provisioning-cluster-uid"
+)
+
 // VirtualCluster is what the annotations of a provisioning cluster say about
 // the k3k Cluster that it imports.
 type VirtualCluster struct {
@@ -49,6 +69,10 @@ type VirtualCluster struct {
 	// Mode is the spec.mode of the k3k Cluster when it was written.
 	Mode string
 }
+
+// ImportName is the name of the import Job, ConfigMap and Secret of the
+// virtual cluster on its host cluster.
+func (vc VirtualCluster) ImportName() string { return "import-" + vc.Name }
 
 // ReadVirtualCluster reads the virtual cluster annotations of a provisioning
 // cluster. It reports false for a provisioning cluster whose

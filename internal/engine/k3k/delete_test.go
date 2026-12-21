@@ -36,7 +36,7 @@ const importsThisK3kCluster = "provisioning cluster fleet-default/vc1 imports th
 // cannot be read.
 func TestDeleteK3kClusterWarnsWhenARancherClusterImportsIt(t *testing.T) {
 	t.Parallel()
-	prime := importsThisK3kCluster + "; to delete both, run: " + clierr.Text(clierr.NewCommand("delete virtual-cluster").Arg("vc1").Flag("--dry-run"))
+	prime := importsThisK3kCluster + "; to delete the Rancher cluster and the host objects that have the labels of that provisioning cluster, run: " + clierr.Text(clierr.NewCommand("delete virtual-cluster").Arg("vc1").Flag("--dry-run"))
 	other := importsThisK3kCluster + "; to delete the Rancher cluster, run: " + clierr.Text(clierr.NewCommand("delete provisioning-cluster").Arg("vc1").Flag("--dry-run"))
 	for name, tc := range map[string]struct {
 		edition func(f delFactory) engine.ClusterClientFactory

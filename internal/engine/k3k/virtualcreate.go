@@ -14,6 +14,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // flagFromK3kCluster is the flag of create virtual-cluster that imports an
@@ -38,10 +39,12 @@ type createVirtualCmd struct {
 }
 
 // NewCreateVirtualCluster builds `create virtual-cluster <name> --cluster <c>
-// --namespace <ns>` (mutating, Rancher Prime): the k3k Cluster on the host
-// cluster, the provisioning cluster in fleet-default and the import
-// ConfigMap, Secret and Job on the host, each with its own server-side
-// dry-run in one preview, and a wait until the Rancher cluster is Active.
+// --namespace <ns>` (mutating, Rancher Prime): the provisioning cluster in
+// fleet-default first, then on the host cluster the k3k Cluster and the import
+// ConfigMap, Secret and Job, each with two labels whose values are the Rancher
+// cluster id and the uid of the provisioning cluster, each with its own
+// server-side dry-run in one preview, and a wait until the Rancher cluster is
+// Active.
 func NewCreateVirtualCluster(clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
 	return &createVirtualCmd{clients: clients, roots: roots}
 }
@@ -82,15 +85,17 @@ func (createVirtualCmd) Describe() runtime.Descriptor {
 		Desc: "Creates a virtual cluster on Rancher Prime: a k3k Cluster (k3k.io) in an existing namespace of the host cluster (--cluster), " +
 			"a provisioning cluster of the same name in " + provisioning.ClusterNamespace + " with the annotations that the Rancher UI writes, and on the host the ConfigMap, Secret and Job import-<name> (the Secret has the manifest URL of the Rancher cluster agent, which the Job reads from it), " +
 			"which install the Rancher cluster agent in the virtual cluster. In the Rancher UI, Create a Virtual Cluster (K3K) needs the SUSE Virtual Clusters extension; this command needs no extension. Each object has its own server-side dry-run in the preview; " +
-			"--apply creates them and waits until the k3k Cluster is ready, the Job is complete and the Rancher cluster is Active. " +
+			"--apply creates the provisioning cluster first, waits for its Rancher cluster id, then creates the objects on the host, each with the labels " +
+			provisioning.LabelVirtualClusterID + " (the Rancher cluster id) and " + provisioning.LabelVirtualClusterUID + " (the uid of the provisioning cluster), " +
+			"and waits until the k3k Cluster is ready, the Job is complete and the Rancher cluster is Active. " +
 			"The fields of the k3k Cluster come from the flags of `rancher create k3k-cluster`, with the Rancher UI form's defaults: storageRequestSize 5Gi and the sync of StorageClasses on. " +
 			"A namespace under a VirtualClusterPolicy works as for `rancher create k3k-cluster`. " +
-			"--" + flagFromK3kCluster + " <namespace>/<name> imports an existing k3k Cluster instead, and takes no field flag. " +
+			"--" + flagFromK3kCluster + " <namespace>/<name> imports an existing k3k Cluster instead, takes no field flag and does not label it. " +
 			"The Job verifies Rancher's certificate (with the CA certificates of the setting cacerts when it has a value). " +
-			"When the command runs again after a failure, it keeps the objects that exist and creates the rest; it replaces an import Job or ConfigMap " +
-			"that differs from the one that this CLI writes; writing the Secret or replacing an object requires --yes. A virtual cluster of that name whose Rancher cluster is Active ends with CONFLICT; when the command cannot read that Rancher cluster, it stops with the error of the read before any write. " +
+			"When the command runs again after a failure, it keeps the objects that exist and creates the rest. It ends with CONFLICT before any write when the ConfigMap, Secret or Job import-<name> exists without those labels, and when a k3k Cluster exists without them and --" + flagFromK3kCluster + " is not given. " +
+			"It replaces an import Job or ConfigMap that has those labels and differs from the one that this CLI writes; writing the Secret or replacing an object requires --yes. A virtual cluster of that name whose Rancher cluster is Active ends with CONFLICT; when the command cannot read that Rancher cluster, it stops with the error of the read before any write. " +
 			"Use `rancher create k3k-cluster` for a k3k Cluster that is not imported into Rancher. " +
-			"`rancher delete virtual-cluster` deletes everything that this command creates; a kubeconfig of the virtual cluster comes from `rancher kubeconfig --cluster <name>`.",
+			"`rancher delete virtual-cluster` deletes the provisioning cluster and the objects on the host that have those labels; a kubeconfig of the virtual cluster comes from `rancher kubeconfig --cluster <name>`.",
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{{Name: "name", Type: "string", Required: true, Desc: "`name` of the new virtual cluster, its k3k Cluster and its provisioning cluster"}},
 		Flags:       flags,
@@ -119,12 +124,23 @@ type virtualTarget struct {
 	existingRefused bool
 }
 
+// k3kClusterRef is the value of --from-k3k-cluster that imports the k3k Cluster
+// of the run: its namespace and name.
+func (t virtualTarget) k3kClusterRef() string { return t.namespace + "/" + t.name }
+
 // plannedObject is one object of the preview: its kind row name, its
 // namespace and name, what the run does with it, and how.
 type plannedObject struct {
 	kind, namespace, name string
 	outcome               string
-	// create creates the object; nil for one that exists.
+	// gvr is the resource of the object.
+	gvr schema.GroupVersionResource
+	// body is what execute creates on the host cluster, without the labels
+	// and, for the Secret, without the manifest URL; nil for the provisioning
+	// cluster and for an object that exists.
+	body *unstructured.Unstructured
+	// create creates the provisioning cluster; execute creates every host
+	// object from its body. Nil for an object that exists.
 	create runtime.ExecuteFunc
 	// replace deletes the existing object first, with its resourceVersion.
 	replace func(ctx context.Context) error
@@ -344,8 +360,12 @@ func normalize(v any) any {
 	return v
 }
 
-// plan is the run that writes: what exists is kept, the rest is created, and
-// an import ConfigMap or Job that differs from this CLI's is replaced.
+// plan is the run that writes: the provisioning cluster is created first, and
+// what exists on the host is kept when it has the labels of the provisioning
+// cluster, else the run ends with CONFLICT before any write. The rest is
+// created with the two labels, and an import ConfigMap or Job that has the
+// labels and differs from this CLI's is replaced. The dry-runs are in the order
+// provisioning cluster, k3k Cluster, ConfigMap, Job, Secret.
 func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.ClusterClient, t virtualTarget, o options, existing *unstructured.Unstructured, w wait) (safety.Effect, runtime.ExecuteFunc, error) {
 	var warnings []string
 	var planned []plannedObject
@@ -354,6 +374,7 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 
 	k := clusterKind()
 	k3kObj, err := hostClient.Get(ctx, k.GVR, t.namespace, t.name)
+	var k3kBody *unstructured.Unstructured
 	switch {
 	case err == nil:
 		mode, _, _ = unstructured.NestedString(k3kObj.Object, "spec", "mode")
@@ -366,7 +387,6 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 			warnings = append(warnings, fmt.Sprintf("k3k Cluster %s/%s is not ready (Ready %s%s): the import Job cannot reach a virtual cluster that is not running, and the Job waits for it",
 				t.namespace, t.name, orNone(status), parens(reason)))
 		}
-		planned = append(planned, plannedObject{kind: k.Name, namespace: t.namespace, name: t.name, outcome: safety.OutcomeExists})
 	case clierr.IsNotFound(err) && t.from:
 		return safety.Effect{}, nil, clierr.New(clierr.CodeNotFound, fmt.Sprintf("k3k Cluster %s/%s does not exist on cluster %s", t.namespace, t.name, t.typed)).
 			WithHintCommand(clierr.NewCommand("get").Word(k.Word()).FlagValue("--cluster", t.typed).FlagValue("--namespace", t.namespace))
@@ -391,14 +411,8 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 				warnings = append(warnings, warning)
 			}
 		}
-		obj := build(t.name, t.namespace, o.spec)
-		eff, exec, err := planObjectCreate(ctx, hostClient, k, t.namespace, obj, t.host)
-		if err != nil {
-			return safety.Effect{}, nil, err
-		}
-		diff = append(diff, prefixed(k.Name, eff.Diff)...)
+		k3kBody = build(t.name, t.namespace, o.spec)
 		mode = o.mode()
-		planned = append(planned, plannedObject{kind: k.Name, namespace: t.namespace, name: t.name, outcome: safety.OutcomeWillBeCreated, create: exec})
 	default:
 		return safety.Effect{}, nil, err
 	}
@@ -407,11 +421,14 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 	}
 
 	pk := kindRow("provisioningcluster")
+	b := binding{newCluster: existing == nil}
 	if existing != nil {
 		if err := checkCreator(ctx, local, existing); err != nil {
 			return safety.Effect{}, nil, err
 		}
-		planned = append(planned, plannedObject{kind: pk.Name, namespace: provisioning.ClusterNamespace, name: t.name, outcome: safety.OutcomeExists, uid: string(existing.GetUID())})
+		b.id, _, _ = unstructured.NestedString(existing.Object, "status", "clusterName")
+		b.uid = string(existing.GetUID())
+		planned = append(planned, plannedObject{kind: pk.Name, gvr: pk.GVR, namespace: provisioning.ClusterNamespace, name: t.name, outcome: safety.OutcomeExists, uid: b.uid})
 	} else {
 		obj := provisioningCluster(t, mode)
 		if warning := provisioning.SetCreatorID(ctx, local, obj); warning != "" {
@@ -426,21 +443,45 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 			return safety.Effect{}, nil, err
 		}
 		diff = append(diff, prefixed(pk.Name, eff.Diff)...)
-		planned = append(planned, plannedObject{kind: pk.Name, namespace: provisioning.ClusterNamespace, name: t.name, outcome: safety.OutcomeWillBeCreated, create: exec})
+		planned = append(planned, plannedObject{kind: pk.Name, gvr: pk.GVR, namespace: provisioning.ClusterNamespace, name: t.name, outcome: safety.OutcomeWillBeCreated, create: exec})
 	}
+
+	k3kPlan := plannedObject{kind: k.Name, gvr: k.GVR, namespace: t.namespace, name: t.name, body: k3kBody}
+	switch {
+	case k3kBody != nil:
+		eff, _, err := planObjectCreate(ctx, hostClient, k, t.namespace, withBindingLabels(k3kBody, b.labels()), t.host)
+		if err != nil {
+			return safety.Effect{}, nil, err
+		}
+		diff = append(diff, prefixed(k.Name, eff.Diff)...)
+		k3kPlan.outcome, k3kPlan.create = safety.OutcomeWillBeCreated, createLater
+	case t.from:
+		k3kPlan.outcome = safety.OutcomeExists
+		if !b.matches(k3kObj) {
+			warnings = append(warnings, clierr.Text(fmt.Sprintf("k3k Cluster %s/%s is imported as it is, without the labels %s and %s, which have the Rancher cluster id and the uid of provisioning cluster %s/%s as their values: the command delete virtual-cluster deletes the Rancher cluster and the import objects that have those labels, and leaves this k3k Cluster",
+				t.namespace, t.name, provisioning.LabelVirtualClusterID, provisioning.LabelVirtualClusterUID, provisioning.ClusterNamespace, t.name),
+				clierr.Lead("; to preview its delete, run: "), previewDeleteCommand("k3kcluster", t.typed, t.namespace, t.name)))
+		}
+	default:
+		if err := b.refuseExisting(k3kObj, "k3kcluster", t); err != nil {
+			return safety.Effect{}, nil, err
+		}
+		k3kPlan.outcome = safety.OutcomeExists
+	}
+	planned = append(planned, k3kPlan)
 
 	settings := readImportSettings(ctx, local)
 	warnings = append(warnings, settings.warnings...)
 	imp := buildImport(t.name, t.namespace, shellImage(settings.shellImage, settings.registry), settings.ca, importURLPlaceholder)
-	cmPlan, cmReplaced, err := planConfigMap(ctx, hostClient, imp, t)
+	cmPlan, cmReplaced, err := planConfigMap(ctx, hostClient, imp, t, b)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
-	jobPlan, err := planJob(ctx, hostClient, imp, t, cmReplaced, existing == nil)
+	jobPlan, err := planJob(ctx, hostClient, imp, t, cmReplaced, b)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
-	secretPlan, err := planSecret(ctx, hostClient, imp, t, jobPlan.outcome == safety.OutcomeExists)
+	secretPlan, err := planSecret(ctx, hostClient, imp, t, jobPlan.outcome == safety.OutcomeExists, b)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -449,9 +490,8 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 	if jobPlan.outcome != safety.OutcomeExists && len(image) > 0 {
 		diff = append(diff, safety.DiffEntry{Path: kindRow("job").Name + ":spec.template.spec.containers[0].image", To: image[0].(map[string]any)["image"]})
 	}
-	if secretPlan.create != nil {
-		warnings = append(warnings, fmt.Sprintf("the Secret %s/%s that --apply creates differs from this preview only in its key %s: the manifest URL of the Rancher cluster agent, which the command reads after the provisioning cluster is created and never shows; the Job reads it into %s",
-			t.namespace, importName(t.name), urlKey, importURLVariable))
+	if warning := previewWarning(t, b, secretPlan.create != nil); warning != "" {
+		warnings = append(warnings, warning)
 	}
 	warnings = append(warnings, fmt.Sprintf("the k3k Cluster, the ConfigMap, the Secret and the Job are on host cluster %s in namespace %s", t.typed, t.namespace))
 
@@ -469,6 +509,30 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 		Destructive: destructive, Objects: objs, Warnings: warnings,
 	}
 	return eff, c.execute(local, hostClient, t, planned, imp, w), nil
+}
+
+// previewWarning is the one warning of a preview about what differs between
+// the dry-run bodies and the objects that --apply creates: the labels that
+// have a placeholder, and the key url of the Secret. It is "" when neither
+// applies.
+func previewWarning(t virtualTarget, b binding, secret bool) string {
+	var parts []string
+	if b.placeholders() {
+		text := fmt.Sprintf("the objects that --apply creates on host cluster %s get the labels %s and %s; the dry-runs of the preview have the placeholder %s in place of the Rancher cluster id",
+			t.typed, provisioning.LabelVirtualClusterID, provisioning.LabelVirtualClusterUID, provisioning.PlaceholderRancherClusterID)
+		if b.newCluster {
+			text += fmt.Sprintf(" and %s in place of the uid of provisioning cluster %s/%s, which --apply creates first",
+				provisioning.PlaceholderProvisioningClusterUID, provisioning.ClusterNamespace, t.name)
+		} else {
+			text += fmt.Sprintf(": provisioning cluster %s/%s has no status.clusterName yet, and --apply waits until Rancher sets it", provisioning.ClusterNamespace, t.name)
+		}
+		parts = append(parts, text)
+	}
+	if secret {
+		parts = append(parts, fmt.Sprintf("the Secret %s/%s that --apply creates has in its key %s the manifest URL of the Rancher cluster agent, which the command reads during --apply and never shows; the Job reads it into %s",
+			t.namespace, importName(t.name), urlKey, importURLVariable))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // checkCreator refuses to import into a provisioning cluster that another

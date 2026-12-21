@@ -20,7 +20,7 @@ import (
 
 const (
 	behaviorDoc      = "BEHAVIOR.md"
-	behaviorMinRules = 14
+	behaviorMinRules = 15
 )
 
 var (

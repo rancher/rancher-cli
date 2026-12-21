@@ -76,10 +76,11 @@ and project scopes are not run. `create user` is not run with a `username` that 
 has no name, or, for `create cloud-credential`, the command refuses a display name that is in use, with `VALIDATION`
 (exit 2). Each row has the ending that the command has today and its reason, and the test asserts that ending.
 
-The one exception to the rule: a create that writes several objects and that stopped part way continues, when it is
-run again, with the objects that its first run created, once it has checked the creator and the uid of each. Run again
-after it completed, it ends with `CONFLICT`. Each such command has a row in `createsThatContinueAnInterruptedRun` with
-the test that asserts the continuation.
+The one exception to the rule: a create that writes several objects and that stopped part way continues, when it
+is run again, with the objects of the names that it writes, once it has checked each: the creator and the uid of
+an object that records its creator, and the labels that the first run wrote on an object that records none. Run
+again after it completed, it ends with `CONFLICT`. Each such command has a row in
+`createsThatContinueAnInterruptedRun` with the test that asserts the continuation.
 
 Checked by: `TestEveryCreateRefusesAnExistingName` (internal/cli/objectexists_conformance_test.go)
 
@@ -259,3 +260,25 @@ Checked by: `TestServerTextCannotDriveTheTerminal` (test/conformance/terminaltex
 Checked by: `TestEveryListedWriterNamesItsTerminalTextRows` (test/conformance/outputwrites_test.go)
 
 Exceptions: none.
+
+## 15. A delete under the engine says what binds it to its object
+
+Every delete that is not a dry run, sent by a call of a method named `Delete` or `DeleteWithUID` with six arguments
+in a non-test Go file under internal/engine, is in a function that has a row in `engineDeleteSends`. Each row has its
+binding and a reason, and the reason is never empty. The binding is one of three: `argument`, the object whose name the
+caller gave; `label`, an object whose name the caller did not give, deleted only when its labels
+`cli.rancher.io/virtual-cluster-id` and `cli.rancher.io/virtual-cluster-uid` equal the Rancher cluster id and the uid
+of the provisioning cluster that the command read; or `listedByTheServer`, objects that a list of the server
+returned. A `label` row has the test that asserts its binding. The host deletes of
+`delete virtual-cluster` and the deletes that `create virtual-cluster` sends to replace an import object are `label`
+rows: the scan fails when the row of one of them has another binding, and their tests fail on a delete of a host object
+whose labels, as the test server serves them, do not match. `deletesWithoutALabel` lists the `listedByTheServer` rows,
+the deletes for which the rule asserts no label. The rule covers the deletes under
+internal/engine; updates are outside it, and token revokes are checked by
+`TestTokenRevokesOnlyFromTheFilesThatMayDeleteTokens`.
+
+Checked by: `TestEveryDeleteUnderTheEngineSaysWhatBindsIt` (test/conformance/deletewaitcalls_test.go)
+
+Checked by: `TestDeleteVirtualClusterDeletesOnlyTheHostObjectsWithTheLabelsOfItsCluster`, `TestCreateVirtualClusterReplacesOnlyTheImportObjectsWithTheLabelsOfItsCluster` (internal/engine/k3k/virtualbinding_test.go)
+
+Exceptions: `deletesWithoutALabel` (test/conformance/deletewaitcalls_test.go)

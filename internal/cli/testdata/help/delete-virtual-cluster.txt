@@ -1,5 +1,5 @@
 NAME:
-   rancher delete virtual-cluster - Delete a virtual cluster: its Rancher cluster and its k3k Cluster on the host cluster
+   rancher delete virtual-cluster - Delete a virtual cluster: its Rancher cluster and its objects on the host cluster that are labeled for it
 
 DESCRIPTION:
    A Rancher Prime feature; the connected server decides whether it is available.

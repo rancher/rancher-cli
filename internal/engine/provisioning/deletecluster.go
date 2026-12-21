@@ -77,10 +77,12 @@ func serverEdition(ctx context.Context, clients engine.ClusterClientFactory) eng
 
 // leftOnHostWarning is the warning of a delete of the provisioning cluster of
 // a virtual cluster: the k3k Cluster and the import Job and ConfigMap on the
-// host cluster stay, and so does the import Secret when there is one. The
-// command that deletes them together with the provisioning cluster is delete
-// virtual-cluster, which is offered on Rancher Prime only; on any other
-// edition the k3k Cluster is deleted with delete k3k-cluster.
+// host cluster stay, and so does the import Secret when there is one. On
+// Rancher Prime, delete virtual-cluster deletes with the provisioning cluster
+// those of them that have the labels of the provisioning cluster that
+// delete virtual-cluster reads; the warning also gives the command that
+// previews the delete of each of them. On any other edition the k3k Cluster is
+// deleted with delete k3k-cluster.
 func leftOnHostWarning(vc VirtualCluster, edition engine.Edition) string {
 	if vc.Host == "" || vc.Namespace == "" {
 		return fmt.Sprintf("provisioning cluster %s is a virtual cluster: this delete leaves its k3k Cluster, the Job and ConfigMap import-%s, and the Secret import-%s when there is one, on its host cluster; "+
@@ -90,8 +92,16 @@ func leftOnHostWarning(vc VirtualCluster, edition engine.Edition) string {
 	leaves := fmt.Sprintf("provisioning cluster %s is a virtual cluster: this delete leaves its k3k Cluster %s/%s, the Job and ConfigMap import-%s, and the Secret import-%s when there is one, on host cluster %s",
 		vc.Name, vc.Namespace, vc.Name, vc.Name, vc.Name, vc.Host)
 	if edition == engine.EditionPrime {
-		return clierr.Text(leaves, clierr.Lead("; to delete them together with the provisioning cluster, run: "),
-			clierr.NewCommand("delete virtual-cluster").Arg(vc.Name).Flag("--dry-run"))
+		host := func(c clierr.Command) clierr.Command {
+			return c.FlagValue("--cluster", vc.Host).FlagValue("--namespace", vc.Namespace).Flag("--dry-run")
+		}
+		return clierr.Text(leaves+"; the command delete virtual-cluster deletes, together with the provisioning cluster, those of them that have the labels "+
+			LabelVirtualClusterID+" and "+LabelVirtualClusterUID+" with the Rancher cluster id and the uid of this provisioning cluster, and stops before any delete when it cannot read the host cluster",
+			clierr.Lead("; to preview it, run: "), clierr.NewCommand("delete virtual-cluster").Arg(vc.Name).Flag("--dry-run"),
+			clierr.Lead("; to preview the delete of the k3k Cluster, run: "), host(clierr.NewCommand("delete k3k-cluster").Arg(vc.Name)),
+			clierr.Lead("; of the Job, run: "), host(clierr.NewCommand("delete job").Arg(vc.ImportName())),
+			clierr.Lead("; of the ConfigMap, run: "), host(clierr.NewCommand("delete configmap").Arg(vc.ImportName())),
+			clierr.Lead("; of the Secret, when there is one, run: "), host(clierr.NewCommand("delete secret").Arg(vc.ImportName())))
 	}
 	return clierr.Text(leaves, clierr.Lead("; to delete the k3k Cluster, run: "),
 		clierr.NewCommand("delete k3k-cluster").Arg(vc.Name).FlagValue("--cluster", vc.Host).FlagValue("--namespace", vc.Namespace).Flag("--dry-run"))

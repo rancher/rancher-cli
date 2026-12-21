@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,16 +14,93 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// deleteCallsWithoutWait are the functions under internal/engine that send
-// a delete that is not a dry run without waiting for what it deletes, by
-// file and enclosing function, each with the reason it does not wait.
-var deleteCallsWithoutWait = []struct {
-	file, function, reason string
-}{
-	{"internal/engine/rbac/revoke.go", "revokeCmd.Plan", "revoke is not a delete command; it deletes role bindings"},
-	{"internal/engine/resources/delete.go", "deleteCmd.planWithUID", "the caller cannot get the object: every read of it would be refused, and the result says the command does not wait for it"},
-	{"internal/engine/k3k/virtualdelete.go", "execDeleteVirtual", "it deletes five objects in order and then waits for each of them in a loop of its own, within one time limit that starts at the first delete; TestDeleteVirtualClusterWaitsUntilEveryObjectIsGone asserts the wait"},
-	{"internal/engine/k3k/virtualapply.go", "previewReplace", "the delete of an import ConfigMap or Job that the run replaces: the run creates the replacement under the same name right after, and does not wait for the old object to be gone"},
+// The bindings of a delete under internal/engine to the object that it
+// deletes.
+const (
+	// bindingArgument: the object whose name the caller gave.
+	bindingArgument = "argument"
+	// bindingLabel: an object whose name the caller did not give, deleted only when
+	// its labels equal the Rancher cluster id and the uid of the provisioning
+	// cluster that the command read.
+	bindingLabel = "label"
+	// bindingListedByTheServer: objects that a list of the server returned.
+	bindingListedByTheServer = "listedByTheServer"
+)
+
+// engineDeleteRow is a function under internal/engine that sends a delete that
+// is not a dry run: file and function, what binds the delete to its object
+// (binding) and why, the test that asserts the binding of a label row, and the
+// reason the function does not wait for what it deletes (empty when it waits).
+type engineDeleteRow struct {
+	file, function, binding, reason, test, noWait string
+}
+
+// engineDeleteSends has one row for each function under internal/engine that
+// sends a delete that is not a dry run.
+var engineDeleteSends = []engineDeleteRow{
+	{file: "internal/engine/resources/delete.go", function: "PlanFromFetched", binding: bindingArgument,
+		reason: "the object whose name the caller gave"},
+	{file: "internal/engine/resources/delete.go", function: "deleteCmd.planWithUID", binding: bindingArgument,
+		reason: "the object whose name the caller gave, bound by its uid",
+		noWait: "the caller cannot get the object: every read of it would be refused, and the result says the command does not wait for it"},
+	{file: "internal/engine/resources/deleteproject.go", function: "deleteProjectCmd.deleteProject", binding: bindingArgument,
+		reason: "the project whose name the caller gave"},
+	{file: "internal/engine/resources/deleteproject.go", function: "deleteProjectCmd.execDeleteNamespaces", binding: bindingListedByTheServer,
+		reason: "the namespaces of the project whose name the caller gave, as the server lists them"},
+	{file: "internal/engine/rbac/revoke.go", function: "revokeCmd.Plan", binding: bindingListedByTheServer,
+		reason: "the role bindings of the subject and the role that a list returned, each shown by name in the preview",
+		noWait: "revoke is not a delete command; it deletes role bindings"},
+	{file: "internal/engine/k3k/virtualdelete.go", function: "execDeleteVirtual", binding: bindingLabel,
+		reason: "the provisioning cluster whose name the caller gave and the host objects whose labels match, in one loop",
+		test:   "TestDeleteVirtualClusterDeletesOnlyTheHostObjectsWithTheLabelsOfItsCluster",
+		noWait: "it deletes the provisioning cluster and up to four host objects in order and then waits for each of them in a loop of its own, within one time limit that starts at the first delete; TestDeleteVirtualClusterWaitsUntilEveryObjectIsGone asserts the wait"},
+	{file: "internal/engine/k3k/virtualapply.go", function: "previewReplace", binding: bindingLabel,
+		reason: "an import object whose labels match",
+		test:   "TestCreateVirtualClusterReplacesOnlyTheImportObjectsWithTheLabelsOfItsCluster",
+		noWait: "the delete of an import ConfigMap or Job that the run replaces: the run creates the replacement under the same name right after, and does not wait for the old object to be gone"},
+}
+
+// deleteCallsWithoutWait are the functions of engineDeleteSends that do not
+// wait for what they delete, each with the reason it does not wait.
+var deleteCallsWithoutWait = withReasonForNotWaiting(engineDeleteSends)
+
+// virtualHostDeleteRows are the functions of engineDeleteSends that rule 15
+// of BEHAVIOR.md says are label rows: the host deletes of delete
+// virtual-cluster and the deletes that the create virtual-cluster command
+// sends to replace an import object. Each
+// is a file and a function, as in engineDeleteSends.
+var virtualHostDeleteRows = []string{
+	"internal/engine/k3k/virtualdelete.go execDeleteVirtual",
+	"internal/engine/k3k/virtualapply.go previewReplace",
+}
+
+// deletesWithoutALabel are the functions of engineDeleteSends whose binding is
+// listedByTheServer: the objects that a list of the server returned, which no
+// label binds, each with the reason.
+var deletesWithoutALabel = listedByTheServerRows(engineDeleteSends)
+
+// withReasonForNotWaiting is the rows of rows that have a reason for not
+// waiting, with that reason.
+func withReasonForNotWaiting(rows []engineDeleteRow) []struct{ file, function, reason string } {
+	var out []struct{ file, function, reason string }
+	for _, r := range rows {
+		if r.noWait != "" {
+			out = append(out, struct{ file, function, reason string }{r.file, r.function, r.noWait})
+		}
+	}
+	return out
+}
+
+// listedByTheServerRows is the rows of rows whose binding is
+// bindingListedByTheServer.
+func listedByTheServerRows(rows []engineDeleteRow) []struct{ file, function, reason string } {
+	var out []struct{ file, function, reason string }
+	for _, r := range rows {
+		if r.binding == bindingListedByTheServer {
+			out = append(out, struct{ file, function, reason string }{r.file, r.function, r.reason})
+		}
+	}
+	return out
 }
 
 // funcDeclName is the name of a function declaration: "Type.Method" for a
@@ -432,6 +510,152 @@ func TestTheDeleteRuleFindsAWaitOnlyWhenItWaitsForTheDeletedObject(t *testing.T)
 				got = append(got, s.waits)
 			}
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// engineDeleteProblems returns one problem for each way that rows and the
+// sends that the scan found disagree: a send in a function that has no row, a
+// row whose function sends no delete, two rows for one function, a binding that
+// is none of the three, a row with an empty reason, and a label row whose test
+// is not declared. A function in labelRows ("file function") needs a row, and
+// the binding of that row is label. sends maps "file function" to the position
+// of a send in it; tests maps the name of each declared test function to its
+// files.
+func engineDeleteProblems(rows []engineDeleteRow, sends map[string]string, tests map[string][]string, labelRows []string) []string {
+	var problems []string
+	rowed := map[string]bool{}
+	for _, r := range rows {
+		id := r.file + " " + r.function
+		if rowed[id] {
+			problems = append(problems, id+": two rows")
+		}
+		rowed[id] = true
+		if _, ok := sends[id]; !ok {
+			problems = append(problems, id+": the row's function sends no delete")
+		}
+		switch r.binding {
+		case bindingArgument, bindingListedByTheServer:
+		case bindingLabel:
+			if len(tests[r.test]) == 0 {
+				problems = append(problems, fmt.Sprintf("%s: the label row's test %q is not declared", id, r.test))
+			}
+		default:
+			problems = append(problems, fmt.Sprintf("%s: the binding %q is none of %s, %s and %s", id, r.binding, bindingArgument, bindingLabel, bindingListedByTheServer))
+		}
+		if r.reason == "" {
+			problems = append(problems, id+": the row has no reason")
+		}
+		if slices.Contains(labelRows, id) && r.binding != bindingLabel {
+			problems = append(problems, fmt.Sprintf("%s: the row of a host delete of a virtual cluster has the binding %q, not %s", id, r.binding, bindingLabel))
+		}
+	}
+	for _, id := range labelRows {
+		if !rowed[id] {
+			problems = append(problems, id+": the table has no row for a host delete of a virtual cluster")
+		}
+	}
+	for id, at := range sends {
+		if !rowed[id] {
+			problems = append(problems, fmt.Sprintf("%s: the function sends a delete and has no row (%s)", id, at))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+// TestEveryDeleteUnderTheEngineSaysWhatBindsIt asserts that every call of a
+// method named Delete or DeleteWithUID with six arguments in a non-test file
+// under internal/engine whose last argument (dryRun) is not the literal true
+// is in a function that has a row in engineDeleteSends, and that each row has
+// one of the three bindings, a reason, and for a label row the name of a test
+// that exists. It asserts that deletesWithoutALabel is the listedByTheServer
+// rows, and that the rows of virtualHostDeleteRows have the binding label. The
+// scan sees six-argument deletes under internal/engine only; updates,
+// a call of another arity, a call through a method value and a raw HTTP DELETE
+// are outside it, and token revokes outside internal/engine are checked by
+// TestTokenRevokesOnlyFromTheFilesThatMayDeleteTokens. It allows one row for
+// each function. The scan does not check what a row claims; the test of each
+// label row asserts the behavior.
+func TestEveryDeleteUnderTheEngineSaysWhatBindsIt(t *testing.T) {
+	t.Parallel()
+	files, err := repositoryFiles()
+	require.NoError(t, err)
+	sends := map[string]string{}
+	for _, path := range files {
+		if !strings.HasPrefix(path, "internal/engine/") || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		found, perr := findDeleteSends(path, nil)
+		require.NoError(t, perr, path)
+		for _, send := range found {
+			sends[path+" "+send.function] = send.at
+		}
+	}
+	tests, err := surfaceDeclaredTests()
+	require.NoError(t, err)
+	assert.Empty(t, engineDeleteProblems(engineDeleteSends, sends, tests, virtualHostDeleteRows), "every delete under the engine is in a function with a row that says what binds it to its object")
+
+	var listed []struct{ file, function, reason string }
+	for _, r := range engineDeleteSends {
+		if r.binding == bindingListedByTheServer {
+			listed = append(listed, struct{ file, function, reason string }{r.file, r.function, r.reason})
+		}
+	}
+	assert.Equal(t, listed, deletesWithoutALabel, "deletesWithoutALabel is the listedByTheServer rows")
+}
+
+// TestTheDeleteBindingRuleFindsEachWayARowIsWrong asserts the checks of
+// engineDeleteProblems on small tables: a send with no row, a row with no send,
+// two rows for a function, a binding that is none of the three, an empty
+// reason, a label row whose test is not declared, a host delete row of a
+// virtual cluster that is not a label row and a missing host delete row are each
+// one problem, and a table that agrees with the sends has none.
+func TestTheDeleteBindingRuleFindsEachWayARowIsWrong(t *testing.T) {
+	t.Parallel()
+	sends := map[string]string{"a.go f": "a.go:1"}
+	tests := map[string][]string{"TestF": {"a_test.go"}}
+	good := engineDeleteRow{file: "a.go", function: "f", binding: bindingLabel, reason: "why", test: "TestF"}
+	for _, tc := range []struct {
+		name  string
+		rows  []engineDeleteRow
+		sends map[string]string
+		want  string
+	}{
+		{"a table that agrees", []engineDeleteRow{good}, sends, ""},
+		{"a send with no row", nil, sends, "a.go f: the function sends a delete and has no row (a.go:1)"},
+		{"a row with no send", []engineDeleteRow{good}, map[string]string{}, "a.go f: the row's function sends no delete"},
+		{"two rows for a function", []engineDeleteRow{good, good}, sends, "a.go f: two rows"},
+		{"a binding that is none of the three", []engineDeleteRow{{file: "a.go", function: "f", binding: "other", reason: "why"}}, sends, `a.go f: the binding "other" is none of argument, label and listedByTheServer`},
+		{"an empty reason", []engineDeleteRow{{file: "a.go", function: "f", binding: bindingArgument}}, sends, "a.go f: the row has no reason"},
+		{"a label row whose test is not declared", []engineDeleteRow{{file: "a.go", function: "f", binding: bindingLabel, reason: "why", test: "TestMissing"}}, sends, `a.go f: the label row's test "TestMissing" is not declared`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			problems := engineDeleteProblems(tc.rows, tc.sends, tests, nil)
+			if tc.want == "" {
+				assert.Empty(t, problems)
+				return
+			}
+			assert.Equal(t, []string{tc.want}, problems)
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		rows []engineDeleteRow
+		want string
+	}{
+		{"a host delete row that is not a label row", []engineDeleteRow{{file: "a.go", function: "f", binding: bindingArgument, reason: "why"}},
+			`a.go f: the row of a host delete of a virtual cluster has the binding "argument", not label`},
+		{"a host delete with no row", nil, "a.go f: the table has no row for a host delete of a virtual cluster"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sent := sends
+			if tc.rows == nil {
+				sent = map[string]string{}
+			}
+			assert.Equal(t, []string{tc.want}, engineDeleteProblems(tc.rows, sent, tests, []string{"a.go f"}))
 		})
 	}
 }

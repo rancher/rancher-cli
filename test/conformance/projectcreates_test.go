@@ -108,8 +108,7 @@ var createCallRows = []createCallRow{
 	{"internal/engine/provisioning/createcluster.go", "stampCreatorID", 1, "a SelfUser"},
 	{"internal/engine/rbac/deleteuser.go", "guardSelfDelete", 1, "a SelfUser"},
 	{"internal/engine/user/create.go", "createCmd.execute", 3, "a user, its password Secret and its global role bindings"},
-	{"internal/engine/k3k/virtualapply.go", "planConfigMap", 1, "an import ConfigMap on the host cluster, which is not a Project"},
-	{"internal/engine/k3k/virtualapply.go", "createVirtualCmd.execute", 2, "a k3k Cluster, a provisioning cluster, an import ConfigMap, an import Secret and an import Job, none of them a Project"},
+	{"internal/engine/k3k/virtualapply.go", "createVirtualCmd.execute", 1, "a k3k Cluster, an import ConfigMap, an import Secret and an import Job on the host cluster, none of them a Project; the provisioning cluster is created by the function that `planObjectCreate` returns"},
 	{"internal/engine/provisioning/virtualcluster.go", "CallerID", 1, "a SelfUser"},
 }
 

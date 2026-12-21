@@ -68,11 +68,11 @@ func TestAConflictOfTheDryRunCreateSaysToGiveAnotherName(t *testing.T) {
 	assert.Equal(t, clierr.CodeConflict, clierr.From(err).Code)
 }
 
-// TestAJobFoundWhenTheProvisioningClusterIsNewIsReplaced asserts that an
-// import Job of this CLI that exists when the run creates the provisioning
-// cluster is replaced: it was written for a Rancher cluster that no longer
-// exists.
-func TestAJobFoundWhenTheProvisioningClusterIsNewIsReplaced(t *testing.T) {
+// TestAnImportObjectFoundWhenTheProvisioningClusterIsNewEndsWithConflict asserts that an
+// import Job and ConfigMap that exist when the run creates the provisioning
+// cluster end it with CONFLICT before any write: no existing object can have
+// the labels of a provisioning cluster that does not exist yet.
+func TestAnImportObjectFoundWhenTheProvisioningClusterIsNewEndsWithConflict(t *testing.T) {
 	t.Parallel()
 	w := newVCWorld()
 	imp := buildImport("vc1", "vc", defaultShellImage, "", "https://rancher.example.com/v3/import/old-token_c-old.yaml")
@@ -80,13 +80,11 @@ func TestAJobFoundWhenTheProvisioningClusterIsNewIsReplaced(t *testing.T) {
 	_ = unstructured.SetNestedSlice(job.Object, []any{map[string]any{"type": "Complete", "status": "True"}}, "status", "conditions")
 	w.put("c-host", "jobs", "vc", job)
 	w.put("c-host", "configmaps", "vc", imp.configMap.DeepCopy())
-	eff, exec, err := planVC(t, w, vcInput())
-	require.NoError(t, err)
-	assert.Equal(t, safety.OutcomeWillBeReplaced, outcomes(eff.Objects)["job vc/import-vc1"])
-	assert.True(t, eff.Destructive)
-	_, err = exec(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, testURL, importURL(t, w))
+	_, exec, err := planVC(t, w, vcInput())
+	require.ErrorContains(t, err, "and this run creates provisioning cluster fleet-default/vc1")
+	assert.Equal(t, clierr.CodeConflict, clierr.From(err).Code)
+	assert.Nil(t, exec)
+	assert.Empty(t, w.realWrites())
 }
 
 // TestTheManifestURLIsOnlyInTheSecretThatTheApplyCreates asserts, over the
@@ -127,7 +125,7 @@ func TestAProvisioningClusterCreatedAgainStopsTheImport(t *testing.T) {
 	prov.SetUID("uid-first")
 	w.put("local", "clusters", "fleet-default", prov)
 	w.states["c-vc"] = "pending"
-	w.put("c-host", "clusters", "vc", build("vc1", "vc", map[string]any{"mode": "shared"}))
+	w.put("c-host", "clusters", "vc", labeled(build("vc1", "vc", map[string]any{"mode": "shared"}), "c-vc", "uid-first"))
 	_, exec, err := planVC(t, w, vcInput())
 	require.NoError(t, err)
 	again := prov.DeepCopy()

@@ -11,9 +11,11 @@ import (
 )
 
 // virtualHostRoots is the root client factory of the tests that plan create
-// virtual-cluster: the command reads the management cluster of its host
-// through Steve for the display name, and stops when that read fails. It
-// serves that one path and refuses every other.
+// virtual-cluster and delete virtual-cluster: each command reads the
+// management cluster of its host through the Steve API (`create virtual-cluster`
+// for the display name, `delete virtual-cluster` as a check before it sends any
+// delete), and stops when that read fails. It serves that one path and refuses
+// every other.
 type virtualHostRoots struct{}
 
 func (virtualHostRoots) Root() (engine.RootClient, error) { return virtualHostRoot{}, nil }
@@ -29,8 +31,8 @@ func (virtualHostRoot) GetJSON(_ context.Context, path string) ([]byte, error) {
 }
 
 // virtualHostScrubDeps returns the dependencies of the scrub rows of create
-// virtual-cluster: the fake serves the clients, and virtualHostRoots serves the
-// read of the host's management cluster.
+// virtual-cluster and delete virtual-cluster: the fake serves the clients, and
+// virtualHostRoots serves the read of the host's management cluster.
 func virtualHostScrubDeps(_ *testing.T, f *scrubFake, _ *plantSet) runDeps {
 	return runDeps{clients: f, roots: virtualHostRoots{}, serverBase: scrubBase{}, sessionNamer: scrubNamer{""}}
 }

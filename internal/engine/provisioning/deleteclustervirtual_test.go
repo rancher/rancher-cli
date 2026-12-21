@@ -40,12 +40,21 @@ var virtualAnnotations = map[string]string{
 // TestDeleteProvisioningClusterOfAVirtualClusterWarnsThatTheHostObjectsStay
 // asserts that the delete of the provisioning cluster of a virtual cluster
 // warns that the k3k Cluster and the import Job, ConfigMap and Secret stay on
-// the host cluster, after the cascade warning, with delete virtual-cluster on Rancher
-// Prime and delete k3k-cluster on any other edition and when the edition cannot
-// be read.
+// the host cluster, after the cascade warning: on Rancher Prime with the labels
+// that delete virtual-cluster checks and the commands that preview the
+// delete of the provisioning cluster and of each host object, and with delete
+// k3k-cluster on any other edition and when the edition cannot be read.
 func TestDeleteProvisioningClusterOfAVirtualClusterWarnsThatTheHostObjectsStay(t *testing.T) {
 	t.Parallel()
-	prime := leavesHostObjects + "; to delete them together with the provisioning cluster, run: " + clierr.Text(clierr.NewCommand("delete virtual-cluster").Arg("vc1").Flag("--dry-run"))
+	onHost := func(c clierr.Command) clierr.Command {
+		return c.FlagValue("--cluster", "c-host").FlagValue("--namespace", "vcns").Flag("--dry-run")
+	}
+	prime := clierr.Text(leavesHostObjects+"; the command delete virtual-cluster deletes, together with the provisioning cluster, those of them that have the labels cli.rancher.io/virtual-cluster-id and cli.rancher.io/virtual-cluster-uid with the Rancher cluster id and the uid of this provisioning cluster, and stops before any delete when it cannot read the host cluster",
+		clierr.Lead("; to preview it, run: "), clierr.NewCommand("delete virtual-cluster").Arg("vc1").Flag("--dry-run"),
+		clierr.Lead("; to preview the delete of the k3k Cluster, run: "), onHost(clierr.NewCommand("delete k3k-cluster").Arg("vc1")),
+		clierr.Lead("; of the Job, run: "), onHost(clierr.NewCommand("delete job").Arg("import-vc1")),
+		clierr.Lead("; of the ConfigMap, run: "), onHost(clierr.NewCommand("delete configmap").Arg("import-vc1")),
+		clierr.Lead("; of the Secret, when there is one, run: "), onHost(clierr.NewCommand("delete secret").Arg("import-vc1")))
 	other := leavesHostObjects + "; to delete the k3k Cluster, run: " +
 		clierr.Text(clierr.NewCommand("delete k3k-cluster").Arg("vc1").FlagValue("--cluster", "c-host").FlagValue("--namespace", "vcns").Flag("--dry-run"))
 	for name, tc := range map[string]struct {

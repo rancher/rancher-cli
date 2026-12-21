@@ -12,14 +12,16 @@ import (
 )
 
 // existingVirtualCluster puts in w a provisioning cluster of vc1 that the
-// caller created, with its k3k Cluster.
+// caller created, with the Rancher cluster id c-vc and the uid uid-vc1, and its
+// k3k Cluster with the labels of that provisioning cluster.
 func existingVirtualCluster(w *vcWorld) {
 	prov := provisioningCluster(virtualTarget{name: "vc1", namespace: "vc", host: "c-host", hostDisplay: "prod"}, "shared")
 	_ = unstructured.SetNestedField(prov.Object, "c-vc", "status", "clusterName")
 	_ = unstructured.SetNestedField(prov.Object, "u-abc", "metadata", "annotations", "field.cattle.io/creatorId")
+	prov.SetUID("uid-vc1")
 	w.put("local", "clusters", "fleet-default", prov)
 	w.states["c-vc"] = "pending"
-	w.put("c-host", "clusters", "vc", build("vc1", "vc", map[string]any{"mode": "shared"}))
+	w.put("c-host", "clusters", "vc", labeled(build("vc1", "vc", map[string]any{"mode": "shared"}), "c-vc", "uid-vc1"))
 }
 
 // TestRunningTheCommandAgainRefusesASecretThatThisCLIDidNotWrite asserts that
@@ -29,7 +31,7 @@ func TestRunningTheCommandAgainRefusesASecretThatThisCLIDidNotWrite(t *testing.T
 	t.Parallel()
 	w := newVCWorld()
 	existingVirtualCluster(w)
-	w.put("c-host", "secrets", "vc", obj("v1", "Secret", "vc", "import-vc1"))
+	w.put("c-host", "secrets", "vc", labeled(obj("v1", "Secret", "vc", "import-vc1"), "c-vc", "uid-vc1"))
 	_, _, err := planVC(t, w, vcInput())
 	require.ErrorContains(t, err, "this CLI did not write it")
 	assert.Equal(t, clierr.CodeConflict, clierr.From(err).Code)
@@ -47,9 +49,9 @@ func TestTheImportSecretFollowsItsJob(t *testing.T) {
 		w := newVCWorld()
 		existingVirtualCluster(w)
 		imp := buildImport("vc1", "vc", defaultShellImage, "", "https://rancher.example.com/v3/import/old-token_c-vc.yaml")
-		w.put("c-host", "configmaps", "vc", imp.configMap.DeepCopy())
-		w.put("c-host", "secrets", "vc", imp.secret.DeepCopy())
-		job := imp.job.DeepCopy()
+		w.put("c-host", "configmaps", "vc", labeled(imp.configMap.DeepCopy(), "c-vc", "uid-vc1"))
+		w.put("c-host", "secrets", "vc", labeled(imp.secret.DeepCopy(), "c-vc", "uid-vc1"))
+		job := labeled(imp.job.DeepCopy(), "c-vc", "uid-vc1")
 		if failed {
 			_ = unstructured.SetNestedSlice(job.Object, []any{map[string]any{"type": "Failed", "status": "True"}}, "status", "conditions")
 		}
@@ -70,16 +72,18 @@ func TestTheImportSecretFollowsItsJob(t *testing.T) {
 }
 
 // TestDeleteVirtualClusterDeletesTheImportSecretAndNoOther asserts that delete
-// virtual-cluster deletes the import Secret that this CLI wrote, and leaves a
-// Secret of the name without the script annotation, as "not deleted".
+// virtual-cluster deletes the import Secret that has the labels of the
+// provisioning cluster, and leaves a Secret of the name without them, as "not
+// deleted", whether or not it has the script annotation.
 func TestDeleteVirtualClusterDeletesTheImportSecretAndNoOther(t *testing.T) {
 	t.Parallel()
 	for _, ours := range []bool{true, false} {
 		w := newVCWorld()
 		existingVirtualCluster(w)
 		secret := obj("v1", "Secret", "vc", "import-vc1")
+		secret.SetAnnotations(map[string]string{ImportScriptAnnotation: "abc"})
 		if ours {
-			secret.SetAnnotations(map[string]string{ImportScriptAnnotation: "abc"})
+			labeled(secret, "c-vc", "uid-vc1")
 		}
 		w.put("c-host", "secrets", "vc", secret)
 		cmd, ok := NewDeleteVirtualCluster(vcFactory{w: w}, vcFactory{w: w}).(runtime.MutatingCommand)

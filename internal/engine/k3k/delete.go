@@ -47,13 +47,14 @@ func importedByRancher(ctx context.Context, clients engine.ClusterClientFactory,
 
 // leavesRancherClusterWarning is the warning of a delete of a k3k Cluster that
 // the provisioning cluster fleet-default/<name> imports. On Rancher Prime,
-// delete virtual-cluster deletes both. On any other edition the command that
-// deletes the Rancher cluster is delete provisioning-cluster.
+// delete virtual-cluster deletes the Rancher cluster and the host objects that
+// have the labels of that provisioning cluster. On any other edition the
+// command that deletes the Rancher cluster is delete provisioning-cluster.
 func leavesRancherClusterWarning(name string, edition engine.Edition) string {
 	imports := fmt.Sprintf("provisioning cluster %s/%s imports this k3k Cluster into Rancher as a virtual cluster: the Rancher cluster stays after this delete and loses its cluster agent",
 		provisioning.ClusterNamespace, name)
 	if edition == engine.EditionPrime {
-		return clierr.Text(imports, clierr.Lead("; to delete both, run: "),
+		return clierr.Text(imports, clierr.Lead("; to delete the Rancher cluster and the host objects that have the labels of that provisioning cluster, run: "),
 			clierr.NewCommand("delete virtual-cluster").Arg(name).Flag("--dry-run"))
 	}
 	return clierr.Text(imports, clierr.Lead("; to delete the Rancher cluster, run: "),

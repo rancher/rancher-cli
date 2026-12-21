@@ -2,6 +2,7 @@ package k3k
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -78,6 +79,9 @@ type delClient struct {
 	getErrs, dryRunErrs, deleteErrs map[string]error
 	stuck                           map[string]bool
 	listErr                         error
+	// bound, when set, is asked before each real delete of an object that
+	// exists, and its error is the response.
+	bound func(resource string, obj *unstructured.Unstructured) error
 }
 
 func newDelClient(id string, log *requestLog) *delClient {
@@ -134,6 +138,11 @@ func (c *delClient) Delete(_ context.Context, gvr schema.GroupVersionResource, n
 	}
 	if err := c.deleteErrs[k]; err != nil {
 		return err
+	}
+	if obj, ok := c.objects[k]; ok && c.bound != nil {
+		if err := c.bound(gvr.Resource, obj); err != nil {
+			return err
+		}
 	}
 	if !c.stuck[k] {
 		c.gone[k] = true
@@ -201,25 +210,93 @@ func virtualAnnotations(host, ns string) map[string]string {
 	}
 }
 
+// labeled is obj with the labels of the provisioning cluster whose Rancher
+// cluster id is id and whose uid is uid.
+func labeled(obj *unstructured.Unstructured, id, uid string) *unstructured.Unstructured {
+	obj.SetLabels(map[string]string{provisioning.LabelVirtualClusterID: id, provisioning.LabelVirtualClusterUID: uid})
+	return obj
+}
+
+// delRoots is the root client of the delete tests: it serves the Steve
+// management cluster of each id in clusters, the error of errs for an id, and
+// a 404 for any other id.
+type delRoots struct {
+	clusters map[string]bool
+	errs     map[string]error
+}
+
+func newDelRoots(ids ...string) *delRoots {
+	r := &delRoots{clusters: map[string]bool{}, errs: map[string]error{}}
+	for _, id := range ids {
+		r.clusters[id] = true
+	}
+	return r
+}
+
+func (r *delRoots) Root() (engine.RootClient, error) { return r, nil }
+
+func (r *delRoots) GetJSON(_ context.Context, path string) ([]byte, error) {
+	id, ok := strings.CutPrefix(path, "/v1/management.cattle.io.clusters/")
+	if !ok {
+		return nil, fmt.Errorf("unexpected path %s", path)
+	}
+	if err := r.errs[id]; err != nil {
+		return nil, err
+	}
+	if !r.clusters[id] {
+		return nil, notFound("clusters", id)
+	}
+	return json.Marshal(map[string]any{"id": id, "metadata": map[string]any{"name": id}})
+}
+
 // virtualWorld is a Rancher server with the virtual cluster vc1 on the host
 // cluster c-host, in the namespace vcns: the provisioning cluster
-// fleet-default/vc1 on the local cluster (resourceVersion 7), and on the host
-// the Job (11) and the ConfigMap (12) import-vc1 and the k3k Cluster vc1 (13).
+// fleet-default/vc1 on the local cluster (resourceVersion 7, uid uid-vc1,
+// status.clusterName c-vc1), and on the host the Job (11) and the ConfigMap
+// (12) import-vc1 and the k3k Cluster vc1 (13), each with the labels of the
+// provisioning cluster. A real delete of a host object whose labels are not
+// those of the provisioning cluster fails and is recorded in unbound.
 type virtualWorld struct {
 	log         *requestLog
 	local, host *delClient
 	factory     delFactory
+	roots       *delRoots
+	mu          sync.Mutex
+	unbound     []string
 }
 
 func newVirtualWorld() *virtualWorld {
 	log := &requestLog{}
-	w := &virtualWorld{log: log, local: newDelClient(engine.LocalCluster, log), host: newDelClient("c-host", log)}
-	w.local.put("clusters", object("provisioning.cattle.io/v1", "Cluster", provisioning.ClusterNamespace, "vc1", "7", virtualAnnotations("c-host", "vcns")))
-	w.host.put("jobs", object("batch/v1", "Job", "vcns", "import-vc1", "11", nil))
-	w.host.put("configmaps", object("v1", "ConfigMap", "vcns", "import-vc1", "12", nil))
-	w.host.put("clusters", object("k3k.io/v1beta1", "Cluster", "vcns", "vc1", "13", nil))
+	w := &virtualWorld{log: log, local: newDelClient(engine.LocalCluster, log), host: newDelClient("c-host", log), roots: newDelRoots("c-host")}
+	prov := object("provisioning.cattle.io/v1", "Cluster", provisioning.ClusterNamespace, "vc1", "7", virtualAnnotations("c-host", "vcns"))
+	prov.SetUID("uid-vc1")
+	_ = unstructured.SetNestedField(prov.Object, "c-vc1", "status", "clusterName")
+	w.local.put("clusters", prov)
+	w.host.put("jobs", labeled(object("batch/v1", "Job", "vcns", "import-vc1", "11", nil), "c-vc1", "uid-vc1"))
+	w.host.put("configmaps", labeled(object("v1", "ConfigMap", "vcns", "import-vc1", "12", nil), "c-vc1", "uid-vc1"))
+	w.host.put("clusters", labeled(object("k3k.io/v1beta1", "Cluster", "vcns", "vc1", "13", nil), "c-vc1", "uid-vc1"))
+	w.host.bound = w.checkBound
 	w.factory = delFactory{clients: map[string]*delClient{engine.LocalCluster: w.local, "c-host": w.host}, resolve: map[string]string{"host-name": "c-host"}}
 	return w
+}
+
+// checkBound fails a real delete of a host object whose labels are not the
+// status.clusterName and the metadata.uid of the provisioning cluster of its
+// name (the name without the prefix import-), which the local client keeps
+// after its delete.
+func (w *virtualWorld) checkBound(resource string, obj *unstructured.Unstructured) error {
+	prov := w.local.objects[key("clusters", provisioning.ClusterNamespace, strings.TrimPrefix(obj.GetName(), "import-"))]
+	if prov != nil {
+		id, _, _ := unstructured.NestedString(prov.Object, "status", "clusterName")
+		labels := obj.GetLabels()
+		if id != "" && string(prov.GetUID()) != "" && labels["cli.rancher.io/virtual-cluster-id"] == id && labels["cli.rancher.io/virtual-cluster-uid"] == string(prov.GetUID()) {
+			return nil
+		}
+	}
+	w.mu.Lock()
+	w.unbound = append(w.unbound, fmt.Sprintf("%s %s/%s", resource, obj.GetNamespace(), obj.GetName()))
+	w.mu.Unlock()
+	return clierr.New(clierr.CodeGeneric, fmt.Sprintf("test server: DELETE of %s %s/%s whose labels do not match its provisioning cluster", resource, obj.GetNamespace(), obj.GetName()))
 }
 
 // virtualInput is delete virtual-cluster vc1.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -65,6 +66,16 @@ type vcWorld struct {
 	// onCreate runs after each real create.
 	onCreate func(w *vcWorld, cluster, resource string, obj *unstructured.Unstructured)
 	rv       int
+	// deleted keeps each object that a real delete removed, by the key of
+	// objects.
+	deleted map[string]*unstructured.Unstructured
+	// unbound is every real delete of an object on a host cluster whose two
+	// labels are not the status.clusterName and the metadata.uid of the
+	// provisioning cluster of its name, as "<resource> <namespace>/<name>".
+	unbound []string
+	// noUID makes the response to the create of a provisioning cluster have
+	// no metadata.uid; the stored object has one.
+	noUID bool
 }
 
 func vcKey(cluster, resource, ns, name string) string {
@@ -75,7 +86,7 @@ func vcKey(cluster, resource, ns, name string) string {
 // k3k app, a provisioning cluster for it in fleet-default, and the settings
 // with no value.
 func newVCWorld() *vcWorld {
-	w := &vcWorld{objects: map[string]*unstructured.Unstructured{}, errs: map[string]error{}, states: map[string]string{},
+	w := &vcWorld{objects: map[string]*unstructured.Unstructured{}, deleted: map[string]*unstructured.Unstructured{}, errs: map[string]error{}, states: map[string]string{},
 		tokens: map[string]string{}, tokenErrs: map[string][]error{}, steveErrs: map[string]error{}, stateErrs: map[string]error{}, clusterName: "c-vc"}
 	w.put("c-host", "namespaces", "", obj("v1", "Namespace", "", "vc"))
 	a := app("k3k", "v1.2.1")
@@ -218,7 +229,11 @@ func (c vcClient) Create(_ context.Context, gvr schema.GroupVersionResource, ns 
 	if onCreate != nil {
 		onCreate(c.w, c.cluster, gvr.Resource, out)
 	}
-	return out.DeepCopy(), nil
+	resp := out.DeepCopy()
+	if c.w.noUID && gvr.Resource == "clusters" && gvr.Group == "provisioning.cattle.io" {
+		unstructured.RemoveNestedField(resp.Object, "metadata", "uid")
+	}
+	return resp, nil
 }
 
 func (c vcClient) Delete(_ context.Context, gvr schema.GroupVersionResource, ns, name, rv string, dryRun bool) error {
@@ -233,11 +248,49 @@ func (c vcClient) Delete(_ context.Context, gvr schema.GroupVersionResource, ns,
 		return fmt.Errorf("resourceVersion %s of %s/%s is not %s", rv, ns, name, o.GetResourceVersion())
 	}
 	if !dryRun {
+		if err := c.w.checkBound(c.cluster, gvr, o); err != nil {
+			return err
+		}
 		c.w.mu.Lock()
-		delete(c.w.objects, vcKey(c.cluster, gvr.Resource, ns, name))
+		k := vcKey(c.cluster, gvr.Resource, ns, name)
+		c.w.deleted[k] = c.w.objects[k]
+		delete(c.w.objects, k)
 		c.w.mu.Unlock()
 	}
 	return nil
+}
+
+// checkBound fails a real delete of a k3k Cluster, ConfigMap, Secret or Job on
+// a host cluster whose labels cli.rancher.io/virtual-cluster-id and
+// cli.rancher.io/virtual-cluster-uid are not the status.clusterName and the
+// metadata.uid of the provisioning cluster fleet-default/<name>, where <name>
+// is the name of the object without its prefix import-. The provisioning
+// cluster is read from the objects or, after its delete, from the deleted
+// ones. The delete is recorded in unbound.
+func (w *vcWorld) checkBound(cluster string, gvr schema.GroupVersionResource, o *unstructured.Unstructured) error {
+	switch {
+	case cluster == "local":
+		return nil
+	case gvr.Resource == "clusters" && gvr.Group == Group, gvr.Resource == "configmaps", gvr.Resource == "secrets", gvr.Resource == "jobs":
+	default:
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	provKey := vcKey("local", "clusters", "fleet-default", strings.TrimPrefix(o.GetName(), "import-"))
+	prov := w.objects[provKey]
+	if prov == nil {
+		prov = w.deleted[provKey]
+	}
+	if prov != nil {
+		id, _, _ := unstructured.NestedString(prov.Object, "status", "clusterName")
+		labels := o.GetLabels()
+		if id != "" && string(prov.GetUID()) != "" && labels["cli.rancher.io/virtual-cluster-id"] == id && labels["cli.rancher.io/virtual-cluster-uid"] == string(prov.GetUID()) {
+			return nil
+		}
+	}
+	w.unbound = append(w.unbound, fmt.Sprintf("%s %s/%s", gvr.Resource, o.GetNamespace(), o.GetName()))
+	return clierr.New(clierr.CodeGeneric, fmt.Sprintf("test server: DELETE of %s %s/%s whose labels do not match its provisioning cluster", gvr.Resource, o.GetNamespace(), o.GetName()))
 }
 
 // vcFactory hands out the clients of the world and its root client.
@@ -247,7 +300,7 @@ type vcFactory struct {
 }
 
 func (f vcFactory) Cluster(_ context.Context, id string) (engine.ClusterClient, error) {
-	if id != "local" && id != "c-host" {
+	if id != "local" && id != "c-host" && id != "c-other" {
 		return nil, fmt.Errorf("unexpected cluster %q", id)
 	}
 	return vcClient{w: f.w, cluster: id}, nil

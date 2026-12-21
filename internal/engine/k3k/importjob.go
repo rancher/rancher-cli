@@ -20,8 +20,8 @@ const (
 	// carries the sha256 of the script of the ConfigMap that the Job was created
 	// with. When the command runs again, it keeps a Job only when it has the
 	// annotation with the hash of the script of this CLI version. The import Secret carries it
-	// too: a Secret of the import name without it was not written by this
-	// CLI, and the command never replaces or deletes it.
+	// too: the create never replaces a Secret of the import name without it,
+	// which was not written by this CLI.
 	ImportScriptAnnotation = "cli.rancher.io/import-script"
 	// importURLVariable is the environment variable of the Job that carries
 	// the manifest URL.

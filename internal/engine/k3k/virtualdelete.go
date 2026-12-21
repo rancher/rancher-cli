@@ -10,6 +10,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/provisioning"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
+	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -68,8 +69,9 @@ type deleteVirtualCmd struct {
 // NewDeleteVirtualCluster builds `delete virtual-cluster <name>` (mutating):
 // the provisioning cluster fleet-default/<name> on the local cluster, then the
 // Job, the ConfigMap and the Secret import-<name> and the k3k Cluster <name>
-// on the host cluster, each with a resourceVersion precondition from its read and a
-// server-side dry-run preview.
+// on the host cluster that have the labels of the provisioning cluster, each
+// with a resourceVersion precondition from its read and a server-side dry-run
+// preview. A host object without those labels is listed, not deleted.
 func NewDeleteVirtualCluster(clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
 	return &deleteVirtualCmd{clients: clients, roots: roots}
 }
@@ -82,15 +84,18 @@ var (
 func (*deleteVirtualCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:  "delete virtual-cluster",
-		Usage: "Delete a virtual cluster: its Rancher cluster and its k3k Cluster on the host cluster",
+		Usage: "Delete a virtual cluster: its Rancher cluster and its objects on the host cluster that are labeled for it",
 		Desc: "Deletes a virtual cluster in this order: the provisioning cluster fleet-default/<name>, which is its Rancher cluster, " +
-			"then on the host cluster, in the namespace of its k3k Cluster, the Job import-<name>, the ConfigMap import-<name>, the Secret import-<name> when it has the annotation " + ImportScriptAnnotation + " and the k3k Cluster <name>. " +
+			"then on the host cluster, in the namespace of its k3k Cluster, each of the Job, the ConfigMap and the Secret import-<name> and the k3k Cluster <name> that has the labels " +
+			provisioning.LabelVirtualClusterID + " (the Rancher cluster id) and " + provisioning.LabelVirtualClusterUID + " (the uid of the provisioning cluster). `rancher create virtual-cluster` writes these labels. " +
+			"A host object that does not have them, or has other values, is listed as not deleted, with the command that previews its delete. " +
 			"The namespace stays. The host cluster and the namespace come from the annotations " + provisioning.AnnotationParentCluster + " and " +
 			provisioning.AnnotationK3kNamespace + " of the provisioning cluster, which must have the annotation " +
 			provisioning.AnnotationProvider + ": " + provisioning.ProviderK3k + ". " +
 			"An object that is already gone is listed as already gone, and the command goes on with the next one. " +
 			"Every delete carries a resourceVersion precondition from the command's read of the object, and the preview is a server-side dry-run of each delete. " +
 			"A host object that you cannot get stops the command before any delete. " +
+			"The command stops before any delete when it cannot read the management cluster of the host cluster through the Steve API. " +
 			"By default the command waits until every object that it deleted is gone, within --timeout (a positive duration, default 5m) from the first delete; " +
 			"--wait=false returns once the server accepts the requests. " +
 			"When a delete fails, the command stops, and the error lists the outcome of every object.",
@@ -132,7 +137,10 @@ type virtualClusterRead struct {
 // read reads the provisioning cluster fleet-default/<name> on the local
 // cluster and the host and namespace of its annotations. It refuses a
 // provisioning cluster that is not a virtual cluster, and one whose
-// annotations do not say where its host objects are.
+// annotations do not say where its host objects are. It then reads the
+// management cluster of the host through the Steve API, after the refusals of
+// checkDeleteHost, and stops with the code of the read when it fails: no delete
+// is sent.
 func (c *deleteVirtualCmd) read(ctx context.Context, in runtime.Input) (virtualClusterRead, error) {
 	args := in.Args()
 	if len(args) == 0 || args[0] == "" {
@@ -169,6 +177,10 @@ func (c *deleteVirtualCmd) read(ctx context.Context, in runtime.Input) (virtualC
 	}
 	if err := checkDeleteHost(ctx, local, c.roots, name, vc.Host); err != nil {
 		return virtualClusterRead{}, err
+	}
+	if _, err := steve.GetCluster(ctx, steve.RootFactoryGetter(c.roots), vc.Host); err != nil {
+		return virtualClusterRead{}, clierr.Wrap(err, fmt.Sprintf("cannot read host cluster %s of virtual cluster %s (annotation %s of provisioning cluster %s/%s): %s; nothing was deleted; the command in the hint previews the delete of the provisioning cluster alone",
+			vc.Host, name, provisioning.AnnotationParentCluster, provisioning.ClusterNamespace, name, clierr.From(err).Message)).WithHintCommand(instead)
 	}
 	return virtualClusterRead{local: local, obj: obj, vc: vc}, nil
 }
@@ -223,9 +235,10 @@ type step struct {
 	name    string
 	obj     *unstructured.Unstructured
 	cluster string
-	// foreign is a Secret of the import name that this CLI did not write,
-	// which the command does not delete.
-	foreign bool
+	// left is the message of an object that the command does not delete
+	// because its labels are not those of the provisioning cluster; "" for an
+	// object that it deletes or that is gone.
+	left string
 }
 
 // object is the item of s in the preview and the result, with outcome.
@@ -248,6 +261,8 @@ func (c *deleteVirtualCmd) Plan(ctx context.Context, in runtime.Input) (safety.E
 		return safety.Effect{}, nil, err
 	}
 	hostNames := []struct{ key, name string }{{"job", importName(name)}, {"configmap", importName(name)}, {"secret", importName(name)}, {"k3kcluster", name}}
+	clusterID, _, _ := unstructured.NestedString(t.obj.Object, "status", "clusterName")
+	clusterUID := string(t.obj.GetUID())
 	steps := []step{{client: t.local, k: kindRow("provisioningcluster"), ns: provisioning.ClusterNamespace, name: name, obj: t.obj, cluster: engine.LocalCluster}}
 	for _, h := range hostNames {
 		s := step{client: host, k: kindRow(h.key), ns: vc.Namespace, name: h.name, cluster: vc.Host}
@@ -258,31 +273,43 @@ func (c *deleteVirtualCmd) Plan(ctx context.Context, in runtime.Input) (safety.E
 			}
 			s.obj = nil
 		}
-		if s.obj != nil && h.key == "secret" && s.obj.GetAnnotations()[ImportScriptAnnotation] == "" {
-			// A Secret of the name that this CLI did not write is not the
-			// import Secret, and the command never deletes another Secret.
-			s.obj = nil
-			s.foreign = true
+		if s.obj != nil {
+			if res := checkBinding(s.obj, clusterID, clusterUID); !res.matches() {
+				// The command deletes a host object only when its labels are those
+				// of the provisioning cluster; it lists any other as not deleted.
+				s.left = leftMessage(res, h.key, vc.Host, s.ns, s.name, name, clusterID, clusterUID)
+				s.obj = nil
+			}
 		}
 		steps = append(steps, s)
 	}
 
 	objects := []safety.Object{steps[0].object(safety.OutcomeWillBeDeleted)}
+	left := 0
 	for _, s := range steps[1:] {
-		outcome := safety.OutcomeAlreadyGone
-		if s.foreign {
-			outcome = safety.OutcomeNotDeleted
-		}
-		if s.obj != nil {
-			outcome = safety.OutcomeWillBeDeleted
+		o := s.object(safety.OutcomeAlreadyGone)
+		switch {
+		case s.left != "":
+			o.Outcome, o.Message = safety.OutcomeNotDeleted, s.left
+			left++
+		case s.obj != nil:
+			o.Outcome = safety.OutcomeWillBeDeleted
 			if err := dryRunDelete(ctx, s); err != nil {
 				return safety.Effect{}, nil, err
 			}
 		}
-		objects = append(objects, s.object(outcome))
+		objects = append(objects, o)
 	}
 	if err := dryRunDelete(ctx, steps[0]); err != nil {
 		return safety.Effect{}, nil, err
+	}
+	warnings := []string{
+		fmt.Sprintf("the Job, ConfigMap, Secret and k3k Cluster are on host cluster %s in namespace %s (annotations %s and %s of provisioning cluster %s/%s); the namespace stays",
+			vc.Host, vc.Namespace, provisioning.AnnotationParentCluster, provisioning.AnnotationK3kNamespace, provisioning.ClusterNamespace, name),
+		provisioning.CascadeWarning,
+	}
+	if left > 0 {
+		warnings = append(warnings, leftWarning(left, vc.Host, vc.Namespace, name))
 	}
 	eff := safety.Effect{
 		PreviewSource:     safety.PreviewServerDryRun,
@@ -295,13 +322,20 @@ func (c *deleteVirtualCmd) Plan(ctx context.Context, in runtime.Input) (safety.E
 		ConflictDetection: true,
 		Destructive:       true,
 		Objects:           objects,
-		Warnings: []string{
-			fmt.Sprintf("the Job, ConfigMap, Secret and k3k Cluster are on host cluster %s in namespace %s (annotations %s and %s of provisioning cluster %s/%s); the namespace stays",
-				vc.Host, vc.Namespace, provisioning.AnnotationParentCluster, provisioning.AnnotationK3kNamespace, provisioning.ClusterNamespace, name),
-			provisioning.CascadeWarning,
-		},
+		Warnings:          warnings,
 	}
 	return eff, func(ctx context.Context) (runtime.Result, error) { return execDeleteVirtual(ctx, name, steps, w) }, nil
+}
+
+// leftWarning is the warning of a delete that leaves n host objects because
+// their labels are not those of the provisioning cluster.
+func leftWarning(n int, host, namespace, name string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 object on host cluster %s in namespace %s does not have the labels of provisioning cluster %s/%s and stays; its message gives the command that previews its delete",
+			host, namespace, provisioning.ClusterNamespace, name)
+	}
+	return fmt.Sprintf("%d objects on host cluster %s in namespace %s do not have the labels of provisioning cluster %s/%s and stay; the message of each gives the command that previews its delete",
+		n, host, namespace, provisioning.ClusterNamespace, name)
 }
 
 // dryRunDelete sends the dry-run delete of the object s read, with its
@@ -315,7 +349,8 @@ func dryRunDelete(ctx context.Context, s step) error {
 }
 
 // execDeleteVirtual deletes the objects of steps in order, each with the
-// resourceVersion of its read, and then, when w waits, waits until each
+// resourceVersion of its read, except an object that has a left message,
+// which it lists as not deleted, and then, when w waits, waits until each
 // object that it deleted is gone within one time limit that starts at the first
 // delete that the server accepted. An object that is gone when its delete is sent is
 // already gone, and the command goes on. Any other error stops the command: the
@@ -326,8 +361,9 @@ func execDeleteVirtual(ctx context.Context, name string, steps []step, w resourc
 	var deadline time.Time
 	for i, s := range steps {
 		switch {
-		case s.foreign:
+		case s.left != "":
 			objs[i] = s.object(safety.OutcomeNotDeleted)
+			objs[i].Message = s.left
 			continue
 		case s.obj == nil:
 			objs[i] = s.object(safety.OutcomeAlreadyGone)

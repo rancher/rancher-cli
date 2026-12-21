@@ -15,5 +15,7 @@ is added) and add `--apply` after reading the preview, then run
 preview. On Rancher Prime, `rancher create virtual-cluster <name> --cluster <c> --namespace <ns>`
 creates a virtual cluster and imports it into Rancher without the extension, and
 `rancher create virtual-cluster <name> --cluster <c> --from-k3k-cluster <ns>/<name>` imports a
-k3k Cluster that `create k3k-cluster` created; `rancher delete virtual-cluster <name>` deletes
-the Rancher cluster and the k3k Cluster. On any other edition these commands are refused with PRIME_REQUIRED.
+k3k Cluster that `create k3k-cluster` created. On Rancher Prime, `rancher delete virtual-cluster <name>`
+deletes the Rancher cluster and the objects on the host cluster that have the labels that
+`create virtual-cluster` writes. It lists any other object of those names, such as a k3k Cluster that
+`--from-k3k-cluster` imported, as not deleted, with the command that previews its delete. On any other edition these commands are refused with PRIME_REQUIRED.

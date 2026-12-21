@@ -31,10 +31,12 @@ func outcomes(objs []safety.Object) map[string]string {
 }
 
 // TestCreateVirtualClusterWritesWhatTheRancherUIWrites asserts the objects of
-// a first run: the dry-runs of the k3k Cluster, the provisioning cluster, the
-// ConfigMap, the Job and the Secret, then the real creates with the Secret
-// before the Job, the annotations of the provisioning cluster, and the
-// manifest URL in the Secret only.
+// a first run: the dry-runs of the provisioning cluster, the k3k Cluster, the
+// ConfigMap, the Job and the Secret, then the real creates in the order
+// provisioning cluster, k3k Cluster, ConfigMap, Secret, Job, the annotations of
+// the provisioning cluster, the two labels with the Rancher cluster id and the
+// uid on each of the four host objects and on no other object, and the manifest
+// URL in the Secret only.
 func TestCreateVirtualClusterWritesWhatTheRancherUIWrites(t *testing.T) {
 	t.Parallel()
 	w := newVCWorld()
@@ -55,8 +57,8 @@ func TestCreateVirtualClusterWritesWhatTheRancherUIWrites(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{
-		"c-host create clusters vc/vc1 (dry-run)",
 		"local create clusters fleet-default/vc1 (dry-run)",
+		"c-host create clusters vc/vc1 (dry-run)",
 		"c-host create configmaps vc/import-vc1 (dry-run)",
 		"c-host create jobs vc/import-vc1 (dry-run)",
 		"c-host create secrets vc/import-vc1 (dry-run)",
@@ -65,12 +67,19 @@ func TestCreateVirtualClusterWritesWhatTheRancherUIWrites(t *testing.T) {
 	_, err = exec(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"c-host create clusters vc/vc1",
 		"local create clusters fleet-default/vc1",
+		"c-host create clusters vc/vc1",
 		"c-host create configmaps vc/import-vc1",
 		"c-host create secrets vc/import-vc1",
 		"c-host create jobs vc/import-vc1",
 	}, w.realWrites())
+	wantLabels := map[string]string{"cli.rancher.io/virtual-cluster-id": "c-vc", "cli.rancher.io/virtual-cluster-uid": "uid-vc1"}
+	for _, host := range []struct{ resource, name string }{{"clusters", "vc1"}, {"configmaps", "import-vc1"}, {"secrets", "import-vc1"}, {"jobs", "import-vc1"}} {
+		o := w.get("c-host", host.resource, "vc", host.name)
+		require.NotNil(t, o, host.resource)
+		assert.Equal(t, wantLabels, o.GetLabels(), host.resource)
+	}
+	assert.Empty(t, w.get("local", "clusters", "fleet-default", "vc1").GetLabels(), "the provisioning cluster has no label")
 
 	prov := w.get("local", "clusters", "fleet-default", "vc1")
 	require.NotNil(t, prov)
@@ -384,10 +393,11 @@ func TestTheImportConfigMapIsImmutable(t *testing.T) {
 	prov := provisioningCluster(virtualTarget{name: "vc1", namespace: "vc", host: "c-host", hostDisplay: "prod"}, "shared")
 	_ = unstructured.SetNestedField(prov.Object, "c-vc", "status", "clusterName")
 	_ = unstructured.SetNestedField(prov.Object, "u-abc", "metadata", "annotations", "field.cattle.io/creatorId")
+	prov.SetUID("uid-vc1")
 	w.put("local", "clusters", "fleet-default", prov)
 	w.states["c-vc"] = "pending"
-	w.put("c-host", "clusters", "vc", build("vc1", "vc", map[string]any{"mode": "shared"}))
-	mutable := imp.configMap.DeepCopy()
+	w.put("c-host", "clusters", "vc", labeled(build("vc1", "vc", map[string]any{"mode": "shared"}), "c-vc", "uid-vc1"))
+	mutable := labeled(imp.configMap.DeepCopy(), "c-vc", "uid-vc1")
 	delete(mutable.Object, "immutable")
 	w.put("c-host", "configmaps", "vc", mutable)
 	rv := mutable.GetResourceVersion()
@@ -420,8 +430,8 @@ func TestTheImportConfigMapIsImmutable(t *testing.T) {
 	kept := newVCWorld()
 	kept.put("local", "clusters", "fleet-default", prov.DeepCopy())
 	kept.states["c-vc"] = "pending"
-	kept.put("c-host", "clusters", "vc", build("vc1", "vc", map[string]any{"mode": "shared"}))
-	kept.put("c-host", "configmaps", "vc", imp.configMap.DeepCopy())
+	kept.put("c-host", "clusters", "vc", labeled(build("vc1", "vc", map[string]any{"mode": "shared"}), "c-vc", "uid-vc1"))
+	kept.put("c-host", "configmaps", "vc", labeled(imp.configMap.DeepCopy(), "c-vc", "uid-vc1"))
 	eff, _, err = planVC(t, kept, vcInput())
 	require.NoError(t, err)
 	assert.Equal(t, safety.OutcomeExists, outcomes(eff.Objects)["configmap vc/import-vc1"], "an immutable ConfigMap with the same data is kept")
@@ -457,11 +467,12 @@ func TestRunningTheCommandAgainReplacesAnImportJobThatThisCLIDidNotWrite(t *test
 	prov := provisioningCluster(virtualTarget{name: "vc1", namespace: "vc", host: "c-host", hostDisplay: "prod"}, "shared")
 	_ = unstructured.SetNestedField(prov.Object, "c-vc", "status", "clusterName")
 	_ = unstructured.SetNestedField(prov.Object, "u-abc", "metadata", "annotations", "field.cattle.io/creatorId")
+	prov.SetUID("uid-vc1")
 	w.put("local", "clusters", "fleet-default", prov)
 	w.states["c-vc"] = "pending"
-	w.put("c-host", "clusters", "vc", build("vc1", "vc", map[string]any{"mode": "shared"}))
-	w.put("c-host", "jobs", "vc", obj("batch/v1", "Job", "vc", "import-vc1"))
-	cm := obj("v1", "ConfigMap", "vc", "import-vc1")
+	w.put("c-host", "clusters", "vc", labeled(build("vc1", "vc", map[string]any{"mode": "shared"}), "c-vc", "uid-vc1"))
+	w.put("c-host", "jobs", "vc", labeled(obj("batch/v1", "Job", "vc", "import-vc1"), "c-vc", "uid-vc1"))
+	cm := labeled(obj("v1", "ConfigMap", "vc", "import-vc1"), "c-vc", "uid-vc1")
 	cm.Object["data"] = map[string]any{scriptKey: "another script"}
 	w.put("c-host", "configmaps", "vc", cm)
 	jobRV := w.get("c-host", "jobs", "vc", "import-vc1").GetResourceVersion()
@@ -510,12 +521,13 @@ func TestRunningTheCommandAgainKeepsTheImportObjectsOfThisCLI(t *testing.T) {
 		prov := provisioningCluster(virtualTarget{name: "vc1", namespace: "vc", host: "c-host", hostDisplay: "prod"}, "shared")
 		_ = unstructured.SetNestedField(prov.Object, "c-vc", "status", "clusterName")
 		_ = unstructured.SetNestedField(prov.Object, "u-abc", "metadata", "annotations", "field.cattle.io/creatorId")
+		prov.SetUID("uid-vc1")
 		w.put("local", "clusters", "fleet-default", prov)
 		w.states["c-vc"] = "pending"
-		w.put("c-host", "clusters", "vc", build("vc1", "vc", map[string]any{"mode": "shared"}))
+		w.put("c-host", "clusters", "vc", labeled(build("vc1", "vc", map[string]any{"mode": "shared"}), "c-vc", "uid-vc1"))
 		imp := buildImport("vc1", "vc", defaultShellImage, "", importURLPlaceholder)
-		w.put("c-host", "configmaps", "vc", imp.configMap.DeepCopy())
-		job := imp.job.DeepCopy()
+		w.put("c-host", "configmaps", "vc", labeled(imp.configMap.DeepCopy(), "c-vc", "uid-vc1"))
+		job := labeled(imp.job.DeepCopy(), "c-vc", "uid-vc1")
 		annotations := job.GetAnnotations()
 		switch c.annotation {
 		case "":

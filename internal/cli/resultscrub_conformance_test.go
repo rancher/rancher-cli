@@ -1110,10 +1110,10 @@ func handWrittenScrubRows() []scrubRow {
 			},
 			setup: virtualObjectsAbsent, deps: virtualHostScrubDeps},
 		{command: "delete virtual-cluster", variant: "dry-run", kind: "provisioningcluster", class: classNames, reason: dryRunReason, dryRun: true,
-			input: in([]string{"vc1"}, nil), setup: virtualClusterAnnotated},
+			input: in([]string{"vc1"}, nil), setup: virtualClusterAnnotated, deps: virtualHostScrubDeps},
 		{command: "delete virtual-cluster", variant: "apply", kind: "provisioningcluster", class: classNames,
 			reason: "the result is {deleted: name, waited: bool, objects}: each object is a kind, a namespace and name, and an outcome; the command never copies an object that it read",
-			input:  in([]string{"vc1"}, nil), setup: virtualClusterAnnotated},
+			input:  in([]string{"vc1"}, nil), setup: virtualClusterAnnotated, deps: virtualHostScrubDeps},
 		{command: "extension add-repository", kind: "clusterrepo", class: classEcho, input: in([]string{"partner-extensions"}, map[string]string{})},
 
 		{command: "create secret", variant: "namespace", kind: "secret", class: classEcho,

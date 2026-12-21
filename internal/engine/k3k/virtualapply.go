@@ -65,54 +65,53 @@ func planObjectCreate(ctx context.Context, client engine.ClusterClient, k kinds.
 }
 
 // planConfigMap is the preview of the import ConfigMap: created when there is
-// none, kept when it has exactly the data that this CLI writes and is immutable,
-// else replaced (a dry-run delete with its resourceVersion now, the delete
-// bound by that resourceVersion and the create at apply): Kubernetes refuses
-// an update of an immutable ConfigMap. It reports whether the ConfigMap is
-// replaced.
-func planConfigMap(ctx context.Context, hostClient engine.ClusterClient, imp importObjects, t virtualTarget) (plannedObject, bool, error) {
+// none; an existing one that has the labels that b gives is kept when it has exactly
+// the data that this CLI writes and is immutable, else replaced (a dry-run
+// delete with its resourceVersion now, the delete bound by that
+// resourceVersion and the create at apply): Kubernetes refuses an update of an
+// immutable ConfigMap. An existing ConfigMap without those labels ends with
+// CONFLICT before any write. It reports whether the ConfigMap is replaced.
+func planConfigMap(ctx context.Context, hostClient engine.ClusterClient, imp importObjects, t virtualTarget, b binding) (plannedObject, bool, error) {
 	k := kindRow("configmap")
-	p := plannedObject{kind: k.Name, namespace: t.namespace, name: importName(t.name)}
+	p := plannedObject{kind: k.Name, gvr: k.GVR, namespace: t.namespace, name: importName(t.name), body: imp.configMap}
 	existing, err := hostClient.Get(ctx, k.GVR, t.namespace, p.name)
 	switch {
 	case clierr.IsNotFound(err):
-		_, exec, err := planObjectCreate(ctx, hostClient, k, t.namespace, imp.configMap, t.host)
-		if err != nil {
+		if _, _, err := planObjectCreate(ctx, hostClient, k, t.namespace, withBindingLabels(imp.configMap, b.labels()), t.host); err != nil {
 			return plannedObject{}, false, err
 		}
-		p.outcome, p.create = safety.OutcomeWillBeCreated, exec
+		p.outcome, p.create = safety.OutcomeWillBeCreated, createLater
 		return p, false, nil
 	case err != nil:
 		return plannedObject{}, false, err
-	case sameData(existing, imp.configMap) && isImmutable(existing):
+	}
+	if err := b.refuseExisting(existing, "configmap", t); err != nil {
+		return plannedObject{}, false, err
+	}
+	if sameData(existing, imp.configMap) && isImmutable(existing) {
 		p.outcome = safety.OutcomeExists
 		return p, false, nil
 	}
 	if err := previewReplace(ctx, hostClient, k.GVR, existing, &p); err != nil {
 		return plannedObject{}, false, err
 	}
-	cm := imp.configMap
-	p.create = func(ctx context.Context) (runtime.Result, error) {
-		_, err := hostClient.Create(ctx, k.GVR, t.namespace, cm, false)
-		return runtime.Result{}, err
-	}
+	p.create = createLater
 	return p, true, nil
 }
 
-// planJob is the preview of the import Job: created when there is none; kept
-// only when it has ImportScriptAnnotation with the hash of this CLI's script,
-// its ConfigMap is kept, it has not failed and the provisioning cluster
-// exists (newCluster false); else replaced. A Job found when the run creates
-// the provisioning cluster was written for a Rancher cluster that no longer
-// exists, and reads the manifest URL of that cluster from its Secret. The Job
-// is created at apply, after the Secret.
-func planJob(ctx context.Context, hostClient engine.ClusterClient, imp importObjects, t virtualTarget, cmReplaced, newCluster bool) (plannedObject, error) {
+// planJob is the preview of the import Job: created when there is none; an
+// existing one that has the labels that b gives is kept only when it has
+// ImportScriptAnnotation with the hash of this CLI's script, its ConfigMap is
+// kept and it has not failed, else replaced. An existing Job without those
+// labels ends with CONFLICT before any write. The Job is created at apply,
+// after the Secret.
+func planJob(ctx context.Context, hostClient engine.ClusterClient, imp importObjects, t virtualTarget, cmReplaced bool, b binding) (plannedObject, error) {
 	k := kindRow("job")
-	p := plannedObject{kind: k.Name, namespace: t.namespace, name: importName(t.name)}
+	p := plannedObject{kind: k.Name, gvr: k.GVR, namespace: t.namespace, name: importName(t.name), body: imp.job}
 	existing, err := hostClient.Get(ctx, k.GVR, t.namespace, p.name)
 	switch {
 	case clierr.IsNotFound(err):
-		if _, _, err := planObjectCreate(ctx, hostClient, k, t.namespace, imp.job, t.host); err != nil {
+		if _, _, err := planObjectCreate(ctx, hostClient, k, t.namespace, withBindingLabels(imp.job, b.labels()), t.host); err != nil {
 			return plannedObject{}, err
 		}
 		p.outcome = safety.OutcomeWillBeCreated
@@ -120,7 +119,11 @@ func planJob(ctx context.Context, hostClient engine.ClusterClient, imp importObj
 		return p, nil
 	case err != nil:
 		return plannedObject{}, err
-	case !newCluster && keepJob(existing, imp.hash, cmReplaced):
+	}
+	if err := b.refuseExisting(existing, "job", t); err != nil {
+		return plannedObject{}, err
+	}
+	if keepJob(existing, imp.hash, cmReplaced) {
 		p.outcome = safety.OutcomeExists
 		return p, nil
 	}
@@ -132,24 +135,30 @@ func planJob(ctx context.Context, hostClient engine.ClusterClient, imp importObj
 }
 
 // planSecret is the preview of the import Secret: created when there is none
-// (its dry-run has the placeholder in place of the manifest URL); kept
-// when the Job that reads it is kept; else replaced. A Secret of the name that
-// does not carry ImportScriptAnnotation was not written by this CLI and is
-// refused with CONFLICT: the command never deletes it. The Secret is created
-// at apply, with the manifest URL.
-func planSecret(ctx context.Context, hostClient engine.ClusterClient, imp importObjects, t virtualTarget, jobKept bool) (plannedObject, error) {
+// (its dry-run has the placeholder in place of the manifest URL). An existing
+// Secret without the labels that b gives ends with CONFLICT before any write, and so
+// does one with them that does not carry ImportScriptAnnotation, which this CLI
+// did not write: the command never replaces it. A Secret with the labels and
+// the annotation is kept when the Job that reads it is kept, else replaced. The
+// Secret is created at apply, with the manifest URL.
+func planSecret(ctx context.Context, hostClient engine.ClusterClient, imp importObjects, t virtualTarget, jobKept bool, b binding) (plannedObject, error) {
 	k := kindRow("secret")
-	p := plannedObject{kind: k.Name, namespace: t.namespace, name: importName(t.name)}
+	p := plannedObject{kind: k.Name, gvr: k.GVR, namespace: t.namespace, name: importName(t.name), body: imp.secret}
 	existing, err := hostClient.Get(ctx, k.GVR, t.namespace, p.name)
 	switch {
 	case clierr.IsNotFound(err):
-		if _, _, err := planObjectCreate(ctx, hostClient, k, t.namespace, imp.secret, t.host); err != nil {
+		if _, _, err := planObjectCreate(ctx, hostClient, k, t.namespace, withBindingLabels(imp.secret, b.labels()), t.host); err != nil {
 			return plannedObject{}, err
 		}
 		p.outcome, p.create = safety.OutcomeWillBeCreated, createLater
 		return p, nil
 	case err != nil:
 		return plannedObject{}, err
+	}
+	if err := b.refuseExisting(existing, "secret", t); err != nil {
+		return plannedObject{}, err
+	}
+	switch {
 	case existing.GetAnnotations()[ImportScriptAnnotation] == "":
 		return plannedObject{}, clierr.New(clierr.CodeConflict, fmt.Sprintf("Secret %s/%s exists and this CLI did not write it (it has no annotation %s); the command does not delete it: delete it yourself or give the virtual cluster another name",
 			t.namespace, p.name, ImportScriptAnnotation))
@@ -164,8 +173,8 @@ func planSecret(ctx context.Context, hostClient engine.ClusterClient, imp import
 	return p, nil
 }
 
-// createLater marks the Secret and the Job, which execute creates once it has
-// the manifest URL.
+// createLater marks an object that execute creates once it has the Rancher
+// cluster id, the uid and, for the Secret, the manifest URL.
 func createLater(context.Context) (runtime.Result, error) { return runtime.Result{}, nil }
 
 // keepJob reports whether an existing import Job is kept: it carries
@@ -202,10 +211,14 @@ func previewReplace(ctx context.Context, client engine.ClusterClient, gvr schema
 	return nil
 }
 
-// execute is the apply: each object in order (the k3k Cluster, the
-// provisioning cluster, the ConfigMap), then the manifest URL, the Job,
-// and with the wait on, the k3k Cluster's Ready, the Job's Complete and the
-// Rancher cluster's Active state.
+// execute is the apply: the provisioning cluster first, then the Rancher
+// cluster id (status.clusterName) and the manifest URL, and then each object on
+// the host in the order of the preview (the k3k Cluster, the ConfigMap, the
+// Secret, the Job), each created from its body with two labels whose values
+// are the Rancher cluster id and the uid of the provisioning cluster. No host
+// object is created without the id and the uid. With the wait on, it waits for
+// the k3k Cluster's Ready, the Job's Complete and the Rancher cluster's Active
+// state.
 func (c *createVirtualCmd) execute(local, hostClient engine.ClusterClient, t virtualTarget, planned []plannedObject, imp importObjects, w wait) runtime.ExecuteFunc {
 	return func(ctx context.Context) (runtime.Result, error) {
 		objs := make([]safety.Object, len(planned))
@@ -230,7 +243,6 @@ func (c *createVirtualCmd) execute(local, hostClient engine.ClusterClient, t vir
 			}
 			return stopped(err, t, objs)
 		}
-		jobIndex, secretIndex := -1, -1
 		uid := ""
 		for _, p := range planned {
 			if p.uid != "" {
@@ -238,22 +250,8 @@ func (c *createVirtualCmd) execute(local, hostClient engine.ClusterClient, t vir
 			}
 		}
 		for i, p := range planned {
-			switch p.kind {
-			case kindRow("job").Name:
-				jobIndex = i
+			if p.kind != kindRow("provisioningcluster").Name || p.outcome == safety.OutcomeExists {
 				continue
-			case kindRow("secret").Name:
-				secretIndex = i
-				continue
-			}
-			if p.outcome == safety.OutcomeExists {
-				continue
-			}
-			if p.replace != nil {
-				if err := p.replace(ctx); err != nil && !clierr.IsNotFound(err) {
-					return runtime.Result{}, fail(i, err)
-				}
-				wrote = true
 			}
 			res, err := p.create(ctx)
 			if err != nil {
@@ -261,44 +259,49 @@ func (c *createVirtualCmd) execute(local, hostClient engine.ClusterClient, t vir
 			}
 			wrote = true
 			objs[i].Outcome = done(p.outcome)
-			if p.kind == kindRow("provisioningcluster").Name {
-				if data, ok := res.Data.(map[string]any); ok {
-					uid, _, _ = unstructured.NestedString(data, "metadata", "uid")
-				}
+			if data, ok := res.Data.(map[string]any); ok {
+				uid, _, _ = unstructured.NestedString(data, "metadata", "uid")
 			}
 		}
 		url, id, err := c.manifestURL(ctx, local, t.name, uid)
 		if err != nil {
 			return runtime.Result{}, fail(-1, err)
 		}
-		if p := planned[secretIndex]; p.outcome != safety.OutcomeExists {
-			if p.replace != nil {
-				if err := p.replace(ctx); err != nil && !clierr.IsNotFound(err) {
-					return runtime.Result{}, fail(secretIndex, err)
-				}
-				wrote = true
+		if uid == "" || id == "" {
+			missing := fmt.Sprintf("the response to the create of provisioning cluster %s/%s has no metadata.uid", provisioning.ClusterNamespace, t.name)
+			if uid != "" {
+				missing = fmt.Sprintf("provisioning cluster %s/%s has no Rancher cluster id (status.clusterName)", provisioning.ClusterNamespace, t.name)
 			}
-			if _, err := hostClient.Create(ctx, kindRow("secret").GVR, t.namespace, withURL(imp.secret, url), false); err != nil {
-				return runtime.Result{}, fail(secretIndex, withoutURL(err, url))
-			}
-			wrote = true
-			objs[secretIndex].Outcome = done(p.outcome)
+			return runtime.Result{}, fail(-1, clierr.New(clierr.CodeGeneric, fmt.Sprintf("%s: the command creates no object on host cluster %s without it, and nothing was created there", missing, t.typed)))
 		}
-		if p := planned[jobIndex]; p.outcome != safety.OutcomeExists {
-			if err := checkConfigMapUnchanged(ctx, hostClient, imp, t); err != nil {
-				return runtime.Result{}, fail(jobIndex, err)
+		labels := bindingLabels(id, uid)
+		for i, p := range planned {
+			if p.kind == kindRow("provisioningcluster").Name || p.outcome == safety.OutcomeExists {
+				continue
+			}
+			body := withBindingLabels(p.body, labels)
+			if p.kind == kindRow("secret").Name {
+				body = withURL(body, url)
+			}
+			if p.kind == kindRow("job").Name {
+				if err := checkConfigMapUnchanged(ctx, hostClient, imp, t); err != nil {
+					return runtime.Result{}, fail(i, err)
+				}
 			}
 			if p.replace != nil {
 				if err := p.replace(ctx); err != nil && !clierr.IsNotFound(err) {
-					return runtime.Result{}, fail(jobIndex, err)
+					return runtime.Result{}, fail(i, err)
 				}
 				wrote = true
 			}
-			if _, err := hostClient.Create(ctx, kindRow("job").GVR, t.namespace, imp.job, false); err != nil {
-				return runtime.Result{}, fail(jobIndex, err)
+			if _, err := hostClient.Create(ctx, p.gvr, t.namespace, body, false); err != nil {
+				if p.kind == kindRow("secret").Name {
+					err = withoutURL(err, url)
+				}
+				return runtime.Result{}, fail(i, err)
 			}
 			wrote = true
-			objs[jobIndex].Outcome = done(p.outcome)
+			objs[i].Outcome = done(p.outcome)
 		}
 		if w.on {
 			if err := c.waitImported(ctx, hostClient, t, id, imp.hash, w); err != nil {

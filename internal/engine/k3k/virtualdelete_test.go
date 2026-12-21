@@ -15,7 +15,12 @@ import (
 
 func planVirtual(t *testing.T, clients engine.ClusterClientFactory, in runtime.Input) (safety.Effect, runtime.ExecuteFunc, error) {
 	t.Helper()
-	cmd, ok := NewDeleteVirtualCluster(clients, nil).(runtime.MutatingCommand)
+	return planVirtualWith(t, clients, newDelRoots("c-host"), in)
+}
+
+func planVirtualWith(t *testing.T, clients engine.ClusterClientFactory, roots engine.RootClientFactory, in runtime.Input) (safety.Effect, runtime.ExecuteFunc, error) {
+	t.Helper()
+	cmd, ok := NewDeleteVirtualCluster(clients, roots).(runtime.MutatingCommand)
 	require.True(t, ok, "delete virtual-cluster is a mutating command")
 	return cmd.Plan(t.Context(), in)
 }
@@ -362,7 +367,7 @@ func TestDeleteVirtualClusterReturnsARefusedDryRun(t *testing.T) {
 func TestDeleteVirtualClusterResolvesTheK3kRequirementOnTheHost(t *testing.T) {
 	t.Parallel()
 	w := newVirtualWorld()
-	cmd, ok := NewDeleteVirtualCluster(w.factory, nil).(runtime.CapabilityResolver)
+	cmd, ok := NewDeleteVirtualCluster(w.factory, w.roots).(runtime.CapabilityResolver)
 	require.True(t, ok)
 	req, err := cmd.ResolveCapability(t.Context(), virtualInput())
 	require.NoError(t, err)

@@ -51,10 +51,11 @@ var createsWithoutAnExistingName = map[string]allowlistRow{
 
 // createsThatContinueAnInterruptedRun are the create commands that write
 // several objects and that, run again after a run that stopped part way,
-// continue with the objects that the first run created, once they have
-// checked the creator and the uid of each. Run again after a run that
-// completed, they end with CONFLICT like every other create. Each row has
-// the name of the test that asserts the continuation.
+// continue with the objects of the names that they write, once they have
+// checked each: the creator and the uid of an object that records its creator,
+// and the labels that the first run wrote on an object that records none. Run
+// again after a run that completed, they end with CONFLICT like every other
+// create. Each row has the name of the test that asserts the continuation.
 var createsThatContinueAnInterruptedRun = map[string]string{
 	"create virtual-cluster": "TestCreateVirtualClusterContinuesAnInterruptedRunAndRefusesACompleteOne",
 }
