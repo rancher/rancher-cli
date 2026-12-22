@@ -43,8 +43,21 @@ type retireFixture struct {
 
 func newRetireFixture(t *testing.T, opts testrancher.Options) *retireFixture {
 	t.Helper()
+	return newRetireFixtureBehind(t, opts, nil)
+}
+
+// newRetireFixtureBehind is newRetireFixture with the handler front, when it
+// is not nil, between the server and the facade.
+func newRetireFixtureBehind(t *testing.T, opts testrancher.Options, front func(http.Handler) http.Handler) *retireFixture {
+	t.Helper()
 	opts.Users = retireUsers
-	f, srv := newTokenFacade(t, opts)
+	f := newFacadeWithClusters(&opts)
+	var handler http.Handler = f
+	if front != nil {
+		handler = front(f)
+	}
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
 	x := &retireFixture{f: f, srv: srv, url: srv.URL}
 	x.init(t)
 	return x
@@ -111,7 +124,7 @@ func (x *retireFixture) records(t *testing.T) []config.SupersededToken {
 func TestRetireSameOwnerRevokesWithTheNewCredentialAndDropsTheRecord(t *testing.T) {
 	x := newRetireFixture(t, testrancher.Options{})
 	old, fresh := x.credAs(t, "a"), x.credAs(t, "a")
-	gone := config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-gone"}, UserID: "user-a", SupersededAt: "2026-09-01T00:00:00Z"}
+	gone := config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-gone", UID: "uid-token-gone"}, UserID: "user-a", SupersededAt: "2026-09-01T00:00:00Z"}
 	x.seedRecords(t, []config.SupersededToken{gone, record(old, "2026-09-02T00:00:00Z")})
 	before := len(x.f.DeleteRequests())
 
@@ -193,6 +206,7 @@ func TestRetireKeepsAV3RecordUnattempted(t *testing.T) {
 	assert.Nil(t, recs[0].LastAttempt)
 	require.Len(t, rep.Warnings, 1)
 	assert.Contains(t, rep.Warnings[0], "the CLI cannot delete this v3 token")
+	assert.NotContains(t, rep.Warnings[0], "uid was not recorded", "noUid is for an ext record only")
 	assert.Contains(t, rep.Warnings[0], "an administrator can delete it sooner with: "+clierr.MarkRemedy("rancher delete management-token '"+old.Ref.Name+"' --apply --yes --allow-deprecated"))
 	assert.Contains(t, rep.Warnings[0], " expires at ")
 	_, alive := x.f.TokenOwner(old.Ref.Name)
@@ -357,7 +371,7 @@ func TestV3RemedyTexts(t *testing.T) {
 	login, _ := reLogin("prod")
 	assert.Equal(t, "no credential was stored; "+login+"; "+v3AdminRemedy(ref, fate.ExpiresAt), text)
 	assert.Empty(t, hint)
-	text, hint = ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t"}}, "prod", "m", true)
-	assert.Contains(t, text, "revoke ext/t with: ", "an ext token keeps its revoke command")
+	text, hint = ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t", UID: "uid-t"}}, "prod", "m", true)
+	assert.Contains(t, text, "read ext/t with: ", "an ext token has its read and the preview of its delete")
 	assert.NotEmpty(t, hint)
 }

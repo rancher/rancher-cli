@@ -542,8 +542,8 @@ func TestUserIDSignInOwnerIsChecked(t *testing.T) {
 		x := newOwnerFixture(t, false, testrancher.Options{ClusterDeleteMode: "fail"})
 		_, err := x.call("prod-c-test", "user-alice", "carol", nil)
 		_, msg := refusal(t, err)
-		assert.Contains(t, msg, "the token it created could not be revoked (500 Internal Server Error); user 'user-carol' can delete it from a directory signed in as user 'user-carol'; run: rancher delete token ")
-		assert.Contains(t, msg, " --apply --yes")
+		assert.Contains(t, msg, "the token it created could not be revoked (500 Internal Server Error); user 'user-carol' can read it from a directory signed in as user 'user-carol'; run: rancher get token ")
+		assert.Contains(t, msg, " --dry-run")
 		assert.False(t, x.cached("prod-c-test", "user-alice"))
 	})
 	t.Run("the create response names no owner and the request fails", func(t *testing.T) {

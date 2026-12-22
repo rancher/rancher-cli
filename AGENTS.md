@@ -182,13 +182,20 @@ Gotchas:
   precondition has `uid`, no `resourceVersion`, `conflictDetection: false`
   and a warning that says so. The cluster client refuses a delete that is not
   a dry run and has neither precondition, before any request
-  (`TestEveryDeleteIsBoundByAPrecondition`); every DELETE request to
+  (`TestEveryDeleteIsBoundByAPrecondition` in
+  `internal/cli/deleteprecondition_conformance_test.go`, which also runs
+  every path that deletes a token the CLI recorded); every DELETE request to
   Rancher or Kubernetes is sent by that client, by the Norman cloud
   credential client or by a file the Local rule below lists
   (`TestEveryDeleteIsSentByTheProviderOrIsListed`);
-  only the authorizer's refusal of the read selects the uid precondition
+  for a delete through the cluster client, only the authorizer's refusal of
+  the read selects the uid precondition
   (`TestTheUIDPreconditionIsChosenOnlyByTheAuthorizersRefusal`,
-  `TestEveryDeleteDeletesAnObjectTheCallerCannotGet`). A command cannot weaken
+  `TestEveryDeleteDeletesAnObjectTheCallerCannotGet`). A token that the CLI
+  deletes with another token's bearer is bound by its uid instead, and a token
+  with no recorded uid is never deleted with another token's bearer
+  (`TestRevokeTokenIsBoundByItsOwnBearerOrItsUID`,
+  `TestEveryTokenRevokeCallHasABearerRow`). A command cannot weaken
   its own gates. The exceptions: a Rancher action the CLI previews from
   server reads (`app install`, `app upgrade`, `app uninstall`,
   `extension install`, `extension upgrade`, `extension uninstall`, and

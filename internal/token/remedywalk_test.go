@@ -174,7 +174,7 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 		add("another owner's login in a user entry"+name, u.entryOwnerRefused(cfg, "prod", "u-other", false, true))
 		add("another owner's plugin login entry"+name, u.entryOwnerRefused(cfg, "exec-login-r.ex", "u-other", true, true))
 		add("another owner recorded by a plugin login entry"+name, u.entryOwnerRefused(cfg, "exec-login-r.ex", "u-other", true, false))
-		created := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}, UserID: "u-other"}
+		created := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}, UserID: "u-other"}
 		gone := &freshToken{create: created, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultFailed, Error: "500"} }}
 		add("a created token of another owner"+name, u.checkCreatedOwner(t.Context(), cfg, created, gone,
 			storedCredential{name: "prod", entry: cfg.Entry("prod")}))
@@ -186,7 +186,7 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 		add("another auth config's login in a user entry"+name, through.entryAuthConfigRefused(cfg, "prod", "openldap", false, true))
 		add("another auth config's plugin login entry"+name, through.entryAuthConfigRefused(cfg, "exec-login-r.ex", "openldap", true, true))
 		add("another auth config recorded by a plugin login entry"+name, through.entryAuthConfigRefused(cfg, "exec-login-r.ex", "openldap", true, false))
-		other := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}, UserID: "u-abc12", AuthConfig: "openldap"}
+		other := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}, UserID: "u-abc12", AuthConfig: "openldap"}
 		otherGone := &freshToken{create: other, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultFailed, Error: "500"} }}
 		add("a created token of another auth config"+name, through.refuseOtherAuthConfig(t.Context(), cfg, other, otherGone, storedCredential{name: "prod", entry: cfg.Entry("prod")}))
 		add("a created token of another auth config, from a plugin login entry"+name, through.refuseOtherAuthConfig(t.Context(), cfg, other, otherGone,
@@ -210,14 +210,14 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 	addMessage("a kubectl login refused for a user id config.yaml cannot record", unrecordableLogin(config.RecordableServerTextError("user id", long)))
 	addMessage("a kubectl login refused for a token name config.yaml cannot record", unrecordableLogin(config.RecordableServerTextError("token name", long)))
 	addMessage("a kubectl login refused for a token expiry config.yaml cannot record", unrecordableLogin(config.RecordableServerTextError("token expiry", long)))
-	unrecordable := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}, UserID: "u-abc12", AuthConfig: long}
+	unrecordable := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}, UserID: "u-abc12", AuthConfig: long}
 	unrecordableGone := &freshToken{create: unrecordable, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultFailed, Error: "500"} }}
 	recorded := userCheck{userID: "u-abc12", authConfig: "corp-ldap", clusterID: "c-1", serverID: "https://r.example.com"}
 	addMessage("a created token whose auth config config.yaml cannot record", recorded.refuseUnrecordableAuthConfig(t.Context(), unrecordable, unrecordableGone))
 	addMessage("a created token made through an auth config config.yaml cannot record, an entry that records one",
 		recorded.refuseOtherAuthConfig(t.Context(), cfg, unrecordable, unrecordableGone, storedCredential{name: "prod", entry: cfg.Entry("prod")}))
 
-	rec := config.SupersededToken{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc"}}
+	rec := config.SupersededToken{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}}
 	texts["a superseded token that was kept"] = keptWarning(rec, "https://r.example.com", "the server refused")
 	text, hint := ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}}, "prod", "m", true)
 	require.Empty(t, hint, "the administrator's delete is not valid verbatim for every caller")
@@ -225,9 +225,9 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 	text, hint = ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}}, "prod", "m", false)
 	require.Empty(t, hint)
 	texts["a v3 token left behind, not stored"] = text
-	text, hint = ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-ext"}}, "prod", "m", true)
+	text, hint = ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-ext", UID: "uid-token-ext"}}, "prod", "m", true)
 	texts["a token left behind, stored"], texts["a token left behind, stored, hint"] = text, hint.String()
-	text, _ = ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t"}}, "prod", "m", false)
+	text, _ = ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t", UID: "uid-t"}}, "prod", "m", false)
 	texts["a token left behind, not stored"] = text
 	text, _ = ResidualRecovery(clierr.TokenFate{Marked: true}, "prod", "m", false)
 	texts["a marked token of unknown kind"] = text
@@ -335,7 +335,7 @@ func AssertCommandsEndTheirSentenceForTest(t *testing.T, text string) {
 func DashedNameRemediesForTest(t *testing.T) map[string][]string {
 	t.Helper()
 	const dashed, url = "-x", "https://r.example.com"
-	ext := TokenRef{Kind: TokenKindExt, Name: dashed}
+	ext := TokenRef{Kind: TokenKindExt, Name: dashed, UID: "uid-" + dashed}
 	v3 := TokenRef{Kind: TokenKindV3, Name: dashed}
 	deleteToken, deleteManagementToken := clierr.Revoke(ext).String(), clierr.Revoke(v3).String()
 
@@ -362,14 +362,16 @@ func DashedNameRemediesForTest(t *testing.T) map[string][]string {
 		d.revokeTLSRemedy(item).CA:            {string(config.SetServerCAWords)},
 		warnings[0]:                           {"auth login", string(config.SetServerCAWords)},
 		relogin:                               {"auth delete-profile", "auth login"},
-		signInLeftover(clierr.TokenFate{Ref: &ext}, "u-abc12", "m"): {"delete token"},
-		deleteToken:           {"delete token"},
-		deleteManagementToken: {"delete management-token"},
-		v3AdminRemedy(v3, ""): {"delete management-token"},
-		userRefusal.CA:        {string(config.SetServerCAWords)},
-		pluginRefusal.CA:      {string(config.SetServerCAWords), "auth delete-profile"},
-		variableRefusal.CA:    {string(config.SetServerCAWords)},
-		flagRefusal.CA:        {string(config.SetServerCAWords)},
+		signInLeftover(clierr.TokenFate{Ref: &ext}, "u-abc12", "m"): {"get token", "delete token"},
+		clierr.CheckToken(ext).String():                             {"get token"},
+		clierr.PreviewRevoke(ext).String():                          {"delete token"},
+		deleteToken:                                                 {"delete token"},
+		deleteManagementToken:                                       {"delete management-token"},
+		v3AdminRemedy(v3, ""):                                       {"delete management-token"},
+		userRefusal.CA:                                              {string(config.SetServerCAWords)},
+		pluginRefusal.CA:                                            {string(config.SetServerCAWords), "auth delete-profile"},
+		variableRefusal.CA:                                          {string(config.SetServerCAWords)},
+		flagRefusal.CA:                                              {string(config.SetServerCAWords)},
 	}
 }
 
@@ -420,8 +422,8 @@ func TestPluginLoginEntryRemediesNeverLogInAndRemoveOnlyALoginThatCannotAnswer(t
 // unmarked token found only through the SAML handoff.
 func signInLeftoverFates() map[string]clierr.TokenFate {
 	return map[string]clierr.TokenFate{
-		"ext with a name":      {Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc"}, ExpiresAt: "2026-10-12T12:00:00Z"},
-		"ext, no expiry":       {Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc"}},
+		"ext with a name":      {Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}, ExpiresAt: "2026-10-12T12:00:00Z"},
+		"ext, no expiry":       {Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}},
 		"v3 with a name":       {Ref: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}, ExpiresAt: "2026-10-12T12:00:00Z"},
 		"marked ext":           {Marked: true, Kind: clierr.TokenKindExt},
 		"marked v3":            {Marked: true, Kind: clierr.TokenKindV3},

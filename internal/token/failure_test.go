@@ -25,8 +25,8 @@ func TestFailLoginRendersThreeFatesInOrderAndRevokesTheCredentialLast(t *testing
 	t.Parallel()
 	var deletes []string
 	srv := revokeRecorder(t, &deletes)
-	dRef := &TokenRef{Kind: TokenKindExt, Name: "token-d"}
-	cRef := &TokenRef{Kind: TokenKindExt, Name: "token-c"}
+	dRef := &TokenRef{Kind: TokenKindExt, Name: "token-d", UID: "uid-token-d"}
+	cRef := &TokenRef{Kind: TokenKindExt, Name: "token-c", UID: "uid-token-c"}
 	cred := LoginCredential{Token: "ext/token-d:s", Provenance: ProvenanceDerived, Marker: "abcdef012345", Ref: dRef,
 		SessionTokenCleanup: RevokeOutcome{Ref: &TokenRef{Kind: TokenKindV3, Name: "s1"}, Result: ResultRevoked},
 		client:              srv.Client(), base: srv.URL}
@@ -44,7 +44,7 @@ func TestFailLoginRendersThreeFatesInOrderAndRevokesTheCredentialLast(t *testing
 	require.NotNil(t, d.DerivedToken)
 	assert.Equal(t, clierr.ResultRevoked, d.DerivedToken.Cleanup.Result, "FailLogin revoked the credential")
 	assert.Equal(t, []string{ExtTokensPath + "/token-d"}, deletes, "the cluster token was the caller's revoke, not FailLogin's")
-	assert.Contains(t, d.Recovery, "rancher delete token 'token-c' --apply --yes")
+	assert.Contains(t, d.Recovery, "rancher get token 'token-c' -o yaml")
 	assert.NotContains(t, d.Recovery, "auth login exec-login", "a plugin entry cannot be logged in to by hand")
 	assert.Contains(t, d.Recovery, "run the kubectl command again")
 	assert.Empty(t, ce.Hint, "no paste-invalid hint for a plugin entry")
@@ -60,7 +60,7 @@ func TestFailLoginCarriesConfigRecoveryAtCommit(t *testing.T) {
 	t.Parallel()
 	var deletes []string
 	srv := revokeRecorder(t, &deletes)
-	cred := LoginCredential{Token: "ext/token-d:s", Provenance: ProvenanceDerived, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-d"}, client: srv.Client(), base: srv.URL}
+	cred := LoginCredential{Token: "ext/token-d:s", Provenance: ProvenanceDerived, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-d", UID: "uid-token-d"}, client: srv.Client(), base: srv.URL}
 	st := LoginStates{Config: clierr.ConfigRollbackFailed,
 		Commit:         &config.CommitOutcome{Backend: clierr.BackendFile, State: config.CommitNotWritten},
 		ConfigRecovery: &clierr.ConfigRecovery{Entry: "exec-login-r.ex", Command: "rancher config delete-server 'exec-login-r.ex'"}}
@@ -92,7 +92,7 @@ func TestARefusalTheSameLoginMeetsAgainNamesOnlyWhatItLeft(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ref := &TokenRef{Kind: TokenKindExt, Name: "token-d"}
+			ref := &TokenRef{Kind: TokenKindExt, Name: "token-d", UID: "uid-token-d"}
 			cleanup := tc.cleanup
 			cleanup.Ref = ref
 			cred := LoginCredential{Token: "ext/token-d:s", Provenance: ProvenanceDerived, Ref: ref,
@@ -111,7 +111,7 @@ func TestARefusalTheSameLoginMeetsAgainNamesOnlyWhatItLeft(t *testing.T) {
 				return
 			}
 			assert.Equal(t, "no credential was stored; log in to a profile as the token's owner or an administrator (<new-name> stands for its name), "+
-				"then revoke ext/token-d with: rancher --profile <new-name> delete token 'token-d' --apply --yes",
+				"then read ext/token-d with: rancher --profile <new-name> get token 'token-d' -o yaml; then preview its delete with: rancher --profile <new-name> delete token 'token-d' --dry-run; if the read's metadata.uid is 'uid-token-d' and the preview's resourceVersion equals the read's metadata.resourceVersion, run the same delete without --dry-run, with the gate flags its preview lists and --profile <new-name>",
 				clierr.ExpandRemediesProfile(d.Recovery, "", " --profile 'prod'"), "the command names the new login's profile, never the invocation's")
 		})
 	}
@@ -132,7 +132,11 @@ func TestEveryCommandOfTheRecoveryOfALoginRefusedAgainNamesTheProfileOfTheNewLog
 	)
 	failed := &RevokeOutcome{Result: ResultFailed, Error: "500"}
 	known := func(kind clierr.TokenKind, name, expires string) clierr.TokenFate {
-		return clierr.TokenFate{Outcome: clierr.CreateKnown, Kind: kind, Ref: &TokenRef{Kind: kind, Name: name}, Marked: true, Cleanup: failed, ExpiresAt: expires}
+		ref := &TokenRef{Kind: kind, Name: name}
+		if kind == clierr.TokenKindExt {
+			ref.UID = "uid-" + strings.ReplaceAll(name, "'", "")
+		}
+		return clierr.TokenFate{Outcome: clierr.CreateKnown, Kind: kind, Ref: ref, Marked: true, Cleanup: failed, ExpiresAt: expires}
 	}
 	marked := func(kind clierr.TokenKind) clierr.TokenFate {
 		return clierr.TokenFate{Outcome: clierr.CreateUnknown, Kind: kind, Marked: true}
@@ -143,9 +147,9 @@ func TestEveryCommandOfTheRecoveryOfALoginRefusedAgainNamesTheProfileOfTheNewLog
 		whole string
 	}{
 		{"an ext token", known(clierr.TokenKindExt, "token-abc", ""),
-			owner + "revoke ext/token-abc with: rancher --profile <new-name> delete token 'token-abc' --apply --yes"},
+			owner + "read ext/token-abc with: rancher --profile <new-name> get token 'token-abc' -o yaml; then preview its delete with: rancher --profile <new-name> delete token 'token-abc' --dry-run; if the read's metadata.uid is 'uid-token-abc' and the preview's resourceVersion equals the read's metadata.resourceVersion, run the same delete without --dry-run, with the gate flags its preview lists and --profile <new-name>"},
 		{"an ext token whose name cannot be written", known(clierr.TokenKindExt, "a'b", ""),
-			owner + "revoke ext/a'b; find it with: rancher --profile <new-name> get tokens; " + clierr.LeftOutNote},
+			owner + "read ext/a'b; find it with: rancher --profile <new-name> get tokens; compare the token's metadata.uid with 'uid-ab' before you delete it; " + clierr.LeftOutNote},
 		{"a v3 token", known(clierr.TokenKindV3, "token-v3", "2026-10-12T10:00:00Z"),
 			"no credential was stored; v3/token-v3 expires at 2026-10-12T10:00:00Z; to delete it sooner, " + admin +
 				"run: rancher --profile <new-name> delete management-token 'token-v3' --apply --yes --allow-deprecated"},
@@ -191,7 +195,7 @@ func TestLoginFailureKeepsThePrimaryCauseChain(t *testing.T) {
 func TestTokenFatesFrom(t *testing.T) {
 	t.Parallel()
 	sRef := &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "s"}
-	dRef := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "d"}
+	dRef := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "d", UID: "uid-d"}
 	sClean := clierr.RevokeOutcome{Ref: sRef, Result: clierr.ResultRevoked}
 	dClean := clierr.RevokeOutcome{Ref: dRef, Result: clierr.ResultFailed, Error: "500"}
 

@@ -294,7 +294,7 @@ func TestAcquireSessionCreateKindKnowledge(t *testing.T) {
 
 // TestAcquireExtShapedSessionThroughLogin asserts the ownership state machine
 // over an ext-shaped S (a json request Rancher answers with an ext Token
-// object): S is revoked on the ext route with D as the bearer, a derived token create
+// object): S is revoked on the ext route with its own bearer, a derived token create
 // failure cleans the ext S, and the legacy fallback transfers an ext ref.
 func TestAcquireExtShapedSessionThroughLogin(t *testing.T) {
 	t.Parallel()
@@ -308,7 +308,8 @@ func TestAcquireExtShapedSessionThroughLogin(t *testing.T) {
 		recs := f.DeleteRequests()
 		require.Len(t, recs, 1)
 		assert.Equal(t, "ext", recs[0].Kind)
-		assert.Equal(t, cred.Token, recs[0].Bearer, "S is revoked with D as the bearer")
+		assert.True(t, strings.HasPrefix(recs[0].Bearer, "ext/"+cred.SessionTokenCleanup.Ref.Name+":"), "S is revoked with its own bearer")
+		assert.NotEqual(t, cred.Token, recs[0].Bearer, "not with the derived token's bearer")
 	})
 	t.Run("create failure cleans the ext S", func(t *testing.T) {
 		t.Parallel()

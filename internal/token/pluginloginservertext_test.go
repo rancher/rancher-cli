@@ -540,7 +540,7 @@ func TestTheCacheRecordNamesNoOwnerThatCannotBeRecorded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ref := &TokenRef{Kind: TokenKindExt, Name: "token-1"}
+			ref := &TokenRef{Kind: TokenKindExt, Name: "token-1", UID: "uid-token-1"}
 			dir := t.TempDir()
 			tok := Token{binding: config.CacheBindingForTest(config.CanonicalDir(dir), "prod", "b1"),
 				fresh: &freshToken{create: CreateResult{Outcome: CreateKnown, Ref: ref, UserID: tc.owner}}}
@@ -570,7 +570,7 @@ func TestTheCacheRecordNamesNoTokenWhoseNameCannotBeRecorded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ref := &TokenRef{Kind: TokenKindExt, Name: tc.token}
+			ref := &TokenRef{Kind: TokenKindExt, Name: tc.token, UID: "uid-" + tc.token}
 			dir := t.TempDir()
 			tok := Token{binding: config.CacheBindingForTest(config.CanonicalDir(dir), "prod", "b1"),
 				fresh: &freshToken{create: CreateResult{Outcome: CreateKnown, Ref: ref, UserID: "user-bob"}}}

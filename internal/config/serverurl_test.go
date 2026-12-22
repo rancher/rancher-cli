@@ -225,11 +225,13 @@ func TestRefusalWithoutRepairIsTheFirstClauseOfText(t *testing.T) {
 // text as stored. A plain server with another scheme is not judged by it.
 func TestAdviseRecord(t *testing.T) {
 	t.Parallel()
-	ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12"}
+	ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12", UID: "uid-abc12"}
+	readAndPreview := clierr.Rancher + " get token 'token-abc12' -o yaml; then preview its delete with: " + clierr.Rancher + " delete token 'token-abc12' --dry-run" +
+		"; if the read's metadata.uid is 'uid-abc12' and the preview's resourceVersion equals the read's metadata.resourceVersion, run the same delete without --dry-run, with the gate flags its preview lists"
 	execName := ExecLoginPrefix + "abc"
 	stays := func(reason string) string {
 		return "the server recorded for token 'token-abc12' cannot be used: " + reason + "; the token stays on the server that issued it; " +
-			"delete it there as user 'u-abc12' while signed in to that server: " + clierr.Rancher + " delete token 'token-abc12' --apply --yes"
+			"read it there as user 'u-abc12' while signed in to that server: " + readAndPreview
 	}
 	sequence := func(server string) []string { return clierr.RecoverySequence(server, ref).Lines() }
 	const userinfo = "it holds a user name or password"
@@ -278,7 +280,7 @@ func TestAdviseRecord(t *testing.T) {
 			EntryOrigin("prod").Text(mustProblem(t, "https://admin:1234/pwzq7@x")), ""},
 		{"a record whose server holds an at sign after the host", RecordSite{Entry: "prod", EntryURL: "https://hostzq7"}, "https://admin:1234/pwzq7@x", stays(rawAt), ""},
 		{"a record that names no server", RecordSite{Entry: "prod", EntryURL: "https://hostzq7"}, "",
-			"no server is recorded for token 'token-abc12'; delete it as user 'u-abc12', signed in to the server that issued it: " + clierr.Rancher + " delete token 'token-abc12' --apply --yes", ""},
+			"no server is recorded for token 'token-abc12'; read it as user 'u-abc12', signed in to the server that issued it: " + readAndPreview, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -404,7 +406,7 @@ func TestAdviseRecordKeepsTheOwnerExactAndEscapesItInText(t *testing.T) {
 	for _, owner := range []string{"u-a\n$(id)\x1bbc", "u-a\u202eb\u2028c"} {
 		assert.Equal(t, owner, AdviseRecord(site, "https://hostzq7", owner, ref).LoginAs)
 		text := AdviseRecord(site, "", owner, ref).Text
-		assert.Contains(t, text, "delete it as user '"+strconv.Quote(owner)+"', signed in")
+		assert.Contains(t, text, "read it as user '"+strconv.Quote(owner)+"', signed in")
 		shown := clierr.RemedyOpenersToWord(text)
 		assert.Equal(t, shown, clierr.WithoutUnsafeToDisplay(shown), "the text holds no rune the printer removes")
 	}
@@ -425,11 +427,11 @@ func TestAdviseRecordEscapesTheOwnerWhenTheRecordServerCannotBeUsed(t *testing.T
 		"an entry URL that cannot be used":    AdviseRecord(unusableEntry, unusableEntry.EntryURL, owner, ref),
 	} {
 		assert.Empty(t, advice.Sequence.Lines(), name)
-		assert.Contains(t, advice.Text, "delete it there as user '"+strconv.Quote(owner)+"' while signed in", name)
+		assert.Contains(t, advice.Text, "read it there as user '"+strconv.Quote(owner)+"' while signed in", name)
 		remedytest.AssertIDShownWithEscapes(t, advice.Text, owner, name)
 	}
 	plain := AdviseRecord(RecordSite{}, "not a url", "u-abc12", ref).Text
-	assert.Contains(t, plain, "delete it there as user 'u-abc12' while signed in")
+	assert.Contains(t, plain, "read it there as user 'u-abc12' while signed in")
 }
 
 // TestAdviseRecordEscapesAnOwnerOfOnlyUnsafeRunes asserts an owner id made only
@@ -447,7 +449,7 @@ func TestAdviseRecordEscapesAnOwnerOfOnlyUnsafeRunes(t *testing.T) {
 	assert.NotEmpty(t, advice.Sequence.Lines())
 
 	noServer := AdviseRecord(site, "", owner, ref)
-	assert.Contains(t, noServer.Text, `delete it as user '"\u202e\u2063"', signed in`)
+	assert.Contains(t, noServer.Text, `read it as user '"\u202e\u2063"', signed in`)
 }
 
 // mustProblem is the reason the check gives for raw.

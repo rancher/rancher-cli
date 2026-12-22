@@ -928,9 +928,12 @@ func removedRecordNotice(r *config.CacheRecordRemovedError, shown shownRecord) s
 		return clierr.Text(fmt.Sprintf("the cached kubectl credential %s for %s (cluster %s) is not in use (%s); its token %s may still work",
 			r.Name, shown.server, r.Cluster, r.Message, token), clierr.Lead("; revoke it with: "), clierr.NewCommand("auth delete-token").Arg(shown.key))
 	}
-	return clierr.Text(fmt.Sprintf("the cached kubectl credential %s was written in %s, not this directory, and was removed here; its token %s may still work",
-		r.Name, r.Dir, token), clierr.Lead("; to revoke it in that directory, run: "), clierr.FileCommandIn(r.Dir, "auth delete-token").Arg(shown.key),
-		clierr.Lead("; if that directory no longer exists, run: "), clierr.Revoke(r.TokenRef))
+	notice := clierr.Text(fmt.Sprintf("the cached kubectl credential %s was written in %s, not this directory, and was removed here; its token %s may still work",
+		r.Name, r.Dir, token), clierr.Lead("; to revoke it in that directory, run: "), clierr.FileCommandIn(r.Dir, "auth delete-token").Arg(shown.key))
+	if r.TokenRef.Kind == TokenKindV3 {
+		return clierr.Text(notice, clierr.Lead("; if that directory no longer exists, run: "), clierr.Revoke(r.TokenRef))
+	}
+	return clierr.NoteOnce(clierr.ReadAndPreviewText(notice+"; if that directory no longer exists, read it", clierr.ReadWith, r.TokenRef, "", ""))
 }
 
 // directNotReadyWarning names the endpoint that has not accepted the
@@ -2070,17 +2073,13 @@ func postTokenCreate(ctx context.Context, client *http.Client, url, bearer strin
 // login operation owns it: get-token's per-cluster creates, which no cleanup
 // path has to find again.
 func hostLoginDescription() string {
-	return descriptionProduct + " login @ " + hostname()
+	return clierr.LoginDescription(hostname())
 }
 
 // hostname is this machine's name for a token description; a machine that
 // cannot name itself is "unknown".
 func hostname() string {
-	host, err := os.Hostname()
-	if err != nil {
-		return "unknown"
-	}
-	return host
+	return clierr.LoginHost()
 }
 
 // matchingServerNames returns the names of the profiles and plugin logins whose URL

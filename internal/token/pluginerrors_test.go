@@ -524,7 +524,7 @@ func pluginRefusalRows(t *testing.T) []pluginRefusalRow {
 	noTerminalRow := func(err error, c noTerminalCall) error { return cmd.withNoTerminalRemedies(err, call(c)) }
 	byUser := userCheck{userID: "u-other", entry: "prod", entryUser: user, clusterID: clusterID, serverID: serverURL}
 	byEntry := userCheck{entry: "prod", entryUser: user, clusterID: clusterID, serverID: serverURL}
-	unrecordable := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}, UserID: user, AuthConfig: strings.Repeat("c", 300)}
+	unrecordable := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}, UserID: user, AuthConfig: strings.Repeat("c", 300)}
 	unrecordableGone := &freshToken{create: unrecordable, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultRevoked} }}
 
 	rows := []pluginRefusalRow{

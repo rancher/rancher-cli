@@ -41,7 +41,7 @@ var deleteSenders = []struct {
 	{"internal/cli/cloudcredclient.go", "cloudCredentialClient.send", deleteMethod, "leaves out the request body for that delete"},
 	{"internal/engine/provisioning/cloudcredwrite.go", "deleteCloudCredentialCmd.execute", deleteMethod, "names the method of the Norman delete in the error it returns; it builds no request"},
 	{"internal/token/token.go", "samlAuth", deleteMethod, "the delete of the token the SAML login created for its own use, and clierr.ResponseError naming that method for its response"},
-	{"internal/token/revoke.go", "revokeToken", deleteMethod, "the revoke of a token the CLI created for its own use"},
+	{"internal/token/revoke.go", "revokeToken", deleteMethod, "the delete of a token the CLI created for its own use: with the token's own bearer and no body, or with another token's bearer and the token's uid as a precondition"},
 	{"cmd/rancher-credential-vault/vault.go", "vaultHandler.Erase", deleteMethod, "deletes a secret in Vault, not a Rancher object"},
 }
 

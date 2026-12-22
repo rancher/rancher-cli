@@ -211,7 +211,7 @@ func TestFlatteningSitesReturnTheClassifiedError(t *testing.T) {
 func TestSignInOwnerCheckKeepsTheClassifiedCode(t *testing.T) {
 	srv := untrustedTokenServer(t)
 	client := wrappedTokenClient(t, srv, tokenSlotRemedy)
-	ref := TokenRef{Kind: TokenKindExt, Name: "token-x"}
+	ref := TokenRef{Kind: TokenKindExt, Name: "token-x", UID: "uid-token-x"}
 	created := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &ref, Bearer: "ext/token-x:secret"}
 	fresh := newFreshToken(created, client, srv.URL, created.Bearer)
 
@@ -237,9 +237,9 @@ func TestRevokeRecordsTheTextOfAnUnwrappedClient(t *testing.T) {
 		bearer string
 		halves int
 	}{
-		{"an ext token", TokenRef{Kind: TokenKindExt, Name: "token-x"}, "ext/token-x:secret", 1},
+		{"an ext token", TokenRef{Kind: TokenKindExt, Name: "token-x", UID: "uid-token-x"}, "ext/token-x:secret", 1},
 		{"a v3 token with its own bearer, logout and delete", TokenRef{Kind: TokenKindV3, Name: "token-x"}, "token-x:secret", 2},
-		{"a v3 token with another bearer, delete only", TokenRef{Kind: TokenKindV3, Name: "token-x"}, "token-y:secret", 1},
+		{"an ext token with another bearer, delete only", TokenRef{Kind: TokenKindExt, Name: "token-x", UID: "uid-token-x"}, "ext/token-y:secret", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := revokeToken(t.Context(), plain, srv.URL, tc.ref, tc.bearer)
@@ -266,7 +266,7 @@ func TestRetireStampsTheTextOfAnUnwrappedClient(t *testing.T) {
 		cfg := &config.Config{PluginLogins: map[string]config.Server{"exec-login-e": {URL: srv.URL, Provenance: clierr.ProvenanceExecLogin}}}
 		cfg.SetPath(config.FilePath(dir))
 		require.NoError(t, cfg.Write())
-		old := config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-old"}, UserID: "user-a", SupersededAt: "2026-09-02T00:00:00Z"}
+		old := config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-old", UID: "uid-token-old"}, UserID: "user-a", SupersededAt: "2026-09-02T00:00:00Z"}
 		require.NoError(t, config.UpdateServerEntry(t.Context(), config.ReadStrict, dir, "exec-login-e", func(s *config.Server) bool {
 			s.SupersededTokens = []config.SupersededToken{old}
 			return true

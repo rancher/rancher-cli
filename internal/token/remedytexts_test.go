@@ -131,25 +131,25 @@ func TestRevocationWarningNamesTheOwnerTheSequenceLogsInAs(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
 	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{"prod": true}, req: LocalDelete{Rerun: clierr.NewCommand("auth logout").Arg("prod")}}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: "prod", reason: reasonFailed}
 	warning := clierr.ExpandRemedies(d.manualWarning(it), "")
-	assert.Contains(t, warning, "; the sequence "+clierr.RecoverySequenceAssumption+"; revoke it as user 'u-abc12' with: rancher auth login ")
-	commands, loginAs := d.recovery(it)
+	assert.Contains(t, warning, "; the sequence "+clierr.RecoverySequenceAssumption+"; read it and preview its delete as user 'u-abc12' with: rancher auth login ")
+	commands, loginAs, _ := d.recovery(it)
 	assert.Equal(t, "u-abc12", loginAs)
 	assert.Len(t, commands, 3)
 
 	noOwner := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), entry: "prod", reason: reasonFailed}
-	_, loginAs = d.recovery(noOwner)
+	_, loginAs, _ = d.recovery(noOwner)
 	assert.Empty(t, loginAs)
 
 	rerun := &revocationItem{source: sourceLogin, ref: ref, server: config.CanonicalServerIdentity(url), entry: "prod", reason: reasonNotDeleted}
-	commands, loginAs = d.recovery(rerun)
+	commands, loginAs, _ = d.recovery(rerun)
 	assert.Equal(t, []string{d.req.Rerun.Field()}, commands)
 	assert.Empty(t, loginAs, "a rerun logs in as nobody")
 	v3 := &revocationItem{source: sourceCache, ref: &TokenRef{Kind: TokenKindV3, Name: "t"}, server: config.CanonicalServerIdentity(url), reason: reasonV3}
-	_, loginAs = d.recovery(v3)
+	_, loginAs, _ = d.recovery(v3)
 	assert.Empty(t, loginAs, "an administrator's delete logs in as nobody")
 }
 

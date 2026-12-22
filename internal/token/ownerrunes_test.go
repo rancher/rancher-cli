@@ -21,7 +21,7 @@ func TestRevocationOwnerIsEscapedInTheWarningAndExactInTheReport(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
 	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url),
 		owner: "u-a\u202eb\u2028c\u2029d", entry: "prod", reason: reasonFailed}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{"prod": true}, items: []*revocationItem{it}}
@@ -37,7 +37,7 @@ func TestRevocationOwnerIsEscapedInTheWarningAndExactInTheReport(t *testing.T) {
 	assert.Equal(t, "u-a\u202eb\u2028c\u2029d", failed["loginAs"])
 
 	warning := clierr.ExpandRemedies(d.manualWarning(it), "")
-	assert.Contains(t, warning, `revoke it as user '"u-a\u202eb\u2028c\u2029d"' with: `)
+	assert.Contains(t, warning, `read it and preview its delete as user '"u-a\u202eb\u2028c\u2029d"' with: `)
 	assert.Equal(t, warning, output.Printable(warning), "the warning holds no rune the printer removes")
 }
 
@@ -49,7 +49,7 @@ func TestRevocationOwnerOfOnlyUnsafeRunesIsShownAsEscapes(t *testing.T) {
 	t.Parallel()
 	const url = "https://r.example.com"
 	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url),
 		owner: "\u202e\u2063", entry: "prod", reason: reasonFailed}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{"prod": true}, items: []*revocationItem{it}}
@@ -66,7 +66,7 @@ func TestRevocationOwnerOfOnlyUnsafeRunesIsShownAsEscapes(t *testing.T) {
 	assert.NotEmpty(t, failed["recovery"])
 
 	warning := clierr.ExpandRemedies(d.manualWarning(it), "")
-	assert.Contains(t, warning, `revoke it as user '"\u202e\u2063"' with: `)
+	assert.Contains(t, warning, `read it and preview its delete as user '"\u202e\u2063"' with: `)
 }
 
 // TestNextLoginWarningEscapesTheEntryOwner asserts the warning that names the

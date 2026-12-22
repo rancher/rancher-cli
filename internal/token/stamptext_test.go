@@ -58,7 +58,7 @@ func TestTheLastAttemptOfARetiredTokenShowsAnErrorTextThatCannotBeRecordedCut(t 
 			cfg := &config.Config{PluginLogins: map[string]config.Server{"exec-login-e": {URL: url, Provenance: clierr.ProvenanceExecLogin}}}
 			cfg.SetPath(config.FilePath(dir))
 			require.NoError(t, cfg.Write())
-			old := config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-old"}, UserID: "user-a", SupersededAt: "2026-09-02T00:00:00Z"}
+			old := config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-old", UID: "uid-token-old"}, UserID: "user-a", SupersededAt: "2026-09-02T00:00:00Z"}
 			require.NoError(t, config.UpdateServerEntry(t.Context(), config.ReadStrict, dir, "exec-login-e", func(s *config.Server) bool {
 				s.SupersededTokens = []config.SupersededToken{old}
 				return true

@@ -33,7 +33,7 @@ func TestListTokens(t *testing.T) {
 func TestListTokensShowsTheTokenEachRecordNames(t *testing.T) {
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc"}
+	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	b := testBinding(t, dir, "prod", "https://r.ex", "c-1").WithCreatedToken(ref, "user-alice")
 	require.NoError(t, store.SetCachedCred("prod@https://r.ex/c-1", "ext/token-abc:s", time.Now().Add(time.Hour), "prod", "https://r.ex", "c-1", b))
 	require.NoError(t, seedCache(t, dir, store, "dev@https://r.ex/c-2", "t2", time.Now().Add(time.Hour), "dev", "https://r.ex", "c-2"))
@@ -54,7 +54,7 @@ func TestListTokensShowsTheTokenEachRecordNames(t *testing.T) {
 	require.Len(t, decoded, 2)
 	assert.NotContains(t, decoded[0], "tokenRef")
 	assert.NotContains(t, decoded[0], "tokenUserId")
-	assert.Equal(t, map[string]any{"kind": "ext", "name": "token-abc"}, decoded[1]["tokenRef"])
+	assert.Equal(t, map[string]any{"kind": "ext", "name": "token-abc", "uid": "uid-token-abc"}, decoded[1]["tokenRef"])
 	assert.Equal(t, "user-alice", decoded[1]["tokenUserId"])
 }
 
@@ -72,7 +72,7 @@ func TestListTokensShowsTheAuthConfigTheRecordServes(t *testing.T) {
 	require.NoError(t, err)
 	for _, authConfig := range []string{"corp-ldap", ""} {
 		key := config.CacheKeyFor("n", "https://r.ex", "c-1", "user-alice", authConfig)
-		b := config.CacheBindingForOwner(config.CanonicalDir(dir), loaded, "https://r.ex", "user-alice", authConfig).WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc"}, "user-alice")
+		b := config.CacheBindingForOwner(config.CanonicalDir(dir), loaded, "https://r.ex", "user-alice", authConfig).WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}, "user-alice")
 		require.NoError(t, store.SetCachedCred(key, "ext/token-abc:s", time.Now().Add(time.Hour), "n"+authConfig, "https://r.ex", "c-1", b))
 	}
 	res, err := NewListTokensCommand(dir, store).(runtime.ReadCommand).Execute(t.Context(), tin{}, ui.Discard())

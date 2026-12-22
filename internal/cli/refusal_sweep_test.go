@@ -105,13 +105,13 @@ func writeStoredServer(t *testing.T, dir, url, caPEM string) {
 func writeStoredLogin(t *testing.T, dir, url, caPEM string) {
 	t.Helper()
 	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "a1", Profiles: map[string]config.Server{
-		"a1": {URL: url, CA: caPEM, Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-login"}, User: config.UserByID("u-1"), CacheBindingID: "b1"},
+		"a1": {URL: url, CA: caPEM, Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-login", UID: "uid-token-login"}, User: config.UserByID("u-1"), CacheBindingID: "b1"},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	store := config.NewFileStore(dir)
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "a1", URL: url}, "ext/token-login:secret"))
-	b := config.CacheBindingFor(config.CanonicalDir(dir), cfg, "a1").WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-cache"}, "u-1")
+	b := config.CacheBindingFor(config.CanonicalDir(dir), cfg, "a1").WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-cache", UID: "uid-token-cache"}, "u-1")
 	require.NoError(t, store.SetCachedCred("a1@"+config.CanonicalServerIdentity(url)+"/c-1", "ext/token-cache:secret", time.Now().Add(time.Hour),
 		"a1", config.CanonicalServerIdentity(url), "c-1", b))
 }

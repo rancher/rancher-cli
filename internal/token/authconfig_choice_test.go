@@ -455,15 +455,19 @@ func TestARecordedAuthConfigWriteThatCannotRunLeavesTheCallAlone(t *testing.T) {
 // from a stored login whose response names an owner and no auth config -
 // nor does a v3 create, which the plugin login entry falls back to on a
 // Rancher without ext tokens - cannot be checked against the call's auth
-// config: it is revoked and the call fails, and nothing is recorded.
+// config: an ext token is revoked and the call fails, a v3 token has no uid
+// to send with the login's bearer and is reported as not revoked, and nothing
+// is recorded.
 func TestACreateResponseThatNamesNoAuthConfigIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		opts   testrancher.Options
 		plugin bool
+		ending string
 	}{
-		{"an ext create without a principal", testrancher.Options{OmitPrincipalOnCreate: true}, false},
-		{"a v3 create", testrancher.Options{Legacy: true, V3TokenCreate: true}, true},
+		{"an ext create without a principal", testrancher.Options{OmitPrincipalOnCreate: true}, false, "the token was revoked"},
+		{"a v3 create", testrancher.Options{Legacy: true, V3TokenCreate: true}, true,
+			"the token could not be revoked (its uid was not recorded); v3/fac-token-2 expires; an administrator can delete it sooner with: rancher delete management-token 'fac-token-2' --apply --yes --allow-deprecated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			x := newAuthConfigFixture(t, tc.plugin, tc.opts)
@@ -475,8 +479,10 @@ func TestACreateResponseThatNamesNoAuthConfigIsRefused(t *testing.T) {
 			_, _, err := x.callWith(authCall{cluster: "c-test", name: entry, userID: "user-alice", authConfig: "corp-ldap"})
 			ce, msg := refusal(t, err)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			assert.Equal(t, "the token create response for "+config.EntryLabel(entry)+" named no auth config; it cannot be checked against --auth-provider 'corp-ldap'; the token was revoked", msg)
-			assert.GreaterOrEqual(t, x.revoked(), 1)
+			assert.Equal(t, "the token create response for "+config.EntryLabel(entry)+" named no auth config; it cannot be checked against --auth-provider 'corp-ldap'; "+tc.ending, msg)
+			if !tc.plugin {
+				assert.GreaterOrEqual(t, x.revoked(), 1)
+			}
 			assert.False(t, x.cachedWith("c-test", entry, "user-alice", "corp-ldap"))
 			assert.Equal(t, "corp-ldap", x.entryNamed(entry).AuthConfig, "the entry is as it was")
 		})

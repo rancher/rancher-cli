@@ -20,7 +20,7 @@ import (
 func TestAdviseJudgesWhereATokenIsReported(t *testing.T) {
 	t.Parallel()
 	const stored = "https://u:pwzq7@hostzq7"
-	ref := TokenRef{Kind: TokenKindExt, Name: "token-abc12"}
+	ref := TokenRef{Kind: TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 	cfg := &config.Config{Profiles: map[string]config.Server{"x": {URL: stored}}}
 	sequence := clierr.RecoverySequence("https://hostzq7", ref).Lines()
 	item := func(reason string) *revocationItem {
@@ -53,7 +53,7 @@ func TestAdviseJudgesWhereATokenIsReported(t *testing.T) {
 		d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
 		got := d.advise(item(reasonForbidden))
 		assert.Equal(t, "the server recorded for token 'token-abc12' cannot be used: it holds a user name or password; "+
-			"the token stays on the server that issued it; delete it there as user 'u-abc12' while signed in to that server: "+clierr.Rancher+" delete token 'token-abc12' --apply --yes", got.Text)
+			"the token stays on the server that issued it; read it there as user 'u-abc12' while signed in to that server: "+clierr.Rancher+" get token 'token-abc12' -o yaml; then preview its delete with: "+clierr.Rancher+" delete token 'token-abc12' --dry-run; if the read's metadata.uid is 'uid-token-abc12' and the preview's resourceVersion equals the read's metadata.resourceVersion, run the same delete without --dry-run, with the gate flags its preview lists", got.Text)
 		assert.Empty(t, got.Sequence.Lines())
 	})
 }
@@ -75,10 +75,10 @@ func TestRecoveryLeavesOutTheSequenceForAServerThatCannotBePrinted(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			server := "https://" + host
-			ref := TokenRef{Kind: TokenKindExt, Name: "token-abc12"}
+			ref := TokenRef{Kind: TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 			d := &Deletion{cfg: &config.Config{}, view: &config.Config{}, removed: map[string]bool{}}
 			it := &revocationItem{source: sourceLogin, ref: &ref, server: config.CanonicalServerIdentity(server), recorded: server, owner: "u-abc12", reason: reasonOtherServer}
-			commands, loginAs := d.recovery(it)
+			commands, loginAs, _ := d.recovery(it)
 			if advice := d.advise(it); advice.Text != "" {
 				t.Skipf("the server is refused before a sequence is built: %s", advice.Text)
 			}
@@ -87,7 +87,7 @@ func TestRecoveryLeavesOutTheSequenceForAServerThatCannotBePrinted(t *testing.T)
 			assert.Empty(t, loginAs)
 
 			warning := clierr.ExpandRemedies(d.manualWarning(it), "")
-			assert.Contains(t, warning, "the token stays on "+config.DisplayServerURL(config.CanonicalServerIdentity(server))+"; log in there and run: rancher get tokens; "+clierr.LeftOutNote)
+			assert.Contains(t, warning, "the token stays on "+config.DisplayServerURL(config.CanonicalServerIdentity(server))+"; log in there and run: rancher get tokens; compare the token's metadata.uid with 'uid-token-abc12' before you delete it; "+clierr.LeftOutNote)
 			assert.NotContains(t, warning, "delete token")
 			assert.Equal(t, 1, strings.Count(warning, clierr.LeftOutNote))
 		})

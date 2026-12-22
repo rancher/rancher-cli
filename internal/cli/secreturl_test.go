@@ -558,7 +558,7 @@ func secretOKRows() []secretOKRow {
 					if form.badPort {
 						noAuthLoginCommand(t, stdout+stderr)
 						assert.Contains(t, stderr, "the server recorded for token 'token-abc12' cannot be used: "+form.reason+
-							"; the token stays on the server that issued it; delete it there as user 'u-abc12' while signed in to that server: rancher delete token 'token-abc12' --apply --yes")
+							"; the token stays on the server that issued it; read it there as user 'u-abc12' while signed in to that server: rancher get token 'token-abc12' -o yaml; then preview its delete with: rancher delete token 'token-abc12' --dry-run")
 					}
 				}},
 			secretOKRow{name: "auth delete-token x, " + form.name, argv: []string{"auth", "delete-token", "x"}, stored: withToken},
@@ -577,7 +577,7 @@ var oldRecord = config.SupersededToken{
 
 // recordStays is the text for oldRecord, whatever the entry holds.
 const recordStays = "the server recorded for token 'token-old99' cannot be used: it is not a valid URL; " +
-	"the token stays on the server that issued it; delete it there as user 'u-abc12' while signed in to that server: rancher delete token 'token-old99' --apply --yes"
+	"the token stays on the server that issued it; read it there as user 'u-abc12' while signed in to that server: rancher get token 'token-old99' -o yaml; then preview its delete with: rancher delete token 'token-old99' --dry-run"
 
 // assertRecordStays asserts text holds the text for oldRecord, no repair of
 // the entry, and no command built from the record's server.
@@ -1106,8 +1106,8 @@ func secretRemovedEntryRows() []secretOKRow {
 			t.Helper()
 			assertRecoveryIs(t, stdout, "token-nosrv1", "", config.SupersededToken{})
 			assert.Contains(t, strings.Join(envelopeWarnings(t, stdout), "\n"),
-				"no server is recorded for token 'token-nosrv1'; delete it as user 'u-abc12', signed in to the server that issued it: "+
-					"rancher delete token 'token-nosrv1' --apply --yes")
+				"no server is recorded for token 'token-nosrv1'; read it as user 'u-abc12', signed in to the server that issued it: "+
+					"rancher get token 'token-nosrv1' -o yaml; then preview its delete with: rancher delete token 'token-nosrv1' --dry-run")
 			assert.NotContains(t, strings.Join(envelopeWarnings(t, stdout), "\n"), "--url ''")
 		}},
 		secretOKRow{name: "auth logout --all, json, a cached token at an ftp server with user information", argv: []string{"-o", "json", "auth", "logout", "--all"},
@@ -1130,7 +1130,7 @@ func secretRemovedEntryRows() []secretOKRow {
 		SupersededAt: "2026-10-01T00:00:00Z", Server: ftpHost,
 	}
 	const schemeStays = "the server recorded for token 'token-ftp33' cannot be used: its scheme is not http or https; the token stays on the server that issued it; " +
-		"delete it there as user 'u-other77' while signed in to that server: rancher delete token 'token-ftp33' --apply --yes"
+		"read it there as user 'u-other77' while signed in to that server: rancher get token 'token-ftp33' -o yaml; then preview its delete with: rancher delete token 'token-ftp33' --dry-run"
 	withFTPUserinfo := secretStored{url: "{url}", token: true, stubCA: true, records: []config.SupersededToken{ftpUserinfo}}
 	noFTPCommand := func(t *testing.T, text string) {
 		t.Helper()

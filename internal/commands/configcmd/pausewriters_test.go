@@ -27,9 +27,9 @@ func pausedEntryDir(t *testing.T) (string, config.Server) {
 	dir := t.TempDir()
 	prod := config.Server{
 		URL: "https://prod.example.com", CA: cmdtest.CAPem1, CAFingerprint: "f0",
-		Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t"},
+		Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "t", UID: "uid-t"},
 		User: config.UserByID("u-1"), CredentialExpiresAt: "2026-10-01T00:00:00Z", LoggedOutAt: "2026-09-01T00:00:00Z",
-		SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "old"}, SupersededAt: "2026-09-01T00:00:00Z"}},
+		SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "old", UID: "uid-old"}, SupersededAt: "2026-09-01T00:00:00Z"}},
 		CacheBindingID:   "p1", CacheWritesPaused: config.PauseLocked,
 	}
 	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "prod", Profiles: map[string]config.Server{

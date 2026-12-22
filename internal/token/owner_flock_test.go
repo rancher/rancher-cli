@@ -86,7 +86,7 @@ func TestUserIDPluginCreatedLoginRechecksTheOwnerUnderTheFlock(t *testing.T) {
 				x.entry(x.pluginEntryOf("user-carol"), "carol", "user-carol", true)
 				login, _ := x.stored(x.pluginEntryOf("user-carol"))
 				id, _, _ := strings.Cut(strings.TrimPrefix(login, "ext/"), ":")
-				out := revokeToken(t.Context(), x.srv.Client(), x.srv.URL, TokenRef{Kind: TokenKindExt, Name: id}, login)
+				out := revokeToken(t.Context(), x.srv.Client(), x.srv.URL, TokenRef{Kind: TokenKindExt, Name: id, UID: "uid-" + id}, login)
 				require.Equal(t, ResultRevoked, out.Result, "the server no longer accepts the login")
 			}
 

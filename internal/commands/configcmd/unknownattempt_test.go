@@ -18,7 +18,7 @@ import (
 func TestTokenRecordsShowAnUnknownLastAttempt(t *testing.T) {
 	t.Parallel()
 	s := config.Server{URL: "https://r.example", Provenance: clierr.ProvenanceDerived,
-		SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-a",
+		SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old", UID: "uid-token-old"}, UserID: "user-a",
 			SupersededAt: "2026-12-01T00:00:00Z", LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultUnknown, Error: "502 Bad Gateway"}}}}
 	attempt, ok := recordReport("prod", s, s.SupersededTokens[0])["lastAttempt"].(map[string]any)
 	require.True(t, ok)

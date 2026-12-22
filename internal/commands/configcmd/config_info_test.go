@@ -367,20 +367,20 @@ func TestConfigInfoReportsTokenReuseAndCLIOwnedEntries(t *testing.T) {
 		"user-supplied": {URL: "https://u.ex", Provenance: clierr.ProvenanceUserSupplied},
 		"user-supplied-records": {URL: "https://us.ex", Provenance: clierr.ProvenanceUserSupplied,
 			SupersededTokens: []config.SupersededToken{
-				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-c", SupersededAt: "2026-09-01T00:00:00Z"},
+				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old", UID: "uid-token-old"}, UserID: "user-c", SupersededAt: "2026-09-01T00:00:00Z"},
 			}},
-		"prod": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-out"},
+		"prod": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-out", UID: "uid-token-out"},
 			User: config.UserByID("user-a"), LoggedOutAt: "2026-09-04T12:00:00Z"},
 		"noref": {URL: "https://n.ex", Provenance: clierr.ProvenanceDerived},
 	},
 		PluginLogins: map[string]config.Server{
 			"exec-login-r.ex": {URL: "https://r.ex:8443", Provenance: clierr.ProvenanceExecLogin,
-				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, User: config.UserByID("user-a"), CredentialExpiresAt: "2026-10-01T00:00:00Z",
+				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live", UID: "uid-token-live"}, User: config.UserByID("user-a"), CredentialExpiresAt: "2026-10-01T00:00:00Z",
 				SupersededTokens: []config.SupersededToken{
-					{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-b"}, UserID: "user-b", ExpiresAt: "2026-09-20T00:00:00Z", SupersededAt: "2026-09-02T00:00:00Z"},
+					{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-b", UID: "uid-token-b"}, UserID: "user-b", ExpiresAt: "2026-09-20T00:00:00Z", SupersededAt: "2026-09-02T00:00:00Z"},
 					{Ref: clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "kubeconfig-u-x"}, UserID: "user-a", SupersededAt: "2026-09-03T00:00:00Z",
 						LastAttempt: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "503"}},
-					{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-nobody"}, SupersededAt: "2026-09-04T00:00:00Z"},
+					{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-nobody", UID: "uid-token-nobody"}, SupersededAt: "2026-09-04T00:00:00Z"},
 				}},
 		}}
 	cfg.SetPath(config.FilePath(dir))
@@ -447,7 +447,7 @@ func TestConfigInfoReportsTokenReuseAndCLIOwnedEntries(t *testing.T) {
 	assert.Contains(t, text, "profiles:\n  noref:\n")
 	assert.Contains(t, text, "    supersededTokens:\n      ext/token-b:\n        userId: user-b\n")
 	assert.Contains(t, text, "        state: differentOwner\n")
-	assert.Contains(t, text, "        recovery:\n          log in as user 'user-b' (the token's owner), then run:\n          rancher auth login 'recover-r.ex-8443' --url 'https://r.ex:8443'\n          rancher --profile 'recover-r.ex-8443' delete token ")
+	assert.Contains(t, text, "        recovery:\n          log in as user 'user-b' (the token's owner), then read it and preview its delete with:\n          rancher auth login 'recover-r.ex-8443' --url 'https://r.ex:8443'\n          rancher --profile 'recover-r.ex-8443' get token 'token-b' -o yaml\n          rancher --profile 'recover-r.ex-8443' delete token 'token-b' --dry-run\n          if the read's metadata.uid is ")
 	assert.Contains(t, text, "      v3/kubeconfig-u-x:\n        userId: user-a\n")
 	assert.Contains(t, text, "        recovery:\n          an administrator logged in to https://r.ex:8443 can delete it; run: rancher delete management-token 'kubeconfig-u-x' --apply --yes --allow-deprecated\n")
 	assert.Contains(t, text, "  prod:\n")
@@ -542,9 +542,9 @@ func TestConfigInfoShowsTheRecordedAuthConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{PluginLogins: map[string]config.Server{
 		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"), AuthConfig: "corp-ldap",
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}},
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live", UID: "uid-token-live"}},
 		"exec-login-r.ex-2": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"),
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live-2"}},
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live-2", UID: "uid-token-live-2"}},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

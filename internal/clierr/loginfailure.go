@@ -14,14 +14,54 @@ const (
 	TokenKindV3  TokenKind = "v3"  // management.cattle.io/v3 Token, the deprecated `management-token` kind
 )
 
-// TokenRef identifies one server-side token by resource name.
+// TokenRef identifies one server-side token by resource name. UID is the
+// metadata.uid of an ext token as the create response reported it; empty for a
+// v3 token and for a record an earlier version wrote. A name can be reused
+// after a token is deleted. The uid tells the recorded token from another
+// token of the same name.
 type TokenRef struct {
 	Kind TokenKind `json:"kind"`
 	Name string    `json:"name"`
+	UID  string    `json:"uid,omitempty"`
 }
+
+// TokenKey is a token's kind and name, the identity two records share
+// whether or not each has the uid.
+type TokenKey struct {
+	Kind TokenKind
+	Name string
+}
+
+// Key returns the kind and name of r, without the uid.
+func (r TokenRef) Key() TokenKey { return TokenKey{Kind: r.Kind, Name: r.Name} }
+
+// SameToken reports whether r and other have the same kind and name.
+func (r TokenRef) SameToken(other TokenRef) bool { return r.Key() == other.Key() }
 
 // String renders kind/name for messages.
 func (r TokenRef) String() string { return string(r.Kind) + "/" + r.Name }
+
+// TokenRead says what a read of a token by name showed, when the read
+// decides a delete that was refused or that the CLI did not send because the
+// token's uid was not recorded. It is never serialized.
+type TokenRead string
+
+const (
+	// TokenReadNone: no read was made.
+	TokenReadNone TokenRead = ""
+	// TokenReadGone: the server has no token of that name.
+	TokenReadGone TokenRead = "gone"
+	// TokenReadOtherUID: the token of that name has a different uid from the
+	// recorded one.
+	TokenReadOtherUID TokenRead = "otherUid"
+	// TokenReadSameUID: the token of that name has the recorded uid.
+	TokenReadSameUID TokenRead = "sameUid"
+	// TokenReadFailed: the read got no response that decides it.
+	TokenReadFailed TokenRead = "failed"
+	// TokenReadNoUID: no uid was recorded and the server has a token of that
+	// name or did not say it has none.
+	TokenReadNoUID TokenRead = "noUid"
+)
 
 // CreateOutcome classifies what a token create left on the server, as far
 // as the client can tell. A request that was not sent whole, and a response
@@ -80,6 +120,9 @@ type RevokeOutcome struct {
 	// bearer was sent and its result is unknown, by the responses ResultUnknown
 	// describes; never serialized.
 	LogoutUnknown bool `json:"-"`
+	// Read is what the read of the token by name showed, when the revoke
+	// made one; never serialized.
+	Read TokenRead `json:"-"`
 }
 
 // Provenance says who created a login credential and therefore who may

@@ -32,10 +32,10 @@ func TestLoginAndLogoutHintsPutDoubleDashBeforeADashedName(t *testing.T) {
 func TestRemedyTextsPutDoubleDashBeforeADashedName(t *testing.T) {
 	t.Parallel()
 	ref := clierr.TokenRef{Name: "-x"}
-	assert.Equal(t, "no server is recorded for token '-x'; delete it as its owner or an administrator, signed in to the server that issued it: "+
-		clierr.Rancher+" delete token --apply --yes -- '-x'", noServerText(ref, ""))
-	assert.Contains(t, recordServerText(ref, errors.New("bad"), ""), "delete it there as its owner or an administrator while signed in to that server: "+
-		clierr.Rancher+" delete token --apply --yes -- '-x'")
+	assert.Contains(t, noServerText(ref, "", ""), "no server is recorded for token '-x'; read it as its owner or an administrator, signed in to the server that issued it: "+
+		clierr.Rancher+" get token -o yaml -- '-x'; then preview its delete with: "+clierr.Rancher+" delete token --dry-run -- '-x'; ")
+	assert.Contains(t, recordServerText(ref, errors.New("bad"), "", ""), "read it there as its owner or an administrator while signed in to that server: "+
+		clierr.Rancher+" get token -o yaml -- '-x'; then preview its delete with: "+clierr.Rancher+" delete token --dry-run -- '-x'; ")
 	assert.Contains(t, EntryOrigin("-x").Text(ErrServerURLScheme), "<url> is the server's address; move the profile to it with: "+
 		clierr.RancherOwnProfile+" "+string(DeleteProfileWords)+" -- '-x'; then "+
 		clierr.RancherOwnProfile+" auth login --url <url> -- '-x'")

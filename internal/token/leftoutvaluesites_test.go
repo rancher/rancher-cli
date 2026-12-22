@@ -42,7 +42,7 @@ func assertLeftOutClause(t *testing.T, text string, present, absent []string) {
 func nextLoginDeletion(entry string, cert *tlstrust.Details) (*Deletion, *revocationItem) {
 	const url = "https://r.example.com"
 	cfg := withEntries(&config.Config{}, map[string]config.Server{entry: {URL: url, User: config.UserByID("u-abc12")}})
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc12"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 	it := &revocationItem{source: sourceCache, ref: ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12",
 		entry: entry, trust: entry, reason: reasonFailed, cert: cert}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}, items: []*revocationItem{it}}

@@ -3,6 +3,7 @@ package token
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -34,11 +35,22 @@ type revFixture struct {
 
 func newRevFixture(t *testing.T, opts testrancher.Options) *revFixture {
 	t.Helper()
+	return newRevFixtureBehind(t, opts, nil)
+}
+
+// newRevFixtureBehind is newRevFixture with the handler front, when it is not
+// nil, between the server and the facade.
+func newRevFixtureBehind(t *testing.T, opts testrancher.Options, front func(http.Handler) http.Handler) *revFixture {
+	t.Helper()
 	keyring.MockInit()
 	t.Setenv(config.EnvCredentialStore, "")
 	opts.Users = revocationUsers
 	f := testrancher.New(opts)
-	srv := httptest.NewServer(f)
+	var handler http.Handler = f
+	if front != nil {
+		handler = front(f)
+	}
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	x := &revFixture{t: t, f: f, srv: srv, url: srv.URL, dir: t.TempDir()}
 	x.store = config.NewFileStore(x.dir)

@@ -15,6 +15,9 @@ import (
 
 type TokenKind = clierr.TokenKind
 type TokenRef = clierr.TokenRef
+
+// TokenKey is a token's kind and name, without the uid.
+type TokenKey = clierr.TokenKey
 type CreateOutcome = clierr.CreateOutcome
 type RevokeOutcome = clierr.RevokeOutcome
 type RevokeResult = clierr.RevokeResult
@@ -54,13 +57,10 @@ func NewOperationMarker() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// descriptionProduct is the product name a token description starts with.
-const descriptionProduct = "cli.rancher.io"
-
 // TokenDescription renders the description every token this operation
 // creates carries.
 func TokenDescription(host, marker string) string {
-	return fmt.Sprintf("%s login @ %s [op:%s]", descriptionProduct, host, marker)
+	return fmt.Sprintf("%s [op:%s]", clierr.LoginDescription(host), marker)
 }
 
 var v3NameRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
@@ -205,7 +205,7 @@ func classifyCreate(resp *http.Response, body []byte, err error, sent bool, crea
 	}
 	switch {
 	case name != "":
-		r.Ref = &TokenRef{Kind: kind, Name: name}
+		r.Ref = &TokenRef{Kind: kind, Name: name, UID: extractUID(kind, probe)}
 		r.Outcome = CreateKnown
 		if usableBearer(kind, name, bearer) {
 			r.Bearer = bearer
@@ -346,6 +346,19 @@ func computedExpiry(createdTS, ttl int64) string {
 		return ""
 	}
 	return time.UnixMilli(createdTS + ttl).UTC().Format(time.RFC3339)
+}
+
+// extractUID reads metadata.uid of an ext Token response. A v3 response has no
+// uid the CLI records, and an absent or unreadable one reads as empty.
+func extractUID(kind TokenKind, probe map[string]json.RawMessage) string {
+	if kind != TokenKindExt {
+		return ""
+	}
+	var meta struct {
+		UID string `json:"uid"`
+	}
+	_ = json.Unmarshal(probe["metadata"], &meta)
+	return meta.UID
 }
 
 // extractIdentity reads the resource name, bearer, and expiry from the two

@@ -200,7 +200,7 @@ func TestConfigStatusAndListTokensShowOneServerAndKey(t *testing.T) {
 			require.NoError(t, cfg.Write())
 			loaded, err := config.Load(config.FilePath(dir))
 			require.NoError(t, err)
-			ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-kube"}
+			ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-kube", UID: "uid-token-kube"}
 			b := config.CacheBindingForSeedOf(config.CanonicalDir(dir), loaded, "kube", tc.server, "c-1", "", "").WithCreatedToken(ref, "u-1")
 			key := config.CacheKey("kube", tc.server, "c-1")
 			store := config.NewFileStore(dir)

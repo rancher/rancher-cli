@@ -499,7 +499,7 @@ func TestTheWarningNamesTheCodeAndAddsTheCATailForAnUnknownAuthorityOnly(t *test
 	})
 	t.Run("no certificate details", func(t *testing.T) {
 		d := &Deletion{cfg: &config.Config{}, view: &config.Config{}, removed: map[string]bool{}}
-		it := &revocationItem{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a"}, server: "https://r.example",
+		it := &revocationItem{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a", UID: "uid-token-a"}, server: "https://r.example",
 			reason: reasonFailed, errText: "x", tlsErr: clierr.New(clierr.CodeTLSTrust, "m")}
 		var w string
 		require.NotPanics(t, func() { w = d.manualWarning(it) })
@@ -622,7 +622,7 @@ func TestATLSErrorOfARevokeOutcomeIsNeverSerialized(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {
 		URL: "https://r.example",
-		SupersededTokens: []config.SupersededToken{{Ref: TokenRef{Kind: TokenKindExt, Name: "token-a"}, UserID: "u-1",
+		SupersededTokens: []config.SupersededToken{{Ref: TokenRef{Kind: TokenKindExt, Name: "token-a", UID: "uid-token-a"}, UserID: "u-1",
 			SupersededAt: "2026-10-01T00:00:00Z", LastAttempt: &out}},
 	}}}
 	cfg.SetPath(config.FilePath(dir))
@@ -643,7 +643,7 @@ func certificateFailureToken(t *testing.T) NotRevokedToken {
 	require.NotNil(t, ce)
 	details := ce.Details.(tlstrust.Details)
 	return NotRevokedToken{
-		Ref: &TokenRef{Kind: TokenKindExt, Name: "token-a"}, Source: sourceCache, Server: "https://r.example", Entry: "prod",
+		Ref: &TokenRef{Kind: TokenKindExt, Name: "token-a", UID: "uid-token-a"}, Source: sourceCache, Server: "https://r.example", Entry: "prod",
 		Reason: "failed", Code: clierr.CodeTLSTrust, Error: ce.Message, Certificate: &details, Retry: retryNextLogin,
 	}
 }
@@ -698,7 +698,7 @@ func TestAuthDeleteTokensFailureDetailsPrintTheCertificateFailure(t *testing.T) 
 func TestTheSignInFailureCarriesTheCertificateFacts(t *testing.T) {
 	si := clusterSignIn{Cluster: CreateResult{UserID: "u-1", ExpiresAt: "2026-10-12T12:00:00Z"}, Login: &clierr.TokenFate{Outcome: CreateKnown,
 		Ref: &TokenRef{Kind: TokenKindV3, Name: "t"}, Cleanup: &RevokeOutcome{Result: ResultRevoked}}}
-	fate := &clierr.TokenFate{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"},
+	fate := &clierr.TokenFate{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"},
 		Cleanup: &RevokeOutcome{Result: ResultRevoked}}
 
 	t.Run("a certificate failure", func(t *testing.T) {
@@ -782,7 +782,7 @@ func TestTheURLClauseNamesTheTrustEntryAndTheCAClauseTheRecordedEntry(t *testing
 		"prod": {URL: "https://r.example", User: config.UserByID("u-1")},
 	}}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}, clients: map[string]revokeClient{"prod": {}}}
-	it := &revocationItem{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a"}, server: config.CanonicalServerIdentity("https://r.example"),
+	it := &revocationItem{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a", UID: "uid-token-a"}, server: config.CanonicalServerIdentity("https://r.example"),
 		owner: "u-1", entry: "dev", trust: "prod", reason: reasonFailed}
 	require.Equal(t, retryNextLogin, d.retry(it))
 	r := d.revokeTLSRemedy(it)
@@ -901,7 +901,7 @@ func TestTheNextLoginWarningOfAnExecLoginEntryNamesItsRemoval(t *testing.T) {
 	const name = "exec-login-r.example.com"
 	cfg := &config.Config{PluginLogins: map[string]config.Server{name: {URL: "https://r.example.com", User: config.UserByID("u-1"), Provenance: clierr.ProvenanceExecLogin}}}
 	d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}, clients: map[string]revokeClient{name: {}}}
-	d.items = []*revocationItem{{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a"}, server: config.CanonicalServerIdentity("https://r.example.com"),
+	d.items = []*revocationItem{{source: sourceCache, ref: &TokenRef{Kind: TokenKindExt, Name: "token-a", UID: "uid-token-a"}, server: config.CanonicalServerIdentity("https://r.example.com"),
 		owner: "u-1", entry: name, trust: name, reason: reasonFailed, tlsErr: clierr.New(clierr.CodeTLSTrust, "m"),
 		cert: &tlstrust.Details{Kind: tlstrust.KindUnknownAuthority}}}
 	w := clierr.ExpandRemedies(nextLoginWarning(t, d, name), "")

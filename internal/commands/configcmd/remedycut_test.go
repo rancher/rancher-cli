@@ -26,22 +26,31 @@ type cutRow struct {
 	kept string
 }
 
+// tokenRecoveryLines is the commands and the sentence after them that
+// tokenRecovery gives for ext, which the json form carries in two fields.
+func tokenRecoveryLines(t *testing.T, server string, ext clierr.TokenRef) []string {
+	t.Helper()
+	commands, after := tokenRecovery("exec-login-r.example.test", server, server, "user-b", ext, "")
+	require.NotEmpty(t, after)
+	return append(commands, after)
+}
+
 // cutRows are the lines of the builders of token_records.go and
 // config_info.go that write a command.
 func cutRows(t *testing.T) map[string]cutRow {
 	t.Helper()
 	const server = "https://r.example.test"
-	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}
+	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old", UID: "uid-token-old"}
 	v3 := clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}
 	entry := config.Server{URL: server, Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"),
 		SupersededTokens: []config.SupersededToken{
 			{Ref: ext, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"},
 			{Ref: v3, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"},
 		}}
-	recovery, ok := recoveryField("exec-login-r.example.test", server, server, "user-b", ext).val.([]string)
+	recovery, ok := recoveryField("exec-login-r.example.test", server, server, "user-b", ext, "").val.([]string)
 	require.True(t, ok)
 	return map[string]cutRow{
-		"tokenRecovery":     {lines: tokenRecovery("exec-login-r.example.test", server, server, "user-b", ext)},
+		"tokenRecovery":     {lines: tokenRecoveryLines(t, server, ext)},
 		"administratorLine": {lines: []string{administratorLine(server, server, v3)}, kept: "an administrator logged in to"},
 		"recordLines":       {lines: markedLines(recordLines("exec-login-r.example.test", entry, "  ")), kept: "log in as user 'user-b' (the token's owner)"},
 		"recoveryField":     {lines: recovery, kept: "log in as user 'user-b' (the token's owner)"},
@@ -122,14 +131,16 @@ func TestEveryRecoveryBuilderOfConfigStatusHasACutRow(t *testing.T) {
 
 // TestEveryCommandOfTheConfigRecoveryTextsIsOneOfTheRecoveryCommands asserts
 // each line of the recovery builders that holds a command ends with a command
-// of the recovery sequence or the administrator's delete of internal/clierr,
+// of the recovery sequence, the logout the sentence after it ends with, or the
+// administrator's delete of internal/clierr,
 // whose commands the exec plugin parse test of internal/token runs through the
 // command tree.
 func TestEveryCommandOfTheConfigRecoveryTextsIsOneOfTheRecoveryCommands(t *testing.T) {
 	const server = "https://r.example.test"
-	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}
+	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old", UID: "uid-token-old"}
 	v3 := clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}
-	commands := append(clierr.RecoverySequence(server, ext).Lines(), clierr.Revoke(v3).String())
+	commands := append(clierr.RecoverySequence(server, ext).Lines(), clierr.Revoke(v3).String(),
+		clierr.NewCommand("auth logout").Arg(clierr.RecoveryEntryName(server)).String())
 	for name, row := range cutRows(t) {
 		if name == "pauseReasonText" {
 			continue

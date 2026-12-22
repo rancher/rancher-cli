@@ -83,8 +83,8 @@ func extRecoveryConfig(t *testing.T) string {
 	dir := t.TempDir()
 	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
 		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin,
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, User: config.UserByID("user-a"),
-			SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"}}},
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live", UID: "uid-token-live"}, User: config.UserByID("user-a"),
+			SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old", UID: "uid-token-old"}, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"}}},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

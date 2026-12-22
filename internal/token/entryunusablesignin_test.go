@@ -76,7 +76,7 @@ func TestACallThatLeavesAnEntryWithAnAtSignAfterTheHostOutStartsNoSignIn(t *test
 				if tc.usable {
 					setEntry(cfg, "y", config.Server{URL: srv.URL, Provenance: clierr.ProvenanceDerived, User: config.UserByID("u-abc12")})
 				}
-				ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12"}
+				ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 				setEntry(cfg, rawName, config.Server{URL: raw, Provenance: prov, User: config.UserByID("u-abc12"), TokenRef: &ref})
 				cfg.SetPath(config.FilePath(dir))
 				require.NoError(t, cfg.Write())

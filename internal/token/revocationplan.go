@@ -26,22 +26,26 @@ const (
 
 // Why a token is not revoked.
 const (
-	reasonFailed       = "failed"
-	reasonUnknown      = "unknown"
-	reasonUnconfirmed  = "unconfirmed"
-	reasonBudget       = "budget"
-	reasonCancelled    = "cancelled"
-	reasonNoBearer     = "noBearer"
-	reasonForbidden    = "forbidden"
-	reasonV3           = "v3"
-	reasonUnproven     = "unproven"
-	reasonNoEntry      = "noEntry"
-	reasonOtherServer  = "otherServer"
-	reasonNotDeleted   = "notDeleted"
-	reasonOtherOwner   = "otherOwner"
-	reasonUnknownOwner = "unknownOwner"
-	reasonNoCLIBearer  = "noCliBearer"
-	reasonUserSupplied = "userSupplied"
+	reasonFailed      = "failed"
+	reasonUnknown     = "unknown"
+	reasonUnconfirmed = "unconfirmed"
+	reasonBudget      = "budget"
+	reasonCancelled   = "cancelled"
+	reasonNoBearer    = "noBearer"
+	reasonNoUID       = "noUid"
+	// reasonUIDUnconfirmed is a delete the server refused, after which the
+	// read of the token by name failed.
+	reasonUIDUnconfirmed = "uidUnconfirmed"
+	reasonForbidden      = "forbidden"
+	reasonV3             = "v3"
+	reasonUnproven       = "unproven"
+	reasonNoEntry        = "noEntry"
+	reasonOtherServer    = "otherServer"
+	reasonNotDeleted     = "notDeleted"
+	reasonOtherOwner     = "otherOwner"
+	reasonUnknownOwner   = "unknownOwner"
+	reasonNoCLIBearer    = "noCliBearer"
+	reasonUserSupplied   = "userSupplied"
 )
 
 // What revokes a token that is not revoked now.
@@ -74,14 +78,22 @@ type NotRevokedToken struct {
 	Certificate *tlstrust.Details `json:"certificate,omitempty"`
 	Retry       string            `json:"retry"`
 	Recovery    []string          `json:"recovery,omitempty"`
+	// AfterRecovery is the sentence that follows the last command of Recovery
+	// for an ext token: when to run the delete that Recovery only previews, and
+	// the logout of the recovery profile. Omitted for a v3 token, for a token
+	// whose server cannot be used and when its commands cannot be printed.
+	AfterRecovery string `json:"afterRecovery,omitempty"`
 	// LoginAs is the user the first command of Recovery logs in as, the
 	// token's owner; omitted when the recovery needs no login.
 	LoginAs string `json:"loginAs,omitempty"`
 }
 
 // MapLiveTokens returns a copy of list with errorFn applied to each Error and
-// recoveryFn to each Recovery item; a nil function leaves its field as it is.
-// The copy has new slices: a list shared with another value is never
+// to each AfterRecovery, and recoveryFn to each Recovery item; a nil function
+// leaves its field as it is. When recoveryFn empties a Recovery item that was
+// not empty, the AfterRecovery of that token is emptied too: its words are
+// about the commands of the item, and the words alone would point at no
+// command. The copy has new slices: a list shared with another value is never
 // written into. An item a function empties stays as an empty string, which
 // keeps the shape of the list.
 func MapLiveTokens(list []NotRevokedToken, errorFn, recoveryFn func(string) string) []NotRevokedToken {
@@ -92,11 +104,15 @@ func MapLiveTokens(list []NotRevokedToken, errorFn, recoveryFn func(string) stri
 	for i, n := range list {
 		if errorFn != nil {
 			n.Error = errorFn(n.Error)
+			n.AfterRecovery = errorFn(n.AfterRecovery)
 		}
 		if recoveryFn != nil && n.Recovery != nil {
 			rec := make([]string, len(n.Recovery))
 			for j, c := range n.Recovery {
 				rec[j] = recoveryFn(c)
+				if rec[j] == "" && c != "" {
+					n.AfterRecovery = ""
+				}
 			}
 			n.Recovery = rec
 		}
@@ -278,6 +294,23 @@ type revocationItem struct {
 // reason unknown, and every other response is failed. A v3 token with its
 // own bearer is judged by the responses to both of its requests instead.
 func (it *revocationItem) judge(out RevokeOutcome) {
+	switch out.Read {
+	case clierr.TokenReadGone, clierr.TokenReadOtherUID:
+		// The name has no token, or belongs to another one: the recorded
+		// token is gone.
+		it.revoked = true
+		return
+	case clierr.TokenReadNoUID:
+		it.reason, it.errText = reasonNoUID, out.Error
+		return
+	case clierr.TokenReadSameUID:
+		it.reason, it.errText = reasonFailed, out.Error
+		it.noteCertificateFailure(out)
+		return
+	case clierr.TokenReadFailed:
+		it.reason, it.errText = reasonUIDUnconfirmed, out.Error
+		return
+	}
 	if it.self && it.ref != nil && it.ref.Kind == TokenKindV3 {
 		it.judgeV3(out)
 		return
@@ -602,7 +635,7 @@ func (d *Deletion) planEntry(name string, s config.Server) {
 	server := config.CanonicalServerIdentity(s.URL)
 	login := d.loginRead[name]
 	for _, rec := range s.SupersededTokens {
-		if s.TokenRef != nil && rec.Ref == *s.TokenRef {
+		if s.TokenRef != nil && rec.Ref.SameToken(*s.TokenRef) {
 			// The login row decides the token the entry names.
 			continue
 		}
@@ -698,7 +731,13 @@ func (d *Deletion) firstWrite(cfg *config.Config) (bool, error) {
 		if !ok {
 			continue
 		}
-		if slices.ContainsFunc(e.SupersededTokens, func(r config.SupersededToken) bool { return r.Ref == *it.ref }) {
+		if i := slices.IndexFunc(e.SupersededTokens, func(r config.SupersededToken) bool { return r.Ref.SameToken(*it.ref) }); i >= 0 {
+			// The record stays and keeps the uid the other copy of the token has.
+			if e.SupersededTokens[i].Ref.UID == "" && it.ref.UID != "" {
+				e.SupersededTokens[i].Ref.UID = it.ref.UID
+				cfg.SetEntry(it.entry, e)
+				changed = true
+			}
 			continue
 		}
 		e.SupersededTokens = append(e.SupersededTokens, config.SupersededToken{Ref: *it.ref, UserID: it.owner, ExpiresAt: it.expiresAt,
@@ -764,9 +803,9 @@ func (d *Deletion) Report() RevocationReport {
 			rep.Revoked = append(rep.Revoked, RevokedToken{Ref: *it.ref, Source: it.source, Server: d.shownServer(it)})
 			continue
 		}
-		recovery, loginAs := d.recovery(it)
+		recovery, loginAs, after := d.recovery(it)
 		n := NotRevokedToken{Ref: it.ref, Source: it.source, Server: d.shownServer(it),
-			Entry: d.reportedEntry(it), Reason: it.reason, Error: it.errText, Retry: d.retry(it), Recovery: recovery, LoginAs: loginAs}
+			Entry: d.reportedEntry(it), Reason: it.reason, Error: it.errText, Retry: d.retry(it), Recovery: recovery, AfterRecovery: after, LoginAs: loginAs}
 		if it.tlsErr != nil {
 			n.Code, n.Error, n.Certificate = clierr.CodeTLSTrust, d.tlsMessage(it), it.cert
 		}
@@ -873,8 +912,13 @@ func (d *Deletion) retry(it *revocationItem) string {
 		// No later login deletes a v3 token.
 		return retryManual
 	}
+	if it.ref != nil && it.ref.Kind == TokenKindExt && it.ref.UID == "" {
+		// A login deletes a token with another token's bearer only by its
+		// uid, and no login sends anything for a record that has none.
+		return retryManual
+	}
 	switch it.reason {
-	case reasonUnproven, reasonForbidden, reasonNotDeleted, reasonV3, reasonNoEntry, reasonOtherServer, reasonOtherOwner, reasonUnknownOwner:
+	case reasonUnproven, reasonNoUID, reasonForbidden, reasonNotDeleted, reasonV3, reasonNoEntry, reasonOtherServer, reasonOtherOwner, reasonUnknownOwner:
 		return retryManual
 	}
 	if it.entry == "" || d.removed[it.entry] {
@@ -895,31 +939,32 @@ func (d *Deletion) retry(it *revocationItem) string {
 
 // recovery is a manual token's way out: the reason's remedy, the
 // administrator's delete for a v3 token, or the sequence that logs in as
-// its owner and deletes it. loginAs is the user the sequence logs in as,
-// empty for every other way out.
-func (d *Deletion) recovery(it *revocationItem) (commands []string, loginAs string) {
+// its owner, reads the token and previews its delete. loginAs is the user the
+// sequence logs in as, empty for every other way out. after is the sentence
+// that follows the sequence, empty for every other way out.
+func (d *Deletion) recovery(it *revocationItem) (commands []string, loginAs, after string) {
 	if d.retry(it) != retryManual {
-		return nil, ""
+		return nil, "", ""
 	}
 	switch {
 	case it.reason == reasonNotDeleted && hasCommand(d.req.Rerun):
 		if rerun := d.req.Rerun.Field(); rerun != "" {
-			return []string{rerun}, ""
+			return []string{rerun}, "", ""
 		}
-		return nil, ""
+		return nil, "", ""
 	case it.reason == reasonUnproven || it.ref == nil:
-		return []string{clierr.NewCommand("get tokens").Field()}, ""
+		return []string{clierr.NewCommand("get tokens").Field()}, "", ""
 	case it.ref.Kind == TokenKindV3:
-		return []string{clierr.Revoke(*it.ref).Field()}, ""
+		return []string{clierr.Revoke(*it.ref).Field()}, "", ""
 	}
 	advice := d.advise(it)
 	switch {
 	case advice.Text != "":
-		return nil, ""
+		return nil, "", ""
 	case !advice.Sequence.OK():
-		return advice.Sequence.Field(), ""
+		return advice.Sequence.Field(), "", advice.After()
 	}
-	return advice.Sequence.Field(), advice.LoginAs
+	return advice.Sequence.Field(), advice.LoginAs, advice.After()
 }
 
 // site is where the item is reported: the entry it is recorded on, that
@@ -962,7 +1007,9 @@ func (d *Deletion) shownServer(it *revocationItem) string {
 // advise is what config.AdviseRecord says about the server of a manual
 // token: where it is reported and the token's server.
 func (d *Deletion) advise(it *revocationItem) config.RecordAdvice {
-	return config.AdviseRecord(d.site(it), cmp.Or(it.recorded, it.server), it.owner, *it.ref)
+	site := d.site(it)
+	site.ExpiresAt = it.expiresAt
+	return config.AdviseRecord(site, cmp.Or(it.recorded, it.server), it.owner, *it.ref)
 }
 
 // serverCATail says how a login connects to a server whose certificate a
@@ -1045,7 +1092,7 @@ func (d *Deletion) manualWarning(it *revocationItem) string {
 			// where it lives. The advice already says so for a record of a server
 			// that cannot be used.
 			if !strings.Contains(advice.Text, config.TokenStaysClause) {
-				text += "; " + config.TokenStaysText(*it.ref, it.owner)
+				text += "; " + config.TokenStaysText(*it.ref, it.owner, it.expiresAt)
 			}
 		}
 		return clierr.NoteOnce(text)
@@ -1055,11 +1102,11 @@ func (d *Deletion) manualWarning(it *revocationItem) string {
 		who = "user " + clierr.ShellQuote(clierr.IDText(advice.LoginAs))
 	}
 	if !advice.Sequence.OK() {
-		return clierr.Text(fmt.Sprintf("the %s%s%s; revoke it as %s", what, verb, why, who),
-			clierr.Lead(" with: "), advice.Sequence)
+		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("the %s%s%s; read it and preview its delete as %s", what, verb, why, who),
+			clierr.Lead(" with: "), advice.Sequence) + "; " + advice.After())
 	}
-	text := clierr.Text(fmt.Sprintf("the %s%s%s; the sequence %s; revoke it as %s", what, verb, why, clierr.RecoverySequenceAssumption, who),
-		clierr.Lead(" with: "), advice.Sequence)
+	text := clierr.Text(fmt.Sprintf("the %s%s%s; the sequence %s; read it and preview its delete as %s", what, verb, why, clierr.RecoverySequenceAssumption, who),
+		clierr.Lead(" with: "), advice.Sequence, "; "+advice.After())
 	switch {
 	case it.reason == reasonNoEntry:
 		// No entry names the server, so the login in the sequence has no CA

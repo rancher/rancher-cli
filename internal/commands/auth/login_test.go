@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -2085,9 +2086,9 @@ func TestLoginReadOnlyHelperRecoveryMatrix(t *testing.T) {
 			login := strings.Index(joined, "rancher auth login "+clierr.ShellQuote("prod"))
 			require.GreaterOrEqual(t, login, 0)
 			for _, r := range residual {
-				_, revoke := recoveryCommands(*r.Ref)
+				revoke := keptTokenCommand(*r.Ref)
 				at := strings.Index(joined, revoke)
-				require.GreaterOrEqual(t, at, 0, "a known name gets its exact revoke command in the prose: %s", revoke)
+				require.GreaterOrEqual(t, at, 0, "a known name gets its exact command in the prose: %s", revoke)
 				assert.Less(t, login, at, "re-login is ordered before the delete")
 				if r.Ref.Kind == clierr.TokenKindV3 {
 					assert.Contains(t, revoke, "--allow-deprecated")
@@ -2191,9 +2192,10 @@ func TestLoginSuccessWithFailedExtSessionCleanupNamesTheTokenKind(t *testing.T) 
 	require.Len(t, residual, 1)
 	assert.Equal(t, clierr.TokenKindExt, residual[0].Ref.Kind)
 	joined := strings.Join(res.Warnings, "\n")
-	_, revoke := recoveryCommands(*residual[0].Ref)
+	revoke := keptTokenCommand(*residual[0].Ref)
 	assert.Contains(t, joined, revoke)
-	assert.Contains(t, revoke, "rancher delete token ")
+	assert.Contains(t, revoke, "rancher get token ")
+	assert.Contains(t, joined, clierr.PreviewRevoke(*residual[0].Ref).String())
 	assert.NotContains(t, joined, "management-token")
 }
 
@@ -2696,14 +2698,18 @@ func checkLoginFailureGolden(t *testing.T, path string, got []byte, ignore ...st
 	}
 	want, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assertJSONEqualIgnoring(t, want, got, ignore...)
+	assertJSONEqualIgnoring(t, loginFailureVolatile.ReplaceAll(want, []byte("<per-run>")), loginFailureVolatile.ReplaceAll(got, []byte("<per-run>")), ignore...)
 }
 
+// loginFailureVolatile matches a timestamp or an operation marker, the two
+// values of a recovery text that differ from run to run.
+var loginFailureVolatile = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z|\[op:[0-9a-f]+\]`)
+
 // TestLoginFailureEnvelopeGoldens asserts the JSON an agent parses for the
-// three failure shapes. The per-run names, timestamps, marker, and the
-// recovery text built from them are dropped; every other field is
-// contractual. Not parallel: the combined case mutates
-// trustCommitConfigWriteHookForTest.
+// three failure shapes. The per-run names, timestamps and marker fields are
+// dropped, and the times and the operation marker inside the recovery text
+// are replaced by a placeholder; every other field is contractual. Not
+// parallel: the combined case mutates trustCommitConfigWriteHookForTest.
 func TestLoginFailureEnvelopeGoldens(t *testing.T) {
 	ignore := []string{
 		"data.error.details.sessionToken.createdAt",
@@ -2711,7 +2717,6 @@ func TestLoginFailureEnvelopeGoldens(t *testing.T) {
 		"data.error.details.operationMarker",
 		"data.error.details.sessionToken.ref.name",
 		"data.error.details.derivedToken.ref.name",
-		"data.error.details.recovery",
 	}
 	t.Run("unknown derived token", func(t *testing.T) {
 		f := testrancher.New(testrancher.Options{DropDerivedCreateResponse: true})
@@ -3384,6 +3389,16 @@ func seedBothStores(t *testing.T, dir string, cfg *config.Config, entry, url str
 // Revoke builds them.
 func recoveryCommands(ref clierr.TokenRef) (list, revoke string) {
 	return clierr.Revoke(clierr.TokenRef{Kind: ref.Kind}).Field(), clierr.Revoke(ref).String()
+}
+
+// keptTokenCommand is the command a text gives first for a token that is
+// left: the read of an ext token, which comes before any delete, and the
+// administrator's delete of a v3 token.
+func keptTokenCommand(ref clierr.TokenRef) string {
+	if ref.Kind == clierr.TokenKindExt {
+		return clierr.CheckToken(ref).String()
+	}
+	return clierr.Revoke(ref).String()
 }
 
 // TestLoginKeepsTheRefusalOfAConfigFileOfAnotherVersion asserts that a login

@@ -36,7 +36,7 @@ func authMessageRows(t *testing.T, authConfig string) []messageRow {
 	plugin := config.Server{URL: url, CA: "/etc/rancher/ca.pem", Provenance: clierr.ProvenanceExecLogin}
 	user := config.Server{URL: url}
 	cfg := &config.Config{DefaultProfile: "prod", Profiles: map[string]config.Server{"prod": user}, PluginLogins: map[string]config.Server{"exec-login-r.example.com": plugin}}
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	created := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: ref, UserID: "u-other", AuthConfig: "openldap"}
 	fresh := &freshToken{create: created, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultRevoked} }}
 	u := userCheck{userID: "u-abc12", authConfig: authConfig, clusterID: "c-1", serverID: url, caSource: "/etc/rancher/ca.pem"}

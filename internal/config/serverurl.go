@@ -109,19 +109,25 @@ func (o ServerURLOrigin) Refusal(reason error) *clierr.Error {
 // that server cannot be used and is not an entry's current URL: the token
 // stays on the server that issued it, and the delete runs there, as the
 // token's owner (owner, when known) or an administrator.
-func recordServerText(ref clierr.TokenRef, reason error, owner string) string {
-	return clierr.NoteOnce("the server recorded for token " + clierr.ShellQuote(clierr.IDText(ref.Name)) + " cannot be used: " + reason.Error() + "; " + TokenStaysText(ref, owner))
+func recordServerText(ref clierr.TokenRef, reason error, owner, expiresAt string) string {
+	return clierr.NoteOnce("the server recorded for token " + clierr.ShellQuote(clierr.IDText(ref.Name)) + " cannot be used: " + reason.Error() + "; " + TokenStaysText(ref, owner, expiresAt))
 }
 
 // TokenStaysClause begins TokenStaysText.
 const TokenStaysClause = "the token stays on the server that issued it"
 
 // TokenStaysText says that a token stays on the server that issued it and how
-// to delete it there, as the token's owner (owner, when known) or an
-// administrator.
-func TokenStaysText(ref clierr.TokenRef, owner string) string {
-	return clierr.Text(TokenStaysClause+"; delete it there as "+recordPerson(owner)+" while signed in to that server",
-		clierr.Lead(": "), clierr.Revoke(ref))
+// to read it there and preview its delete, as the token's owner (owner, when
+// known) or an administrator: an ext token is read and its delete previewed,
+// and the text says when to run the delete; a v3 token has the administrator's
+// delete.
+// expiresAt is the recorded expiry of the token, empty when none is recorded.
+func TokenStaysText(ref clierr.TokenRef, owner, expiresAt string) string {
+	if ref.Kind == clierr.TokenKindV3 {
+		return clierr.Text(TokenStaysClause+"; delete it there as "+recordPerson(owner)+" while signed in to that server",
+			clierr.Lead(": "), clierr.Revoke(ref))
+	}
+	return clierr.ReadAndPreviewText(TokenStaysClause+"; read it there as "+recordPerson(owner)+" while signed in to that server", clierr.ReadColon, ref, expiresAt, "")
 }
 
 // misreadIdentity is the identity stored for a server read from a URL that
@@ -177,20 +183,47 @@ type RecordAdvice struct {
 	// Sequence.
 	LoginAs string
 	Text    string
+
+	// entry is the recovery profile of Sequence, and facts the recorded values
+	// of its token; both are set with Sequence.
+	entry string
+	facts clierr.TokenFacts
+}
+
+// After is the sentence that follows the last command of Sequence for an ext
+// token: when to run the delete the sequence only previews, and the logout of
+// the recovery profile. A sequence left out has the words to compare before a
+// delete instead. It is empty when the advice is a Text, for a v3 token, whose
+// remedy is the administrator's delete, and when no sequence is set.
+func (a RecordAdvice) After() string {
+	switch {
+	case a.Text != "" || a.entry == "" || a.facts.Ref.Kind == clierr.TokenKindV3:
+		return ""
+	case !a.Sequence.OK():
+		return a.facts.Compare()
+	}
+	return a.facts.AfterRecovery(a.entry)
 }
 
 // noServerText is the text for a token record that names no server: no
-// command can reach the server, and the token stays on it. The delete runs as
-// the token's owner (owner, when known) or an administrator.
-func noServerText(ref clierr.TokenRef, owner string) string {
-	return clierr.Text("no server is recorded for token "+clierr.ShellQuote(clierr.IDText(ref.Name))+
-		"; delete it as "+recordPerson(owner)+", signed in to the server that issued it",
-		clierr.Lead(": "), clierr.Revoke(ref))
+// command can reach the server, and the token stays on it. The read and the
+// preview run as the token's owner (owner, when known) or an administrator.
+func noServerText(ref clierr.TokenRef, owner, expiresAt string) string {
+	if ref.Kind == clierr.TokenKindV3 {
+		return clierr.Text("no server is recorded for token "+clierr.ShellQuote(clierr.IDText(ref.Name))+
+			"; delete it as "+recordPerson(owner)+", signed in to the server that issued it",
+			clierr.Lead(": "), clierr.Revoke(ref))
+	}
+	return clierr.ReadAndPreviewText("no server is recorded for token "+clierr.ShellQuote(clierr.IDText(ref.Name))+
+		"; read it as "+recordPerson(owner)+", signed in to the server that issued it", clierr.ReadColon, ref, expiresAt, "")
 }
 
 // RecordSite says where a token record is reported: on which entry, and
 // whether that entry still exists.
 type RecordSite struct {
+	// ExpiresAt is the recorded expiry of the token the record is for, empty
+	// when none is recorded; the text of a token with no recorded uid uses it.
+	ExpiresAt string
 	// Entry is the name of the stored entry the record is reported on; empty
 	// when none is reported for it (the record was dropped, or has no entry).
 	Entry string
@@ -326,7 +359,7 @@ func RecordServerIdentity(site RecordSite, recorded, identity string) string {
 func AdviseRecord(site RecordSite, recordServer, userID string, ref clierr.TokenRef) RecordAdvice {
 	owner := userID
 	if recordServer == "" {
-		return RecordAdvice{Text: noServerText(ref, owner)}
+		return RecordAdvice{Text: noServerText(ref, owner, site.ExpiresAt)}
 	}
 	id := CanonicalServerIdentity(recordServer)
 	atEntry := site.EntryURL != "" && id == CanonicalServerIdentity(site.EntryURL)
@@ -338,25 +371,26 @@ func AdviseRecord(site RecordSite, recordServer, userID string, ref clierr.Token
 		if site.Entry != "" {
 			return RecordAdvice{Text: EntryOrigin(site.Entry).Text(entryProblem)}
 		}
-		return RecordAdvice{Text: recordServerText(ref, entryProblem, owner)}
+		return RecordAdvice{Text: recordServerText(ref, entryProblem, owner, site.ExpiresAt)}
 	}
 	if err := identityProblem(id); err != nil {
 		if entryProblem != nil {
 			err = entryProblem
 		}
-		return RecordAdvice{Text: recordServerText(ref, err, owner)}
+		return RecordAdvice{Text: recordServerText(ref, err, owner, site.ExpiresAt)}
 	}
 	if err := misreadRecordServer(site, recordServer, id, false); err != nil {
-		return RecordAdvice{Text: recordServerText(ref, err, owner)}
+		return RecordAdvice{Text: recordServerText(ref, err, owner, site.ExpiresAt)}
 	}
 	if (holdsUserinfo(recordServer) || (atEntry && holdsUserinfo(site.EntryURL))) && !IsSupportedScheme(id) {
 		reason := ErrServerURLScheme
 		if entryProblem != nil {
 			reason = entryProblem
 		}
-		return RecordAdvice{Text: recordServerText(ref, reason, owner)}
+		return RecordAdvice{Text: recordServerText(ref, reason, owner, site.ExpiresAt)}
 	}
-	return RecordAdvice{Sequence: clierr.RecoverySequence(id, ref).On(DisplayServerURL(id)), LoginAs: owner}
+	return RecordAdvice{Sequence: clierr.RecoverySequence(id, ref).On(DisplayServerURL(id)), LoginAs: owner,
+		entry: clierr.RecoveryEntryName(id), facts: clierr.TokenFacts{Ref: ref, ExpiresAt: site.ExpiresAt}}
 }
 
 // stripURLUserinfo is steps 1 to 3 of the identity of a URL that does not

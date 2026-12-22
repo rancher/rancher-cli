@@ -209,14 +209,10 @@ func AcquireLoginCredential(ctx context.Context, client *http.Client, req LoginR
 		return LoginCredential{}, st.finishAcquireError(err)
 	}
 	st.sOwned = false
-	// A v3 S is deleted with its own bearer, which logout requires and which
-	// is still valid here; an ext S is deleted with the derived token's.
-	sBearer := dr.Bearer
-	if s.Ref.Kind == TokenKindV3 {
-		sBearer = s.Bearer
-	}
+	// S is deleted with its own bearer, which is still valid here: logout
+	// requires it for a v3 token, and it needs no uid for an ext one.
 	c, cancel := cleanupContext(ctx)
-	sClean := revokeToken(c, client, st.base, *s.Ref, sBearer)
+	sClean := revokeToken(c, client, st.base, *s.Ref, s.Bearer)
 	cancel()
 	return LoginCredential{Token: dr.Bearer, ExpiresAt: dr.ExpiresAt, Provenance: ProvenanceDerived, Marker: marker,
 		UserID: dr.UserID, AuthConfig: dr.AuthConfig, LoginName: dr.LoginName,

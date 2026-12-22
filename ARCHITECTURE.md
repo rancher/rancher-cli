@@ -1130,6 +1130,43 @@ is the provenance of the profile or kubectl login, a `tokenRef` the CLI recorded
 for a revoke with a stored login, the owner both records name. A token with no such proof
 is reported as `unproven` and never sent.
 
+**A token the CLI deletes with another token's bearer is bound by its uid.** The CLI records the
+`metadata.uid` of each ext token it creates in `TokenRef.UID`, beside the kind and name. The uid is
+written wherever the ref is: `config.yaml`, `token-cache.yaml`, `tokens-not-in-use.yaml`, the credential
+report and the result envelopes. Two records are the same token when their kind and name match
+(`TokenRef.SameToken`, and `TokenKey` for a map), whether or not each has the uid, and a write that keeps
+one of two matching records keeps the uid. `revokeToken` is the one sender of the delete. With the token's
+own bearer it sends no body (a v3 token goes through the logout first). With another bearer it sends
+`DeleteOptions` with `preconditions.uid` (`uidDeleteBody`), and the server refuses it when the name now
+belongs to another token; with no recorded uid it sends nothing, and the outcome is `notAttempted`. The rule
+is inside `revokeToken`: a caller added later cannot skip it, and `TestEveryTokenRevokeCallHasABearerRow` fails
+for a call that has no row with its bearer. An ext session token is deleted with its own bearer.
+
+The deletes of recorded tokens (`RevokeRecorded`: the retirement of superseded records at a login, `auth
+logout`, `auth logout --all`, `auth delete-profile` and the retry of a cache record with the stored login)
+read the token by name (`readToken`, a GET with the bearer the delete would use) where a delete cannot
+decide what became of the token. An ext record with no uid is read and never deleted: a 404 removes it, and any other response
+keeps it with the reason `noUid` and the retry `manual`, with no `lastAttempt`. After the server refuses
+a delete that carries a uid with a status, the read decides: a 404 or a token with a different uid removes the
+record, the same uid keeps it as `failed`, and a read that fails keeps it as `uidUnconfirmed`, which the
+next login tries again. A delete that got no status is not read, and its result stays `failed` or
+`unknown`. The CLI reads neither the 500 text of Rancher v2.14 to v2.15.3 nor the 409 text of later
+versions; it reads the token. The test Rancher (`internal/testrancher`) refuses a uid that differs from the
+token's, responds to a read of another user's token with 404, and records a token delete that comes from the
+CLI, is not a dry run, has another token's bearer and carries neither a uid nor a resourceVersion;
+`FailOnWritesWithoutFieldManager` fails the test binary that has such a record.
+
+The remedy of a kept ext token never has a delete command to paste. `clierr.RecoverySequence` gives the login, the read of
+the token by name (`clierr.CheckToken`) and the preview of its delete (`clierr.PreviewRevoke`), the last two run with
+`--profile` set to the profile the login creates. The sentence after the commands (`clierr.TokenFacts.AfterRecovery`)
+says in words when to run the delete with the gate flags the preview lists: only when the read shows the recorded
+`uid`, or, for a record with no `uid`, its description and expiry. It ends with the logout of that profile. The sentence is
+the `afterRecovery` field of a logout row, a config status record and `currentToken`; `MapLiveTokens` empties it
+with the recovery items when the config directory cannot be printed. A text that has no login command
+(`clierr.ReadAndPreviewText`) has the read, the preview and the sentence without the logout. The administrator's delete
+of a v3 token stays a single command, and `TestEveryClierrRevokeUseIsAV3SiteOrAnAdministratorsDelete` lists every
+production use of `clierr.Revoke`.
+
 **Exec-credential cache.** `auth get-token` caches short-lived bearer tokens as records
 (`{Name, Server, Cluster, Token, Expiry}` plus the binding above) keyed
 `<name>@<serverHost>/<cluster>` in `token-cache.yaml` (0600), separate from login tokens
@@ -1938,6 +1975,31 @@ token and Vault requests, and a source scan that allows a call of
 `DeleteWithUID` only in `planWithUID`, and of `planWithUID` only in
 `planWith`.
 
+**A recorded token is deleted with another token's bearer only with its uid.**
+The CLI keeps records of the tokens it created: the login token of a
+profile, the superseded tokens of earlier logins and the cluster tokens of
+the exec plugin's cache. Kubernetes keeps no record of deleted names, and a
+generated token name is only `token-` and five random characters. A new
+token can then get the name of a recorded token, for example after a
+restore, a rollback or an administrator's delete. The CLI therefore records
+the uid of each ext token it creates (`TokenRef.UID`, from `metadata.uid` of
+the create response). `revokeToken` sends a delete with the token's own
+bearer with no body: only the recorded token has that secret. A delete with
+another token's bearer carries the uid as a precondition, and the server
+refuses it when the name now belongs to another token. With another token's
+bearer, `revokeToken` sends no request for a record with no uid or for a v3
+token. An ext token with no recorded uid is read by name instead. A 404
+removes the record, and any other result keeps it with the reason `noUid`.
+After a uid-bound delete gets a status other than 2xx or 404, the CLI reads
+the token by name. A 404 or another uid removes the record, and the same uid
+keeps it as `failed`. A failed read keeps it as `uidUnconfirmed`. A delete
+that got no status is not read. The remedy of a kept ext token has no delete
+to paste. It lists a login, `get token -o yaml` and `delete token
+--dry-run`. A sentence after them says when to run the delete and to log out
+of the login's profile afterwards. The config version does not change. A
+build from before this change reads the same config version, ignores the uid
+and does not write it back. A record that build writes has no uid.
+
 **A command that reads an object before it writes names the missing `get`.**
 `patch` and the dedicated commands that read the object they change (the
 commands that change a provisioning cluster, the `oidc-client` secret commands,
@@ -2369,7 +2431,9 @@ plugin then moves it to `tokens-not-in-use.yaml` under its `kept-token:` key
 with a reason and prints one notice that names the command that revokes it.
 It does not delete such a record before its token expires; the one exception
 is a record another config directory wrote, which it deletes with a notice
-that names the commands that revoke its token. No lookup serves a record
+that gives the commands that revoke its token, or, for an ext token that
+no directory can revoke, the commands that read it by name and preview its
+delete and the sentence that says when to run the delete. No lookup serves a record
 under a `kept-token:` key. Only `fileStore.writeCacheFiles` writes the two
 files, under the token-cache lock and with `tokens-not-in-use.yaml` first, so
 a failed second write leaves the token in both files, never in neither.

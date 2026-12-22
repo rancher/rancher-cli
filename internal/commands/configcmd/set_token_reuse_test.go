@@ -62,12 +62,12 @@ func TestSetTokenReuseOffListsDormantPluginLogins(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	cfg := &config.Config{TokenReuse: true, Profiles: map[string]config.Server{
-		"prod": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-user"}},
+		"prod": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-user", UID: "uid-token-user"}},
 	},
 		PluginLogins: map[string]config.Server{
 			"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin,
-				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}, User: config.UserByID("user-a"), CredentialExpiresAt: "2026-10-01T00:00:00Z",
-				SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"}}},
+				TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live", UID: "uid-token-live"}, User: config.UserByID("user-a"), CredentialExpiresAt: "2026-10-01T00:00:00Z",
+				SupersededTokens: []config.SupersededToken{{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old", UID: "uid-token-old"}, UserID: "user-b", SupersededAt: "2026-09-01T00:00:00Z"}}},
 		}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -82,7 +82,11 @@ func TestSetTokenReuseOffListsDormantPluginLogins(t *testing.T) {
 	require.Len(t, recs, 1)
 	assert.Equal(t, "differentOwner", recs[0]["state"])
 	seq := recs[0]["recovery"].([]string)
-	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-old' --apply --yes", clierr.RemedyOpenersToWord(seq[1]), "the delete names the recovery entry for its one run")
+	assert.Equal(t, "rancher --profile 'recover-r.ex' get token 'token-old' -o yaml", clierr.RemedyOpenersToWord(seq[1]), "the read runs with the recovery profile")
+	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-old' --dry-run", clierr.RemedyOpenersToWord(seq[2]), "the preview runs with the recovery profile")
+	after, ok := recs[0]["afterRecovery"].(string)
+	require.True(t, ok)
+	assert.Contains(t, clierr.RemedyOpenersToWord(after), "run the same delete without --dry-run, with the gate flags its preview lists and --profile 'recover-r.ex'; whether or not you run it, log out of that profile afterwards with: rancher auth logout 'recover-r.ex'")
 	text := res.Text
 	expanded := clierr.ExpandRemedies(text, "")
 	assert.Contains(t, expanded, "remove it with: rancher auth delete-profile 'exec-login-r.ex'", "the one command that removes the kubectl login")
@@ -112,9 +116,9 @@ func TestTheTokenRecordsShowTheRecordedAuthConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
 		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"), AuthConfig: "corp-ldap",
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live"}},
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live", UID: "uid-token-live"}},
 		"exec-login-r.ex-2": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"),
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live-2"}},
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-live-2", UID: "uid-token-live-2"}},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())

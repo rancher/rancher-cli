@@ -2977,7 +2977,7 @@ func TestStoredTokenForServerReadsOnlyThePluginLoginForACallThatNamesNone(t *tes
 	t.Parallel()
 	dir := t.TempDir()
 	store := config.NewFileStore(dir)
-	plugin := config.Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "p"}}
+	plugin := config.Server{URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "p", UID: "uid-p"}}
 	user := config.Server{URL: "https://r.ex"}
 	cfg := &config.Config{Profiles: map[string]config.Server{"zz-user": user}, PluginLogins: map[string]config.Server{"exec-login-r.ex": plugin}, DefaultProfile: "exec-login-r.ex", TokenReuse: true}
 	require.NoError(t, store.SetToken(config.ServerRef{Name: "exec-login-r.ex", URL: "https://r.ex"}, "ext/p:s"))

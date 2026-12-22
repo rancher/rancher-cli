@@ -89,7 +89,7 @@ func TestTheWarningOfATokenWithNoServerDoesNotSayItStaysOnTheServer(t *testing.T
 	require.NotEmpty(t, about, "the token is in a warning: %s", stdout)
 	for _, w := range about {
 		assert.Contains(t, w, "no server is recorded for token 'token-nos01'")
-		assert.Contains(t, w, "delete token 'token-nos01' --apply --yes")
+		assert.Contains(t, w, "delete token 'token-nos01' --dry-run")
 		assert.NotContains(t, w, "the token stays on the server that issued it", w)
 	}
 }

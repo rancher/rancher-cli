@@ -294,6 +294,17 @@ type Options struct {
 	// fieldManager query parameter; without it such a request is recorded
 	// and fails the test package at exit (FailOnWritesWithoutFieldManager).
 	WritesWithoutFieldManager string
+	// TokenDeletesWithoutUID, when non-empty, is the reason this Facade may
+	// receive a token DELETE from the CLI with another token's bearer and
+	// neither a uid nor a resourceVersion precondition; without it such a
+	// request is recorded and fails the test package at exit
+	// (FailOnWritesWithoutFieldManager).
+	TokenDeletesWithoutUID string
+	// UIDMismatchAnswers500 makes the test Rancher respond with 500
+	// InternalError, with the text of Rancher v2.14 to v2.15.3, to a token
+	// DELETE whose uid precondition differs from the token's; otherwise the
+	// response is a 409 conflict.
+	UIDMismatchAnswers500 bool
 	// ClusterVisibility says which management Clusters a bearer sees on the
 	// steve clusters collection; a bearer it does not know is answered 401.
 	// nil leaves the collection unserved (404).
@@ -506,6 +517,10 @@ type Facade struct {
 	opts   Options
 	idp    *idpStub
 	admins map[string]bool
+	// unbound lists the token deletes of the CLI that carried no precondition
+	// with another token's bearer; the package-level list unless a test gives
+	// the Facade its own.
+	unbound *unboundDeletes
 
 	mu                sync.Mutex
 	counter           int
@@ -748,7 +763,7 @@ func New(opts Options) *Facade {
 		admins[id] = true
 	}
 	admins[SeedOwner] = true
-	f := &Facade{opts: opts, admins: admins, tokens: map[string]*record{}, authTokens: map[string]authDeposit{}}
+	f := &Facade{opts: opts, admins: admins, tokens: map[string]*record{}, authTokens: map[string]authDeposit{}, unbound: packageUnboundDeletes}
 	if opts.EnableIdP {
 		f.idp = newIdPStub(opts.IdPPendingPolls)
 	}
@@ -1633,6 +1648,12 @@ func (f *Facade) handleNamedGet(w http.ResponseWriter, r *http.Request, name str
 		f.fallthroughTo(w, r)
 		return
 	}
+	if owner, _ := f.BearerOwner(bearerFromHeader(r)); rec.userID != "" && owner != rec.userID && !f.admins[owner] {
+		// A token of another user is not visible to a bearer that is not an
+		// administrator's, as for a delete.
+		writeStatus(w, http.StatusNotFound, "NotFound", fmt.Sprintf("tokens.ext.cattle.io %q not found", name))
+		return
+	}
 	writeJSON(w, http.StatusOK, f.storedExtTokenBody(rec, r, false))
 }
 
@@ -1666,6 +1687,7 @@ func (f *Facade) handleDelete(w http.ResponseWriter, r *http.Request, kind, name
 		uid = *opts.Preconditions.UID
 	}
 	dryRun := slices.Contains(opts.DryRun, "All")
+	f.recordUnboundTokenDelete(r, kind, name, dryRun, precondition, uid)
 
 	f.mu.Lock()
 	f.deletes = append(f.deletes, DeleteRecord{
@@ -1748,6 +1770,14 @@ func (f *Facade) handleDelete(w http.ResponseWriter, r *http.Request, kind, name
 		// body and the fake sends none. Rancher v2.15 answers 500
 		// InternalError.
 		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	if uid != "" && uid != rec.uid {
+		if f.opts.UIDMismatchAnswers500 {
+			writeStatus(w, http.StatusInternalServerError, "InternalError", fmt.Sprintf("failed to delete token %s: Operation cannot be fulfilled on secrets %q: Precondition failed: UID in precondition: %s, UID in object meta: %s", name, name, uid, rec.uid))
+			return
+		}
+		writeStatus(w, http.StatusConflict, "Conflict", "the object has been modified; please apply your changes to the latest version and try again")
 		return
 	}
 	if dryRun {
@@ -2791,6 +2821,27 @@ func (f *Facade) newToken(clusterName string, ttlMs int64) *record {
 	}
 	f.tokens[rec.name] = rec
 	return rec
+}
+
+// ReplaceToken removes the token with the given name and creates another
+// token of the same owner under the same name, with a new uid and a new
+// bearer, as a server does when a name is reused after a delete. It returns
+// the new bearer, which authenticates; the old one no longer does.
+func (f *Facade) ReplaceToken(name string) (bearer string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old, ok := f.tokens[name]
+	if !ok {
+		return ""
+	}
+	f.counter++
+	n := f.counter
+	replacement := *old
+	replacement.uid = fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+	replacement.secret = fmt.Sprintf("fac-secret-%d", n)
+	replacement.resourceVersion = "1"
+	f.tokens[name] = &replacement
+	return replacement.bearer()
 }
 
 // maxLifetimeMs is a century in milliseconds: a ttl longer than this is a

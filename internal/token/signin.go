@@ -301,7 +301,7 @@ func signInLeftover(f clierr.TokenFate, userID, marker string) string {
 		if f.ExpiresAt != "" {
 			expires = "; or it expires at " + f.ExpiresAt
 		}
-		return clierr.Text(who+" can delete it from a directory signed in as "+as, clierr.Lead("; run: "), clierr.Revoke(*f.Ref), expires)
+		return clierr.ReadAndPreviewText(who+" can read it from a directory signed in as "+as, clierr.ReadRun, *f.Ref, f.ExpiresAt, "") + expires
 	case find != "":
 		var lists []string
 		if f.Kind != clierr.TokenKindV3 {

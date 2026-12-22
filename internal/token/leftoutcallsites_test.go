@@ -20,7 +20,7 @@ import (
 func TestLeftOutRecoverySequenceKeepsNeitherTheAssumptionNorTheCATail(t *testing.T) {
 	t.Parallel()
 	const server = "https://o'b.example"
-	ref := TokenRef{Kind: TokenKindExt, Name: "token-abc12"}
+	ref := TokenRef{Kind: TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 	cfg := &config.Config{Profiles: map[string]config.Server{}}
 	assertLeftOut := func(t *testing.T, text string) {
 		t.Helper()

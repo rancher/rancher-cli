@@ -388,6 +388,25 @@ func Revoke(ref TokenRef) Command {
 	return c
 }
 
+// CheckToken is the read of an ext token by name, as YAML, with the command
+// that lists tokens for when the read is left out. It is the first step of a
+// remedy, before any delete of a token that the CLI cannot show is the one it
+// recorded: the read shows the token's metadata.uid, which the record has.
+func CheckToken(ref TokenRef) Command {
+	c := NewCommand("get token").Arg(ref.Name).FlagText(" -o yaml")
+	c.list = NewCommand("get tokens").text()
+	return c
+}
+
+// PreviewRevoke is the preview of the delete of an ext token by name: the
+// delete command with --dry-run and no gate flag, with the list command of
+// tokens for when it is left out. It sends no delete.
+func PreviewRevoke(ref TokenRef) Command {
+	c := NewCommand("delete token").Arg(ref.Name).Flag("--dry-run")
+	c.list = NewCommand("get tokens").text()
+	return c
+}
+
 // RevokeKubeconfig is the delete of a Kubeconfig, with the command that
 // lists them.
 func RevokeKubeconfig(name string) Command {

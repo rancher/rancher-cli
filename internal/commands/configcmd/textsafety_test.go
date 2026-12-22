@@ -149,6 +149,10 @@ func TestConfigStatusKeepsStoredTokenValuesOnTheirLines(t *testing.T) {
 			"CacheWritesPaused": "printed by a separate section that reads the paused entries",
 			"SupersededTokens[].LastAttempt.Ref.Kind": "the record's own reference is printed instead",
 			"SupersededTokens[].LastAttempt.Ref.Name": "the record's own reference is printed instead",
+			"SupersededTokens[].LastAttempt.Ref.UID":  "the record's own reference is printed instead",
+			"SupersededTokens[].LastAttempt.Read":     "never stored or printed",
+			"TokenRef.UID":                            "carried in the structured output, never printed in the text",
+			"SupersededTokens[].Ref.UID":              "carried in the structured output, never printed in the text",
 			"SupersededTokens[].LastAttempt.TLSError": "carried in the structured error, never printed here",
 		},
 		setByHand: map[string]string{
@@ -235,6 +239,9 @@ func TestTokenRecordLinesKeepStoredTokenValuesOnTheirLines(t *testing.T) {
 			"ExpiresAt":            "the record header does not print it",
 			"LastAttempt.Ref.Kind": "the record's own reference is printed instead",
 			"LastAttempt.Ref.Name": "the record's own reference is printed instead",
+			"LastAttempt.Ref.UID":  "the record's own reference is printed instead",
+			"LastAttempt.Read":     "never stored or printed",
+			"Ref.UID":              "carried in the structured output, never printed in the text",
 			"LastAttempt.TLSError": "carried in the structured error, never printed here",
 		},
 		setByHand: map[string]string{

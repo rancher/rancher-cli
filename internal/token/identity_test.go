@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -220,14 +221,14 @@ func TestClassifyCreateExtVersionWithoutTokenKindIsNotKnown(t *testing.T) {
 // and the classifier: known, ext kind, usable ext bearer.
 func TestClassifyCreateKubeconfigLoginExtShape(t *testing.T) {
 	t.Parallel()
-	body := []byte(`{"apiVersion":"ext.cattle.io/v1","kind":"Token","metadata":{"name":"fac-token-1","resourceVersion":"1"},"status":{"bearerToken":"ext/fac-token-1:fac-secret-1","expiresAt":"2030-01-01T00:00:00Z"}}`)
+	body := []byte(`{"apiVersion":"ext.cattle.io/v1","kind":"Token","metadata":{"name":"fac-token-1","uid":"uid-fac-token-1","resourceVersion":"1"},"status":{"bearerToken":"ext/fac-token-1:fac-secret-1","expiresAt":"2030-01-01T00:00:00Z"}}`)
 	kind, ok := LoginResponseShape(body)
 	require.True(t, ok)
 	r := classifyCreate(&http.Response{StatusCode: 201}, body, nil, true, "t", false, kind)
 	assert.Equal(t, clierr.CreateKnown, r.Outcome)
 	assert.Equal(t, TokenKindExt, r.Kind)
 	require.NotNil(t, r.Ref)
-	assert.Equal(t, TokenRef{Kind: TokenKindExt, Name: "fac-token-1"}, *r.Ref)
+	assert.Equal(t, TokenRef{Kind: TokenKindExt, Name: "fac-token-1", UID: "uid-fac-token-1"}, *r.Ref)
 	assert.Equal(t, "ext/fac-token-1:fac-secret-1", r.Bearer)
 }
 
@@ -409,4 +410,16 @@ func TestComputedExpiry(t *testing.T) {
 func TestHostLoginDescriptionNamesTheProduct(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "cli.rancher.io login @ "+hostname(), hostLoginDescription())
+}
+
+// TestTheWordsOfARemedyMatchTheDescriptionOfEveryTokenALoginCreates asserts
+// that the description a remedy tells the reader to look for is the one a
+// login writes: the text of hostLoginDescription alone, or followed by a space
+// and the operation marker in brackets.
+func TestTheWordsOfARemedyMatchTheDescriptionOfEveryTokenALoginCreates(t *testing.T) {
+	t.Parallel()
+	words := clierr.TokenFacts{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-a"}}.AfterRead("")
+	base := hostLoginDescription()
+	assert.Contains(t, words, "spec.description is '"+base+"' or starts with '"+base+" ['")
+	assert.True(t, strings.HasPrefix(TokenDescription(hostname(), "0123456789ab"), base+" ["))
 }

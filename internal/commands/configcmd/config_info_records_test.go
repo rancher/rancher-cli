@@ -24,7 +24,7 @@ import (
 func TestConfigStatusListsWhatALogoutLeaves(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvCredentialStore, "")
-	rec := config.SupersededToken{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-left"}, UserID: "user-a",
+	rec := config.SupersededToken{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-left", UID: "uid-token-left"}, UserID: "user-a",
 		SupersededAt: "2026-10-06T00:00:00Z", Server: "https://r.ex"}
 	cfg := &config.Config{Profiles: map[string]config.Server{
 		"logged-out": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-a"),
@@ -33,7 +33,7 @@ func TestConfigStatusListsWhatALogoutLeaves(t *testing.T) {
 		"saml-in":          {URL: "https://s.ex", Provenance: clierr.ProvenanceLegacySession},
 		"saml-out":         {URL: "https://s.ex", Provenance: clierr.ProvenanceLegacySession, LoggedOutAt: "2026-10-06T00:00:00Z"},
 		"earlier-logout": {URL: "https://r.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-a"),
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-kept"}, LoggedOutAt: "2026-09-01T00:00:00Z"},
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-kept", UID: "uid-token-kept"}, LoggedOutAt: "2026-09-01T00:00:00Z"},
 	}}
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
@@ -69,10 +69,10 @@ func TestConfigStatusShowsARecordOfAnotherServer(t *testing.T) {
 	t.Setenv(config.EnvCredentialStore, "")
 	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod": {URL: "https://new.ex", Provenance: clierr.ProvenanceDerived, User: config.UserByID("user-a"),
-			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-now"},
+			TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-now", UID: "uid-token-now"},
 			SupersededTokens: []config.SupersededToken{
-				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z", Server: "https://old.ex"},
-				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-no-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z"},
+				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old-server", UID: "uid-token-old-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z", Server: "https://old.ex"},
+				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-no-server", UID: "uid-token-no-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z"},
 			}},
 	}}
 	cfg.SetPath(config.FilePath(dir))
@@ -118,7 +118,7 @@ func TestSetTokenReuseOffGivesARecordOfAnotherServerItsServer(t *testing.T) {
 	cfg := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
 		"exec-login-r.ex": {URL: "https://r.ex", Provenance: clierr.ProvenanceExecLogin, User: config.UserByID("user-a"), LoggedOutAt: "2026-10-06T00:00:00Z",
 			SupersededTokens: []config.SupersededToken{
-				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z", Server: "https://old.ex"},
+				{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old-server", UID: "uid-token-old-server"}, UserID: "user-a", SupersededAt: "2026-10-06T00:00:00Z", Server: "https://old.ex"},
 			}},
 	}}
 	cfg.SetPath(config.FilePath(dir))

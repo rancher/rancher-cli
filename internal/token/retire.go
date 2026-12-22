@@ -62,7 +62,7 @@ func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, s
 	if cred.Provenance == ProvenanceUserSupplied {
 		for _, rec := range recs {
 			rep.Kept = append(rep.Kept, rec)
-			if advice := config.AdviseRecord(config.RecordSite{}, cmp.Or(rec.Server, serverURL), rec.UserID, rec.Ref); advice.Text != "" && rec.Ref.Kind != TokenKindV3 {
+			if advice := config.AdviseRecord(config.RecordSite{ExpiresAt: rec.ExpiresAt}, cmp.Or(rec.Server, serverURL), rec.UserID, rec.Ref); advice.Text != "" && rec.Ref.Kind != TokenKindV3 {
 				// No login retires a token whose server cannot be used, so
 				// the wait for a login is not said next to it.
 				rep.Warnings = append(rep.Warnings, unusableServerKept(rec, advice.Text, ""))
@@ -77,7 +77,7 @@ func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, s
 	defer cancel()
 	deadline, _ := budget.Deadline()
 
-	stamps := map[TokenRef]clierr.RevokeOutcome{}
+	stamps := map[TokenKey]clierr.RevokeOutcome{}
 	var expired []TokenRef
 	now := time.Now()
 	for _, rec := range recs {
@@ -117,18 +117,33 @@ func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, s
 			rep.Warnings = append(rep.Warnings, keptWarning(rec, serverURL, "not attempted: the retirement budget was exhausted"))
 			continue
 		}
-		out := cred.RevokeCreated(budget, rec.Ref)
-		switch out.Result {
-		case ResultRevoked, ResultAlreadyGone:
+		out := cred.RevokeRecorded(budget, rec.Ref)
+		switch {
+		case out.Read == clierr.TokenReadNoUID:
+			// Nothing was sent for the token. There is no attempt to stamp.
+			why := "its uid was not recorded, and the server did not say that it has no token of that name; logging in again does not delete it"
+			if out.Error != "" {
+				why += " (" + shownRevokeError(out.Error) + ")"
+			}
+			rep.Kept = append(rep.Kept, rec)
+			rep.Warnings = append(rep.Warnings, keptWarning(rec, serverURL, why))
+		case out.Result == ResultRevoked || out.Result == ResultAlreadyGone:
 			rep.Retired = append(rep.Retired, rec.Ref)
+			if out.Read != clierr.TokenReadNone {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("the superseded token %s is gone: %s; its record was removed", rec.Ref.String(), goneWhy(out.Read)))
+			}
 		default:
 			rep.Failed = append(rep.Failed, rec.Ref)
-			stamps[rec.Ref] = lastAttemptOf(out.Result, out.Error)
+			stamps[rec.Ref.Key()] = lastAttemptOf(out.Result, out.Error)
 			why := "it could not be revoked"
 			if out.Result == ResultUnknown {
 				why = "the result of its revoke is unknown"
 			}
-			rep.Warnings = append(rep.Warnings, keptWarning(rec, serverURL, why+" ("+shownRevokeError(out.Error)+")"))
+			why += " (" + shownRevokeError(out.Error) + ")"
+			if out.Read != clierr.TokenReadNone {
+				why += "; the next login tries again"
+			}
+			rep.Warnings = append(rep.Warnings, keptWarning(rec, serverURL, why))
 		}
 	}
 	if len(rep.Retired) == 0 && len(stamps) == 0 && len(expired) == 0 {
@@ -137,13 +152,13 @@ func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, s
 	if err := config.UpdateServerEntry(ctx, reading, dir, entry, func(s *config.Server) bool {
 		changed := false
 		for i := range s.SupersededTokens {
-			if st, ok := stamps[s.SupersededTokens[i].Ref]; ok {
+			if st, ok := stamps[s.SupersededTokens[i].Ref.Key()]; ok {
 				s.SupersededTokens[i].LastAttempt = &st
 				changed = true
 			}
 		}
 		kept := slices.DeleteFunc(s.SupersededTokens, func(r config.SupersededToken) bool {
-			return slices.Contains(rep.Retired, r.Ref) || slices.Contains(expired, r.Ref)
+			return slices.ContainsFunc(rep.Retired, r.Ref.SameToken) || slices.ContainsFunc(expired, r.Ref.SameToken)
 		})
 		changed = changed || len(kept) != len(s.SupersededTokens)
 		s.SupersededTokens = kept
@@ -156,6 +171,14 @@ func RetireSuperseded(ctx context.Context, reading config.Reading, dir, entry, s
 			clierr.Lead("; they are listed by: "), clierr.NewCommand(config.StatusWords)))
 	}
 	return rep
+}
+
+// goneWhy says why a read of a token by name shows the recorded token gone.
+func goneWhy(read clierr.TokenRead) string {
+	if read == clierr.TokenReadOtherUID {
+		return "the token of that name now has a different uid"
+	}
+	return "the server has no token of that name"
 }
 
 // v3Remedy says how a v3 token the CLI cannot delete ends: an
@@ -180,15 +203,17 @@ func v3AdminDelete(subject string, ref TokenRef, expiresAt string) string {
 	return clierr.Text(subject+expiry+"; an administrator can delete it sooner", clierr.Lead(" with: "), clierr.Revoke(ref))
 }
 
-// keptWarning names one unretired token, why, and what revokes it: the
-// sequence that logs in as its owner (its owner or an administrator when the
-// owner is not known), or for a v3 token the administrator's delete.
+// keptWarning reports one unretired token, why, and what to do about it: for an
+// ext token the sequence that logs in as its owner (its owner or an
+// administrator when the owner is not known), reads the token and previews its
+// delete, then the sentence that says when to run the delete; for a v3 token
+// the administrator's delete.
 func keptWarning(rec config.SupersededToken, serverURL, why string) string {
 	if rec.Ref.Kind == TokenKindV3 {
 		// No login of the owner deletes a v3 token for a standard user.
 		return fmt.Sprintf("the superseded token %s was not retired: %s; %s", rec.Ref.String(), why, v3AdminRemedy(rec.Ref, rec.ExpiresAt))
 	}
-	advice := config.AdviseRecord(config.RecordSite{}, serverURL, rec.UserID, rec.Ref)
+	advice := config.AdviseRecord(config.RecordSite{ExpiresAt: rec.ExpiresAt}, serverURL, rec.UserID, rec.Ref)
 	if advice.Text != "" {
 		return unusableServerKept(rec, advice.Text, why)
 	}
@@ -197,11 +222,11 @@ func keptWarning(rec config.SupersededToken, serverURL, why string) string {
 		who = "user " + clierr.ShellQuote(clierr.IDText(advice.LoginAs))
 	}
 	if !advice.Sequence.OK() {
-		return clierr.Text(fmt.Sprintf("the superseded token %s was not retired: %s; revoke it as %s", rec.Ref.String(), why, who),
-			clierr.Lead(" with: "), advice.Sequence)
+		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("the superseded token %s was not retired: %s; read it and preview its delete as %s", rec.Ref.String(), why, who),
+			clierr.Lead(" with: "), advice.Sequence) + "; " + advice.After())
 	}
-	return clierr.Text(fmt.Sprintf("the superseded token %s was not retired: %s; the sequence %s; revoke it as %s",
-		rec.Ref.String(), why, clierr.RecoverySequenceAssumption, who), clierr.Lead(" with: "), advice.Sequence)
+	return clierr.Text(fmt.Sprintf("the superseded token %s was not retired: %s; the sequence %s; read it and preview its delete as %s",
+		rec.Ref.String(), why, clierr.RecoverySequenceAssumption, who), clierr.Lead(" with: "), advice.Sequence, "; "+advice.After())
 }
 
 // unusableServerKept is the warning for a superseded token whose server

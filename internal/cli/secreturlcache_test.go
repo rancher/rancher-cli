@@ -384,7 +384,7 @@ func TestAMaskedCacheRecordOfAUsableEntryKeepsItsRevokeDecisionAndStoredServer(t
 	dir := os.Getenv(config.EnvConfigDir)
 	writeSecretStored(t, dir, secretStored{name: "y", url: "{url}", stubCA: true, token: true}, fill)
 	seedCacheRecords(t, dir, map[string]string{"w": srv.URL + "/pq@x"}, []cacheRecordSeed{
-		{name: "y", server: srv.URL, ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-cch05"}}})
+		{name: "y", server: srv.URL, ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-cch05", UID: "uid-token-cch05"}}})
 
 	stdout, stderr, code := runWithStdin(t, []string{"-o", "json", "auth", "delete-token", "y"}, "")
 	require.Zero(t, code, "stdout: %s stderr: %s", stdout, stderr)

@@ -476,7 +476,8 @@ server URL with different users. Kubectl logins are stored apart, under
   reported it at login and `null` when no login name is recorded (a v3
   token, `--no-verify`, a server that reported none, or a kubectl login); `credential` is `{source, helper, provenance, authConfig, tokenRef,
   expiresAt}` with every key present, `source` one of `stored`, `helper`
-  and `none` (a logged-out profile is `none`, under a helper too).
+  and `none` (a logged-out profile is `none`, under a helper too). `tokenRef`
+  is `{kind, name, uid}`, with `uid` omitted when none is recorded.
   `defaultProfile` is the file's value, the empty string for none; a
   default that names no profile is a warning. To check a profile against
   its server, run `rancher auth status <name>`.
@@ -5276,7 +5277,8 @@ the whole `user` is `null` under `RANCHER_CLI_TOKEN` and when the profile
 records none), `credential` (always present: `{source, helper, provenance,
 authConfig, tokenRef, expiresAt}`, with `source` one of `stored`, `helper`,
 `none` and `RANCHER_CLI_TOKEN`, `helper` the credential helper under a helper
-store, and the record's values `null` under `RANCHER_CLI_TOKEN`),
+store, and the record's values `null` under `RANCHER_CLI_TOKEN`; `tokenRef` is
+`{kind, name, uid}`, with `uid` omitted when none is recorded),
 `rancherVersion`/`supported` (the version-floor check above),
 `identity` (the caller's `userID`, from a create-verb identity probe against
 `ext.cattle.io`), `token` (the effective token's
@@ -5386,7 +5388,7 @@ reports the outcome in the error's `details`:
   empty when a value in the command cannot be printed so that every supported
   shell reads it as written; the message says so.
   Each superseded token in `prior.supersededTokens` carries `server`, the
-  canonical URL of the server it lives on.
+  canonical URL of the server it lives on, and `uid` when it has one.
 - `operationMarker`: the tokens a password or device-code sign-in creates
   carry `[op:<marker>]` in their description, so a leftover can be found
   by listing the collection its `kind` names and revoked with the
@@ -5449,7 +5451,7 @@ created and recorded:
 - a cached cluster token whose cache record carries `tokenRef`, revoked with
   the token itself as bearer;
 - a superseded token of the same server and the same owner, revoked with the
-  stored login;
+  stored login, and the delete carries the token's `uid` as a precondition;
 - the login token itself, last, with itself;
 - an unscoped v3 token - a cache token with no cluster, cached by the legacy
   `rancher token` command - and a v3 login token, through Rancher's logout
@@ -5464,6 +5466,21 @@ The CLI cannot delete a cluster-scoped v3 token (Rancher refuses it on every
 request that names no cluster) or a superseded v3 record whose bearer it does
 not store (a standard user cannot delete a v3 token with another token's
 bearer). Both are reported with reason `v3`.
+
+A delete of an ext token with another token's bearer (a superseded record, or
+a cache record whose own bearer the server refused, deleted with the stored
+login) carries the token's `uid` as a precondition, in a body of
+`{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"<uid>"},"propagationPolicy":"Background"}`
+with `Content-Type: application/json`. The server refuses the delete when the name
+now belongs to another token. A delete with the token's own bearer has no body.
+No token is deleted with another token's bearer when its `uid` is not
+recorded (a record an earlier version wrote, and every v3 token). The CLI reads
+an ext record with no `uid` by name instead: a 404 removes the record, and any
+other response keeps it with reason `noUid`. After the server refuses a delete
+that carries a `uid` with a status other than 2xx or 404, the CLI reads the
+token by name: a 404 or a token with a different `uid` removes the record as
+revoked, the same `uid` keeps it with reason `failed`, and a read that fails
+keeps it with reason `uidUnconfirmed`. A delete that got no status is not read.
 
 These commands revoke only tokens the CLI created and recorded. The tokens in
 a kubeconfig from `rancher create kubeconfig` are not in `rancher auth
@@ -5508,17 +5525,27 @@ rerun deletes the copy once that step can succeed.
 The data of each command gains two lists, `[]` when empty, never null:
 
 - `revoked`: `{ref, source, server}` for each token the server confirmed
-  deleted (200 or 204, or 404 to another token of the same owner).
-  `source` is `cache`, `superseded` or `login`.
+  deleted (200 or 204, or 404 to another token of the same owner, or a read by
+  name that shows the name has no token or a token with a different `uid`).
+  `source` is `cache`, `superseded` or `login`. `ref` is `{kind, name, uid}`;
+  `uid` is the `metadata.uid` of an ext token and is omitted for a v3 token
+  and for a record an earlier version wrote.
 - `notRevoked`: `{ref?, source, server, entry?, reason, code?, error?,
-  certificate?, retry, recovery?, loginAs?}` for each token that may still be
+  certificate?, retry, recovery?, afterRecovery?, loginAs?}` for each token that may still be
   live. `entry` is the profile or kubectl login the token is recorded on, `error` the response or
   transport error behind `failed` or `unknown`, `recovery` a command sequence; for a v3
   token it is the administrator's delete alone. When a value in the sequence
   or the delete cannot be printed so that every supported shell reads it as
-  written, `recovery` holds only the command that lists the tokens (`rancher get
+  written, `recovery` has only the command that lists the tokens (`rancher get
   tokens`, or `rancher get management-tokens` for a v3 token), to run against
-  `server`, and `loginAs` is omitted. `loginAs` is the user the
+  `server`, and `loginAs` is omitted. `afterRecovery` is the sentence after the
+  last command of `recovery` for an ext token: when to run the delete that
+  `recovery` only previews, and the logout of the profile that the first command
+  of `recovery` creates. It is
+  omitted for a v3 token, for a token whose server cannot be used and when
+  `recovery` is omitted; when `recovery` has only the command that lists the
+  tokens, it says to compare the token's `metadata.uid` with the recorded one
+  before any delete. `loginAs` is the user the
   first command of `recovery` logs in as, the token's owner; it is omitted
   when the recovery needs no login or the token's owner is unknown. `loginAs`
   holds the owner's id exactly as recorded; a text that names the id writes any
@@ -5534,7 +5561,10 @@ The data of each command gains two lists, `[]` when empty, never null:
   `recovery` item of `auth
   delete-profile` has the sentence that says so,
   and each `recovery` item of the details of a failed `auth logout` or `auth
-  delete-token` is an empty string, so the list keeps its length.
+  delete-token` is an empty string, so the list keeps its length, and
+  `afterRecovery` is omitted. In the result of `auth delete-profile`,
+  `afterRecovery` has the sentence without its last clause, the one with the
+  logout command, followed by the sentence that says so.
 
 The text output lists one line per token under `tokens on <server>:`, for
 example `revoked ext/abc (cluster token, c-1)` or `not revoked ext/def
@@ -5559,6 +5589,8 @@ them as an escape; no character is removed.
 | `budget` | the 10 s budget ran out before this token |
 | `cancelled` | a Ctrl-C or termination signal |
 | `noBearer` | no readable bearer matches the token's `ref` |
+| `noUid` | an ext token whose `uid` was not recorded: the CLI never deletes it with another token's bearer, and the read by name did not show that the server has no token of that name; no delete is sent |
+| `uidUnconfirmed` | the server refused the delete that carries the token's `uid`, and the read of the token by name failed |
 | `v3` | a cluster-scoped v3 token, or a v3 record without its bearer: the CLI cannot delete it; an administrator can run `rancher delete management-token <name> --apply --yes --allow-deprecated`, or it expires |
 | `unproven` | no `tokenRef`: nothing proves the CLI created it; find it with `rancher get tokens` |
 | `noEntry` | no profile or kubectl login is at the token's server; nothing is sent |
@@ -5572,8 +5604,8 @@ them as an escape; no character is removed.
 
 | `retry` | Meaning |
 |---|---|
-| `nextLogin` | the next login the CLI creates for the profile or kubectl login that `entry` names revokes it: for a profile, `rancher auth login <name>` without a pasted token; for a kubectl login, the exec plugin's sign-in. Given only when the token's owner equals the `tokenUserId` of that profile or kubectl login (both known) and the token's server is the current server of that profile or kubectl login; never for a v3 token |
-| `manual` | run `recovery`, or the reason's remedy; for a v3 token, an administrator's delete |
+| `nextLogin` | the next login the CLI creates for the profile or kubectl login in `entry` revokes it: for a profile, `rancher auth login <name>` without a pasted token; for a kubectl login, the exec plugin's sign-in. Given only when the token's owner equals the `tokenUserId` of that profile or kubectl login (both known) and the token's server is the current server of that profile or kubectl login; never for a v3 token and never for an ext token with no recorded `uid`. A token with reason `uidUnconfirmed` has it: the next login sends the delete again |
+| `manual` | run `recovery`, or the reason's remedy; for a v3 token, an administrator's delete; for an ext token with no recorded `uid` (reason `noUid`), logging in again does not delete it |
 | `none` | a pasted token |
 
 A command warns once per `manual` token, and once per profile or kubectl
@@ -5614,7 +5646,8 @@ each token; one left on the removed profile or kubectl login is `manual`, with
 its `recovery`.
 
 `rancher auth list-tokens` has a `TOKEN` column: the kind and name from the
-record's `tokenRef`, or `-`. In JSON a record adds `tokenRef` (`{kind, name}`),
+record's `tokenRef`, or `-`. In JSON a record adds `tokenRef` (`{kind, name, uid}`,
+`uid` omitted for a v3 token and for a record an earlier version wrote),
 `tokenUserId` and `tokenAuthConfig` when present. The exec plugin records them
 only for a token it created in the same call, never for the stored login it
 hands out as is on a Rancher without `ext.cattle.io` tokens. A token name or
@@ -5634,8 +5667,9 @@ stderr: `the cached kubectl credential <name> for <server> (cluster
 <cluster>) is not in use (<message>); its token <kind/name> may still work;
 revoke it with: rancher auth delete-token '<key>'`. A record another config
 directory wrote (a copied or moved directory) is removed instead, with a
-notice that names that directory and the commands that revoke its token
-with that directory or, when it no longer exists, on the server. A record with no
+notice that gives that directory and the commands that revoke its token
+with that directory or, when it no longer exists, the commands that read an ext
+token by name and preview its delete on the server. A record with no
 `tokenRef`, or that has expired, is removed. A record whose
 directory is this directory under another path (a symlink, a Windows directory link (NTFS junction), a
 drive letter of another case) is still served. Each kubectl call then looks that
@@ -5669,11 +5703,15 @@ tokens of the unreadable file are not revoked.
 A superseded record carries `server`, the canonical URL of the server the
 token lives on. `rancher config status` shows it, gives a record whose server
 the profile or kubectl login no longer names the state `otherServer`, and
-prints its recovery against that server. The retirement pass, at the next
+prints its recovery against that server. A superseded ext record with no recorded
+`uid` has the state `noUid` there, checked after `otherServer` and before the
+owner states; `ref.uid` is in its JSON when recorded. The retirement pass, at the next
 `rancher auth login` or the exec plugin's sign-in, skips records of another server, leaves v3 records
 unattempted (the CLI cannot delete them without their bearer), drops records
 whose `expiresAt` passed more than an hour ago, and attempts nothing under a
-pasted login.
+pasted login. It reads a record with no recorded `uid` by name and never deletes
+it: a 404 removes the record, and any other response keeps it with one warning and
+no `lastAttempt`.
 
 ## Auth configs (`--auth-provider`)
 
@@ -6115,9 +6153,34 @@ that names the file. `rancher auth list-tokens` also lists the records of
 `pluginLogins` every kubectl login whose CLI-created tokens are still live on
 a server: its provenance, the token's owner and expiry, and, for each
 profile or kubectl login that has CLI-created tokens, for its current token
-and for each superseded record it still names, a three-command recovery
-sequence that logs in to a new profile, revokes the token by name with
-`--profile` naming that profile, and logs out again.
+and for each superseded record it still names, a recovery sequence of three
+commands for an ext token: it logs in to a new profile, reads the token by
+name (`rancher get token <name> -o yaml`) and previews its delete (`rancher
+delete token <name> --dry-run`), both with `--profile` set to that profile.
+No command has `--apply`. The sentence
+after the commands says when to run the delete: if the read's `metadata.uid`
+is the recorded `uid` and the preview's `resourceVersion` equals the read's
+`metadata.resourceVersion`, run the same delete without `--dry-run`, with the
+gate flags the preview lists and `--profile` set to that profile; whether or
+not you run it, log out that profile afterwards with `rancher auth logout <profile>`, because the
+login created a token of its own. For a record with no recorded `uid`, or a
+`uid` that cannot be printed so that every supported shell reads it as written,
+the condition is that the read's `spec.description` is `cli.rancher.io login @
+<host>`, with the name of this machine as the host, or starts with that text and
+` [`, and, when the record has an expiry, that the read's `status.expiresAt` is
+that expiry. When the name of this machine cannot be printed so that every
+supported shell reads it as written, the condition on the description is only
+that it starts with `cli.rancher.io login @ `. The text prints the sentence
+after the commands. The json and yaml forms carry it in the string
+`afterRecovery` beside `recovery`, in each record, in `currentToken` and in
+each `notRevoked` item; it is omitted for a v3 token, whose recovery is the
+administrator's delete, and for a record whose server cannot be used. When a
+value in the sequence cannot be printed, the sequence is left out and
+`afterRecovery` says to compare the token's `metadata.uid` with the recorded
+one before any delete. When the config directory's path cannot be printed, the
+`recovery` items are the sentence that says so, and `afterRecovery` has the
+sentence without the clause with the logout command, followed by the sentence
+that says so.
 `rancher config status -o json` always has `profiles` and `pluginLogins`,
 lists of objects in name order, each naming its profile or kubectl login under
 `name`, and each an empty list when there are none. `rancher config
@@ -6131,7 +6194,7 @@ reads it as written is left out whole; the text says so and gives `rancher get
 tokens` to run against the record's server.
 Every text rendering of the sequence ends with what it assumes:
 `RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` are unset; with `RANCHER_CLI_TOKEN`
-set, or `RANCHER_CLI_URL` naming another server, the step with `--profile` is
+set, or `RANCHER_CLI_URL` set to another server, the steps with `--profile` are
 refused. For a v3 token the
 recovery is the administrator's delete alone, `rancher delete
 management-token <name> --apply --yes --allow-deprecated`, and the text is

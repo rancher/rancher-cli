@@ -264,7 +264,7 @@ func revokedClause(subject string, ref *TokenRef, out RevokeOutcome) string {
 	if ref.Kind == TokenKindV3 {
 		return subject + words + cause + "; " + v3AdminRemedy(*ref, "")
 	}
-	return clierr.Text(subject+words+cause, clierr.Lead("; revoke it with: "), clierr.Revoke(*ref))
+	return clierr.ReadAndPreviewText(subject+words+cause+"; read it", clierr.ReadWith, *ref, "", "")
 }
 
 // nameNotRecordable says how to find a token whose name fails

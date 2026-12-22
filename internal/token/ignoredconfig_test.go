@@ -68,7 +68,7 @@ func otherVersionDirectory(t *testing.T, x *pluginFixture, body string) (file []
 	identity := config.CanonicalServerIdentity(x.url)
 	callKey = config.CacheKeyFor("n", identity, "c-test", "", "")
 	otherKey = config.CacheKeyFor("prod", identity, "c-test", "", "")
-	ref = clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-other1"}
+	ref = clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-other1", UID: "uid-token-other1"}
 	// The records as the other version wrote them, bound to its entry.
 	theirs := &config.Config{TokenReuse: true, Profiles: map[string]config.Server{"prod": {URL: x.url, CacheBindingID: "b1", User: config.UserByID("user-e2e")}}}
 	canon := config.CanonicalDir(x.dir)
@@ -261,7 +261,7 @@ func TestThePluginKeepsTodaysRefusalsOfAConfigFileItCannotIgnore(t *testing.T) {
 			// A live record bound to a plugin login this directory does not
 			// have: a bare install proves it is not its own and deletes it,
 			// where a directory whose file is ignored would keep it.
-			ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stale1"}
+			ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stale1", UID: "uid-token-stale1"}
 			stale := &config.Config{TokenReuse: true, PluginLogins: map[string]config.Server{
 				"exec-login-x": {URL: x.url, CacheBindingID: "b1", Provenance: clierr.ProvenanceExecLogin}}}
 			callKey := config.CacheKeyFor("n", config.CanonicalServerIdentity(x.url), "c-test", "", "")

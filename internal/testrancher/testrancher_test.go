@@ -916,6 +916,8 @@ func TestFacadeExtTokenListAndDryRunDelete(t *testing.T) {
 	meta, _ := one["metadata"].(map[string]any)
 	rv, _ := meta["resourceVersion"].(string)
 	require.NotEmpty(t, rv)
+	uid, _ := meta["uid"].(string)
+	require.NotEmpty(t, uid)
 
 	del := func(body string) int {
 		req, err := http.NewRequest(http.MethodDelete, srv.URL+extTokensPath+"/"+names[0], strings.NewReader(body))
@@ -931,12 +933,12 @@ func TestFacadeExtTokenListAndDryRunDelete(t *testing.T) {
 	assert.Len(t, f.TokensWithDescriptionContaining("ext", "[op:0123456789ab]"), 1, "dry run deletes nothing")
 	assert.Equal(t, http.StatusConflict, del(`{"preconditions":{"resourceVersion":"stale"}}`))
 	assert.Len(t, f.TokensWithDescriptionContaining("ext", "[op:0123456789ab]"), 1, "a stale precondition deletes nothing")
-	assert.Equal(t, http.StatusOK, del(`{"dryRun":["All"],"preconditions":{"uid":"u-1"}}`))
+	assert.Equal(t, http.StatusOK, del(`{"dryRun":["All"],"preconditions":{"uid":"`+uid+`"}}`))
 	recs := f.DeleteRequests()
 	require.Len(t, recs, 3, "every attempt is recorded")
 	assert.Equal(t, testrancher.DeleteRecord{Kind: "ext", Name: names[0], Bearer: "seed:secret", DryRun: true, Precondition: rv}, recs[0])
 	assert.Equal(t, testrancher.DeleteRecord{Kind: "ext", Name: names[0], Bearer: "seed:secret", Precondition: "stale"}, recs[1])
-	assert.Equal(t, testrancher.DeleteRecord{Kind: "ext", Name: names[0], Bearer: "seed:secret", DryRun: true, UID: "u-1"}, recs[2], "a uid precondition is recorded")
+	assert.Equal(t, testrancher.DeleteRecord{Kind: "ext", Name: names[0], Bearer: "seed:secret", DryRun: true, UID: uid}, recs[2], "a uid precondition is recorded")
 }
 
 // TestFacadeCreateEchoesOwnerAndScope asserts a scoped create answers with

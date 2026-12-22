@@ -221,15 +221,15 @@ type leftoverRow struct {
 // built in package token.
 func leftoverRows(t *testing.T) []leftoverRow {
 	t.Helper()
-	extRef := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	extRef := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	v3Ref := &TokenRef{Kind: TokenKindV3, Name: "token-v3"}
 	browser := &SAMLHandoff{Provider: "saml", HandoffAt: "2026-10-12T10:00:00Z", PollEndedAt: "2026-10-12T10:05:00Z"}
 	failed := RevokeOutcome{Result: ResultFailed, Error: "500"}
 	const (
-		owner      = "user 'u-abc12' can delete it from a directory signed in as user 'u-abc12'"
-		signedIn   = "the user who signed in can delete it from a directory signed in as that user"
+		owner      = "user 'u-abc12' can read it from a directory signed in as user 'u-abc12'"
+		signedIn   = "the user who signed in can read it from a directory signed in as that user"
 		admin      = "an administrator can delete it sooner with: "
-		deleteExt  = "delete token 'token-abc' --apply --yes"
+		deleteExt  = "delete token 'token-abc' --dry-run"
 		deleteV3   = "rancher delete management-token 'token-v3' --apply --yes --allow-deprecated"
 		listV3     = "an administrator can inspect them with: rancher get management-tokens -o json"
 		ownReason  = "the operator's own token; the command runs as that operator"
@@ -239,10 +239,10 @@ func leftoverRows(t *testing.T) []leftoverRow {
 		administer = "an administrator can list tokens with: rancher get management-tokens"
 		login      = "log in again with: rancher auth login 'prod'"
 		serverURL  = "https://hostzq7"
-		noServer   = "delete it as user 'u-abc12', signed in to the server that issued it"
-		noServerAn = "delete it as its owner or an administrator, signed in to the server that issued it"
-		badServer  = "delete it there as user 'u-abc12' while signed in to that server"
-		badServerA = "delete it there as its owner or an administrator while signed in to that server"
+		noServer   = "read it as user 'u-abc12', signed in to the server that issued it"
+		noServerAn = "read it as its owner or an administrator, signed in to the server that issued it"
+		badServer  = "read it there as user 'u-abc12' while signed in to that server"
+		badServerA = "read it there as its owner or an administrator while signed in to that server"
 	)
 	wait := func(create CreateResult) string {
 		fresh := &freshToken{create: create}
@@ -297,7 +297,7 @@ func leftoverRows(t *testing.T) []leftoverRow {
 			noun: "v3/token-v3 expires at 2026-10-12T10:00:00Z", person: admin, command: deleteV3, covers: slices.Concat(waitCovers, v3Covers)},
 		{name: "the warning of auth login, an ext session token", text: warning(known(extRef, nil)),
 			noun: "the transient session token ext/token-abc", command: deleteExt, own: ownReason,
-			whole:  "the transient session token ext/token-abc created by this login could not be revoked (500); revoke ext/token-abc with: rancher delete token 'token-abc' --apply --yes",
+			whole:  "the transient session token ext/token-abc created by this login could not be revoked (500); read ext/token-abc with: rancher get token 'token-abc' -o yaml; then preview its delete with: rancher delete token 'token-abc' --dry-run; if the read's metadata.uid is 'uid-token-abc' and the preview's resourceVersion equals the read's metadata.resourceVersion, run the same delete without --dry-run, with the gate flags its preview lists",
 			covers: []string{"token.LoginTokenWarning", "token.ResidualRecovery"}},
 		{name: "the warning of auth login, a v3 session token", text: warning(known(v3Ref, nil)),
 			noun: "the transient session token v3/token-v3", person: admin, command: deleteV3,
@@ -312,7 +312,7 @@ func leftoverRows(t *testing.T) []leftoverRow {
 			noun: "v3/token-v3", person: admin, command: deleteV3, covers: slices.Concat([]string{"token.ResidualRecovery"}, v3Covers)},
 		{name: "the recovery of a failed login, an ext token", text: residual(known(extRef, nil), true),
 			noun: "ext/token-abc", command: deleteExt, own: ownReason,
-			whole:  "revoke ext/token-abc with: rancher delete token 'token-abc' --apply --yes",
+			whole:  "read ext/token-abc with: rancher get token 'token-abc' -o yaml; then preview its delete with: rancher delete token 'token-abc' --dry-run; if the read's metadata.uid is 'uid-token-abc' and the preview's resourceVersion equals the read's metadata.resourceVersion, run the same delete without --dry-run, with the gate flags its preview lists",
 			covers: []string{"token.ResidualRecovery"}},
 		{name: "the recovery of a failed login that stored nothing, a SAML token the CLI cannot name", text: residual(clierr.TokenFate{Search: search}, false),
 			noun: "a kubeconfig token may have been created through saml", person: samlUI, command: listV3,
@@ -344,7 +344,7 @@ func leftoverRows(t *testing.T) []leftoverRow {
 			noun: "no credential was stored; " + login, marker: "[op:m]", person: "an administrator can revoke one from the management-token list", command: listMgmt, covers: []string{"token.ResidualRecovery"}},
 
 		{name: "the recovery of a login refused again, an ext token", text: refused(known(extRef, nil)),
-			noun: "no credential was stored; ", person: "log in to a profile as the token's owner or an administrator (<new-name> stands for its name), then revoke ext/token-abc with: ",
+			noun: "no credential was stored; ", person: "log in to a profile as the token's owner or an administrator (<new-name> stands for its name), then read ext/token-abc with: ",
 			command: "rancher --profile <new-name> " + deleteExt, covers: []string{"token.refusedLoginRecovery"}},
 		{name: "the recovery of a login refused again, a v3 token", text: refused(known(v3Ref, nil)),
 			noun: "no credential was stored; v3/token-v3 expires", person: "to delete it sooner, log in to a profile as an administrator (<new-name> stands for its name), then run: ",
@@ -373,20 +373,20 @@ func leftoverRows(t *testing.T) []leftoverRow {
 			covers: []string{"token.signInRecovery", "token.signInLeftover"}},
 
 		{name: "a kept superseded token, an ext token with a known owner", text: kept(extRef, "u-abc12", serverURL),
-			noun: "the superseded token ext/token-abc was not retired", person: "revoke it as user 'u-abc12' with: ", command: deleteExt, covers: []string{"token.keptWarning"}},
+			noun: "the superseded token ext/token-abc was not retired", person: "read it and preview its delete as user 'u-abc12' with: ", command: deleteExt, covers: []string{"token.keptWarning"}},
 		{name: "a kept superseded token, an ext token with no known owner", text: kept(extRef, "", serverURL),
-			noun: "the superseded token ext/token-abc was not retired", person: "revoke it as its owner or an administrator with: ", command: deleteExt, covers: []string{"token.keptWarning"}},
+			noun: "the superseded token ext/token-abc was not retired", person: "read it and preview its delete as its owner or an administrator with: ", command: deleteExt, covers: []string{"token.keptWarning"}},
 		{name: "a kept superseded token, a v3 token", text: kept(v3Ref, "u-abc12", serverURL),
 			noun: "the superseded token v3/token-v3 was not retired", person: admin, command: deleteV3, covers: slices.Concat([]string{"token.keptWarning"}, v3Covers)},
 
 		{name: "a delete plan, an ext token with a known owner", text: manual(&revocationItem{source: sourceCache, ref: extRef, server: serverURL, owner: "u-abc12", reason: reasonFailed}),
-			noun: "the cached token ext/token-abc was not revoked", person: "revoke it as user 'u-abc12' with: ", command: deleteExt, covers: []string{"token.Deletion.manualWarning"}},
+			noun: "the cached token ext/token-abc was not revoked", person: "read it and preview its delete as user 'u-abc12' with: ", command: deleteExt, covers: []string{"token.Deletion.manualWarning"}},
 		{name: "a delete plan, an ext token with no known owner", text: manual(&revocationItem{source: sourceCache, ref: extRef, server: serverURL, reason: reasonFailed}),
-			noun: "the cached token ext/token-abc was not revoked", person: "revoke it as its owner or an administrator with: ", command: deleteExt, covers: []string{"token.Deletion.manualWarning"}},
+			noun: "the cached token ext/token-abc was not revoked", person: "read it and preview its delete as its owner or an administrator with: ", command: deleteExt, covers: []string{"token.Deletion.manualWarning"}},
 		{name: "a delete plan, a v3 token", text: manual(&revocationItem{source: sourceSuperseded, ref: v3Ref, server: serverURL, reason: reasonFailed}),
 			noun: "the superseded token v3/token-v3 was not revoked", person: admin, command: deleteV3, covers: slices.Concat([]string{"token.Deletion.manualWarning"}, v3Covers)},
 		{name: "a delete plan, an ext token whose delete result is unknown", text: manual(&revocationItem{source: sourceCache, ref: extRef, server: serverURL, owner: "u-abc12", reason: reasonUnknown, errText: "502 Bad Gateway"}),
-			noun: "the cached token ext/token-abc: the result of its revoke is unknown", person: "revoke it as user 'u-abc12' with: ", command: deleteExt, covers: []string{"token.Deletion.manualWarning"}},
+			noun: "the cached token ext/token-abc: the result of its revoke is unknown", person: "read it and preview its delete as user 'u-abc12' with: ", command: deleteExt, covers: []string{"token.Deletion.manualWarning"}},
 		{name: "a delete plan, a v3 token whose delete result is unknown", text: manual(&revocationItem{source: sourceSuperseded, ref: v3Ref, server: serverURL, reason: reasonUnknown}),
 			noun: "the superseded token v3/token-v3: the result of its revoke is unknown", person: admin, command: deleteV3, covers: slices.Concat([]string{"token.Deletion.manualWarning"}, v3Covers)},
 		{name: "a delete plan, a v3 token the plan cannot delete", text: manual(&revocationItem{source: sourceSuperseded, ref: v3Ref, server: serverURL, reason: reasonV3}),
@@ -460,10 +460,13 @@ func TestEveryLeftoverTokenMessageOfEveryPackageThatBuildsOneNamesTheTokenTheCom
 // says, it builds no message about a token, or it names a person
 // another way. Keys are package.Function or package.Receiver.Method.
 var leftoverNotMessages = map[string]string{
-	"auth.deleteProfileCmd.Describe":     "the help text of auth delete-profile; it names no token",
 	"token.FailLogin":                    "calls the Revoke method of the login credential, which deletes the token the login made; the recovery text comes from ResidualRecovery, covered by its rows",
 	"auth.loginCmd.authenticateAndStore": "builds the warning of auth login through LoginTokenWarning and ResidualRecovery, covered by the rows of those two for an ext, a v3 and a SAML kubeconfig token; login_test.go asserts the warning's noun and command for a v3 session token and a SAML kubeconfig token, and that the warning of an ext session token says it could not be revoked",
 	"clierr.Revoke":                      "returns the delete command of a token, with its list command, for a message to name; it builds no message",
+	"auth.deleteProfileCmd.Describe":     "the help text of auth delete-profile; it has no token name",
+	"configcmd.configInfoCmd.Describe":   "the help text of config status; it has no token name",
+	"clierr.ReadAndPreviewText":          "joins the words, the read, the preview and the sentence a caller passes; each caller is a builder with its own row",
+	"clierr.PreviewRevoke":               "returns the preview of the delete of a token, with its list command, for a message to name; it builds no message",
 	"clierr.RecoverySequence":            "a list of commands to run in order, not a message about a token",
 	"config.AdviseRecord":                "chooses between the sequence of RecoverySequence and the text of noServerText, recordServerText or EntryOrigin, and writes no text of its own",
 	"configcmd.tokenRecovery":            "returns the recovery commands for the recovery list of config status -o json: commands alone, no sentence",
@@ -505,15 +508,15 @@ var leftoverRowsInTests = map[string]leftoverTestRow{
 	"configcmd.administratorLine": {"../commands/configcmd", "TestConfigTokenRecoveryTextsNameTheTokenTheCommandAndWhoRunsIt",
 		[]string{"an administrator logged in to"}},
 	"configcmd.recordLines": {"../commands/configcmd", "TestConfigTokenRecoveryTextsNameTheTokenTheCommandAndWhoRunsIt",
-		[]string{"an administrator logged in to", "log in as user 'u-abc12' (the token's owner), then revoke it with:",
-			"log in as the token's owner or an administrator, then revoke it with:",
+		[]string{"an administrator logged in to", "log in as user 'u-abc12' (the token's owner), then read it and preview its delete with:",
+			"log in as the token's owner or an administrator, then read it and preview its delete with:",
 			"user 'u-abc12'", "user 'u-abc12'", "its owner or an administrator", "its owner or an administrator"}},
 	"configcmd.recoveryField": {"../commands/configcmd", "TestConfigTokenRecoveryTextsNameTheTokenTheCommandAndWhoRunsIt",
-		[]string{"an administrator logged in to", "log in as user 'u-abc12' (the token's owner), then run:",
-			"log in as the token's owner or an administrator, then run:",
+		[]string{"an administrator logged in to", "log in as user 'u-abc12' (the token's owner), then read it and preview its delete with:",
+			"log in as the token's owner or an administrator, then read it and preview its delete with:",
 			"user 'u-abc12'", "user 'u-abc12'", "its owner or an administrator", "its owner or an administrator"}},
 	"configcmd.sequenceLines": {"../commands/configcmd", "TestConfigTokenRecoveryTextsNameTheTokenTheCommandAndWhoRunsIt",
-		[]string{"log in as user 'u-abc12' (the token's owner), then revoke it with:", "log in as the token's owner or an administrator, then revoke it with:"}},
+		[]string{"log in as user 'u-abc12' (the token's owner), then read it and preview its delete with:", "log in as the token's owner or an administrator, then read it and preview its delete with:"}},
 }
 
 // testRowsHolding counts the composite literals in the body of the test
@@ -563,12 +566,12 @@ func testRowsHolding(t *testing.T, dir, name string, texts ...string) (rows int,
 // leftoverMessageCalls are the builders every message about a token the CLI
 // could not delete goes through, and the two that build the recovery commands
 // and the advice for a token record.
-var leftoverMessageCalls = []string{"signInLeftover", "v3AdminRemedy", "v3Remedy", "v3AdminDelete", "Revoke", "RecoverySequence", "AdviseRecord", "LoginTokenWarning", "ResidualRecovery", "residualRecovery"}
+var leftoverMessageCalls = []string{"signInLeftover", "v3AdminRemedy", "v3Remedy", "v3AdminDelete", "Revoke", "RecoverySequence", "AdviseRecord", "LoginTokenWarning", "ResidualRecovery", "residualRecovery", "ReadAndPreviewText", "CheckToken"}
 
 // leftoverMessageWords are the words of a message about a token the CLI could
 // not delete, or about the command that deletes it: a function that holds a
 // string literal with one of them is a message builder.
-var leftoverMessageWords = []string{"could not be revoked", "was not revoked", "revoke it", "delete token", "delete management-token"}
+var leftoverMessageWords = []string{"could not be revoked", "was not revoked", "revoke it", "preview its delete", "delete token", "delete management-token"}
 
 // foldedLiteral is the text of a string literal or a + chain of them, a
 // placeholder for every operand that is not a literal.
@@ -703,7 +706,7 @@ func TestEveryLeftoverTokenMessageBuilderOfEveryPackageThatBuildsOneHasARowOrARe
 // reason its texts need no row. Keys are directories relative to the
 // repository root, with forward slashes.
 var leftoverCallersElsewhere = map[string]string{
-	"internal/engine/extres": "tokenRecovery names the delete of the token a create command made and recorded, as the way to create it again; the token is the command's own result, not one the CLI could not delete, and the tests of extres assert the text",
+	"internal/engine/extres": "tokenRecovery gives the read and the delete preview of the token a create command made and recorded, as the way to create it again; the token is the command's own result, not one the CLI could not delete, and the tests of extres assert the text",
 }
 
 // TestNoPackageOutsideTheScannedOnesCallsAMessageBuilder asserts that every

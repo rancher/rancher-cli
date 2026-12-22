@@ -22,12 +22,12 @@ func TestTheTextsOfAnUnusableEntryLeaveOutTheDeleteOfATokenNameThatCannotBePrint
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ref := TokenRef{Kind: TokenKindExt, Name: tc.value}
+			ref := TokenRef{Kind: TokenKindExt, Name: tc.value, UID: "uid-" + tc.value}
 			cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url + "/p@x"}}}
 			d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
 			it := &revocationItem{source: sourceCache, ref: &ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: "prod", reason: reasonFailed}
 			assertDeleteLeftOut(t, d.manualWarning(it), TokenKindExt)
-			assertDeleteLeftOut(t, config.TokenStaysText(ref, "u-abc12"), TokenKindExt)
+			assertDeleteLeftOut(t, config.TokenStaysText(ref, "u-abc12", ""), TokenKindExt)
 		})
 	}
 }

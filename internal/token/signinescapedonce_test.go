@@ -23,7 +23,7 @@ import (
 func TestASignInRecoveryNamesTheUserIDEscapedOnce(t *testing.T) {
 	t.Parallel()
 	login := &clierr.TokenFate{
-		Outcome: clierr.CreateKnown, Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-a"},
+		Outcome: clierr.CreateKnown, Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-a", UID: "uid-token-a"},
 		Cleanup: &clierr.RevokeOutcome{Result: clierr.ResultFailed, Error: "denied"},
 	}
 	ce := failSignIn(clierr.New(clierr.CodeGeneric, "the sign-in failed"), clierr.StageClusterToken, "m1", login, nil, hostileUserID, "", "")

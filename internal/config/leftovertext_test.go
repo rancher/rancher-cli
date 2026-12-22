@@ -26,16 +26,18 @@ func TestRecordTextsNameTheTokenTheCommandAndWhoRunsIt(t *testing.T) {
 		text   string
 		person string
 	}{
-		{"config.noServerText", "a known owner", noServerText(ref, "u-abc12"), "user 'u-abc12'"},
-		{"config.noServerText", "no known owner", noServerText(ref, ""), "its owner or an administrator"},
-		{"config.TokenStaysText", "a known owner", TokenStaysText(ref, "u-abc12"), "user 'u-abc12'"},
-		{"config.TokenStaysText", "no known owner", TokenStaysText(ref, ""), "its owner or an administrator"},
-		{"config.TokenStaysText", "as the text of a record", recordServerText(ref, bad, "u-abc12"), "user 'u-abc12'"},
+		{"config.noServerText", "a known owner", noServerText(ref, "u-abc12", ""), "user 'u-abc12'"},
+		{"config.noServerText", "no known owner", noServerText(ref, "", ""), "its owner or an administrator"},
+		{"config.TokenStaysText", "a known owner", TokenStaysText(ref, "u-abc12", ""), "user 'u-abc12'"},
+		{"config.TokenStaysText", "no known owner", TokenStaysText(ref, "", ""), "its owner or an administrator"},
+		{"config.TokenStaysText", "as the text of a record", recordServerText(ref, bad, "u-abc12", ""), "user 'u-abc12'"},
 	} {
 		t.Run(tc.key+", "+tc.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Contains(t, tc.text, "token 'token-abc12'")
-			assert.Contains(t, tc.text, clierr.Rancher+" delete token 'token-abc12' --apply --yes")
+			assert.Contains(t, tc.text, clierr.Rancher+" get token 'token-abc12' -o yaml")
+			assert.Contains(t, tc.text, clierr.Rancher+" delete token 'token-abc12' --dry-run")
+			assert.NotContains(t, tc.text, "--apply")
 			assert.Contains(t, tc.text, tc.person)
 			assert.NotContains(t, tc.text, "only an administrator")
 		})

@@ -17,11 +17,11 @@ import (
 // names, entries, owner and certificate facts come from the server or the
 // user; the rest is the CLI's own wording and holds no command.
 var logoutPartialFields = remedytest.FieldLists{
-	Remedy: []string{"Rerun", "NotRevoked[].Error", "NotRevoked[].Recovery[]"},
+	Remedy: []string{"Rerun", "NotRevoked[].Error", "NotRevoked[].Recovery[]", "NotRevoked[].AfterRecovery"},
 	Server: []string{
 		"LoggedOut[]", "DeletedFrom{key}", "DeletedFrom{}[]", "DeletedCache[]", "LeftCache[]",
-		"Revoked[].Ref.Name", "Revoked[].Server",
-		"NotRevoked[].Ref.Name", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
+		"Revoked[].Ref.Name", "Revoked[].Ref.UID", "Revoked[].Server",
+		"NotRevoked[].Ref.Name", "NotRevoked[].Ref.UID", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
 		"NotRevoked[].Certificate.Fingerprint", "NotRevoked[].Certificate.Subject", "NotRevoked[].Certificate.Issuer",
 		"NotRevoked[].Certificate.NotBefore", "NotRevoked[].Certificate.NotAfter",
 	},

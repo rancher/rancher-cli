@@ -292,7 +292,7 @@ func noticeFixture(t *testing.T, otherDirectory bool) (dir string, store config.
 	require.NoError(t, cfg.Write())
 	store = config.NewFileStore(dir)
 	key = config.CacheKey("prod", config.CanonicalServerIdentity("https://r.ex"), "c-1")
-	ref = clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-nt01"}
+	ref = clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-nt01", UID: "uid-token-nt01"}
 	writtenIn = config.CanonicalDir(dir)
 	if otherDirectory {
 		writtenIn = config.CanonicalDir(t.TempDir())
@@ -347,7 +347,7 @@ func TestTheReaderNoticesArePrintedOnce(t *testing.T) {
 					there, ok := runtime.RemedyPrefix(writtenIn)
 					require.True(t, ok)
 					assert.Contains(t, lines[0], "to revoke it in that directory, run: rancher"+there+" auth delete-token '"+key+"'")
-					assert.Contains(t, lines[0], "if that directory no longer exists, run: "+clierr.ExpandRemedies(clierr.Revoke(ref).String(), prefix))
+					assert.Contains(t, lines[0], "if that directory no longer exists, read it with: "+clierr.ExpandRemedies(clierr.CheckToken(ref).String(), prefix)+"; then preview its delete with: "+clierr.ExpandRemedies(clierr.PreviewRevoke(ref).String(), prefix))
 				} else {
 					assert.Contains(t, lines[0], "is not in use (the credential of prod changed since it was cached)")
 					assert.Contains(t, lines[0], "revoke it with: rancher"+prefix+" auth delete-token '"+config.KeptTokenKey("https://r.ex", ref)+"'")

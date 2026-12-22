@@ -70,7 +70,7 @@ func TestCacheTokenRows(t *testing.T) {
 	x.login("prod", "alice")
 	unnamed, mismatch, expired, zero := x.token("alice"), x.token("alice"), x.token("alice"), x.token("alice")
 	x.cache("unnamed", unnamed, x.own("prod"), false)
-	b := x.own("prod").WithCreatedToken(&TokenRef{Kind: TokenKindExt, Name: "someone-else"}, "user-alice")
+	b := x.own("prod").WithCreatedToken(&TokenRef{Kind: TokenKindExt, Name: "someone-else", UID: "uid-someone-else"}, "user-alice")
 	require.NoError(t, x.store.SetCachedCred("mismatch", mismatch.Token, time.Now().Add(time.Hour), "mismatch", x.url, "c-1", b))
 	require.NoError(t, x.store.SetCachedCred("expired", expired.Token, time.Now().Add(-2*time.Hour), "expired", x.url, "c-1", x.own("prod").WithCreatedToken(expired.Ref, "user-alice")))
 	require.NoError(t, x.store.SetCachedCred("zero", zero.Token, time.Time{}, "zero", x.url, "c-1", x.own("prod").WithCreatedToken(zero.Ref, "user-alice")))
@@ -300,8 +300,8 @@ func TestEachAnswerToARevoke(t *testing.T) {
 // TestAnUnconfirmedCacheTokenIsRetriedWithTheLogin asserts the retry: a
 // cache token whose own bearer gets 401 (it was deleted already) is
 // retried with the stored login of the same server and owner, whose 404
-// confirms it gone; a 401 to the login too leaves it unconfirmed; a token
-// of another or an unknown owner gets no retry.
+// confirms it gone; a 401 to the login with the token still on the server
+// keeps it as failed; a token of another or an unknown owner gets no retry.
 func TestAnUnconfirmedCacheTokenIsRetriedWithTheLogin(t *testing.T) {
 	t.Run("the login confirms it gone", func(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
@@ -318,7 +318,7 @@ func TestAnUnconfirmedCacheTokenIsRetriedWithTheLogin(t *testing.T) {
 		assert.Equal(t, ct.Token, deletes[0].Bearer)
 		assert.Equal(t, login.Token, deletes[1].Bearer, "the retry uses the login, before the login is revoked")
 	})
-	t.Run("a 401 to the login leaves it unconfirmed", func(t *testing.T) {
+	t.Run("a 401 to the login leaves it failed", func(t *testing.T) {
 		x := newRevFixture(t, testrancher.Options{})
 		x.login("prod", "alice")
 		ct := x.token("alice")
@@ -326,7 +326,7 @@ func TestAnUnconfirmedCacheTokenIsRetriedWithTheLogin(t *testing.T) {
 		x.f.SetDeleteMode(ct.Ref.Name, "unauthorized")
 		_, rep, err := x.run(x.req(DeleteForLogout, "prod"))
 		require.NoError(t, err)
-		assert.Equal(t, "unconfirmed", notRevoked(t, rep, ct.Ref.Name).Reason)
+		assert.Equal(t, "failed", notRevoked(t, rep, ct.Ref.Name).Reason, "the read by name shows the recorded token")
 	})
 	for _, owner := range []string{"user-bob", ""} {
 		t.Run("owner "+owner, func(t *testing.T) {
@@ -452,7 +452,7 @@ func TestSettleTouchesOnlyAttemptedRecords(t *testing.T) {
 		x.edit(func(cfg *config.Config) {
 			s := cfg.Entry("prod")
 			s.TokenRef, s.LoggedOutAt = newLogin.Ref, ""
-			s.SupersededTokens = append(s.SupersededTokens, config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-of-the-new-login"}, UserID: "user-alice", SupersededAt: "2026-10-06T00:00:00Z"})
+			s.SupersededTokens = append(s.SupersededTokens, config.SupersededToken{Ref: TokenRef{Kind: TokenKindExt, Name: "token-of-the-new-login", UID: "uid-token-of-the-new-login"}, UserID: "user-alice", SupersededAt: "2026-10-06T00:00:00Z"})
 			setEntry(cfg, "prod", s)
 		})
 	}})

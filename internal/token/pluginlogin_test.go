@@ -358,7 +358,9 @@ func TestPluginLoginSecondClusterIsSilent(t *testing.T) {
 // TestPluginLoginPostAcquisitionFailuresRevokeInOrderAndPersistNothing
 // asserts every boundary after acquisition: the cluster token's fate is
 // revoked with the kubectl login as bearer first, then the login
-// credential revokes itself; no entry, no credential, no cache entry.
+// credential revokes itself; no entry, no credential, no cache entry. A v3
+// cluster token, which has no uid, is left on the server and reported as not
+// attempted.
 func TestPluginLoginPostAcquisitionFailuresRevokeInOrderAndPersistNothing(t *testing.T) {
 	other := "c-other"
 	cases := []struct {
@@ -399,16 +401,19 @@ func TestPluginLoginPostAcquisitionFailuresRevokeInOrderAndPersistNothing(t *tes
 			stored := deletesOfRole(x.f, deletes)
 			if tc.wantCT {
 				require.NotNil(t, d.ClusterToken)
-				assert.Equal(t, clierr.ResultRevoked, d.ClusterToken.Cleanup.Result)
-				// A legacy server has no derived token: the session token is
-				// the credential itself, so there are two deletes, not three.
-				least := 3
 				if tc.opts.Legacy {
-					least = 2
+					// A legacy server has no derived token: the session token
+					// is the credential itself, and the v3 cluster token has no
+					// uid. No delete with the login's bearer is sent for it.
+					assert.Equal(t, clierr.ResultNotAttempted, d.ClusterToken.Cleanup.Result)
+					require.NotEmpty(t, deletes, "the credential")
+					assert.NotContains(t, stored, "cluster", "no delete of the cluster token")
+				} else {
+					assert.Equal(t, clierr.ResultRevoked, d.ClusterToken.Cleanup.Result)
+					require.GreaterOrEqual(t, len(deletes), 3, "the cluster token and the credential")
+					assert.Equal(t, "cluster", stored[len(deletes)-2], "the cluster token is revoked before the credential")
+					assert.Equal(t, deletes[len(deletes)-2].Bearer, deletes[len(deletes)-1].Bearer, "both deletes bear the plugin-created login")
 				}
-				require.GreaterOrEqual(t, len(deletes), least, "the cluster token and the credential")
-				assert.Equal(t, "cluster", stored[len(deletes)-2], "the cluster token is revoked before the credential")
-				assert.Equal(t, deletes[len(deletes)-2].Bearer, deletes[len(deletes)-1].Bearer, "both deletes bear the plugin-created login")
 			}
 			credFate := d.DerivedToken
 			if tc.opts.Legacy {
@@ -423,11 +428,13 @@ func TestPluginLoginPostAcquisitionFailuresRevokeInOrderAndPersistNothing(t *tes
 				assert.Equal(t, clierr.CreateUnknown, d.ClusterToken.Outcome)
 				assert.Len(t, x.f.TokensWithDescriptionContaining("ext", "[op:"+d.OperationMarker+"]"), 1)
 				assert.Contains(t, d.Recovery, "[op:"+d.OperationMarker+"]")
+			} else if tc.opts.Legacy {
+				assert.Equal(t, 1, x.f.TokenCount(), "the v3 cluster token has no uid and survives; the credential is revoked")
 			} else {
 				assert.Equal(t, 0, x.f.TokenCount(), "no token this operation created survives")
 			}
 			if tc.opts.Legacy {
-				for _, del := range deletes[len(deletes)-2:] {
+				for _, del := range deletes {
 					assert.Equal(t, "v3", del.Kind, "a legacy server's tokens are revoked on the v3 path")
 				}
 			}

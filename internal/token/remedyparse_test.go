@@ -25,7 +25,7 @@ import (
 
 // remedyCommandRE picks one command out of a remedy text: rancher, the
 // directory, and the words that follow up to the end of the command.
-var remedyCommandRE = regexp.MustCompile(`rancher --config '[^']*'(?: (?:[a-z0-9][a-z0-9.-]*|--[a-z-]*|'(?:[^']|'\\'')*'|<[a-z-]+>|https?://[^\s,;)']+))+`)
+var remedyCommandRE = regexp.MustCompile(`rancher --config '[^']*'(?: (?:[a-z0-9][a-z0-9.-]*|--[a-z-]*|-[a-z]|'(?:[^']|'\\'')*'|<[a-z-]+>|https?://[^\s,;)']+))+`)
 
 // proseWords are the words where a command ends and the sentence around it
 // goes on.
@@ -101,7 +101,8 @@ func TestExecPluginRemediesParseAndPassTheGates(t *testing.T) {
 // assertCommandReachesItsCommand asserts one command as the operator reads it
 // is one the command tree accepts: it reaches a real command, --config names
 // dir, every required flag is there, and a mutation carries the gates it needs
-// to run rather than preview. It returns the command it reached.
+// to run rather than preview, or --dry-run and no gate flag when it is a
+// preview. It returns the command it reached.
 func assertCommandReachesItsCommand(t *testing.T, manifest map[string]manifestCommand, dir, line string) string {
 	t.Helper()
 	words := shellWords(t, placeholderValues.Replace(line))
@@ -115,7 +116,10 @@ func assertCommandReachesItsCommand(t *testing.T, manifest map[string]manifestCo
 			assert.True(t, setFlags["--"+f.Name], "%s needs --%s", ran, f.Name)
 		}
 	}
-	if mc.CommandType == "mutating" {
+	if mc.CommandType == "mutating" && slices.Contains(words, "--dry-run") {
+		assert.NotContains(t, words, "--apply", "a preview carries no gate flag")
+		assert.NotContains(t, words, "--yes", "a preview carries no gate flag")
+	} else if mc.CommandType == "mutating" {
 		assert.Contains(t, words, "--apply", "a remedy runs the change, it does not preview it")
 		if mc.Destructive == "true" {
 			assert.Contains(t, words, "--yes", "%s is destructive", ran)

@@ -17,10 +17,10 @@ import (
 // certificate facts come from the server or the user; the rest is the CLI's
 // own wording and holds no command.
 var revocationReportFields = remedytest.FieldLists{
-	Remedy: []string{"NotRevoked[].Error", "NotRevoked[].Recovery[]"},
+	Remedy: []string{"NotRevoked[].Error", "NotRevoked[].Recovery[]", "NotRevoked[].AfterRecovery"},
 	Server: []string{
-		"Revoked[].Ref.Name", "Revoked[].Server",
-		"NotRevoked[].Ref.Name", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
+		"Revoked[].Ref.Name", "Revoked[].Ref.UID", "Revoked[].Server",
+		"NotRevoked[].Ref.Name", "NotRevoked[].Ref.UID", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
 		"NotRevoked[].Certificate.Fingerprint", "NotRevoked[].Certificate.Subject", "NotRevoked[].Certificate.Issuer",
 		"NotRevoked[].Certificate.NotBefore", "NotRevoked[].Certificate.NotAfter",
 	},
@@ -35,11 +35,11 @@ var revocationReportFields = remedytest.FieldLists{
 // failed auth delete-token: the report's, and the keys of the cached
 // credentials it deleted and kept.
 var deleteTokenFailureFields = remedytest.FieldLists{
-	Remedy: []string{"NotRevoked[].Error", "NotRevoked[].Recovery[]"},
+	Remedy: []string{"NotRevoked[].Error", "NotRevoked[].Recovery[]", "NotRevoked[].AfterRecovery"},
 	Server: []string{
 		"Deleted[]", "Kept[]",
-		"Revoked[].Ref.Name", "Revoked[].Server",
-		"NotRevoked[].Ref.Name", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
+		"Revoked[].Ref.Name", "Revoked[].Ref.UID", "Revoked[].Server",
+		"NotRevoked[].Ref.Name", "NotRevoked[].Ref.UID", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
 		"NotRevoked[].Certificate.Fingerprint", "NotRevoked[].Certificate.Subject", "NotRevoked[].Certificate.Issuer",
 		"NotRevoked[].Certificate.NotBefore", "NotRevoked[].Certificate.NotAfter",
 	},
@@ -68,6 +68,31 @@ func TestRevocationReportMapTextMapsOnlyTheRemedyFields(t *testing.T) {
 	require.True(t, ok)
 	remedytest.AssertMappedAsListed(t, planted, got, revocationReportFields, revocationReportFields.Remedy, prefix)
 	assert.Contains(t, planted.NotRevoked[0].Recovery[0], clierr.RemedyMarker, "the original is untouched")
+}
+
+// TestAfterRecoveryFollowsItsRecoveryItems asserts the sentence after the
+// recovery commands of a token that may still be live has the directory when
+// the text is expanded, stays as it is when the commands are expanded, and is
+// empty when a function empties a recovery item, for both payloads that have
+// the list: words that point at a command no longer printed are never left.
+func TestAfterRecoveryFollowsItsRecoveryItems(t *testing.T) {
+	t.Parallel()
+	const prefix = " --config '/d'"
+	after := "if the read's metadata.uid is 'u', run the same delete without --dry-run; whether or not you run it, log out of that profile afterwards with: " + clierr.MarkRemedy("rancher auth logout 'recover-r.ex'")
+	list := []NotRevokedToken{{Recovery: []string{clierr.MarkRemedy("rancher get token 't' -o yaml")}, AfterRecovery: after}}
+	expand := func(s string) string { return clierr.ExpandRemedies(s, prefix) }
+	empty := func(string) string { return "" }
+
+	assert.Equal(t, after, MapLiveTokens(list, nil, expand)[0].AfterRecovery, "no item changes: nothing is emptied")
+	assert.Equal(t, expand(after), MapLiveTokens(list, expand, expand)[0].AfterRecovery)
+	assert.Contains(t, MapLiveTokens(list, expand, expand)[0].AfterRecovery, "rancher --config '/d' auth logout")
+	assert.Empty(t, MapLiveTokens(list, nil, empty)[0].AfterRecovery, "a function that empties the recovery item empties the sentence")
+	assert.Equal(t, after, list[0].AfterRecovery, "the original is untouched")
+
+	assert.Equal(t, after, RevocationReport{NotRevoked: list}.MapCommands(expand).(RevocationReport).NotRevoked[0].AfterRecovery)
+	assert.Empty(t, RevocationReport{NotRevoked: list}.MapCommands(empty).(RevocationReport).NotRevoked[0].AfterRecovery)
+	assert.Empty(t, DeleteTokenFailure{NotRevoked: list}.MapCommands(empty).(DeleteTokenFailure).NotRevoked[0].AfterRecovery)
+	assert.Contains(t, DeleteTokenFailure{NotRevoked: list}.MapText(expand).(DeleteTokenFailure).NotRevoked[0].AfterRecovery, "--config '/d'")
 }
 
 // TestRevocationReportMapCommandsMapsOnlyTheRecovery asserts MapCommands

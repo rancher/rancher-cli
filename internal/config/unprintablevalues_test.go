@@ -39,10 +39,10 @@ func TestRecordTextsLeaveOutTheDeleteForATokenNameThatCannotBePrinted(t *testing
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: value}
-			noServer := clierr.ExpandRemedies(noServerText(ref, "u-1"), "")
-			assert.Contains(t, noServer, "delete it as user 'u-1', signed in to the server that issued it; find it with: rancher get tokens; "+clierr.LeftOutNote)
-			recorded := clierr.ExpandRemedies(recordServerText(ref, errors.New("the URL has no host"), "u-1"), "")
-			assert.Contains(t, recorded, "the token stays on the server that issued it; delete it there as user 'u-1' while signed in to that server; find it with: rancher get tokens; "+clierr.LeftOutNote)
+			noServer := clierr.ExpandRemedies(noServerText(ref, "u-1", ""), "")
+			assert.Contains(t, noServer, "read it as user 'u-1', signed in to the server that issued it; find it with: rancher get tokens; before you delete it, check that its spec.description is 'cli.rancher.io login @ ")
+			recorded := clierr.ExpandRemedies(recordServerText(ref, errors.New("the URL has no host"), "u-1", ""), "")
+			assert.Contains(t, recorded, "the token stays on the server that issued it; read it there as user 'u-1' while signed in to that server; find it with: rancher get tokens; before you delete it, check that its spec.description is 'cli.rancher.io login @ ")
 			for _, text := range []string{noServer, recorded} {
 				assert.NotContains(t, text, "delete token")
 				assert.NotContains(t, text, "\u200b", "a hidden rune is shown as an escape, never removed")

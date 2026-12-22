@@ -1,7 +1,9 @@
 package token
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,8 +12,12 @@ import (
 	"strings"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
 	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/client/tlstrust"
+	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 )
 
@@ -34,13 +40,41 @@ func cleanupContext(parent context.Context) (context.Context, context.CancelFunc
 // request's bearer names, never any other.
 const LogoutPath = "/v1/logout"
 
+// errNoUID is the error of a delete that is not sent because the token's uid
+// was not recorded and the bearer is another token's.
+const errNoUID = "its uid was not recorded"
+
+// errV3OtherBearer is the error of a delete that is not sent because a v3
+// token is deleted only with its own bearer.
+const errV3OtherBearer = "a v3 token is deleted only with its own bearer"
+
+// uidDeleteBody is the body of a DELETE of a token with another token's
+// bearer: DeleteOptions that make the server refuse the delete unless the
+// token of that name has the recorded uid. Rancher honors the precondition on
+// ext tokens.
+func uidDeleteBody(uid string) []byte {
+	id := types.UID(uid)
+	policy := metav1.DeletePropagationBackground
+	body, _ := json.Marshal(metav1.DeleteOptions{
+		Kind:              "DeleteOptions",
+		APIVersion:        "v1",
+		Preconditions:     &metav1.Preconditions{UID: &id},
+		PropagationPolicy: &policy,
+	})
+	return body
+}
+
 // revokeToken deletes one token by kind and name with bearer as the
-// Authorization bearer. 404 is alreadyGone: the goal state holds. A DELETE
-// that was sent whole and got no response, or a response that leaves open
-// whether the server deleted the token (mayHaveApplied), is unknown; one that
-// was not sent, and every other response, is failed, except after a logout
-// whose result is unknown (below). A status that arrived
-// decides even when its body could not be read.
+// Authorization bearer. A delete with the token's own bearer (usableBearer)
+// carries no body. A delete with another token's bearer carries the token's
+// uid as a precondition. A name that now belongs to another token is
+// refused; with no uid recorded it is not sent at all, and a v3 token is never
+// deleted with another token's bearer. 404 is alreadyGone: the goal state
+// holds. A DELETE that was sent whole and got no response, or a response that
+// leaves open whether the server deleted the token (mayHaveApplied), is
+// unknown; one that was not sent, and every other response, is failed, except
+// after a logout whose result is unknown (below). A status that arrived decides
+// even when its body could not be read.
 //
 // A v3 token whose own bearer this is goes through the logout endpoint
 // first. Logout deletes the bearer's token and nothing else, so the local
@@ -55,6 +89,15 @@ const LogoutPath = "/v1/logout"
 // request cannot be built, after such a logout is unknown for the same reason.
 func revokeToken(ctx context.Context, client *http.Client, base string, ref TokenRef, bearer string) RevokeOutcome {
 	out := RevokeOutcome{Ref: &ref}
+	own := usableBearer(ref.Kind, ref.Name, bearer)
+	switch {
+	case !own && ref.Kind != TokenKindExt && ref.UID != "":
+		out.Result, out.Error = ResultNotAttempted, errV3OtherBearer
+		return out
+	case !own && ref.UID == "":
+		out.Result, out.Error = ResultNotAttempted, errNoUID
+		return out
+	}
 	logout := ""
 	if deletesWithOwnBearer(ref, bearer) {
 		status, body, sent, err := postLogout(ctx, client, base, bearer)
@@ -83,11 +126,24 @@ func revokeToken(ctx context.Context, client *http.Client, base string, ref Toke
 	// written reports whether the DELETE was sent whole: a lost response
 	// after that may follow a delete the server applied.
 	ctx, written := httpx.TraceWrite(ctx)
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, path, nil)
+	var reqBody *bytes.Reader
+	if !own {
+		reqBody = bytes.NewReader(uidDeleteBody(ref.UID))
+	}
+	var req *http.Request
+	var err error
+	if reqBody != nil {
+		req, err = http.NewRequestWithContext(ctx, http.MethodDelete, path, reqBody)
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodDelete, path, nil)
+	}
 	var resp *http.Response
 	var body []byte
 	if err == nil {
 		req.Header.Set("Authorization", "Bearer "+bearer)
+		if !own {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		resp, body, err = httpx.Do(client, req)
 		out.Sent = written(err)
 	}
@@ -287,6 +343,101 @@ func (c LoginCredential) RevokeCreated(ctx context.Context, ref TokenRef) Revoke
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bound)
 	defer cancel()
 	return revokeToken(rctx, c.client, c.base, ref, c.Token)
+}
+
+// RevokeRecorded deletes a token the CLI recorded earlier, with the credential
+// as bearer, and reads the token by name where a delete cannot decide what
+// became of the token. An ext token with no recorded uid is never deleted with
+// another token's bearer: the read decides whether the record is gone (404) or
+// stays. After a delete the server refused with a status, the read says
+// whether the name still belongs to the recorded token. A delete that got no
+// status is not read: its result stays failed or unknown, and the next attempt
+// sends the same delete. Like RevokeCreated it detaches from the caller's
+// cancellation and runs under the cleanup bound.
+func (c LoginCredential) RevokeRecorded(ctx context.Context, ref TokenRef) RevokeOutcome {
+	if c.Provenance == ProvenanceUserSupplied {
+		return RevokeOutcome{Ref: &ref, Result: ResultNotApplicable}
+	}
+	bound := cleanupTimeout
+	if dl, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(dl); remaining > 0 && remaining < bound {
+			bound = remaining
+		}
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bound)
+	defer cancel()
+	return revokeRecorded(rctx, c.client, c.base, ref, c.Token)
+}
+
+// revokeRecorded is RevokeRecorded on a context that is already bounded.
+func revokeRecorded(ctx context.Context, client *http.Client, base string, ref TokenRef, bearer string) RevokeOutcome {
+	if ref.Kind != TokenKindExt || usableBearer(ref.Kind, ref.Name, bearer) {
+		return revokeToken(ctx, client, base, ref, bearer)
+	}
+	if ref.UID == "" {
+		out := RevokeOutcome{Ref: &ref, Result: ResultNotAttempted}
+		read, detail := readToken(ctx, client, base, ref, bearer)
+		switch read {
+		case clierr.TokenReadGone:
+			out.Result, out.Status, out.Read = ResultAlreadyGone, http.StatusNotFound, read
+		default:
+			out.Read, out.Error = clierr.TokenReadNoUID, detail
+		}
+		return out
+	}
+	out := revokeToken(ctx, client, base, ref, bearer)
+	if out.Status == 0 || out.Status/100 == 2 || out.Status == http.StatusNotFound {
+		return out
+	}
+	read, _ := readToken(ctx, client, base, ref, bearer)
+	out.Read = read
+	switch read {
+	case clierr.TokenReadGone, clierr.TokenReadOtherUID:
+		out.Result, out.Status, out.Error = ResultAlreadyGone, http.StatusNotFound, ""
+	case clierr.TokenReadSameUID:
+		out.Result = ResultFailed
+	}
+	return out
+}
+
+// readToken reads an ext token by name with bearer and says what the response
+// shows about the recorded uid: the server has no token of that name, the
+// token has a different uid, the token has the recorded uid, or the read
+// decided nothing. detail is the error of a read that decided nothing. With no
+// recorded uid a response that shows a token reads as TokenReadNoUID, whatever
+// its uid.
+func readToken(ctx context.Context, client *http.Client, base string, ref TokenRef, bearer string) (read clierr.TokenRead, detail string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+ExtTokensPath+"/"+ref.Name, nil)
+	if err != nil {
+		return clierr.TokenReadFailed, revokeErrorText(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Accept", "application/json")
+	resp, body, err := httpx.Do(client, req)
+	if resp == nil {
+		return clierr.TokenReadFailed, revokeErrorText(err)
+	}
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return clierr.TokenReadGone, ""
+	case http.StatusOK:
+		var obj struct {
+			Metadata struct {
+				UID string `json:"uid"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(body, &obj); err != nil || obj.Metadata.UID == "" {
+			return clierr.TokenReadFailed, "the response has no metadata.uid"
+		}
+		switch {
+		case ref.UID == "":
+			return clierr.TokenReadNoUID, ""
+		case obj.Metadata.UID == ref.UID:
+			return clierr.TokenReadSameUID, ""
+		}
+		return clierr.TokenReadOtherUID, ""
+	}
+	return clierr.TokenReadFailed, fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 }
 
 // SAMLHandoff is recorded immediately before the SAML browser URL is

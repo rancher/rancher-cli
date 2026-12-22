@@ -1053,6 +1053,7 @@ const (
 var remedyExceptions = []remedyException{
 	{"internal/engine/k3k/virtualapply.go", remedyCheckWord, "; create virtual-cluster stopped, and the objects that it created stay: run the same command again to finish the import, ", false, "names the command that is running in its partial-failure message", "create virtual-cluster"},
 	{"internal/testrancher/fidelity/probes.go", remedyCheckWord, "delete user ", false, "a fidelity probe's step name, naming the request the step sends; never printed to a user", "delete user"},
+	{"internal/testrancher/testrancher.go", remedyCheckWord, "failed to delete token %s: Operation cannot be fulfilled on secrets %q: Precondition failed: UID in precondition: %s, UID in object meta: %s", false, "the error text that Rancher v2.14 responds with for a token delete whose uid precondition fails, said by the test Rancher; never a command", "delete token"},
 
 	{"internal/engine/resources/patch.go", remedyCheckWord, "patch operation %d targets %s; the server sets this field and a patch cannot change it", false, whyJSONPatchOperation, "patch operation"},
 	{"internal/engine/resources/patchapplyerror.go", remedyCheckWord, "patch operation %d (%s) does not apply to the object; check the operation against the object", false, whyJSONPatchOperation, "patch operation"},

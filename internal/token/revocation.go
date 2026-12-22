@@ -382,7 +382,7 @@ func (d *Deletion) restore(cfg *config.Config, before map[string]config.Server) 
 		}
 		for _, it := range d.items {
 			if it.source == sourceLogin && it.loginTarget == n && it.wrote {
-				e.SupersededTokens = slices.DeleteFunc(e.SupersededTokens, func(r config.SupersededToken) bool { return r.Ref == *it.ref })
+				e.SupersededTokens = slices.DeleteFunc(e.SupersededTokens, func(r config.SupersededToken) bool { return r.Ref.SameToken(*it.ref) })
 				restored = append(restored, it)
 				changed = true
 			}
@@ -544,9 +544,11 @@ func (d *Deletion) ready(it *revocationItem) bool {
 // retryWithLogin retries a cache token whose own bearer could not confirm
 // its delete with a stored login the local delete read: one of the same
 // server whose entry records the token's owner. A 404 to that bearer
-// confirms the token gone. A v3 token is never retried: with another
-// token's bearer a standard user's delete always answers 403, so the
-// request tells nothing.
+// confirms the token gone, and so does a read by name that finds no token of
+// that name or a different uid; any other result of the read keeps the token
+// with the reason the same read gives a delete with another token's bearer. A
+// v3 token is never retried: with another token's bearer a standard user's
+// delete always answers 403. The request tells nothing.
 func (d *Deletion) retryWithLogin(budget context.Context, deadline time.Time, it *revocationItem) {
 	login, ok := d.retryLogin(it)
 	if it.ref.Kind == TokenKindV3 || !ok || !revocationClock().Before(deadline) {
@@ -560,6 +562,16 @@ func (d *Deletion) retryWithLogin(budget context.Context, deadline time.Time, it
 	switch out.Status {
 	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
 		it.reason, it.errText, it.revoked, it.outcome = "", "", true, out
+		return
+	}
+	switch out.Read {
+	case clierr.TokenReadNoUID:
+		// Nothing was sent with the login; the own-bearer attempt stays the
+		// attempt that is recorded.
+		it.judge(out)
+	case clierr.TokenReadSameUID, clierr.TokenReadFailed:
+		it.judge(out)
+		it.outcome = out
 	}
 }
 
@@ -578,7 +590,7 @@ func (d *Deletion) send(budget context.Context, trust, bearer string, provenance
 	// that proves the CLI created it, and the client and base URL of a
 	// server a current entry names.
 	cred := LoginCredential{Token: bearer, Provenance: provenance, client: c.client, base: c.base}
-	return cred.RevokeCreated(budget, ref), nil
+	return cred.RevokeRecorded(budget, ref), nil
 }
 
 func (d *Deletion) newClient(trust string) revokeClient {
@@ -650,22 +662,24 @@ func revokeCA(name string, s config.Server) (string, bool, error) {
 // a login in between keeps its token and records. It runs detached from
 // ctx's cancellation; a failure is a warning.
 func (d *Deletion) Settle(ctx context.Context) []string {
-	remove, stamp := map[string][]TokenRef{}, map[string]map[TokenRef]clierr.RevokeOutcome{}
+	remove, stamp := map[string][]TokenKey{}, map[string]map[TokenKey]clierr.RevokeOutcome{}
 	for _, it := range d.items {
 		if it.entry == "" || it.ref == nil {
 			continue
 		}
 		switch {
 		case it.source == sourceCache && it.wrote && d.cacheFailed && d.req.Command == DeleteForDeleteToken:
-			remove[it.entry] = append(remove[it.entry], *it.ref)
+			remove[it.entry] = append(remove[it.entry], it.ref.Key())
 		case !it.attempted:
 		case it.revoked || it.reason == reasonForbidden:
-			remove[it.entry] = append(remove[it.entry], *it.ref)
+			remove[it.entry] = append(remove[it.entry], it.ref.Key())
+		case it.reason == reasonNoUID && it.outcome.Read == clierr.TokenReadNoUID:
+			// Nothing was sent for the token: there is no attempt to record.
 		default:
 			if stamp[it.entry] == nil {
-				stamp[it.entry] = map[TokenRef]clierr.RevokeOutcome{}
+				stamp[it.entry] = map[TokenKey]clierr.RevokeOutcome{}
 			}
-			stamp[it.entry][*it.ref] = lastAttemptOf(it.outcome.Result, it.outcome.Error)
+			stamp[it.entry][it.ref.Key()] = lastAttemptOf(it.outcome.Result, it.outcome.Error)
 		}
 	}
 	if len(remove) == 0 && len(stamp) == 0 {
@@ -685,11 +699,11 @@ func (d *Deletion) Settle(ctx context.Context) []string {
 		for name, s := range cfg.Entries() {
 			n := len(s.SupersededTokens)
 			s.SupersededTokens = slices.DeleteFunc(s.SupersededTokens, func(r config.SupersededToken) bool {
-				return slices.Contains(remove[name], r.Ref)
+				return slices.Contains(remove[name], r.Ref.Key())
 			})
 			mod := len(s.SupersededTokens) != n
 			for i := range s.SupersededTokens {
-				if st, ok := stamp[name][s.SupersededTokens[i].Ref]; ok {
+				if st, ok := stamp[name][s.SupersededTokens[i].Ref.Key()]; ok {
 					s.SupersededTokens[i].LastAttempt = &st
 					mod = true
 				}

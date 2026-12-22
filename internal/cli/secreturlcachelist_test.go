@@ -148,7 +148,7 @@ func TestATokenRecordedOnAnEntryThatCannotBeUsedIsKeptWhenNoUsableEntryIsAtTheSe
 	warnings := withoutRunDirectory(strings.Join(envelopeWarnings(t, stdout), "\n"))
 	assert.Contains(t, warnings, "token-cch02")
 	assert.Contains(t, warnings, "<url> is the server's address; move the profile to it with: rancher auth delete-profile 'x'; then rancher auth login 'x' --url <url>")
-	assert.Contains(t, warnings, "delete token 'token-cch02' --apply --yes")
+	assert.Contains(t, warnings, "delete token 'token-cch02' --dry-run")
 	assert.NotContains(t, strings.ReplaceAll(warnings, "rancher auth login 'x' --url <url>", ""), "auth login 'x'", "the login of an entry that cannot be used is refused")
 	assert.NotContains(t, warnings, "revoked by the next login")
 
@@ -164,7 +164,7 @@ func TestATokenRecordedOnAnEntryThatCannotBeUsedIsKeptWhenNoUsableEntryIsAtTheSe
 		require.NotEmpty(t, about, "the token is in a warning: %s", run)
 		for _, w := range about {
 			assert.Equal(t, 1, strings.Count(w, "the token stays on the server that issued it"), "said once: %s", w)
-			assert.Equal(t, 1, strings.Count(w, "delete token 'token-cch02' --apply --yes"), "the route is named once: %s", w)
+			assert.Equal(t, 1, strings.Count(w, "delete token 'token-cch02' --dry-run"), "the route appears once: %s", w)
 		}
 	}
 }

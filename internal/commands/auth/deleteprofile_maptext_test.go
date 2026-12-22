@@ -17,10 +17,10 @@ import (
 // entries, owner, cache keys and certificate facts come from the server or
 // the user; the rest is the CLI's own wording and has no command.
 var deleteProfileFailureFields = remedytest.FieldLists{
-	Remedy: []string{"NotRevoked[].Error", "NotRevoked[].Recovery[]"},
+	Remedy: []string{"NotRevoked[].Error", "NotRevoked[].Recovery[]", "NotRevoked[].AfterRecovery"},
 	Server: []string{
-		"LeftCache[]", "Revoked[].Ref.Name", "Revoked[].Server",
-		"NotRevoked[].Ref.Name", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
+		"LeftCache[]", "Revoked[].Ref.Name", "Revoked[].Ref.UID", "Revoked[].Server",
+		"NotRevoked[].Ref.Name", "NotRevoked[].Ref.UID", "NotRevoked[].Server", "NotRevoked[].Entry", "NotRevoked[].LoginAs",
 		"NotRevoked[].Certificate.Fingerprint", "NotRevoked[].Certificate.Subject", "NotRevoked[].Certificate.Issuer",
 		"NotRevoked[].Certificate.NotBefore", "NotRevoked[].Certificate.NotAfter",
 	},

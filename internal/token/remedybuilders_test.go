@@ -106,7 +106,7 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 	u := userCheck{userID: "u-abc12", clusterID: "c-1", serverID: url, caSource: "/etc/rancher/ca.pem"}
 	through := userCheck{userID: "u-abc12", authConfig: "corp-ldap", clusterID: "c-1", serverID: url, caSource: "/etc/rancher/ca.pem"}
 	sc := storedCredential{name: name, entry: userNamed}
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	created := CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: ref, UserID: "u-other"}
 	fresh := &freshToken{create: created, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultRevoked} }}
 	dir := t.TempDir()
@@ -309,7 +309,7 @@ func remedyBuilderRows(t *testing.T) map[string]func() []string {
 				{source: sourceCache, server: url, reason: reasonUnproven},
 				{source: sourceSuperseded, ref: &TokenRef{Kind: TokenKindV3, Name: "t"}, server: url, reason: reasonV3},
 			} {
-				commands, _ := d.recovery(it)
+				commands, _, _ := d.recovery(it)
 				out = append(out, commands...)
 			}
 			return out

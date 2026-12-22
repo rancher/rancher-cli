@@ -235,7 +235,7 @@ func TestUserIDOwnerRefusalsCarryTheTokensFate(t *testing.T) {
 		assert.Equal(t, ResultFailed, f.Cleanup.Result)
 		assert.Equal(t, "500 Internal Server Error", f.Cleanup.Error)
 		_, msg := refusal(t, err)
-		assert.Contains(t, msg, "the token created from it could not be revoked (500 Internal Server Error); revoke it with: rancher delete token '"+f.Ref.Name+"' --apply --yes")
+		assert.Contains(t, msg, "the token created from it could not be revoked (500 Internal Server Error); read it with: rancher get token '"+f.Ref.Name+"' -o yaml; then preview its delete with: rancher delete token '"+f.Ref.Name+"' --dry-run")
 	})
 	t.Run("the sign-in of another user", func(t *testing.T) {
 		x := newOwnerFixture(t, false, testrancher.Options{})

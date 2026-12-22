@@ -40,6 +40,7 @@ func ReportUser(s Server) *UserReport {
 type TokenRefReport struct {
 	Kind string `json:"kind"`
 	Name string `json:"name"`
+	UID  string `json:"uid,omitempty"`
 }
 
 // CredentialReport is the credential of a profile or plugin login as the
@@ -83,7 +84,7 @@ func ReportCredential(s Server, policy string) CredentialReport {
 		AuthConfig: optional(s.AuthConfig), ExpiresAt: optional(s.CredentialExpiresAt),
 	}
 	if s.TokenRef != nil {
-		r.TokenRef = &TokenRefReport{Kind: string(s.TokenRef.Kind), Name: s.TokenRef.Name}
+		r.TokenRef = &TokenRefReport{Kind: string(s.TokenRef.Kind), Name: s.TokenRef.Name, UID: s.TokenRef.UID}
 	}
 	return r
 }

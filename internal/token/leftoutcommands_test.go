@@ -88,7 +88,7 @@ func TestRevokeTextsLeaveOutTheDeleteOfATokenNameThatCannotBePrinted(t *testing.
 				d := &Deletion{cfg: cfg, view: cfg, removed: map[string]bool{}}
 				it := &revocationItem{source: sourceCache, ref: &ref, server: config.CanonicalServerIdentity(url), owner: "u-abc12", entry: "prod", reason: reasonFailed}
 				assertDeleteLeftOut(t, d.manualWarning(it), kind)
-				commands, _ := d.recovery(it)
+				commands, _, _ := d.recovery(it)
 				require.Len(t, commands, 1, "a left-out recovery is never an empty list")
 				list := "rancher get tokens"
 				if kind == TokenKindV3 {
@@ -108,7 +108,7 @@ func TestFailureRecoveryHintOfALeftOutRevokeIsTheListCommand(t *testing.T) {
 	for _, tc := range refusedNames {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ref := &TokenRef{Kind: TokenKindExt, Name: tc.value}
+			ref := &TokenRef{Kind: TokenKindExt, Name: tc.value, UID: "uid-" + tc.value}
 			cleanup := RevokeOutcome{Ref: ref, Result: ResultFailed, Error: "500"}
 			cred := LoginCredential{Provenance: ProvenanceDerived, Ref: ref, Marker: "m"}
 			states := LoginStates{Commit: &config.CommitOutcome{Backend: clierr.BackendKeyring, State: config.CommitCommitted}, CredentialCleanup: &cleanup}
@@ -320,11 +320,11 @@ func TestTheRerunOfALocalDeleteIsLeftOutNotPrintedEmpty(t *testing.T) {
 	const url = "https://r.example.com"
 	cfg := &config.Config{Profiles: map[string]config.Server{"prod": {URL: url}}}
 	d := &Deletion{cfg: cfg, view: cfg, req: LocalDelete{Rerun: rerun}}
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	it := &revocationItem{source: sourceLogin, ref: ref, server: config.CanonicalServerIdentity(url), entry: "prod", reason: reasonNotDeleted}
 	warning := d.manualWarning(it)
 	assert.NotContains(t, warning, "run:")
 	assert.Equal(t, 1, strings.Count(warning, clierr.LeftOutNote), warning)
-	commands, _ := d.recovery(it)
+	commands, _, _ := d.recovery(it)
 	assert.Empty(t, commands)
 }

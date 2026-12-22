@@ -210,17 +210,26 @@ var errorRows = []errorRow{
 	{"RevocationReport.NotRevoked.Recovery", true, false, func(s string) *clierr.Error {
 		return withDetails(token.RevocationReport{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Recovery = []string{s} })}})
 	}},
+	{"RevocationReport.NotRevoked.AfterRecovery", true, false, func(s string) *clierr.Error {
+		return withDetails(token.RevocationReport{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.AfterRecovery = s })}})
+	}},
 	{"DeleteTokenFailure.NotRevoked.Error", false, false, func(s string) *clierr.Error {
 		return withDetails(token.DeleteTokenFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Error = s })}})
 	}},
 	{"DeleteTokenFailure.NotRevoked.Recovery", true, false, func(s string) *clierr.Error {
 		return withDetails(token.DeleteTokenFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Recovery = []string{s} })}})
 	}},
+	{"DeleteTokenFailure.NotRevoked.AfterRecovery", true, false, func(s string) *clierr.Error {
+		return withDetails(token.DeleteTokenFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.AfterRecovery = s })}})
+	}},
 	{"DeleteProfileFailure.NotRevoked.Error", false, false, func(s string) *clierr.Error {
 		return withDetails(auth.DeleteProfileFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Error = s })}})
 	}},
 	{"DeleteProfileFailure.NotRevoked.Recovery", true, false, func(s string) *clierr.Error {
 		return withDetails(auth.DeleteProfileFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Recovery = []string{s} })}})
+	}},
+	{"DeleteProfileFailure.NotRevoked.AfterRecovery", true, false, func(s string) *clierr.Error {
+		return withDetails(auth.DeleteProfileFailure{NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.AfterRecovery = s })}})
 	}},
 	// Rerun is not part of the structured output.
 	{"LogoutAllPartialFailure.Rerun", false, true, func(s string) *clierr.Error {
@@ -231,6 +240,9 @@ var errorRows = []errorRow{
 	}},
 	{"LogoutAllPartialFailure.NotRevoked.Recovery", true, false, func(s string) *clierr.Error {
 		return withDetails(auth.LogoutAllPartialFailure{LoggedOut: []string{"a"}, NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.Recovery = []string{s} })}})
+	}},
+	{"LogoutAllPartialFailure.NotRevoked.AfterRecovery", true, false, func(s string) *clierr.Error {
+		return withDetails(auth.LogoutAllPartialFailure{LoggedOut: []string{"a"}, NotRevoked: []token.NotRevokedToken{liveToken(func(n *token.NotRevokedToken) { n.AfterRecovery = s })}})
 	}},
 }
 
@@ -429,8 +441,8 @@ var siteRowCounts = map[string]int{
 	"internal/runtime.renderEffect ExpandText":    1,
 	"internal/runtime.renderEffect ExpandLines":   1,
 	"internal/runtime.renderEffect expandData":    1,
-	"internal/runtime.RenderErrorFor ExpandError": 26,
-	"internal/runtime.RenderErrorFor ExpandText":  26,
+	"internal/runtime.RenderErrorFor ExpandError": 30,
+	"internal/runtime.RenderErrorFor ExpandText":  30,
 	"internal/runtime.RenderErrorFor expandAll":   1,
 	"internal/runtime.WriteErrorFor ExpandText":   1,
 	"internal/cli.completionDebugf ExpandText":    1,

@@ -635,8 +635,9 @@ func TestSignInScopeCheckFailureDeletesBothTokensInOrder(t *testing.T) {
 
 // TestSignInNormanClusterTokenThatCannotBeDeletedIsReported asserts that on
 // a Rancher without ext tokens a refused scope check leaves a cluster-scoped
-// v3 token a standard user cannot delete: its failed delete is reported with
-// the administrator's remedy, and the login token is still deleted.
+// v3 token a standard user cannot delete: the token has no uid. No delete
+// is sent with the login's bearer; it is reported as not attempted with the
+// administrator's remedy, and the login token is still deleted.
 func TestSignInNormanClusterTokenThatCannotBeDeletedIsReported(t *testing.T) {
 	t.Parallel()
 	other := "c-other"
@@ -644,7 +645,7 @@ func TestSignInNormanClusterTokenThatCannotBeDeletedIsReported(t *testing.T) {
 	_, d := failureOf(t, err)
 	require.NotNil(t, d.ClusterToken)
 	assert.Equal(t, TokenKindV3, d.ClusterToken.Ref.Kind)
-	assert.Equal(t, ResultFailed, clusterCleanup(t, d))
+	assert.Equal(t, ResultNotAttempted, clusterCleanup(t, d))
 	assert.Equal(t, ResultRevoked, sessionCleanup(t, d))
 	recovery := clierr.ExpandRemedies(d.Recovery, "")
 	assert.Contains(t, recovery, "the cluster token "+d.ClusterToken.Ref.String()+": "+d.ClusterToken.Ref.String()+" expires at ")
@@ -843,7 +844,7 @@ func TestSignInOverSAMLUsesTheKubeconfigTokenAsTheLoginToken(t *testing.T) {
 // the sign-in could not delete: a command comes with the person who runs it.
 func TestSignInLeftoverNamesWhoRunsEachCommand(t *testing.T) {
 	t.Parallel()
-	ext := clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc"}, ExpiresAt: "2026-10-12T12:00:00Z"}
+	ext := clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}, ExpiresAt: "2026-10-12T12:00:00Z"}
 	v3 := clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}, ExpiresAt: "2026-10-12T12:00:00Z"}
 	search := clierr.UnmarkedTokenSearch{AuthProvider: "keycloakSAML", HandoffAt: "2026-10-12T10:00:00Z", PollEndedAt: "2026-10-12T10:15:00Z"}
 	for _, tc := range []struct {
@@ -855,11 +856,11 @@ func TestSignInLeftoverNamesWhoRunsEachCommand(t *testing.T) {
 		{"v3 with a name", v3, "u-1",
 			"v3/token-v3 expires at 2026-10-12T12:00:00Z; an administrator can delete it sooner with: rancher delete management-token 'token-v3' --apply --yes --allow-deprecated"},
 		{"ext with a known user", ext, "u-1",
-			"user 'u-1' can delete it from a directory signed in as user 'u-1'; run: rancher delete token 'token-abc' --apply --yes; or it expires at 2026-10-12T12:00:00Z"},
+			"user 'u-1' can read it from a directory signed in as user 'u-1'; run: " + readAndPreviewWords("token-abc", "uid-token-abc") + "; or it expires at 2026-10-12T12:00:00Z"},
 		{"ext with an unknown user", ext, "",
-			"the user who signed in can delete it from a directory signed in as that user; run: rancher delete token 'token-abc' --apply --yes; or it expires at 2026-10-12T12:00:00Z"},
+			"the user who signed in can read it from a directory signed in as that user; run: " + readAndPreviewWords("token-abc", "uid-token-abc") + "; or it expires at 2026-10-12T12:00:00Z"},
 		{"ext with no expiry", clierr.TokenFate{Ref: ext.Ref}, "u-1",
-			"user 'u-1' can delete it from a directory signed in as user 'u-1'; run: rancher delete token 'token-abc' --apply --yes"},
+			"user 'u-1' can read it from a directory signed in as user 'u-1'; run: " + readAndPreviewWords("token-abc", "uid-token-abc")},
 		{"marked ext with no name", clierr.TokenFate{Marked: true, Kind: clierr.TokenKindExt}, "u-1",
 			`user 'u-1' can list tokens from a directory signed in as user 'u-1'; list them with: rancher get tokens; then delete the one whose description carries "[op:m]"`},
 		{"marked v3 with no name", clierr.TokenFate{Marked: true, Kind: clierr.TokenKindV3}, "u-1",
@@ -883,7 +884,7 @@ func TestSignInLeftoverNamesWhoRunsEachCommand(t *testing.T) {
 // the clause ends: revoked, unnamed, or not revoked with the leftover text.
 func TestSignInRevokedClauseSaysWhatBecameOfTheToken(t *testing.T) {
 	t.Parallel()
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	assert.Equal(t, "the token was revoked", signInRevokedClause("the token", ref, RevokeOutcome{Result: ResultRevoked}, "x"))
 	assert.Equal(t, "the token was revoked", signInRevokedClause("the token", ref, RevokeOutcome{Result: ResultAlreadyGone}, "x"))
 	assert.Equal(t, "the token could not be identified; it was not revoked", signInRevokedClause("the token", nil, RevokeOutcome{Result: ResultNotAttempted}, "x"))
@@ -949,7 +950,7 @@ func TestWithSignInFateKeepsTheWarningsItIsGiven(t *testing.T) {
 // that the other producers' wait details are not changed by it.
 func TestSignInErrorFateCarriesTheClusterTokensExpiry(t *testing.T) {
 	t.Parallel()
-	fresh := &clierr.TokenFate{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"},
+	fresh := &clierr.TokenFate{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"},
 		Cleanup: &RevokeOutcome{Result: ResultFailed, Error: "500"}}
 	si := clusterSignIn{Cluster: CreateResult{UserID: "u-1", ExpiresAt: "2026-10-12T12:00:00Z"}, Login: &clierr.TokenFate{Outcome: CreateKnown, Ref: &TokenRef{Kind: TokenKindV3, Name: "t"},
 		Cleanup: &RevokeOutcome{Result: ResultRevoked}}}
@@ -957,6 +958,6 @@ func TestSignInErrorFateCarriesTheClusterTokensExpiry(t *testing.T) {
 	_, d := failureOf(t, si.withSignInFate(wait, nil))
 	require.NotNil(t, d.ClusterToken)
 	assert.Equal(t, "2026-10-12T12:00:00Z", d.ClusterToken.ExpiresAt)
-	assert.Contains(t, clierr.ExpandRemedies(d.Recovery, ""), "user 'u-1' can delete it from a directory signed in as user 'u-1'; run: rancher delete token 'token-abc' --apply --yes; or it expires at 2026-10-12T12:00:00Z")
+	assert.Contains(t, clierr.ExpandRemedies(d.Recovery, ""), "user 'u-1' can read it from a directory signed in as user 'u-1'; run: rancher get token 'token-abc' -o yaml; then preview its delete with: rancher delete token 'token-abc' --dry-run")
 	assert.Empty(t, fresh.ExpiresAt, "the fate the wait carried is copied, not changed")
 }

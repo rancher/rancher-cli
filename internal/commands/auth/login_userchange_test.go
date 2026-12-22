@@ -176,8 +176,9 @@ func TestARefusedUserChangeThatLeavesATokenNamesOnlyItsDelete(t *testing.T) {
 	// through the invocation's profile, goes out as alice and cannot delete
 	// bob's token. Every command names the profile of bob's new login.
 	recovery := clierr.ExpandRemediesProfile(d.Recovery, "", " --profile 'prod'")
-	assert.Equal(t, "no credential was stored; log in to a profile as the token's owner or an administrator (<new-name> stands for its name), then revoke ext/"+left.Ref.Name+
-		" with: rancher --profile <new-name> delete token '"+left.Ref.Name+"' --apply --yes", recovery)
+	assert.Equal(t, "no credential was stored; log in to a profile as the token's owner or an administrator (<new-name> stands for its name), then read ext/"+left.Ref.Name+
+		" with: rancher --profile <new-name> get token '"+left.Ref.Name+"' -o yaml; then preview its delete with: rancher --profile <new-name> delete token '"+left.Ref.Name+"' --dry-run"+
+		"; if the read's metadata.uid is '"+left.Ref.UID+"' and the preview's resourceVersion equals the read's metadata.resourceVersion, run the same delete without --dry-run, with the gate flags its preview lists and --profile <new-name>", recovery)
 	message := clierr.ExpandRemedies(ce.Message, "")
 	assert.Contains(t, message, "<new-name> stands for a name of your choice; to keep both, log in under another name with: rancher auth login <new-name> --url '"+srv.URL+"'",
 		"the refusal names the login of the profile the recovery runs with")

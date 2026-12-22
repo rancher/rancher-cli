@@ -105,7 +105,7 @@ func TestTheCachedStoredLoginIsNeverNamed(t *testing.T) {
 // leave the record unnamed.
 func TestRecordBindingNamesOnlyAKnownCreate(t *testing.T) {
 	t.Parallel()
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-1"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-1", UID: "uid-token-1"}
 	for _, tc := range []struct {
 		name   string
 		create *CreateResult

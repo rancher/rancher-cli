@@ -121,7 +121,7 @@ func TestRetireKeepsARecordOfAServerThatCannotBeUsed(t *testing.T) {
 	owner := clierr.ShellQuote(other.UserID)
 	assert.Equal(t, "the superseded token "+other.Ref.String()+" was not retired: it is a token of <unusable URL>, which this profile or kubectl login no longer names; "+
 		"the server recorded for token "+name+" cannot be used: it is not a valid URL; the token stays on the server that issued it; "+
-		"delete it there as user "+owner+" while signed in to that server: "+clierr.Rancher+" delete token "+name+" --apply --yes", rep.Warnings[0])
+		"read it there as user "+owner+" while signed in to that server: "+readAndPreviewWords(other.Ref.Name, other.Ref.UID), clierr.ExpandRemedies(rep.Warnings[0], ""))
 	assert.NotContains(t, rep.Warnings[0], "auth login")
 	assert.NotContains(t, rep.Warnings[0], "pwzq7")
 }
@@ -142,8 +142,8 @@ func TestRetirePastedCredentialKeepsARecordOfAServerThatCannotBeUsed(t *testing.
 	require.NotEmpty(t, other.UserID)
 	owner := clierr.ShellQuote(other.UserID)
 	assert.Equal(t, "the superseded token "+other.Ref.String()+" was not retired: the server recorded for token "+name+
-		" cannot be used: it is not a valid URL; the token stays on the server that issued it; delete it there as user "+owner+" while signed in to that server: "+
-		clierr.Rancher+" delete token "+name+" --apply --yes", rep.Warnings[0])
+		" cannot be used: it is not a valid URL; the token stays on the server that issued it; read it there as user "+owner+" while signed in to that server: "+
+		readAndPreviewWords(other.Ref.Name, other.Ref.UID), clierr.ExpandRemedies(rep.Warnings[0], ""))
 }
 
 // TestRetireJudgesARecordByTheIdentityOfItsServer asserts that a record whose

@@ -409,15 +409,15 @@ func residualRecovery(f clierr.TokenFate, server, marker string, persisted bool,
 		}
 		return clierr.NoteOnce("no credential was stored; " + login + "; " + remedy), clierr.Command{}
 	case f.Ref != nil:
-		revoke := clierr.Revoke(*f.Ref)
+		check := clierr.CheckToken(*f.Ref)
 		if persisted {
-			return clierr.Text(fmt.Sprintf("revoke %s", f.Ref.String()), clierr.Lead(" with: "), revoke), revoke
+			return clierr.ReadAndPreviewText("read "+f.Ref.String(), clierr.ReadWith, *f.Ref, f.ExpiresAt, ""), check
 		}
 		if !loginCommand.OK() {
 			return clierr.NoteOnce(clierr.Text(fmt.Sprintf("no credential was stored; %s; then find %s", login, f.Ref.String()),
 				clierr.Lead(" with: "), clierr.NewCommand("get tokens"))), clierr.Command{}
 		}
-		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("no credential was stored; %s; then revoke %s", login, f.Ref.String()), clierr.Lead(" with: "), revoke)), clierr.Command{}
+		return clierr.NoteOnce(clierr.ReadAndPreviewText(fmt.Sprintf("no credential was stored; %s; then read %s", login, f.Ref.String()), clierr.ReadWith, *f.Ref, f.ExpiresAt, "")), clierr.Command{}
 	case f.Marked:
 		then, steps := markedTokenSteps(f, marker, "")
 		if !persisted {
@@ -489,7 +489,7 @@ func refusedLoginRecovery(f clierr.TokenFate, marker string) string {
 		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("no credential was stored; %s%s; to delete it sooner, %s", f.Ref.String(), expiry, login("an administrator")),
 			clierr.Lead(", then run: "), clierr.Revoke(*f.Ref).ProfilePlaceholder(profile)))
 	case f.Ref != nil:
-		return clierr.NoteOnce(clierr.Text(fmt.Sprintf("no credential was stored; %srevoke %s", owner, f.Ref.String()), clierr.Lead(" with: "), clierr.Revoke(*f.Ref).ProfilePlaceholder(profile)))
+		return clierr.NoteOnce(clierr.ReadAndPreviewText(fmt.Sprintf("no credential was stored; %sread %s", owner, f.Ref.String()), clierr.ReadWith, *f.Ref, f.ExpiresAt, profile))
 	case f.Marked:
 		_, steps := markedTokenSteps(f, marker, profile)
 		if f.Kind == clierr.TokenKindV3 {

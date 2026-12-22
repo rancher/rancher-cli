@@ -684,7 +684,7 @@ func TestGetTokenMalformedExecInfoWarnsOnAWarmCache(t *testing.T) {
 // named none.
 func TestDirectWaitCancelledReportsTheFate(t *testing.T) {
 	t.Parallel()
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-x"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-x", UID: "uid-token-x"}
 	for _, tc := range []struct {
 		name    string
 		cluster string

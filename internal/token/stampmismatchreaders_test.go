@@ -39,7 +39,7 @@ func TestALogoutRefusesAHelperTokenWhileTheStampFileDisagreesWithConfig(t *testi
 			cfg, err := config.Load(config.FilePath(x.dir))
 			require.NoError(t, err)
 			prod := cfg.Profiles["prod"]
-			prod.TokenRef = &clierr.TokenRef{Kind: TokenKindExt, Name: "token-prod"}
+			prod.TokenRef = &clierr.TokenRef{Kind: TokenKindExt, Name: "token-prod", UID: "uid-token-prod"}
 			setEntry(cfg, "prod", prod)
 			require.NoError(t, cfg.Write())
 			if tc.before {

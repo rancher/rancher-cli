@@ -32,7 +32,7 @@ func renderDirectWaitDetails(t *testing.T, d clierr.TextDetails) string {
 // each optional part.
 func TestDirectWaitDetailsTextIsUnchangedForSafeValues(t *testing.T) {
 	t.Parallel()
-	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "tok-1"}
+	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "tok-1", UID: "uid-tok-1"}
 	for _, c := range []struct {
 		name    string
 		details directWaitDetails
@@ -75,6 +75,9 @@ func TestDirectWaitDetailsTextIsEscapedAndNothingIsRemoved(t *testing.T) {
 		"Fate.ExpiresAt":               neverPrinted,
 		"Fate.Cleanup.Ref.Kind":        neverPrinted,
 		"Fate.Cleanup.Ref.Name":        neverPrinted,
+		"Fate.Cleanup.Ref.UID":         neverPrinted,
+		"Fate.Cleanup.Read":            neverPrinted,
+		"Fate.Ref.UID":                 neverPrinted,
 		"Fate.Cleanup.TLSError":        neverPrinted,
 		"Fate.Search.AuthProvider":     neverPrinted,
 		"Fate.Search.HandoffAt":        neverPrinted,

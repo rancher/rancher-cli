@@ -246,6 +246,7 @@ func TestAServerThatIsGoneNeverBlocksARemoval(t *testing.T) {
 			{"the server responds with 500", func(t *testing.T, entry string) *deleteProfileDir {
 				t.Helper()
 				r := newDeleteProfileDirFor(t, entry)
+				r.createOld(t)
 				r.deleteStatus.Store(500)
 				return r
 			}, true},
@@ -266,7 +267,10 @@ func TestAServerThatIsGoneNeverBlocksARemoval(t *testing.T) {
 		} {
 			t.Run(kind.name+": "+tc.name, func(t *testing.T) {
 				r := tc.setup(t, kind.entry)
-				old := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old"}
+				old := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-old", UID: "uid-token-old"}
+				if r.old.Ref != nil {
+					old = *r.old.Ref
+				}
 				r.edit(t, func(cfg *config.Config) {
 					s := cfg.Entry(kind.entry)
 					s.SupersededTokens = append(s.SupersededTokens, config.SupersededToken{Ref: old, UserID: r.login.UserID,

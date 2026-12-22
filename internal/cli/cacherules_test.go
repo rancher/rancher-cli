@@ -1050,7 +1050,7 @@ func TestCacheRecordsAcrossConfigChanges(t *testing.T) {
 			want: ruleWant{before: "M", source: "once", listed: "R"},
 			extra: func(t *testing.T, r *ruleRun) {
 				t.Helper()
-				assert.True(t, jsonHolds(t, r.act, "delete token '"+r.toks[0]+"' --apply --yes"), "the route that deletes it is in the result: %s", r.act)
+				assert.True(t, jsonHolds(t, r.act, "delete token '"+r.toks[0]+"' --dry-run"), "the route that previews its delete is in the result: %s", r.act)
 				assert.Empty(t, deletesOf(r.actReqs), "nothing is sent")
 			}},
 		{id: "delete-profile of x, own credential, usable entry", world: ruleWorld{x: rulesRawAt, login: true}, recs: []ruleRec{own("call")}, act: deleteX,

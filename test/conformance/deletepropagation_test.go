@@ -55,15 +55,18 @@ import (
 // provider test.
 
 const (
-	deletePropagationSeam    = "internal/client/provider/client.go:(*dynamicClient).Delete"
-	deletePropagationUIDSeam = "internal/client/provider/client.go:(*dynamicClient).DeleteWithUID"
-	deleteMethodText         = "DELETE"
+	deletePropagationSeam       = "internal/client/provider/client.go:(*dynamicClient).Delete"
+	deletePropagationUIDSeam    = "internal/client/provider/client.go:(*dynamicClient).DeleteWithUID"
+	deletePropagationRevokeSeam = "internal/token/revoke.go:uidDeleteBody"
+	deleteMethodText            = "DELETE"
 )
 
 // deletePropagationSeams are the functions that build the DeleteOptions of a
 // delete through the cluster client: the delete with a resourceVersion
-// precondition and the delete with a uid precondition.
-var deletePropagationSeams = []string{deletePropagationSeam, deletePropagationUIDSeam}
+// precondition and the delete with a uid precondition; and the function that
+// builds the body of the delete of a recorded token that another token's
+// bearer sends, with its uid precondition.
+var deletePropagationSeams = []string{deletePropagationSeam, deletePropagationUIDSeam, deletePropagationRevokeSeam}
 
 // deletePropagationAllowlist maps "<file>:<func>" to the matches of the
 // delete rule it covers. A different number of matches fails the test.
@@ -71,7 +74,8 @@ var deletePropagationAllowlist = map[string]requestAllowance{
 	deletePropagationSeam: {1, "the delete with a resourceVersion precondition through the cluster client: the method name it gives the error mapper; its DeleteOptions are checked above"},
 	deletePropagationUIDSeam: {4, "the delete with a uid precondition through the cluster client: the rest request it sends through tbl, which keeps the response, with its DeleteOptions as the body, " +
 		"and the method name it gives the error mapper three times; its DeleteOptions are checked above"},
-	"internal/token/revoke.go:revokeToken": {1, "the delete of one v3 token or ext token the CLI created, sent with no body outside the cluster client; " +
+	"internal/token/revoke.go:revokeToken": {2, "the delete of one v3 token or ext token the CLI created or recorded, sent outside the cluster client: " +
+		"with the token's own bearer it sends no body, and with another token's bearer it sends the body of uidDeleteBody, which carries the policy; " +
 		"a v3 token is a custom resource, for which the policy changes nothing, and an ext token is stored as a Secret, " +
 		"whose default policy already deletes dependents in the background; the revoke path is restricted credential code " +
 		"(TestTokenRevokesOnlyFromTheFilesThatMayDeleteTokens lists the files that may send it)"},

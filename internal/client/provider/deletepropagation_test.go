@@ -76,7 +76,7 @@ func propagationCalls() []propagationCall {
 // for Delete, a uid for DeleteWithUID) when it is not one. The dry-run value
 // and the precondition stay in the same body. A delete that is not a dry run
 // and has no precondition sends no request
-// (TestEveryDeleteIsBoundByAPrecondition). Without a policy the server
+// (TestEveryDeleteIsBoundByAPrecondition, in internal/cli). Without a policy the server
 // applies the default for that kind, which keeps the pods of a Job. Building
 // the DeleteOptions of either method without PropagationPolicy fails its
 // rows.

@@ -25,22 +25,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestRevokeTokenChoosesPathByKind asserts the two delete paths and the 404
-// reading: ext names go to the ext store, v3 names to the v3 path, and a
-// missing token is alreadyGone, not a failure.
+// TestRevokeTokenChoosesPathByKind asserts the ext delete path and the 404
+// reading: ext names go to the ext store and a missing token is alreadyGone,
+// not a failure. A v3 token has no uid. With another token's bearer
+// nothing is sent; its own-bearer paths are asserted by the logout tests.
 func TestRevokeTokenChoosesPathByKind(t *testing.T) {
 	t.Parallel()
 	f := testrancher.New(testrancher.Options{SeedToken: "seed:s"})
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindV3, Name: "token-1"}, "seed:s")
+	assert.Equal(t, ResultNotAttempted, out.Result)
+	assert.Equal(t, errNoUID, out.Error)
+	assert.Empty(t, f.DeleteRequests(), "a v3 token has no uid: no request with another bearer")
+	out = revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "ext-1", UID: "uid-ext-1"}, "seed:s")
 	assert.Equal(t, ResultAlreadyGone, out.Result)
 	recs := f.DeleteRequests()
 	require.Len(t, recs, 1)
-	assert.Equal(t, testrancher.DeleteRecord{Kind: "v3", Name: "token-1", Bearer: "seed:s"}, recs[0])
-	out = revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "ext-1"}, "seed:s")
-	assert.Equal(t, ResultAlreadyGone, out.Result)
-	assert.Equal(t, "ext", f.DeleteRequests()[1].Kind)
+	assert.Equal(t, "ext", recs[0].Kind)
 }
 
 // TestRevokeTokenFailedCarriesStatus asserts the failed shape: a 500 that is
@@ -53,7 +55,7 @@ func TestRevokeTokenFailedCarriesStatus(t *testing.T) {
 		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"the delete failed","reason":"InternalError","code":500}`))
 	}))
 	t.Cleanup(srv.Close)
-	out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "ext-1"}, "b")
+	out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "ext-1", UID: "uid-ext-1"}, "b")
 	assert.Equal(t, ResultFailed, out.Result)
 	assert.Contains(t, out.Error, "500")
 	assert.True(t, out.Sent)
@@ -86,8 +88,8 @@ func TestUserSuppliedRevokeIsNotApplicable(t *testing.T) {
 
 // TestRevokeHasNoContextParameter asserts the API shape: the exported revoke
 // of the credential's own token cannot receive the cancelled operation
-// context, and the credential exports no revoke beyond it and
-// RevokeCreated, which takes a context only to shorten its bound and can
+// context, and the credential exports no revoke beyond it, RevokeCreated and
+// RevokeRecorded, which take a context only to shorten their bound and can
 // never be cancelled by it.
 func TestRevokeHasNoContextParameter(t *testing.T) {
 	t.Parallel()
@@ -99,7 +101,11 @@ func TestRevokeHasNoContextParameter(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 3, rc.Type.NumIn(), "receiver, context, ref")
 	assert.Equal(t, reflect.TypeFor[context.Context](), rc.Type.In(1))
-	assert.Equal(t, 2, typ.NumMethod(), "Revoke and RevokeCreated are the only exported methods")
+	rr, ok := typ.MethodByName("RevokeRecorded")
+	require.True(t, ok)
+	require.Equal(t, 3, rr.Type.NumIn(), "receiver, context, ref")
+	assert.Equal(t, reflect.TypeFor[context.Context](), rr.Type.In(1))
+	assert.Equal(t, 3, typ.NumMethod(), "Revoke, RevokeCreated and RevokeRecorded are the only exported methods")
 }
 
 // TestNoExportedRevokeFunctionBesidesTheMethod asserts that the package
@@ -145,6 +151,9 @@ func TestRevokeCreatedUsesTheCredentialAsBearerAndBoundsItself(t *testing.T) {
 				// request's write to gotPath would race it. It aborts the
 				// connection rather than returning, so the caller can never
 				// decode an empty 200 that raced its own deadline.
+				// The request has a body: read it. The server then notices a
+				// client that gives up and ends the request's context.
+				_, _ = io.Copy(io.Discard, r.Body)
 				testtransport.HangAndAbort(r)
 			}
 			gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
@@ -152,15 +161,20 @@ func TestRevokeCreatedUsesTheCredentialAsBearerAndBoundsItself(t *testing.T) {
 		}))
 		cred := LoginCredential{Token: "ext/d:s", Provenance: ProvenanceDerived, client: srv.Client(), base: srv.URL, parent: t.Context()}
 
+		// A v3 token has no uid. Nothing is sent with another token's bearer.
 		out := cred.RevokeCreated(t.Context(), TokenRef{Kind: TokenKindV3, Name: "kubeconfig-u-x"})
+		assert.Equal(t, ResultNotAttempted, out.Result)
+		assert.Empty(t, gotPath, "no request")
+
+		out = cred.RevokeCreated(t.Context(), TokenRef{Kind: TokenKindExt, Name: "token-b", UID: "uid-token-b"})
 		assert.Equal(t, ResultRevoked, out.Result)
-		assert.Equal(t, V3TokensPath+"/kubeconfig-u-x", gotPath)
+		assert.Equal(t, ExtTokensPath+"/token-b", gotPath)
 		assert.Equal(t, "Bearer ext/d:s", gotAuth)
 
 		// A cancelled caller context does not cancel the revoke: it completes.
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		out = cred.RevokeCreated(ctx, TokenRef{Kind: TokenKindExt, Name: "token-c"})
+		out = cred.RevokeCreated(ctx, TokenRef{Kind: TokenKindExt, Name: "token-c", UID: "uid-token-c"})
 		assert.Equal(t, ResultRevoked, out.Result)
 		assert.Equal(t, ExtTokensPath+"/token-c", gotPath)
 
@@ -168,7 +182,7 @@ func TestRevokeCreatedUsesTheCredentialAsBearerAndBoundsItself(t *testing.T) {
 		// the cleanup, never a reason to skip it: the DELETE still runs.
 		ectx, ecancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 		defer ecancel()
-		out = cred.RevokeCreated(ectx, TokenRef{Kind: TokenKindExt, Name: "token-e"})
+		out = cred.RevokeCreated(ectx, TokenRef{Kind: TokenKindExt, Name: "token-e", UID: "uid-token-e"})
 		assert.Equal(t, ResultRevoked, out.Result)
 		assert.Equal(t, ExtTokensPath+"/token-e", gotPath)
 
@@ -177,11 +191,11 @@ func TestRevokeCreatedUsesTheCredentialAsBearerAndBoundsItself(t *testing.T) {
 		dctx, dcancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 		defer dcancel()
 		start := time.Now()
-		out = cred.RevokeCreated(dctx, TokenRef{Kind: TokenKindExt, Name: "slow-1"})
+		out = cred.RevokeCreated(dctx, TokenRef{Kind: TokenKindExt, Name: "slow-1", UID: "uid-slow-1"})
 		assert.Equal(t, ResultUnknown, out.Result, "the DELETE was sent and its response never came")
 		assert.Equal(t, 150*time.Millisecond, time.Since(start), "the caller's deadline, not the cleanup bound, ended the wait on the fake clock")
 
-		assert.Equal(t, ResultNotApplicable, UserSupplied("x").RevokeCreated(t.Context(), TokenRef{Kind: TokenKindExt, Name: "n"}).Result)
+		assert.Equal(t, ResultNotApplicable, UserSupplied("x").RevokeCreated(t.Context(), TokenRef{Kind: TokenKindExt, Name: "n", UID: "uid-n"}).Result)
 	})
 }
 
@@ -195,7 +209,7 @@ func TestRevokeOutcomeCarriesTheStatus(t *testing.T) {
 			t.Parallel()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
 			defer srv.Close()
-			out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "t"}, "ext/t:s")
+			out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "t", UID: "uid-t"}, "ext/t:s")
 			assert.Equal(t, status, out.Status)
 			raw, err := json.Marshal(out)
 			require.NoError(t, err)
@@ -206,7 +220,7 @@ func TestRevokeOutcomeCarriesTheStatus(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
-	out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "t"}, "ext/t:s")
+	out := revokeToken(t.Context(), srv.Client(), srv.URL, TokenRef{Kind: TokenKindExt, Name: "t", UID: "uid-t"}, "ext/t:s")
 	assert.Equal(t, 0, out.Status)
 	assert.Equal(t, ResultFailed, out.Result)
 }
@@ -275,8 +289,9 @@ func TestRevokeTokenV3OwnBearerUsesLogout(t *testing.T) {
 // TestRevokeTokenNeverSendsLogoutWithAnotherBearer asserts logout, which
 // deletes the bearer's own token, is never sent unless the bearer names the
 // v3 token being deleted: another token's bearer, an ext bearer, a
-// malformed bearer, and a name that is no object name all take the DELETE
-// route only.
+// malformed bearer, and a name that is no object name never reach it. A v3
+// token has no uid. None of them sends a DELETE either; an ext token
+// takes the DELETE route only.
 func TestRevokeTokenNeverSendsLogoutWithAnotherBearer(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -292,8 +307,8 @@ func TestRevokeTokenNeverSendsLogoutWithAnotherBearer(t *testing.T) {
 		{"empty name", TokenRef{Kind: TokenKindV3, Name: "token-1"}, ":secret"},
 		{"empty bearer", TokenRef{Kind: TokenKindV3, Name: "token-1"}, ""},
 		{"a ref name that is no object name", TokenRef{Kind: TokenKindV3, Name: "Token_1"}, "Token_1:secret"},
-		{"an ext ref with a v3-shaped bearer", TokenRef{Kind: TokenKindExt, Name: "token-1"}, "token-1:secret"},
-		{"an ext ref with its own bearer", TokenRef{Kind: TokenKindExt, Name: "token-1"}, "ext/token-1:secret"},
+		{"an ext ref with a v3-shaped bearer", TokenRef{Kind: TokenKindExt, Name: "token-1", UID: "uid-token-1"}, "token-1:secret"},
+		{"an ext ref with its own bearer", TokenRef{Kind: TokenKindExt, Name: "token-1", UID: "uid-token-1"}, "ext/token-1:secret"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -301,8 +316,13 @@ func TestRevokeTokenNeverSendsLogoutWithAnotherBearer(t *testing.T) {
 			srv := httptest.NewServer(rec.handler(http.StatusOK, http.StatusOK))
 			defer srv.Close()
 			out := revokeToken(t.Context(), srv.Client(), srv.URL, tc.ref, tc.bearer)
-			assert.Equal(t, ResultRevoked, out.Result)
 			assert.Empty(t, rec.logouts(), "logout deletes the bearer's token, so it needs the target's own bearer")
+			if tc.ref.Kind == TokenKindV3 && !usableBearer(tc.ref.Kind, tc.ref.Name, tc.bearer) {
+				assert.Equal(t, ResultNotAttempted, out.Result)
+				assert.Empty(t, rec.deletes(), "a v3 token has no uid to send with another token's bearer")
+				return
+			}
+			assert.Equal(t, ResultRevoked, out.Result)
 			require.Len(t, rec.deletes(), 1)
 			wantPath := V3TokensPath + "/" + tc.ref.Name
 			if tc.ref.Kind == TokenKindExt {

@@ -141,8 +141,10 @@ with the keychain reachable, then run the command again.
   without deleting it. `rancher auth list-profiles` lists every profile and
   kubectl login; `rancher config status` lists every profile and
   every kubectl login whose CLI-created tokens are still live, with a
-  three-command recovery sequence for each such token; run the sequence, never
-  assume a replaced token is gone.
+  recovery sequence for each such token: a login, a read of the token by name
+  and a preview of its delete, then a sentence (`afterRecovery` in the JSON) that says when to run the delete
+  and to log out; run the commands, read the sentence, never assume a replaced
+  token is gone.
 
 - If a login fails with `details.stage` and token outcomes, follow
   `details.recovery` before retrying; an outcome of `unknown` or

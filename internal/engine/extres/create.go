@@ -98,7 +98,7 @@ func (c createTokenCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effe
 			return runtime.Result{}, noteLostCreate(err, tokenLost(list), list)
 		}
 		name := created.GetName()
-		recovery := tokenRecovery(name)
+		recovery := tokenRecovery(clierr.TokenRef{Kind: clierr.TokenKindExt, Name: name, UID: string(created.GetUID())})
 		bearer, _, _ := unstructured.NestedString(created.Object, "status", "bearerToken")
 		if bearer == "" {
 			return runtime.Result{}, clierr.New(clierr.CodeGeneric,
@@ -127,11 +127,11 @@ func (c createTokenCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effe
 	return eff, exec, nil
 }
 
-// tokenRecovery is the text that says how to create the token again: delete
-// the one the server created, which this run recorded.
-func tokenRecovery(name string) string {
-	return clierr.Text("to create it again, delete this one first", clierr.Lead(": "),
-		clierr.Revoke(clierr.TokenRef{Kind: clierr.TokenKindExt, Name: name}))
+// tokenRecovery is the text that says how to create the token again: read
+// the one the server created, which this run recorded with its uid, and delete
+// it.
+func tokenRecovery(ref clierr.TokenRef) string {
+	return clierr.ReadAndPreviewText("to create it again, delete this one first; read it", clierr.ReadWith, ref, "", "")
 }
 
 // noteLostCreate is engine.NoteLostValue for create token and create

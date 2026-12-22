@@ -82,7 +82,8 @@ func FailOnWritesWithoutFieldManager(code int, w io.Writer) int {
 	unmanagedMu.Lock()
 	entries := append([]unmanagedWrite(nil), unmanagedWrites...)
 	unmanagedMu.Unlock()
-	return failOnUnmanagedWrites(code, entries, w)
+	code = failOnUnmanagedWrites(code, entries, w)
+	return failOnUnboundDeletes(code, packageUnboundDeletes.list(), w)
 }
 
 // failOnUnmanagedWrites is FailOnWritesWithoutFieldManager over a given list.
@@ -96,6 +97,93 @@ func failOnUnmanagedWrites(code int, entries []unmanagedWrite, w io.Writer) int 
 			break
 		}
 		_, _ = fmt.Fprintf(w, "  %s %s\n", e.method, e.path)
+	}
+	return 1
+}
+
+// cliUserAgentPrefix is the product token every request of the CLI's HTTP
+// clients starts its User-Agent with.
+const cliUserAgentPrefix = "cli.rancher.io/"
+
+// unboundDelete is one DELETE of a token that the CLI sent with another
+// token's bearer and no uid or resourceVersion precondition.
+type unboundDelete struct {
+	facade       *Facade
+	kind, name   string
+	path, bearer string
+}
+
+// unboundDeletes is a list of unboundDelete under its own lock.
+type unboundDeletes struct {
+	mu      sync.Mutex
+	entries []unboundDelete
+}
+
+func (u *unboundDeletes) add(e unboundDelete) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.entries = append(u.entries, e)
+}
+
+func (u *unboundDeletes) list() []unboundDelete {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]unboundDelete(nil), u.entries...)
+}
+
+// packageUnboundDeletes is the list every Facade records into unless a test
+// gives it another.
+var packageUnboundDeletes = &unboundDeletes{}
+
+// recordUnboundTokenDelete records a token DELETE that is not a dry run, is
+// sent by the CLI (its User-Agent starts with the product token; a request a
+// test builds by hand with a plain client, or a probe replays, carries the
+// agent of Go's client and is outside the rule), uses a bearer that is not the
+// token's own, and carries neither a uid nor a resourceVersion precondition.
+// A Facade built with Options.TokenDeletesWithoutUID records nothing.
+func (f *Facade) recordUnboundTokenDelete(r *http.Request, kind, name string, dryRun bool, resourceVersion, uid string) {
+	if f.opts.TokenDeletesWithoutUID != "" || dryRun || resourceVersion != "" || uid != "" {
+		return
+	}
+	if !strings.HasPrefix(r.UserAgent(), cliUserAgentPrefix) {
+		return
+	}
+	bearer := bearerFromHeader(r)
+	if bearerIsOwnToken(kind, name, bearer) {
+		return
+	}
+	f.unbound.add(unboundDelete{facade: f, kind: kind, name: name, path: r.URL.RequestURI(), bearer: bearer})
+}
+
+// bearerIsOwnToken reports whether bearer is the bearer of the token kind and
+// name: name:secret, with the ext/ prefix before the name for an ext token.
+func bearerIsOwnToken(kind, name, bearer string) bool {
+	embedded, secret, ok := strings.Cut(bearer, ":")
+	if !ok || secret == "" || strings.Contains(secret, ":") {
+		return false
+	}
+	if kind == "ext" {
+		embedded, ok = strings.CutPrefix(embedded, "ext/")
+		if !ok {
+			return false
+		}
+	}
+	return embedded != "" && embedded == name
+}
+
+// failOnUnboundDeletes is the exit code for a TestMain over a given list of
+// unbound token deletes: code itself for an empty list, else 1 after listing
+// the entries on w (up to 20).
+func failOnUnboundDeletes(code int, entries []unboundDelete, w io.Writer) int {
+	if len(entries) == 0 {
+		return code
+	}
+	_, _ = fmt.Fprintf(w, "a test Facade received %d token DELETE(s) from the CLI with another token's bearer and no uid or resourceVersion precondition; send the token's uid, or set Options.TokenDeletesWithoutUID with a reason:\n", len(entries))
+	for i, e := range entries {
+		if i == maxReportedWrites {
+			break
+		}
+		_, _ = fmt.Fprintf(w, "  DELETE %s\n", e.path)
 	}
 	return 1
 }

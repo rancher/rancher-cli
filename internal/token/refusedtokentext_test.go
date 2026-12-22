@@ -173,7 +173,7 @@ func TestAFailedLoginShowsNoTokenNameOrExpiryInItsTokenDetailsThatCannotBeRecord
 			t.Run(tc.name+", "+way, func(t *testing.T) {
 				t.Parallel()
 				cred := tc.cred(&TokenRef{Kind: tc.kind, Name: long})
-				clusterRef := &TokenRef{Kind: TokenKindExt, Name: long}
+				clusterRef := &TokenRef{Kind: TokenKindExt, Name: long, UID: "uid-" + long}
 				st := LoginStates{Config: clierr.ConfigNotWritten, NoLoginAgain: refused,
 					ClusterToken: &clierr.TokenFate{Outcome: clierr.CreateKnown, Kind: TokenKindExt, Ref: clusterRef, Marked: true, ExpiresAt: longExpiry,
 						Cleanup: &clierr.RevokeOutcome{Ref: clusterRef, Result: clierr.ResultFailed, Error: "Delete \"" + srv.URL + ExtTokensPath + "/" + long + "\": EOF"}}}
@@ -220,7 +220,7 @@ func TestAFailedLoginShowsNoTokenNameOrExpiryInItsTokenDetailsThatCannotBeRecord
 func TestTheTokenDetailsOfAnErrorKeepATokenNameAndExpiryThatCanBeRecorded(t *testing.T) {
 	t.Parallel()
 	exact := strings.Repeat("e", config.MaxRecordedServerText)
-	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: exact}
+	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: exact, UID: "uid-" + exact}
 	in := &clierr.TokenFate{Outcome: clierr.CreateKnown, Ref: ref, ExpiresAt: "tomorrow",
 		Cleanup: &clierr.RevokeOutcome{Ref: ref, Result: clierr.ResultFailed, Error: "503 Service Unavailable"}}
 	assert.Equal(t, in, shownFate(in))
@@ -258,7 +258,7 @@ func TestARefusedSignInShowsNoUserIDTokenNameOrExpiryThatCannotBeRecorded(t *tes
 			assert.True(t, strings.HasPrefix(msg, "the sign-in was made as Rancher user "+config.ShownServerText(longID)+", and "), msg)
 			assert.Contains(t, msg, notRevokedText(tc.closeConnection))
 			if tc.answer.name == "" {
-				assert.Contains(t, msg, "can delete it from a directory signed in as user "+config.ShownServerText(longID))
+				assert.Contains(t, msg, "can read it from a directory signed in as user "+config.ShownServerText(longID))
 				assert.Equal(t, tc.shownExpiry != "", strings.Contains(msg, "; or it expires at "+tc.shownExpiry), msg)
 			} else {
 				assert.Contains(t, msg, "then delete the one named "+config.ShownServerText(longName))
@@ -312,7 +312,7 @@ func TestAFailedAcquisitionShowsNoTokenNameOrExpiryThatCannotBeRecorded(t *testi
 	long := strings.Repeat("t", 5000)
 	longExpiry := "2030-01-01T00:00:00Z" + strings.Repeat("0", 5000)
 	session := &TokenRef{Kind: TokenKindV3, Name: long}
-	derived := &TokenRef{Kind: TokenKindExt, Name: long}
+	derived := &TokenRef{Kind: TokenKindExt, Name: long, UID: "uid-" + long}
 	err := FailAcquire(&AcquireError{
 		Err: errors.New("the derived token create failed"), Marker: "abcdef012345",
 		SessionTokenOutcome: CreateKnown, SessionTokenKind: TokenKindV3, SessionTokenRef: session, SessionExpiresAt: longExpiry,
@@ -344,14 +344,14 @@ func TestAFailedAcquisitionShowsNoTokenNameOrExpiryThatCannotBeRecorded(t *testi
 func TestAnOutcomeShowsItsErrorTextCutWhenItsTokenNameCannotBeRecorded(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("n", 300)
-	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: long}
+	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: long, UID: "uid-" + long}
 	got := shownOutcome(clierr.RevokeOutcome{Ref: ref, Result: clierr.ResultFailed, Error: "delete " + long + ": EOF"})
 	assert.Nil(t, got.Ref)
 	assert.Equal(t, "delete "+config.ShownServerText(long)+": EOF", got.Error)
 	got = shownOutcome(clierr.RevokeOutcome{Ref: ref, Result: clierr.ResultFailed, Error: strings.Repeat("e", 600)})
 	assert.Nil(t, got.Ref)
 	assert.Equal(t, config.ShownServerText(strings.Repeat("e", 600)), got.Error)
-	short := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abcde"}
+	short := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abcde", UID: "uid-token-abcde"}
 	got = shownOutcome(clierr.RevokeOutcome{Ref: short, Result: clierr.ResultFailed, Error: strings.Repeat("e", 600)})
 	assert.Equal(t, short, got.Ref)
 	assert.Equal(t, config.ShownServerText(strings.Repeat("e", 600)), got.Error)
@@ -367,7 +367,7 @@ func TestAMessageSendsAV3TokenWhoseNameCannotBeRecordedToAnAdministrator(t *test
 	t.Parallel()
 	long := strings.Repeat("n", 300)
 	assert.Equal(t, "its name is "+config.ShownServerText(long)+"; find it with: rancher get tokens",
-		clierr.ExpandRemedies(nameNotRecordable(TokenRef{Kind: TokenKindExt, Name: long}), ""))
+		clierr.ExpandRemedies(nameNotRecordable(TokenRef{Kind: TokenKindExt, Name: long, UID: "uid-" + long}), ""))
 	assert.Equal(t, "its name is "+config.ShownServerText(long)+"; an administrator can find it with: rancher get management-tokens",
 		clierr.ExpandRemedies(nameNotRecordable(TokenRef{Kind: TokenKindV3, Name: long}), ""))
 }
@@ -382,7 +382,7 @@ func TestAFailedSignInShowsNoTokenNameOrExpiryThatCannotBeRecorded(t *testing.T)
 	long := strings.Repeat("t", 5000)
 	longExpiry := "2030-01-01T00:00:00Z" + strings.Repeat("0", 5000)
 	login := &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: long}
-	cluster := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: long}
+	cluster := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: long, UID: "uid-" + long}
 	err := failSignIn(errors.New("the cluster token was refused"), clierr.StageClusterToken, "abcdef012345",
 		&clierr.TokenFate{Outcome: clierr.CreateKnown, Kind: clierr.TokenKindV3, Ref: login, Marked: true, ExpiresAt: longExpiry,
 			Cleanup: &clierr.RevokeOutcome{Ref: login, Result: clierr.ResultFailed, Error: "Delete \"" + long + "\": EOF"}},

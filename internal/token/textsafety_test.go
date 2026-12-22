@@ -109,7 +109,7 @@ func textSafetyDeletion(value func(path string) string) *Deletion {
 		PluginLogins: map[string]config.Server{
 			"exec-login-plugin": {URL: serverURL, User: config.UserByID(owner), Provenance: clierr.ProvenanceExecLogin},
 		}}
-	ref := func(p string) *TokenRef { return &TokenRef{Kind: TokenKindExt, Name: value(p)} }
+	ref := func(p string) *TokenRef { return &TokenRef{Kind: TokenKindExt, Name: value(p), UID: "uid-" + value(p)} }
 	return &Deletion{
 		cfg: view, view: view, removed: map[string]bool{},
 		items: []*revocationItem{

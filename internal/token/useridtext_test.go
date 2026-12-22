@@ -148,7 +148,7 @@ func shimRefused(t *testing.T, id string) *clierr.Error {
 	cfg, err := config.Load(config.FilePath(x.dir))
 	require.NoError(t, err)
 	s := cfg.Entry("exec-login-prod")
-	s.TokenRef = &TokenRef{Kind: TokenKindExt, Name: "token-seed"}
+	s.TokenRef = &TokenRef{Kind: TokenKindExt, Name: "token-seed", UID: "uid-token-seed"}
 	setEntry(cfg, "exec-login-prod", s)
 	require.NoError(t, cfg.Write())
 	require.NoError(t, x.store.SetToken(config.ServerRef{Name: "exec-login-prod", URL: x.srv.URL}, "seed:secret"))
@@ -165,7 +165,7 @@ func shimRefused(t *testing.T, id string) *clierr.Error {
 // check the paths from the command.
 func userIDSources() []userIDSource {
 	const url = "https://r.example.com"
-	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc"}
+	ref := &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}
 	freshOf := func(created CreateResult) *freshToken {
 		return &freshToken{create: created, cleanup: func(context.Context) RevokeOutcome { return RevokeOutcome{Result: ResultRevoked} }}
 	}
@@ -394,7 +394,7 @@ func TestTheConfigStatusPointerIsGivenOnlyForAnEntryStatusLists(t *testing.T) {
 	assert.Contains(t, cli.Message, shimPointer)
 	url := "https://r.example.com"
 	owned := storedCredential{name: "prod", entry: config.Server{URL: url, Provenance: clierr.ProvenanceDerived, User: config.UserByID(hostileUserID),
-		TokenRef: &TokenRef{Kind: TokenKindExt, Name: "token-seed"}}}
+		TokenRef: &TokenRef{Kind: TokenKindExt, Name: "token-seed", UID: "uid-token-seed"}}}
 	pasted := storedCredential{name: "prod", entry: config.Server{URL: url, Provenance: clierr.ProvenanceUserSupplied, User: config.UserByID(hostileUserID)}}
 	const pointer = "the user id recorded for 'prod', shown by: "
 	text := func(sc storedCredential) string {

@@ -119,11 +119,11 @@ the command did not wait. After a 403 that is not the authorizer's refusal of `g
 dry-run response with no uid, the command sends no delete. The commands in `deleteNeedsGet` return the refusal with
 the hint for the missing verb and send no delete. The cluster client refuses a delete that is not a server-side
 dry-run and has no precondition, before any request, and only the functions in `uidDeleteCallers` call the delete with
-a uid precondition.
+a uid precondition. A token that the CLI deletes with another token's bearer is bound by its uid; rule 16 has it.
 
 Checked by: `TestEveryDeleteDeletesAnObjectTheCallerCannotGet`, `TestADeleteOfAnObjectTheCallerCannotGetWhenARequestFails` (internal/cli/deletecannotget_conformance_test.go)
 
-Checked by: `TestEveryDeleteIsBoundByAPrecondition` (internal/client/provider/deleteprecondition_guard_test.go)
+Checked by: `TestEveryDeleteIsBoundByAPrecondition` (internal/cli/deleteprecondition_conformance_test.go)
 
 Checked by: `TestTheUIDPreconditionIsChosenOnlyByTheAuthorizersRefusal` (test/conformance/deletesenders_test.go)
 
@@ -282,3 +282,49 @@ Checked by: `TestEveryDeleteUnderTheEngineSaysWhatBindsIt` (test/conformance/del
 Checked by: `TestDeleteVirtualClusterDeletesOnlyTheHostObjectsWithTheLabelsOfItsCluster`, `TestCreateVirtualClusterReplacesOnlyTheImportObjectsWithTheLabelsOfItsCluster` (internal/engine/k3k/virtualbinding_test.go)
 
 Exceptions: `deletesWithoutALabel` (test/conformance/deletewaitcalls_test.go)
+
+## 16. A token that the CLI deletes with another token's bearer is bound by its uid
+
+A delete of a token with the bearer of another token carries the token's `uid` as `preconditions.uid` of its delete
+options, and the server refuses it when the name now belongs to another token. An ext token whose `uid` was not
+recorded (a record an earlier version wrote) is never deleted with another token's bearer: the CLI reads it by name,
+removes the record when the server has no token of that name, and otherwise keeps it. A v3 token has no `uid` and is
+never deleted with another token's bearer. When the server refuses a delete that carries a `uid` with a status, the CLI
+reads the token by name: a name with no token or with a different `uid` removes the record, the same `uid` keeps it. A
+delete that got no status is not read. A delete with the token's own bearer carries no body and is sent with no read
+before it; an ext session token is deleted with its own bearer. Every call that deletes a token has a row with the
+bearer it sends, and the test Rancher records a token delete with another bearer that carries neither a `uid` nor a
+`resourceVersion`.
+
+The remedy of a kept ext token reads and previews before a delete and has no gate flag: the login, the read of the
+token by name and the preview of its delete, then one sentence that says to run the delete only when the read shows the
+recorded `uid` (or, with no `uid` recorded, its description and expiry), and to log out of the profile that the login
+created whether or not the delete runs. The remedy of a kept v3 token is an administrator's delete, which this rule does not cover.
+
+Checked by: `TestEveryDeleteIsBoundByAPrecondition`, `TestTokenDeleteRetireAfterAuthLogin`, `TestTokenDeleteRetireAfterAPluginSignIn`, `TestTokenDeleteAuthLogout`, `TestTokenDeleteAuthLogoutAll`, `TestTokenDeleteAuthDeleteProfile`, `TestTokenDeleteCacheRetryUnderAuthLogout`, `TestTokenDeleteCacheRetryUnderAuthDeleteToken` (internal/cli/deleteprecondition_conformance_test.go)
+
+Checked by: `TestRevokeTokenIsBoundByItsOwnBearerOrItsUID`, `TestClassifyCreateReadsTheUIDOfAnExtToken` (internal/token/revokebinding_test.go)
+
+Checked by: `TestEveryTokenRevokeCallHasABearerRow` (test/conformance/revokecallers_test.go)
+
+Checked by: `TestFacadeRecordsATokenDeleteThatCarriesNoPrecondition`, `TestFacadeRecordsNoUnboundTokenDeleteWithTheExplicitOption`, `TestFailOnUnboundDeletesReportsTheEntries`, `TestFailOnWritesWithoutFieldManagerReadsTheUnboundDeletes`, `TestFacadeRespondsToATokenDeleteWithAWrongUID`, `TestFacadeHidesATokenOfAnotherUserFromAGetByName`, `TestFacadeReplaceTokenReusesTheName` (internal/testrancher/unbounddeletes_internal_test.go)
+
+Checked by: `TestRetireDeletesARecordWithItsUIDAndKeepsATokenThatReusedTheName`, `TestRetireReadsARecordWithNoUIDAndNeverDeletesIt`, `TestRetireReadsAfterARefusedDeleteAndKeepsTheUID`, `TestRetireDoesNotReadAfterADeleteThatGotNoStatus` (internal/token/uidretire_test.go)
+
+Checked by: `TestADeletionDeletesASupersededRecordWithItsUID`, `TestADeletionNeverDeletesARecordWithNoUIDWithAnotherBearer`, `TestAnOwnBearerDeleteIsSentWithNoReadAndNoBody`, `TestACacheTokenWhoseBearerIsRefusedIsRetriedWithTheLoginAndItsUID`, `TestADeleteTokenWithItsOwnBearerSendsNoRead`, `TestDeletionRetryOfARecordByItsUID`, `TestAFailedRevokeLeavesASupersededRecordThatKeepsTheUID` (internal/token/uidrevocation_test.go)
+
+Checked by: `TestAnExtLoginDeletesWithTheTokensOwnBearerOrItsUID` (internal/token/uidsession_test.go)
+
+Checked by: `TestTheUIDOfATokenSurvivesEveryWriteOfThisBuild`, `TestTheCredentialReportWritesTheUIDOfTheToken` (internal/config/uidsurvive_test.go)
+
+Checked by: `TestRecordStateIsNoUIDForAnExtRecordWithNoUIDOnly`, `TestConfigStatusWritesTheUIDOfEachToken` (internal/commands/configcmd/uidrecords_test.go)
+
+Checked by: `TestTheRemedyOfAKeptExtTokenReadsAndPreviewsAndHasNoGateFlag`, `TestTheKeptWarningOfARetireReadsAndPreviews`, `TestTheTextsWithNoLoginCommandHaveNoLogout` (internal/token/uidremedy_test.go)
+
+Checked by: `TestConfigStatusRemedyOfAnExtTokenReadsAndPreviewsAndHasNoGateFlag` (internal/commands/configcmd/uidremedy_test.go)
+
+Checked by: `TestAfterRecoveryOfAFailedRevokeHasTheDirectoryOrIsEmpty` (internal/runtime/afterrecovery_test.go)
+
+Checked by: `TestEveryClierrRevokeUseIsAV3SiteOrAnAdministratorsDelete` (test/conformance/revokecallers_test.go)
+
+Exceptions: none.

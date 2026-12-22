@@ -31,17 +31,17 @@ func TestRecordOwnerWithHiddenRunesIsShownAsEscapes(t *testing.T) {
 	t.Parallel()
 	owner := "u-" + string(rune(0x202e)) + string(rune(0x200b)) + "\a\n" + string(rune(0x2063)) + "rancher-x"
 	quoted := clierr.ShellQuote(strconv.Quote(owner))
-	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12"}
+	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 	const server = "https://hostzq7"
 
-	lines, ok := recoveryField("x", server, server, owner, ext).val.([]string)
+	lines, ok := recoveryField("x", server, server, owner, ext, "").val.([]string)
 	require.True(t, ok)
 	field := strings.Join(lines, "\n")
-	assert.Contains(t, field, "log in as user "+quoted+" (the token's owner), then run:")
+	assert.Contains(t, field, "log in as user "+quoted+" (the token's owner), then read it and preview its delete with:")
 
 	s := config.Server{URL: server, SupersededTokens: []config.SupersededToken{{Ref: ext, UserID: owner, SupersededAt: "2026-09-03T00:00:00Z"}}}
 	record := strings.Join(markedLines(recordLines("x", s, "")), "\n")
-	assert.Contains(t, record, "log in as user "+quoted+" (the token's owner), then revoke it with:")
+	assert.Contains(t, record, "log in as user "+quoted+" (the token's owner), then read it and preview its delete with:")
 
 	for _, text := range []string{field, record} {
 		remedytest.AssertIDShownWithEscapes(t, text, owner)
@@ -56,7 +56,7 @@ func TestRecordOwnerWithHiddenRunesIsShownAsEscapes(t *testing.T) {
 // escapes in every line, so no line shows another id than the others.
 func TestAConfigStatusBlockWritesAnOwnerTheSameInEveryLine(t *testing.T) {
 	t.Parallel()
-	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12"}
+	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 	const server = "https://hostzq7"
 	for _, tc := range []struct{ name, owner, shown string }{
 		{"a normal id", "u-abc12", "u-abc12"},
@@ -90,7 +90,7 @@ func TestAConfigStatusBlockWritesAnOwnerTheSameInEveryLine(t *testing.T) {
 			assert.Equal(t, 2, userIDLines, "the current token and the record write the owner alike")
 			for _, want := range []string{
 				"tokenUserId: " + tc.shown + "\n",
-				"log in as user " + clierr.ShellQuote(tc.shown) + " (the token's owner), then run:",
+				"log in as user " + clierr.ShellQuote(tc.shown) + " (the token's owner), then read it and preview its delete with:",
 			} {
 				assert.Contains(t, text, want)
 			}
@@ -108,10 +108,10 @@ func TestAConfigStatusBlockWritesAnOwnerTheSameInEveryLine(t *testing.T) {
 func TestRecordLinesEscapeAnOwnerWhenTheRecordServerCannotBeUsed(t *testing.T) {
 	t.Parallel()
 	const owner = "u-abc\u200b12"
-	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12"}
+	ext := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc12", UID: "uid-token-abc12"}
 	s := config.Server{URL: "https://hostzq7", SupersededTokens: []config.SupersededToken{{Ref: ext, UserID: owner, Server: "not a url", SupersededAt: "2026-09-03T00:00:00Z"}}}
 	lines := markedLines(recordLines("x", s, ""))
 	text := strings.Join(lines, "\n")
-	assert.Contains(t, text, "delete it there as user "+clierr.ShellQuote(strconv.Quote(owner))+" while signed in")
+	assert.Contains(t, text, "read it there as user "+clierr.ShellQuote(strconv.Quote(owner))+" while signed in")
 	remedytest.AssertIDShownWithEscapes(t, text, owner)
 }

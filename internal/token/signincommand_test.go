@@ -118,8 +118,8 @@ func TestExecPluginWarnsOfALoginTokenItCouldNotDelete(t *testing.T) {
 			require.Len(t, res.Warnings, 1, "reuse %v", reuse)
 			w := clierr.ExpandRemedies(res.Warnings[0], "")
 			assert.Contains(t, w, "the transient session token ext/")
-			assert.Contains(t, w, " could not be revoked (500 Internal Server Error); user 'user-e2e' can delete it from a directory signed in as user 'user-e2e'; run: rancher delete token ")
-			assert.Contains(t, w, " --apply --yes; or it expires at ", "reuse %v", reuse)
+			assert.Contains(t, w, " could not be revoked (500 Internal Server Error); user 'user-e2e' can read it from a directory signed in as user 'user-e2e'; run: rancher get token ")
+			assert.Contains(t, w, " lists; or it expires at ", "reuse %v", reuse)
 		}
 	})
 	t.Run("SAML names a kubeconfig token on both", func(t *testing.T) {
@@ -184,8 +184,8 @@ func TestSignInErrorsAfterTheLoginTokenCarryItsFate(t *testing.T) {
 		_, d := failureOf(t, err)
 		recovery := clierr.ExpandRemedies(d.Recovery, "")
 		require.NotNil(t, d.ClusterToken.Ref)
-		assert.Contains(t, recovery, "the cluster token "+d.ClusterToken.Ref.String()+": user 'user-carol' can delete it from a directory signed in as user 'user-carol'; run: rancher delete token '"+d.ClusterToken.Ref.Name+
-			"' --apply --yes")
+		assert.Contains(t, recovery, "the cluster token "+d.ClusterToken.Ref.String()+": user 'user-carol' can read it from a directory signed in as user 'user-carol'; run: rancher get token '"+d.ClusterToken.Ref.Name+
+			"' -o yaml; then preview its delete with: rancher delete token '"+d.ClusterToken.Ref.Name+"' --dry-run")
 	})
 	t.Run("an owner request that fails on a Rancher without ext tokens", func(t *testing.T) {
 		x := newOwnerFixture(t, false, forcedSingleLogout(testrancher.Options{Legacy: true, V3TokenCreate: true, V3CreateOmitOwner: true, SelfSubjectReviewStatus: http.StatusInternalServerError}))
@@ -278,7 +278,8 @@ func TestSignInCancelledDuringTheDirectWait(t *testing.T) {
 			ce, d := failureOf(t, err)
 			assert.Equal(t, ResultFailed, clusterCleanup(t, d))
 			msg := clierr.ExpandRemedies(ce.Message, "")
-			assert.Contains(t, msg, "the token it created could not be revoked; user 'user-e2e' can delete it from a directory signed in as user 'user-e2e'; run: rancher delete token '"+d.ClusterToken.Ref.Name+"' --apply --yes; or it expires at ")
+			assert.Contains(t, msg, "the token it created could not be revoked; user 'user-e2e' can read it from a directory signed in as user 'user-e2e'; run: rancher get token '"+d.ClusterToken.Ref.Name+"' -o yaml; then preview its delete with: rancher delete token '"+d.ClusterToken.Ref.Name+"' --dry-run")
+			assert.Contains(t, msg, "; or it expires at ")
 		})
 	})
 	t.Run("Ctrl-C as the login token is being deleted", func(t *testing.T) {
@@ -366,7 +367,9 @@ func TestOtherProducersKeepTheirCancelledWaitDetails(t *testing.T) {
 				remove := clierr.ExpandRemedies(clierr.Revoke(*details.Fate.Ref).String(), "")
 				switch details.Fate.Ref.Kind {
 				case TokenKindExt:
-					assert.Contains(t, msg, "user 'user-e2e' can delete it from a directory signed in as user 'user-e2e'; run: "+remove)
+					check := clierr.ExpandRemedies(clierr.CheckToken(*details.Fate.Ref).String(), "")
+					preview := clierr.ExpandRemedies(clierr.PreviewRevoke(*details.Fate.Ref).String(), "")
+					assert.Contains(t, msg, "user 'user-e2e' can read it from a directory signed in as user 'user-e2e'; run: "+check+"; then preview its delete with: "+preview)
 				default:
 					assert.Contains(t, msg, details.Fate.Ref.String()+" expires")
 					assert.Contains(t, msg, "an administrator can delete it sooner with: "+remove)

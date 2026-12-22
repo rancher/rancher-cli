@@ -66,10 +66,13 @@ func expandedSequence(serverURL string, ref TokenRef) []string {
 	return out
 }
 
-// TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL asserts the three
-// commands, in order, every dynamic value shell-quoted, the kind-aware delete
-// from RecoveryCommands run with --profile naming the recovery entry, and the
-// closing logout; each opens with a marker, and no command has a comment.
+// TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL asserts the
+// commands, in order, every dynamic value shell-quoted, each opens with a
+// marker, and no command has a comment. A v3 token has the login, the
+// administrator's delete run with --profile set to the recovery profile, and
+// the closing logout. An ext token has the login, the read and the preview of
+// its delete, both run with --profile set to the recovery profile; the sequence
+// ends with the preview and has no command with --apply.
 func TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL(t *testing.T) {
 	t.Parallel()
 	got := RecoverySequence("https://r.ex:8443", TokenRef{Kind: TokenKindV3, Name: "kubeconfig-u-x"}).Lines()
@@ -86,16 +89,20 @@ func TestRecoverySequenceBindsLoginAndDeleteToTheRecordedURL(t *testing.T) {
 
 	ext := expandedSequence("https://r.ex", TokenRef{Kind: TokenKindExt, Name: "token-1"})
 	assert.Equal(t, "rancher auth login 'recover-r.ex' --url 'https://r.ex'", ext[0])
-	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-1' --apply --yes", ext[1])
+	assert.Equal(t, "rancher --profile 'recover-r.ex' get token 'token-1' -o yaml", ext[1])
+	assert.Equal(t, "rancher --profile 'recover-r.ex' delete token 'token-1' --dry-run", ext[2], "the last command previews the delete")
+	for _, c := range ext {
+		assert.NotContains(t, c, "--apply")
+	}
 	assert.Contains(t, RecoverySequenceAssumption, "RANCHER_CLI_URL")
 	assert.Contains(t, RecoverySequenceAssumption, "RANCHER_CLI_TOKEN")
-	assert.Equal(t, 3, len(ext), "three commands, as the docs say")
-	assert.Contains(t, RecoverySequenceAssumption, "with RANCHER_CLI_TOKEN set, or RANCHER_CLI_URL naming another server, its --profile step is refused")
+	assert.Equal(t, 3, len(ext), "the login, the read and the preview, as the docs say")
+	assert.Contains(t, RecoverySequenceAssumption, "with RANCHER_CLI_TOKEN set, or RANCHER_CLI_URL set to another server, its --profile steps are refused")
 	assert.NotContains(t, RecoverySequenceAssumption, "override", "a run with --profile is refused, never sent to another server")
 	reference, err := os.ReadFile(filepath.Join("..", "..", "REFERENCE.md"))
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(strings.Fields(string(reference)), " "),
-		"`RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` are unset; with `RANCHER_CLI_TOKEN` set, or `RANCHER_CLI_URL` naming another server, the step with `--profile` is refused.",
+		"`RANCHER_CLI_URL` and `RANCHER_CLI_TOKEN` are unset; with `RANCHER_CLI_TOKEN` set, or `RANCHER_CLI_URL` set to another server, the steps with `--profile` are refused.",
 		"REFERENCE.md states the assumption as the text does")
 	assert.NotContains(t, RecoverySequenceAssumption, "current server", "the sequence selects a profile with --profile")
 }
@@ -111,13 +118,15 @@ func TestRecoverySequenceQuotesHostileValues(t *testing.T) {
 	// is the input string unchanged.
 	got := expandedSequence("https://[fe80::1%25eth0]:8443/;rm", TokenRef{Kind: TokenKindExt, Name: "token-1"})
 	assert.Equal(t, "rancher auth login 'recover-fe80--1%eth0-8443' --url 'https://[fe80::1%25eth0]:8443/;rm'", got[0])
-	assert.Equal(t, "rancher --profile 'recover-fe80--1%eth0-8443' delete token 'token-1' --apply --yes", got[1])
+	assert.Equal(t, "rancher --profile 'recover-fe80--1%eth0-8443' get token 'token-1' -o yaml", got[1])
+	assert.Equal(t, "rancher --profile 'recover-fe80--1%eth0-8443' delete token 'token-1' --dry-run", got[2])
 	for _, line := range got {
 		assert.Equal(t, 1, strings.Count(line, "rancher "), "one rancher invocation per line: %s", line)
 	}
 	// Round trip: a POSIX shell splits each quoted value back to itself.
 	assert.Equal(t, []string{"rancher", "auth", "login", "recover-fe80--1%eth0-8443", "--url", "https://[fe80::1%25eth0]:8443/;rm"}, shellFields(t, got[0]))
-	assert.Equal(t, []string{"rancher", "--profile", "recover-fe80--1%eth0-8443", "delete", "token", "token-1", "--apply", "--yes"}, shellFields(t, got[1]))
+	assert.Equal(t, []string{"rancher", "--profile", "recover-fe80--1%eth0-8443", "get", "token", "token-1", "-o", "yaml"}, shellFields(t, got[1]))
+	assert.Equal(t, []string{"rancher", "--profile", "recover-fe80--1%eth0-8443", "delete", "token", "token-1", "--dry-run"}, shellFields(t, got[2]))
 }
 
 // TestRecoverySequenceQuotesADashedName asserts a token name that starts
@@ -127,7 +136,8 @@ func TestRecoverySequenceQuotesADashedName(t *testing.T) {
 	t.Parallel()
 	got := expandedSequence("https://-x.example.com", TokenRef{Kind: TokenKindExt, Name: "-t"})
 	assert.Equal(t, "rancher auth login 'recover--x.example.com' --url 'https://-x.example.com'", got[0])
-	assert.Equal(t, "rancher --profile 'recover--x.example.com' delete token --apply --yes -- '-t'", got[1])
+	assert.Equal(t, "rancher --profile 'recover--x.example.com' get token -o yaml -- '-t'", got[1])
+	assert.Equal(t, "rancher --profile 'recover--x.example.com' delete token --dry-run -- '-t'", got[2])
 }
 
 // TestRecoverySequenceIsLeftOutForAValueThatCannotBePrinted asserts a server
@@ -168,4 +178,20 @@ func TestRecoverySequenceIsLeftOutForAValueThatCannotBePrinted(t *testing.T) {
 			assert.NotContains(t, text, "delete management-token")
 		})
 	}
+}
+
+// TestTheSentenceForATokenWithNoUIDHasTheWholeDescription asserts the words
+// that tell a token of this CLI from another one of the same name: the
+// description is the login text of the machine, alone or followed by the
+// operation marker. A machine whose name starts with another's does not
+// match.
+func TestTheSentenceForATokenWithNoUIDHasTheWholeDescription(t *testing.T) {
+	t.Parallel()
+	facts := TokenFacts{Ref: TokenRef{Kind: TokenKindExt, Name: "token-a"}, Host: "foo", ExpiresAt: "2027-01-01T00:00:00Z"}
+	got := facts.AfterRead("")
+	assert.Contains(t, got, "the read's spec.description is 'cli.rancher.io login @ foo' or starts with 'cli.rancher.io login @ foo [', and its status.expiresAt is '2027-01-01T00:00:00Z'")
+	assert.NotContains(t, got, "starts with 'cli.rancher.io login @ foo'", "a bare prefix also matches the machine foobar")
+
+	facts.Host = "foo\nbar"
+	assert.Contains(t, facts.AfterRead(""), "the read's spec.description starts with 'cli.rancher.io login @ '", "a machine name that cannot be printed leaves only the product text")
 }

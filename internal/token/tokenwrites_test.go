@@ -184,7 +184,7 @@ type deleteRow struct {
 
 func deleteRows() []deleteRow {
 	return []deleteRow{
-		{"token delete", TokenRef{Kind: TokenKindExt, Name: "token-1"}, "ext/token-2:secret"},
+		{"token delete", TokenRef{Kind: TokenKindExt, Name: "token-1", UID: "uid-token-1"}, "ext/token-2:secret"},
 		{"v3 logout, then the delete", TokenRef{Kind: TokenKindV3, Name: "token-1"}, "token-1:secret"},
 	}
 }
@@ -944,7 +944,7 @@ func TestComposeDropsTheRetryEndingOfAnUnknownOutcome(t *testing.T) {
 // ends.
 func TestADirectWaitCancelledAfterAnUnknownDeleteSaysSo(t *testing.T) {
 	t.Parallel()
-	fresh := &freshToken{create: CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-a"}, Marked: true}}
+	fresh := &freshToken{create: CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-a", UID: "uid-token-a"}, Marked: true}}
 	err := directWaitCancelled(context.Canceled, fresh, RevokeOutcome{Ref: fresh.create.Ref, Result: ResultUnknown, Error: "502 Bad Gateway"})
 	require.ErrorIs(t, err, context.Canceled)
 	ce, ok := errors.AsType[*clierr.Error](err)

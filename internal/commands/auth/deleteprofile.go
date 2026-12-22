@@ -43,7 +43,7 @@ func (deleteProfileCmd) Describe() runtime.Descriptor {
 			"from its login, revokes on the server the ones of those tokens that the CLI created and recorded, as auth " +
 			"logout does, then removes the profile or kubectl login and clears the default profile when it was the default. A profile's server " +
 			"CA goes with the last profile at that server; a kubectl login's own CA goes with it. data.revoked and data.notRevoked " +
-			"report each token; a token left on the removed profile or kubectl login has retry manual, with the commands that revoke it in recovery. " +
+			"report each token; a token left on the removed profile or kubectl login has retry manual, with the commands that read it and preview its delete in recovery and the sentence that says when to run the delete in afterRecovery. " +
 			"A token the command could not revoke because the server's certificate failed verification is listed with code " +
 			"TLS_TRUST and the certificate's details. data.remainingPluginLogins lists the kubectl logins left at the server whose URL can be used, " +
 			"each with its name and userId; data.leftCache lists the cached kubectl credentials at the server that belong to no " +

@@ -332,13 +332,13 @@ func storedLoginLead(entry string) string {
 // with --skip-verify when marked.
 func execLoginEntryAt(url, ca string, marked bool) config.Server {
 	return config.Server{URL: url, CA: ca, Provenance: clierr.ProvenanceExecLogin, SignedInWithSkipVerify: marked,
-		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored"}, User: config.UserByID("user-e2e")}
+		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored", UID: "uid-token-stored"}, User: config.UserByID("user-e2e")}
 }
 
 // userEntryAt is a user entry at url with the CA ca.
 func userEntryAt(url, ca string) config.Server {
 	return config.Server{URL: url, CA: ca, Provenance: clierr.ProvenanceDerived,
-		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored"}, User: config.UserByID("user-e2e")}
+		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-stored", UID: "uid-token-stored"}, User: config.UserByID("user-e2e")}
 }
 
 // TestTheStoredLoginIsSentOnlyOverAVerifiedConnection asserts, against a

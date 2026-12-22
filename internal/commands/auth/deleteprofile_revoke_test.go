@@ -41,6 +41,9 @@ type deleteProfileDir struct {
 	f     *testrancher.Facade
 	login token.LoginCredential
 	cache token.LoginCredential
+	// old is a third token on the server, for a case that needs a recorded
+	// token the server still has; the zero value when the fixture made none.
+	old   token.LoginCredential
 	armed atomic.Pointer[func()]
 	// srv is the Rancher the tokens were created on; deleteStatus, when not
 	// zero, is the status every DELETE it receives responds with.
@@ -104,6 +107,16 @@ func newDeleteProfileDirFor(t *testing.T, entry string) *deleteProfileDir {
 	b := config.CacheBindingFor(config.CanonicalDir(r.dir), cfg, entry).WithCreatedToken(r.cache.Ref, r.cache.UserID)
 	require.NoError(t, store.SetCachedCred(entry+"-c-1", r.cache.Token, time.Now().Add(time.Hour), entry, config.CanonicalServerIdentity(srv.URL), "c-1", b))
 	return r
+}
+
+// createOld makes the token that old is, on the fixture's server.
+func (r *deleteProfileDir) createOld(t *testing.T) {
+	t.Helper()
+	cred, err := token.AcquireLoginCredential(t.Context(), r.srv.Client(),
+		token.LoginRequest{CAFlag: "--cacert", Server: r.srv.URL, AuthProvider: "localProvider", ResponseType: "json"}, 0,
+		ui.New(&bytes.Buffer{}, newLineReader("e2e-user", "e2e-pass"), false, true))
+	require.NoError(t, err)
+	r.old = cred
 }
 
 // during runs fn once, when the first revoke reaches the server: after the

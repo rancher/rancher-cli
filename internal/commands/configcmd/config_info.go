@@ -48,7 +48,7 @@ func (configInfoCmd) Describe() runtime.Descriptor {
 			"completion on/off; timeout: effective per-TAB budget after " +
 			"clamping/default; timeoutRaw: only when the stored value was " +
 			"clamped or unparseable). " +
-			"Also reports tokenReuse; under profiles, every profile, and under pluginLogins, every kubectl login whose current token the CLI created or that names superseded tokens: provenance, owner, expiry and logged-out state, and, for each profile or kubectl login that has tokens the CLI created, the recovery sequence that revokes each token. " +
+			"Also reports tokenReuse; under profiles, every profile, and under pluginLogins, every kubectl login whose current token the CLI created or that names superseded tokens: provenance, owner, expiry and logged-out state, and, for each profile or kubectl login that has tokens the CLI created, the commands that read each token and preview its delete, and the sentence that says when to run the delete. " +
 			"Also reports cacheWritesPaused: every profile or kubectl login whose exec-credential cache writes are paused while a change of its credential finishes, with the reason the pause stays - " +
 			"pinStep (a credential store change still has to write its pin, which switches where credentials are read from; the next auth login, auth logout or auth delete-profile finishes it), " +
 			"changeRecordUnreadable (the store change record cannot be read, as credentialStoreChange reports; restore or move it aside), " +
@@ -411,7 +411,7 @@ func entrySection(name string, s config.Server) []field {
 			if r.LastAttempt != nil {
 				sec = append(sec, field{clierr.Plain("lastAttempt"), clierr.Plain(string(r.LastAttempt.Result) + " (").Append(output.FilterValue(r.LastAttempt.Error)).AppendString(")")})
 			}
-			sec = append(sec, recoveryField(name, s.URL, cmp.Or(r.Server, s.URL), r.UserID, r.Ref))
+			sec = append(sec, recoveryField(name, s.URL, cmp.Or(r.Server, s.URL), r.UserID, r.Ref, r.ExpiresAt))
 			recs = append(recs, field{output.FilterValue(r.Ref.String()), sec})
 		}
 		out = append(out, field{clierr.Plain("supersededTokens"), recs})
@@ -420,7 +420,7 @@ func entrySection(name string, s config.Server) []field {
 }
 
 // tokenSection renders an entry's current token: ref, owner, expiry, then
-// the recovery sequence that revokes it.
+// the commands that read it and preview its delete.
 func tokenSection(entry, serverURL string, ref clierr.TokenRef, userID, expiresAt string) []field {
 	sec := []field{{clierr.Plain("ref"), output.FilterValue(ref.String())}}
 	if userID != "" {
@@ -429,7 +429,7 @@ func tokenSection(entry, serverURL string, ref clierr.TokenRef, userID, expiresA
 	if expiresAt != "" {
 		sec = append(sec, field{clierr.Plain("expiresAt"), output.FilterValue(expiresAt)})
 	}
-	return append(sec, recoveryField(entry, serverURL, serverURL, userID, ref))
+	return append(sec, recoveryField(entry, serverURL, serverURL, userID, ref, expiresAt))
 }
 
 // recoveryField is a recovery sequence with the assumption its commands
@@ -438,21 +438,21 @@ func tokenSection(entry, serverURL string, ref clierr.TokenRef, userID, expiresA
 // token's owner when known, else its owner or an administrator); for a v3
 // token it is the administrator's delete alone. Text only: the JSON side is
 // entryReport, whose recovery value stays the commands alone.
-func recoveryField(entry, entryURL, serverURL, userID string, ref clierr.TokenRef) field {
+func recoveryField(entry, entryURL, serverURL, userID string, ref clierr.TokenRef, expiresAt string) field {
 	if ref.Kind == clierr.TokenKindV3 {
 		return field{clierr.Plain("recovery"), []string{administratorLine(entryURL, serverURL, ref)}}
 	}
-	advice := config.AdviseRecord(config.RecordSite{Entry: entry, EntryURL: entryURL}, serverURL, userID, ref)
+	advice := config.AdviseRecord(config.RecordSite{Entry: entry, EntryURL: entryURL, ExpiresAt: expiresAt}, serverURL, userID, ref)
 	if advice.Text != "" {
 		return field{clierr.Plain("recovery"), []string{advice.Text}}
 	}
 	if !advice.Sequence.OK() {
-		return field{clierr.Plain("recovery"), []string{advice.Sequence.String()}}
+		return field{clierr.Plain("recovery"), []string{clierr.NoteOnce(advice.Sequence.String() + "; " + advice.After())}}
 	}
-	lines := append(advice.Sequence.Lines(), "("+clierr.RecoverySequenceAssumption+")")
-	login := "log in as the token's owner or an administrator, then run:"
+	lines := append(advice.Sequence.Lines(), advice.After(), "("+clierr.RecoverySequenceAssumption+")")
+	login := "log in as the token's owner or an administrator, then read it and preview its delete with:"
 	if advice.LoginAs != "" {
-		login = "log in as user " + clierr.ShellQuote(clierr.IDText(advice.LoginAs)) + " (the token's owner), then run:"
+		login = "log in as user " + clierr.ShellQuote(clierr.IDText(advice.LoginAs)) + " (the token's owner), then read it and preview its delete with:"
 	}
 	lines = append([]string{login}, lines...)
 	return field{clierr.Plain("recovery"), lines}

@@ -85,7 +85,7 @@ func TestADirectWaitFailureLeavesNoMarkerInStructuredOutput(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, unknownAuthorityFailure(cert)
 	})}
-	fresh := newFreshToken(CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc"}}, client, "https://r.example", "bearer")
+	fresh := newFreshToken(CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: &TokenRef{Kind: TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}}, client, "https://r.example", "bearer")
 	cleanup := fresh.cleanup(t.Context())
 	require.Equal(t, ResultFailed, cleanup.Result)
 	err := directWaitCancelled(context.Canceled, fresh, cleanup)

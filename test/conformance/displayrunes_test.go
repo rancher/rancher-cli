@@ -384,12 +384,12 @@ func TestEveryCallerAppliesTheSharedDisplayRule(t *testing.T) {
 			if row.unsafe {
 				assert.Equal(t, "ab", output.Printable(name), "Printable")
 				assert.Equal(t, strconv.Quote("u-"+name), clierr.IDText("u-"+name), "IDText")
-				assert.Contains(t, text, "delete it as user "+clierr.ShellQuote(strconv.Quote("u-"+name)), "the text shows the escaped id")
+				assert.Contains(t, text, "read it as user "+clierr.ShellQuote(strconv.Quote("u-"+name)), "the text shows the escaped id")
 				return
 			}
 			assert.Equal(t, name, output.Printable(name), "Printable")
 			assert.Equal(t, "u-"+name, clierr.IDText("u-"+name), "IDText")
-			assert.Contains(t, text, "delete it as user "+clierr.ShellQuote("u-"+name), "the text shows the id as it is")
+			assert.Contains(t, text, "read it as user "+clierr.ShellQuote("u-"+name), "the text shows the id as it is")
 		})
 	}
 }

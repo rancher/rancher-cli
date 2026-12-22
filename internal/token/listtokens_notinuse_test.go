@@ -24,11 +24,11 @@ func TestListTokensSaysWhichRecordsAreNotInUse(t *testing.T) {
 	seed.SetPath(config.FilePath(dir))
 	require.NoError(t, seed.Write())
 	store := config.NewFileStore(dir)
-	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-prod"}
+	ref := &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-prod", UID: "uid-token-prod"}
 	require.NoError(t, store.SetCachedCred("prod@https://r.ex/c-1", "ext/token-prod:s", time.Now().Add(time.Hour), "prod", "https://r.ex", "c-1",
 		testBinding(t, dir, "prod", "https://r.ex", "c-1").WithCreatedToken(ref, "u-1")))
 	require.NoError(t, store.SetCachedCred("dev@https://r.ex/c-2", "ext/token-dev:s", time.Now().Add(time.Hour), "dev", "https://r.ex", "c-2",
-		testBinding(t, dir, "dev", "https://r.ex", "c-2").WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-dev"}, "u-1")))
+		testBinding(t, dir, "dev", "https://r.ex", "c-2").WithCreatedToken(&clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-dev", UID: "uid-token-dev"}, "u-1")))
 	cfg, err := config.Load(config.FilePath(dir))
 	require.NoError(t, err)
 	s := cfg.Entry("prod")

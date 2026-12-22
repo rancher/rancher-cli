@@ -652,7 +652,7 @@ func TestHotPathOperationCounts(t *testing.T) {
 		mcfg.SetPath(config.FilePath(moved))
 		require.NoError(t, mcfg.Write())
 		mstore := config.NewFileStore(moved)
-		ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-mv01"}
+		ref := clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-mv01", UID: "uid-token-mv01"}
 		require.NoError(t, mstore.SetCachedCred(key, "ext/token-mv01:s", time.Now().Add(time.Hour), "prod", "https://r.ex", "c-1",
 			testBindingFor(t, moved, "prod", "https://r.ex", "c-1", "").WithCreatedToken(&ref, "u-1")))
 		raw, rerr := os.ReadFile(config.FilePath(moved))
