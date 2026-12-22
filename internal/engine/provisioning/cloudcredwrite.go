@@ -35,10 +35,9 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// nodeDriverGVR and settingGVR are the Rancher kinds the command reads.
+// nodeDriverGVR is the Rancher kind that the command reads.
 var (
 	nodeDriverGVR = kindGVR("nodedriver")
-	settingGVR    = kindGVR("setting")
 
 	managementClusterGVR = kindGVR("managementcluster")
 )
@@ -114,14 +113,16 @@ func cloudCredentialWaitValues() (interval, timeout time.Duration) {
 
 type createCloudCredentialCmd struct {
 	clients engine.ClusterClientFactory
+	roots   engine.RootClientFactory
 	creds   engine.CloudCredentialClientFactory
 	src     engine.FileSource
 }
 
 // NewCreateCloudCredential builds `create cloud-credential <driver>
-// <display-name>` (mutating).
-func NewCreateCloudCredential(clients engine.ClusterClientFactory, creds engine.CloudCredentialClientFactory, src engine.FileSource) runtime.Command {
-	return &createCloudCredentialCmd{clients: clients, creds: creds, src: src}
+// <display-name>` (mutating). roots may be nil: a setting that the local
+// cluster's Kubernetes API refuses is then not read through the Steve API.
+func NewCreateCloudCredential(clients engine.ClusterClientFactory, roots engine.RootClientFactory, creds engine.CloudCredentialClientFactory, src engine.FileSource) runtime.Command {
+	return &createCloudCredentialCmd{clients: clients, roots: roots, creds: creds, src: src}
 }
 
 func (createCloudCredentialCmd) Describe() runtime.Descriptor {
@@ -282,7 +283,7 @@ func (c *createCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
-	driver, err := resolveCredentialDriver(ctx, client, driverName, unknownDriverError)
+	driver, err := resolveCredentialDriver(ctx, client, c.roots, driverName, unknownDriverError)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -383,13 +384,13 @@ func readFieldFlags(in runtime.Input) (sets, files []fieldWord, err error) {
 // row for s3, alibaba while its operator is active, or the node driver whose
 // spec.displayName it is. gone returns the refusal when the server has no such
 // driver; it gets the drivers the server has and whether alibaba is active.
-func resolveCredentialDriver(ctx context.Context, client engine.ClusterClient, driverName string, gone func(driverName string, drivers []cloudcredfields.NodeDriver, alibabaActive bool) error) (cloudcredfields.Driver, error) {
+func resolveCredentialDriver(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory, driverName string, gone func(driverName string, drivers []cloudcredfields.NodeDriver, alibabaActive bool) error) (cloudcredfields.Driver, error) {
 	if driverName == "s3" {
 		d, _ := cloudcredfields.Static("s3")
 		return d, nil
 	}
 	if driverName == "alibaba" {
-		alibabaActive, err := alibabaOperatorActive(ctx, client)
+		alibabaActive, err := alibabaOperatorActive(ctx, client, roots)
 		if err != nil {
 			return cloudcredfields.Driver{}, err
 		}
@@ -424,7 +425,7 @@ func resolveCredentialDriver(ctx context.Context, client engine.ClusterClient, d
 		}
 		return d, nil
 	}
-	alibabaActive, err := alibabaOperatorActive(ctx, client)
+	alibabaActive, err := alibabaOperatorActive(ctx, client, roots)
 	if err != nil {
 		alibabaActive = false
 	}
@@ -440,9 +441,10 @@ func unknownDriverError(driverName string, drivers []cloudcredfields.NodeDriver,
 }
 
 // alibabaOperatorActive reads the setting that says whether the alibaba
-// operator is active. A missing setting means it is not.
-func alibabaOperatorActive(ctx context.Context, client engine.ClusterClient) (bool, error) {
-	obj, err := client.Get(ctx, settingGVR, "", kev2OperatorsSetting)
+// operator is active, through the local cluster's Kubernetes API and, after a
+// 403, through the Steve API. A missing setting means it is not.
+func alibabaOperatorActive(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory) (bool, error) {
+	obj, err := resources.GetSetting(ctx, client, roots, kev2OperatorsSetting)
 	switch {
 	case clierr.IsNotFound(err):
 		return false, nil
@@ -889,14 +891,15 @@ const patchDocumentText = "this command takes no patch document; give fields wit
 
 type patchCloudCredentialCmd struct {
 	clients engine.ClusterClientFactory
+	roots   engine.RootClientFactory
 	creds   engine.CloudCredentialClientFactory
 	src     engine.FileSource
 }
 
 // NewPatchCloudCredential builds `patch cloud-credential <credential>`
-// (mutating).
-func NewPatchCloudCredential(clients engine.ClusterClientFactory, creds engine.CloudCredentialClientFactory, src engine.FileSource) runtime.Command {
-	return &patchCloudCredentialCmd{clients: clients, creds: creds, src: src}
+// (mutating). roots may be nil, as for NewCreateCloudCredential.
+func NewPatchCloudCredential(clients engine.ClusterClientFactory, roots engine.RootClientFactory, creds engine.CloudCredentialClientFactory, src engine.FileSource) runtime.Command {
+	return &patchCloudCredentialCmd{clients: clients, roots: roots, creds: creds, src: src}
 }
 
 func (patchCloudCredentialCmd) Describe() runtime.Descriptor {
@@ -977,7 +980,7 @@ func (c *patchCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (s
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
-	driver, err := resolveCredentialDriver(ctx, client, stored.ref.Driver, func(driverName string, _ []cloudcredfields.NodeDriver, _ bool) error {
+	driver, err := resolveCredentialDriver(ctx, client, c.roots, stored.ref.Driver, func(driverName string, _ []cloudcredfields.NodeDriver, _ bool) error {
 		return clierr.New(clierr.CodeValidation, fmt.Sprintf(
 			"the node driver %s of cloud credential %s is not on this server; Rancher cannot change a credential of a driver it does not have",
 			driverName, stored.ref.SecretName))

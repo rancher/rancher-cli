@@ -76,7 +76,7 @@ func checkImportedDay2Create(ctx context.Context, in resources.CreateCheckInput)
 	var mgmt map[string]any
 	if clusterRead {
 		mgmt = mgmtObj.Object
-		clusterWarnings, err := checkDay2Cluster(ctx, in.Local, id, mgmt)
+		clusterWarnings, err := checkDay2Cluster(ctx, in.Local, in.Roots, id, mgmt)
 		warnings = append(warnings, clusterWarnings...)
 		if err != nil {
 			return nil, err
@@ -129,7 +129,7 @@ func checkImportedDay2Create(ctx context.Context, in resources.CreateCheckInput)
 // cluster, one that is not an imported RKE2 or K3s cluster, and one on which
 // day-2 operations are off. The Setting is read only when the annotation does
 // not decide.
-func checkDay2Cluster(ctx context.Context, local engine.ClusterClient, id string, mgmt map[string]any) ([]string, error) {
+func checkDay2Cluster(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory, id string, mgmt map[string]any) ([]string, error) {
 	if ready, condType, status, message := clusterops.Ready(mgmt); !ready {
 		state := "it reports no Connected or Ready condition"
 		if condType != "" {
@@ -154,7 +154,7 @@ func checkDay2Cluster(ctx context.Context, local engine.ClusterClient, id string
 	case "true":
 		return nil, nil
 	}
-	setting, err := local.Get(ctx, settingsGVR, "", day2OpsSetting)
+	setting, err := resources.GetSetting(ctx, local, roots, day2OpsSetting)
 	if err != nil {
 		return []string{fmt.Sprintf("could not read the setting %s to check that Rancher runs day-2 operations on cluster %s: %v", day2OpsSetting, id, err)}, nil
 	}
@@ -256,7 +256,7 @@ func checkDay2Restore(ctx context.Context, in resources.CreateCheckInput, mgmt, 
 		warnings = append(warnings, warning)
 	}
 	if modesApply {
-		versionManagement, warning := versionManagementOn(ctx, in.Local, mgmt)
+		versionManagement, warning := versionManagementOn(ctx, in.Local, in.Roots, mgmt)
 		if warning != "" {
 			warnings = append(warnings, warning)
 		} else {
@@ -325,10 +325,10 @@ func restoreModesApply(ctx context.Context, roots engine.RootClientFactory) (boo
 // versionManagementOn reads whether Rancher manages the Kubernetes version of
 // the cluster: the annotation decides, and the Setting is read only when it
 // does not. A Setting that cannot be read gives the warning.
-func versionManagementOn(ctx context.Context, local engine.ClusterClient, mgmt map[string]any) (bool, string) {
+func versionManagementOn(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory, mgmt map[string]any) (bool, string) {
 	value := ""
 	if clusterops.NeedsVersionManagementSetting(mgmt) {
-		setting, err := local.Get(ctx, settingsGVR, "", versionManagementSetting)
+		setting, err := resources.GetSetting(ctx, local, roots, versionManagementSetting)
 		if err != nil {
 			return false, fmt.Sprintf("could not read the setting %s to check spec.args.restoreMode: %v", versionManagementSetting, err)
 		}

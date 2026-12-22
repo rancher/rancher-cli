@@ -60,6 +60,8 @@ type vcWorld struct {
 	// stateErrs is the error of the Steve read of a management cluster by
 	// id.
 	stateErrs map[string]error
+	// settingErrs is the error of the Steve read of a setting by name.
+	settingErrs map[string]error
 	// clusterName is the status.clusterName that a created provisioning
 	// cluster gets.
 	clusterName string
@@ -87,7 +89,7 @@ func vcKey(cluster, resource, ns, name string) string {
 // with no value.
 func newVCWorld() *vcWorld {
 	w := &vcWorld{objects: map[string]*unstructured.Unstructured{}, deleted: map[string]*unstructured.Unstructured{}, errs: map[string]error{}, states: map[string]string{},
-		tokens: map[string]string{}, tokenErrs: map[string][]error{}, steveErrs: map[string]error{}, stateErrs: map[string]error{}, clusterName: "c-vc"}
+		tokens: map[string]string{}, tokenErrs: map[string][]error{}, steveErrs: map[string]error{}, stateErrs: map[string]error{}, settingErrs: map[string]error{}, clusterName: "c-vc"}
 	w.put("c-host", "namespaces", "", obj("v1", "Namespace", "", "vc"))
 	a := app("k3k", "v1.2.1")
 	w.put("c-host", "apps", AppNamespace, &a)
@@ -320,8 +322,8 @@ func (f vcFactory) Root() (engine.RootClient, error) { return vcRoot(f), nil }
 
 type vcRoot vcFactory
 
-// GetJSON serves the Steve management clusters and the default cluster
-// registration tokens.
+// GetJSON serves the Steve management clusters, the settings of the local
+// cluster and the default cluster registration tokens.
 func (r vcRoot) GetJSON(_ context.Context, path string) ([]byte, error) {
 	w := r.w
 	w.mu.Lock()
@@ -337,6 +339,19 @@ func (r vcRoot) GetJSON(_ context.Context, path string) ([]byte, error) {
 		}
 		return json.Marshal(map[string]any{"id": id, "metadata": map[string]any{"name": id, "state": map[string]any{"name": state}},
 			"spec": map[string]any{"displayName": map[string]string{"c-host": "prod"}[id]}})
+	}
+	if name, ok := strings.CutPrefix(path, "/v1/management.cattle.io.settings/"); ok {
+		if err := w.settingErrs[name]; err != nil {
+			return nil, err
+		}
+		setting := w.objects[vcKey("local", "settings", "", name)]
+		if setting == nil {
+			return nil, notFound("settings", name)
+		}
+		body := setting.DeepCopy().Object
+		body["id"] = name
+		body["type"] = "management.cattle.io.setting"
+		return json.Marshal(body)
 	}
 	if rest, ok := strings.CutPrefix(path, "/v1/management.cattle.io.clusterregistrationtokens/"); ok {
 		id, _, _ := strings.Cut(rest, "/")

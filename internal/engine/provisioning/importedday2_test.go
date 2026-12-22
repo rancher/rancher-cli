@@ -65,8 +65,8 @@ func newDay2Fixture(t *testing.T) *day2Fixture {
 	featureGVR := kindRow("feature").GVR
 	f.local.put(featureGVR, "", "imported-day-2-ops", featureObject("imported-day-2-ops", true))
 	f.local.put(featureGVR, "", "provisioningv2", featureObject("provisioningv2", true))
-	f.local.put(settingsGVR, "", "imported-cluster-day2-ops-enabled", settingObj("imported-cluster-day2-ops-enabled", "true"))
-	f.local.put(settingsGVR, "", "imported-cluster-version-management", settingObj("imported-cluster-version-management", "true"))
+	f.local.put(kindGVR("setting"), "", "imported-cluster-day2-ops-enabled", settingObj("imported-cluster-day2-ops-enabled", "true"))
+	f.local.put(kindGVR("setting"), "", "imported-cluster-version-management", settingObj("imported-cluster-version-management", "true"))
 	f.steve.set(day2Management())
 	f.steve.setGroupVersion(day2GroupVersionPath, http.StatusOK, day2ResourceList)
 	return &day2Fixture{f}
@@ -204,6 +204,111 @@ const (
 	snapshotCreated = "2026-11-02T10:00:00Z"
 )
 
+// TestImportedDay2ReadsTheSettingsThroughSteveAfterA403 asserts that the
+// checks read imported-cluster-day2-ops-enabled and
+// imported-cluster-version-management through Steve, as the caller, after the
+// Kubernetes API answers 403; that they warn as before when Steve answers 403
+// too; and that they send no Steve request when the Kubernetes API serves the
+// setting.
+func TestImportedDay2ReadsTheSettingsThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	forbidden := statusError(http.StatusForbidden)
+	const dayTwo, versionManagement = "imported-cluster-day2-ops-enabled", "imported-cluster-version-management"
+	restoreAll := func(f *day2Fixture) (*unstructured.Unstructured, *day2Fixture) {
+		f.putSnapshot(day2Snapshot("snap", "c-m-x", "successful", snapshotCreated, nil))
+		return day2Manifest("ETCDSnapshotRestore", withArgs("restoreMode", "all")), f
+	}
+	refuse := func(f *day2Fixture, name string) { f.local.errs["GET settings//"+name] = forbidden }
+
+	t.Run("day-2 operations setting", func(t *testing.T) {
+		t.Parallel()
+		t.Run("Steve serves true", func(t *testing.T) {
+			t.Parallel()
+			f := newDay2Fixture(t)
+			refuse(f, dayTwo)
+			f.steve.setSetting(dayTwo, "true")
+			warnings, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+			require.NoError(t, err)
+			assert.Empty(t, warnings)
+			assert.Equal(t, []string{dayTwo}, f.steve.settingRequests())
+		})
+		t.Run("Steve serves false", func(t *testing.T) {
+			t.Parallel()
+			f := newDay2Fixture(t)
+			refuse(f, dayTwo)
+			f.steve.setSetting(dayTwo, "false")
+			_, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+			ce := asCode(t, err)
+			assert.Equal(t, clierr.CodeValidation, ce.Code)
+			assert.Equal(t, `day-2 operations are off for cluster c-m-x: the setting imported-cluster-day2-ops-enabled is "false", and the cluster's annotation rancher.io/operations-enabled follows it`, ce.Message)
+		})
+		t.Run("Steve answers 403", func(t *testing.T) {
+			t.Parallel()
+			f := newDay2Fixture(t)
+			refuse(f, dayTwo)
+			f.steve.failSetting(dayTwo, http.StatusForbidden)
+			warnings, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+			require.NoError(t, err)
+			assert.Equal(t, []string{fmt.Sprintf("could not read the setting %s to check that Rancher runs day-2 operations on cluster c-m-x: %v", dayTwo, forbidden)}, warnings)
+		})
+		t.Run("the Kubernetes API serves the setting", func(t *testing.T) {
+			t.Parallel()
+			f := newDay2Fixture(t)
+			warnings, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+			require.NoError(t, err)
+			assert.Empty(t, warnings)
+			assert.Empty(t, f.steve.settingRequests())
+		})
+	})
+
+	t.Run("version management setting", func(t *testing.T) {
+		t.Parallel()
+		// kubernetes is what the checks give when the Kubernetes API serves
+		// the setting with value.
+		kubernetes := func(t *testing.T, value string) ([]string, string) {
+			t.Helper()
+			f := newDay2Fixture(t)
+			f.local.put(kindGVR("setting"), "", versionManagement, settingObj(versionManagement, value))
+			manifest, f := restoreAll(f)
+			warnings, err := f.create(t, manifest)
+			assert.Empty(t, f.steve.settingRequests())
+			if err != nil {
+				return warnings, asCode(t, err).Message
+			}
+			return warnings, ""
+		}
+		for _, value := range []string{"true", "false"} {
+			t.Run("Steve serves "+value, func(t *testing.T) {
+				t.Parallel()
+				wantWarnings, wantMessage := kubernetes(t, value)
+				f := newDay2Fixture(t)
+				refuse(f, versionManagement)
+				f.steve.setSetting(versionManagement, value)
+				manifest, f := restoreAll(f)
+				warnings, err := f.create(t, manifest)
+				var message string
+				if err != nil {
+					message = asCode(t, err).Message
+				}
+				assert.Equal(t, wantWarnings, warnings)
+				assert.Equal(t, wantMessage, message)
+				assert.Equal(t, []string{versionManagement}, f.steve.settingRequests())
+			})
+		}
+		t.Run("Steve answers 403", func(t *testing.T) {
+			t.Parallel()
+			f := newDay2Fixture(t)
+			refuse(f, versionManagement)
+			f.steve.failSetting(versionManagement, http.StatusForbidden)
+			manifest, f := restoreAll(f)
+			warnings, err := f.create(t, manifest)
+			require.NoError(t, err)
+			require.Len(t, warnings, 2)
+			assert.Equal(t, fmt.Sprintf("could not read the setting %s to check spec.args.restoreMode: %v", versionManagement, forbidden), warnings[0])
+		})
+	})
+}
+
 // TestImportedDay2CreateRefusals asserts each refusal of the checks that read
 // the server: its code and the message that names the annotation, Setting,
 // feature, condition, snapshot or service that is missing or wrong.
@@ -221,7 +326,7 @@ func TestImportedDay2CreateRefusals(t *testing.T) {
 		return func(f *day2Fixture) { f.local.put(kindRow("feature").GVR, "", name, featureObject(name, false)) }
 	}
 	setting := func(name, value string) func(f *day2Fixture) {
-		return func(f *day2Fixture) { f.local.put(settingsGVR, "", name, settingObj(name, value)) }
+		return func(f *day2Fixture) { f.local.put(kindGVR("setting"), "", name, settingObj(name, value)) }
 	}
 	restore := "ETCDSnapshotRestore"
 
@@ -389,7 +494,7 @@ func TestImportedDay2CreateAccepts(t *testing.T) {
 		{name: "annotation true with Setting false", kind: "ETCDSnapshotSave",
 			setup: func(f *day2Fixture) {
 				f.steve.set(day2Management(annotate("rancher.io/operations-enabled", "true")))
-				f.local.put(settingsGVR, "", "imported-cluster-day2-ops-enabled", settingObj("imported-cluster-day2-ops-enabled", "false"))
+				f.local.put(kindGVR("setting"), "", "imported-cluster-day2-ops-enabled", settingObj("imported-cluster-day2-ops-enabled", "false"))
 			}},
 		{name: "annotation system-default with Setting true", kind: "ETCDSnapshotSave",
 			setup: func(f *day2Fixture) {
@@ -438,7 +543,7 @@ func TestImportedDay2CreateAccepts(t *testing.T) {
 		{name: "restore on a server without certificaterotations skips the mode rules", kind: "ETCDSnapshotRestore",
 			setup: func(f *day2Fixture) {
 				f.steve.setGroupVersion(day2GroupVersionPath, http.StatusOK, day2ResourceListV215)
-				f.local.put(settingsGVR, "", "imported-cluster-version-management", settingObj("imported-cluster-version-management", "false"))
+				f.local.put(kindGVR("setting"), "", "imported-cluster-version-management", settingObj("imported-cluster-version-management", "false"))
 			},
 			edit: []func(spec map[string]any){withArgs("restoreMode", "all")},
 			want: []string{"Rancher restores etcd of cluster c-m-x to the snapshot taken at " + snapshotCreated + " on node node1 and writes the Kubernetes version and agent settings recorded in the snapshot back onto the cluster; every change after that time is lost"}},

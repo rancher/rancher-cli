@@ -470,7 +470,7 @@ func (c *createVirtualCmd) plan(ctx context.Context, local, hostClient engine.Cl
 	}
 	planned = append(planned, k3kPlan)
 
-	settings := readImportSettings(ctx, local)
+	settings := readImportSettings(ctx, local, c.roots)
 	warnings = append(warnings, settings.warnings...)
 	imp := buildImport(t.name, t.namespace, shellImage(settings.shellImage, settings.registry), settings.ca, importURLPlaceholder)
 	cmPlan, cmReplaced, err := planConfigMap(ctx, hostClient, imp, t, b)

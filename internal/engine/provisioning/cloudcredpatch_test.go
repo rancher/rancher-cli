@@ -63,7 +63,7 @@ func newCCPRig(base *ccwRig, driver string) *ccpRig {
 		}
 		return r.current.DeepCopy(), nil
 	}
-	r.patch = NewPatchCloudCredential(fakeFactory{c: r.client}, r.norman, r.files).(*patchCloudCredentialCmd)
+	r.patch = NewPatchCloudCredential(fakeFactory{c: r.client}, nil, r.norman, r.files).(*patchCloudCredentialCmd)
 	return r
 }
 
@@ -321,6 +321,43 @@ func TestCloudCredentialPatchPlanRefusals(t *testing.T) {
 	}
 }
 
+// TestCloudCredentialPatchReadsTheOperatorSettingThroughSteveAfterA403
+// asserts that a patch of an alibaba credential reads kev2-operators through
+// Steve, as the caller, after the Kubernetes API answers 403, and ends as
+// before with the Kubernetes error when Steve has no setting.
+func TestCloudCredentialPatchReadsTheOperatorSettingThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	patch := func(t *testing.T, value string) (*ccpRig, *steveStore, error) {
+		t.Helper()
+		roots, store := operatorRoots(t, value)
+		base := newCCWRig(nil)
+		base.client.settingErr = statusError(http.StatusForbidden)
+		r := newCCPRig(base, "alibaba")
+		r.patch = NewPatchCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*patchCloudCredentialCmd)
+		in := ccpInputOf()
+		in.description = new("x")
+		_, _, ce := r.run(t, in, "json", true, false)
+		if ce == nil {
+			return r, store, nil
+		}
+		return r, store, ce
+	}
+	t.Run("Steve marks alibaba active", func(t *testing.T) {
+		t.Parallel()
+		_, store, err := patch(t, `[{"name":"alibaba","active":true}]`)
+		require.NoError(t, err)
+		assert.Equal(t, []string{kev2OperatorsSetting}, store.settingRequests())
+	})
+	t.Run("Steve has no setting", func(t *testing.T) {
+		t.Parallel()
+		r, store, err := patch(t, "")
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeRBAC, ce.Code)
+		assert.Empty(t, r.norman.updates, "a refusal sends no request")
+		assert.Equal(t, []string{kev2OperatorsSetting}, store.settingRequests())
+	})
+}
+
 // TestCloudCredentialPatchDisplayNameOfItself asserts a patch may give the
 // credential its own display name: it is not another credential.
 func TestCloudCredentialPatchDisplayNameOfItself(t *testing.T) {
@@ -357,7 +394,7 @@ func TestCloudCredentialPatchCommandLineBeforeAnyRead(t *testing.T) {
 // description, or a multi-line public field of s3.
 func TestCloudCredentialPatchGates(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "dependsOnInput", NewPatchCloudCredential(fakeFactory{}, &ccwNorman{}, &ccwFiles{}).Describe().Destructive)
+	assert.Equal(t, "dependsOnInput", NewPatchCloudCredential(fakeFactory{}, nil, &ccwNorman{}, &ccwFiles{}).Describe().Destructive)
 	for _, tc := range []struct {
 		name   string
 		driver string

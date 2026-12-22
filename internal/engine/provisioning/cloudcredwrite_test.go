@@ -320,7 +320,7 @@ func newCCWRig(files map[string]string) *ccwRig {
 	for p, c := range files {
 		r.files.files[p] = []byte(c)
 	}
-	r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, r.norman, r.files).(*createCloudCredentialCmd)
+	r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, nil, r.norman, r.files).(*createCloudCredentialCmd)
 	return r
 }
 
@@ -506,8 +506,8 @@ func TestCloudCredentialCommandGates(t *testing.T) {
 func TestCloudCredentialCommandsTakeSecretInput(t *testing.T) {
 	t.Parallel()
 	for _, c := range []runtime.Command{
-		NewCreateCloudCredential(fakeFactory{}, &ccwNorman{}, &ccwFiles{}),
-		NewPatchCloudCredential(fakeFactory{}, &ccwNorman{}, &ccwFiles{}),
+		NewCreateCloudCredential(fakeFactory{}, nil, &ccwNorman{}, &ccwFiles{}),
+		NewPatchCloudCredential(fakeFactory{}, nil, &ccwNorman{}, &ccwFiles{}),
 	} {
 		d := c.Describe()
 		assert.True(t, d.SecretInput, d.Name)
@@ -902,6 +902,94 @@ func TestCloudCredentialAlibabaNeedsItsOperator(t *testing.T) {
 	_, _, ce := r.apply(ccwInput{args: []string{"alibaba", "a"}, fromFile: []string{"accessKeySecret=secret.txt"}})
 	require.Nil(t, ce)
 	assert.Equal(t, map[string]any{"accessKeySecret": ccwSecret}, r.norman.body(t)["alibabacredentialConfig"])
+}
+
+// operatorRoots returns the root client factory of a test server and the store
+// of its requests. The server serves the kev2-operators setting through Steve
+// with value, and serves no setting when value is empty.
+func operatorRoots(t *testing.T, value string) (engine.RootClientFactory, *steveStore) {
+	t.Helper()
+	store := &steveStore{}
+	if value != "" {
+		store.setSetting(kev2OperatorsSetting, value)
+	}
+	srv := releaseServer(t, nil, nil, store)
+	return fakeRootFactory{rc: classifiedRoot{srv: srv}}, store
+}
+
+// TestCloudCredentialReadsTheOperatorSettingThroughSteveAfterA403 asserts that
+// the command reads kev2-operators through Steve, as the caller, after the
+// Kubernetes API answers 403, and ends as before with the Kubernetes error
+// when Steve answers 403 or 404.
+func TestCloudCredentialReadsTheOperatorSettingThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	alibaba := ccwInput{args: []string{"alibaba", "n"}, fromFile: []string{"accessKeySecret=secret.txt"}}
+	const active, inactive = `[{"name":"alibaba","active":true}]`, `[{"name":"alibaba","active":false}]`
+
+	t.Run("Steve marks alibaba active", func(t *testing.T) {
+		t.Parallel()
+		roots, store := operatorRoots(t, active)
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		r.client.settingErr = statusError(http.StatusForbidden)
+		r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*createCloudCredentialCmd)
+		_, _, err := r.plan(t, alibaba)
+		require.NoError(t, err)
+		assert.Equal(t, []string{kev2OperatorsSetting}, store.settingRequests())
+	})
+	t.Run("Steve marks alibaba inactive", func(t *testing.T) {
+		t.Parallel()
+		roots, _ := operatorRoots(t, inactive)
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		r.client.settingErr = statusError(http.StatusForbidden)
+		r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*createCloudCredentialCmd)
+		_, _, err := r.plan(t, alibaba)
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
+		assert.Contains(t, ce.Message, "the alibaba operator is not active")
+	})
+	t.Run("Steve has no setting", func(t *testing.T) {
+		t.Parallel()
+		roots, store := operatorRoots(t, "")
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		refused := statusError(http.StatusForbidden)
+		r.client.settingErr = refused
+		r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*createCloudCredentialCmd)
+		_, _, err := r.plan(t, alibaba)
+		assert.Same(t, refused, err)
+		assert.Equal(t, clierr.CodeRBAC, asCode(t, err).Code)
+		assert.Equal(t, []string{kev2OperatorsSetting}, store.settingRequests())
+	})
+	t.Run("Steve answers 403", func(t *testing.T) {
+		t.Parallel()
+		roots, store := operatorRoots(t, active)
+		store.failSetting(kev2OperatorsSetting, http.StatusForbidden)
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		refused := statusError(http.StatusForbidden)
+		r.client.settingErr = refused
+		r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*createCloudCredentialCmd)
+		_, _, err := r.plan(t, alibaba)
+		assert.Same(t, refused, err)
+		assert.Equal(t, clierr.CodeRBAC, asCode(t, err).Code)
+	})
+	t.Run("an unknown driver lists alibaba", func(t *testing.T) {
+		t.Parallel()
+		roots, _ := operatorRoots(t, active)
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		r.client.settingErr = statusError(http.StatusForbidden)
+		r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*createCloudCredentialCmd)
+		_, _, err := r.plan(t, ccwInput{args: []string{"nope", "n"}})
+		require.ErrorContains(t, err, "unknown cloud credential driver \"nope\"; drivers with a credential on this server: alibaba, amazonec2")
+	})
+	t.Run("the Kubernetes API serves the setting", func(t *testing.T) {
+		t.Parallel()
+		roots, store := operatorRoots(t, active)
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		r.client.setting = active
+		r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*createCloudCredentialCmd)
+		_, _, err := r.plan(t, alibaba)
+		require.NoError(t, err)
+		assert.Empty(t, store.settingRequests())
+	})
 }
 
 // TestCloudCredentialCompletionOffersOnlyWhatPlanAccepts asserts every driver

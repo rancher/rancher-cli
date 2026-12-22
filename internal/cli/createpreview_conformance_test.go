@@ -345,7 +345,7 @@ func createPreviewRows(t *testing.T) []createPreviewRow {
 					args:  []string{"s3", "prod"},
 					lists: map[string][]string{"set": {"accessKey=AKIAFAKE"}, "from-file": {"secretKey=secret.txt"}},
 				}
-				return planPreview(t, t.Context(), provisioning.NewCreateCloudCredential(&fieldRecorder{}, nil, fieldCoverageSource{"fake-preview-secret-0001"}), in)
+				return planPreview(t, t.Context(), provisioning.NewCreateCloudCredential(&fieldRecorder{}, nil, nil, fieldCoverageSource{"fake-preview-secret-0001"}), in)
 			},
 			present: map[string]any{
 				"/name":                         "prod",

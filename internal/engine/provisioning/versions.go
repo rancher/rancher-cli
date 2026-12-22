@@ -17,9 +17,9 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/provisioning/clusterops"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"golang.org/x/sync/errgroup"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 const (
@@ -41,11 +41,6 @@ const (
 	// ">= 1.11.0 <=1.14.x".
 	supportedRangeSetting = "ui-k8s-supported-versions-range"
 )
-
-// settingsGVR is the management.cattle.io/v3 Settings resource the two
-// default-version Settings and the supported-range Setting live under
-// (cluster-scoped: ns "" on ClusterClient.Get).
-var settingsGVR = schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "settings"}
 
 // distroSpecs drives fetchVersionsDetailed's per-distro fetch and
 // row-building loop: rke2 and k3s differ only in their release path and
@@ -211,14 +206,15 @@ func fetchReleaseVersions(ctx context.Context, root engine.RootClient, path stri
 	return env.Data, nil
 }
 
-// getSettingValue reads the named management.cattle.io/v3 Setting and
+// getSettingValue reads the named management.cattle.io/v3 Setting through the
+// local cluster's Kubernetes API and, after a 403, through the Steve API, and
 // returns its value; ANY failure (not found, RBAC, decode) degrades to ""
 // rather than propagating - a missing/empty setting means "no default
 // marked" / "range unknown", never an error. SettingValue's
 // presence bool is deliberately dropped: this path treats absent and empty
 // identically by that same rule.
-func getSettingValue(ctx context.Context, client engine.ClusterClient, name string) string {
-	obj, err := client.Get(ctx, settingsGVR, "", name)
+func getSettingValue(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory, name string) string {
+	obj, err := resources.GetSetting(ctx, client, roots, name)
 	if err != nil || obj == nil {
 		return ""
 	}
@@ -315,12 +311,12 @@ func fetchVersionsDetailed(ctx context.Context, roots engine.RootClientFactory, 
 			return nil
 		})
 		g.Go(func() error {
-			results[i].defaultVersion = getSettingValue(ctx, client, d.defaultSetting)
+			results[i].defaultVersion = getSettingValue(ctx, client, roots, d.defaultSetting)
 			return nil
 		})
 	}
 	g.Go(func() error {
-		rangeRaw = getSettingValue(ctx, client, supportedRangeSetting)
+		rangeRaw = getSettingValue(ctx, client, roots, supportedRangeSetting)
 		return nil
 	})
 	_ = g.Wait() // every goroutine above self-degrades into its own slot; the group's own error is always nil.

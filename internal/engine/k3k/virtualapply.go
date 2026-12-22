@@ -12,6 +12,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/provisioning"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
@@ -32,22 +33,35 @@ type importSettings struct {
 }
 
 // readImportSettings reads the settings shell-image, system-default-registry
-// and cacerts of the Rancher server. A setting that cannot be read is
-// treated as one without a value, as the Rancher UI treats it; for cacerts
-// the preview warns, because the Job then verifies Rancher's certificate
+// and cacerts of the Rancher server through the local cluster's Kubernetes API
+// and, after a 403, through the Steve API. A setting that cannot be read is
+// treated as one without a value, as the Rancher UI treats it, and a setting
+// that does not exist gives no warning. For shell-image and
+// system-default-registry the preview warns with the image that the Job uses;
+// for cacerts it warns because the Job then verifies Rancher's certificate
 // with the CA certificates of its image only.
-func readImportSettings(ctx context.Context, local engine.ClusterClient) importSettings {
+func readImportSettings(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory) importSettings {
 	var s importSettings
 	read := func(name string) (string, error) {
-		obj, err := local.Get(ctx, kindRow("setting").GVR, "", name)
+		obj, err := resources.GetSetting(ctx, local, roots, name)
 		if err != nil {
 			return "", err
 		}
 		v, _, _ := unstructured.NestedString(obj.Object, "value")
 		return v, nil
 	}
-	s.shellImage, _ = read("shell-image")
-	s.registry, _ = read("system-default-registry")
+	var shellErr, registryErr error
+	s.shellImage, shellErr = read("shell-image")
+	s.registry, registryErr = read("system-default-registry")
+	for _, r := range []struct {
+		name string
+		err  error
+	}{{"shell-image", shellErr}, {"system-default-registry", registryErr}} {
+		if r.err != nil && !clierr.IsNotFound(r.err) {
+			s.warnings = append(s.warnings, fmt.Sprintf("cannot read the setting %s (%s): the import Job uses the image %s",
+				r.name, clierr.From(r.err).Message, shellImage(s.shellImage, s.registry)))
+		}
+	}
 	ca, err := read("cacerts")
 	if err != nil && !clierr.IsNotFound(err) {
 		s.warnings = append(s.warnings, fmt.Sprintf("cannot read the setting cacerts (%s): the import Job verifies Rancher's certificate with the CA certificates of its image only",

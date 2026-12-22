@@ -211,7 +211,7 @@ func TestUpgradeCompletionAndPlanAgree(t *testing.T) {
 			f.srv = upgradeListServer(t, f.steve)
 			f.local.put(provisioningClusterGVR, "fleet-default", r.name, r.prov)
 			f.local.put(rkeControlPlaneGVR, "fleet-default", r.name, &unstructured.Unstructured{Object: map[string]any{"status": map[string]any{}}})
-			f.local.put(settingsGVR, "", versionManagementSetting, settingObj(versionManagementSetting, ownSetting))
+			f.local.put(kindGVR("setting"), "", versionManagementSetting, settingObj(versionManagementSetting, ownSetting))
 			if r.mgmt != nil {
 				f.steve.set(r.mgmt)
 			}

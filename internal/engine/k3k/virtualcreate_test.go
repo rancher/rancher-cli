@@ -2,6 +2,8 @@ package k3k
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -277,6 +279,185 @@ func TestTheImportJobVerifiesWithTheCACertsSetting(t *testing.T) {
 	assert.Contains(t, ca, "BEGIN CERTIFICATE")
 	script, _, _ := unstructured.NestedString(cm.Object, "data", scriptKey)
 	assert.Contains(t, script, "--cacert "+caKey+" ")
+}
+
+// settingWarnings returns the warnings of the preview about a setting that
+// cannot be read.
+func settingWarnings(eff safety.Effect) []string {
+	var out []string
+	for _, w := range eff.Warnings {
+		if strings.HasPrefix(w, "cannot read the setting ") {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// TestCreateVirtualClusterReadsTheImportSettingsThroughSteveAfterA403 asserts
+// that the three import settings are read through the Steve API, as the caller,
+// after the local cluster's Kubernetes API answers 403; that the Job and the
+// ConfigMap then have the image and the CA certificates of those settings and
+// the preview has no warning; that the Job uses the value of shell-image and
+// never its default; and that a setting that both APIs refuse warns, with the
+// image that the Job uses in the warning of shell-image and of
+// system-default-registry.
+func TestCreateVirtualClusterReadsTheImportSettingsThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	const (
+		pem          = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+		cacertsText  = "cannot read the setting cacerts (%s): the import Job verifies Rancher's certificate with the CA certificates of its image only"
+		imageText    = "cannot read the setting %s (%s): the import Job uses the image %s"
+		defaultImage = "rancher/shell:v0.7.0"
+	)
+	names := []string{"shell-image", "system-default-registry", "cacerts"}
+	denied := func(name string) error { return forbiddenErr("settings", name) }
+	message := func(name string) string { return clierr.From(denied(name)).Message }
+
+	tests := []struct {
+		name string
+		// values are the settings that the world has, by name.
+		values map[string]string
+		// defaults are the default fields of the settings, by name.
+		defaults map[string]string
+		// refused are the settings that the Kubernetes API answers 403 for.
+		refused []string
+		// steveErrs is the error of the Steve read of a setting, by name.
+		steveErrs    map[string]error
+		wantWarnings []string
+		wantImage    string
+		wantCA       string
+		wantSteve    []string
+	}{
+		{
+			name:      "Steve serves the three settings",
+			values:    map[string]string{"shell-image": "rancher/shell:v0.5.2", "system-default-registry": "registry.example.com", "cacerts": pem},
+			refused:   names,
+			wantImage: "registry.example.com/rancher/shell:v0.5.2", wantCA: pem,
+			wantSteve: names,
+		},
+		{
+			name:    "Steve answers 403 for the three settings",
+			values:  map[string]string{"shell-image": "rancher/shell:v0.5.2", "system-default-registry": "registry.example.com", "cacerts": pem},
+			refused: names,
+			steveErrs: map[string]error{
+				"shell-image": denied("shell-image"), "system-default-registry": denied("system-default-registry"), "cacerts": denied("cacerts"),
+			},
+			wantWarnings: []string{
+				fmt.Sprintf(imageText, "shell-image", message("shell-image"), defaultImage),
+				fmt.Sprintf(imageText, "system-default-registry", message("system-default-registry"), defaultImage),
+				fmt.Sprintf(cacertsText, message("cacerts")),
+			},
+			wantImage: defaultImage,
+			wantSteve: names,
+		},
+		{
+			name:         "Steve answers 404 for cacerts",
+			values:       map[string]string{"shell-image": "rancher/shell:v0.5.2"},
+			refused:      []string{"cacerts"},
+			wantWarnings: []string{fmt.Sprintf(cacertsText, message("cacerts"))},
+			wantImage:    "rancher/shell:v0.5.2",
+			wantSteve:    []string{"cacerts"},
+		},
+		{
+			name:         "only shell-image is refused by both",
+			values:       map[string]string{"system-default-registry": "registry.example.com", "cacerts": pem},
+			refused:      []string{"shell-image"},
+			steveErrs:    map[string]error{"shell-image": denied("shell-image")},
+			wantWarnings: []string{fmt.Sprintf(imageText, "shell-image", message("shell-image"), "registry.example.com/"+defaultImage)},
+			wantImage:    "registry.example.com/" + defaultImage, wantCA: pem,
+			wantSteve: []string{"shell-image"},
+		},
+		{
+			name:         "only system-default-registry is refused by both",
+			values:       map[string]string{"shell-image": "rancher/shell:v0.5.2", "cacerts": pem},
+			refused:      []string{"system-default-registry"},
+			steveErrs:    map[string]error{"system-default-registry": denied("system-default-registry")},
+			wantWarnings: []string{fmt.Sprintf(imageText, "system-default-registry", message("system-default-registry"), "rancher/shell:v0.5.2")},
+			wantImage:    "rancher/shell:v0.5.2", wantCA: pem,
+			wantSteve: []string{"system-default-registry"},
+		},
+		{
+			name:    "both image settings are refused by both",
+			values:  map[string]string{"cacerts": pem},
+			refused: []string{"shell-image", "system-default-registry"},
+			steveErrs: map[string]error{
+				"shell-image": denied("shell-image"), "system-default-registry": denied("system-default-registry"),
+			},
+			wantWarnings: []string{
+				fmt.Sprintf(imageText, "shell-image", message("shell-image"), defaultImage),
+				fmt.Sprintf(imageText, "system-default-registry", message("system-default-registry"), defaultImage),
+			},
+			wantImage: defaultImage, wantCA: pem,
+			wantSteve: []string{"shell-image", "system-default-registry"},
+		},
+		{
+			name:      "the Kubernetes API serves an empty value and a default",
+			values:    map[string]string{"shell-image": ""},
+			defaults:  map[string]string{"shell-image": "rancher/shell:v9.9.9"},
+			wantImage: defaultImage,
+		},
+		{
+			name:      "Steve serves an empty value and a default",
+			values:    map[string]string{"shell-image": ""},
+			defaults:  map[string]string{"shell-image": "rancher/shell:v9.9.9"},
+			refused:   []string{"shell-image"},
+			wantImage: defaultImage,
+			wantSteve: []string{"shell-image"},
+		},
+		{
+			name:      "the Kubernetes API answers 404 for each",
+			wantImage: defaultImage,
+		},
+		{
+			name:      "the Kubernetes API serves the three settings",
+			values:    map[string]string{"shell-image": "rancher/shell:v0.5.2", "system-default-registry": "registry.example.com", "cacerts": pem},
+			wantImage: "registry.example.com/rancher/shell:v0.5.2", wantCA: pem,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newVCWorld()
+			for name, value := range tc.values {
+				setting := obj("management.cattle.io/v3", "Setting", "", name)
+				setting.Object["value"] = value
+				if def, ok := tc.defaults[name]; ok {
+					setting.Object["default"] = def
+				}
+				w.put("local", "settings", "", setting)
+			}
+			for _, name := range tc.refused {
+				w.errs["get "+vcKey("local", "settings", "", name)] = denied(name)
+			}
+			maps.Copy(w.settingErrs, tc.steveErrs)
+
+			eff, exec, err := planVC(t, w, vcInput())
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantWarnings, settingWarnings(eff))
+			_, err = exec(t.Context())
+			require.NoError(t, err)
+
+			job := w.get("c-host", "jobs", "vc", "import-vc1")
+			require.NotNil(t, job)
+			containers, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "containers")
+			require.NotEmpty(t, containers)
+			assert.Equal(t, tc.wantImage, containers[0].(map[string]any)["image"])
+			cm := w.get("c-host", "configmaps", "vc", "import-vc1")
+			require.NotNil(t, cm)
+			ca, _, _ := unstructured.NestedString(cm.Object, "data", caKey)
+			assert.Equal(t, strings.TrimSpace(tc.wantCA), ca)
+
+			var steve []string
+			w.mu.Lock()
+			for _, c := range w.calls {
+				if rest, ok := strings.CutPrefix(c.name, "/v1/management.cattle.io.settings/"); ok && c.verb == "steve" {
+					steve = append(steve, rest)
+				}
+			}
+			w.mu.Unlock()
+			assert.ElementsMatch(t, tc.wantSteve, steve, "the settings read through Steve")
+		})
+	}
 }
 
 // TestTheImportJobImageIsTheRancherUIs asserts the image of the Job as the

@@ -115,7 +115,7 @@ func buildEntries() []entry {
 		{group: "create", make: func(d runDeps) runtime.Command { return k3k.NewCreate(d.clients) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return k3k.NewCreateVirtualCluster(d.clients, d.roots) }},
 		{group: "create", make: func(d runDeps) runtime.Command {
-			return provisioning.NewCreateCloudCredential(d.clients, d.cloudCreds, d.src)
+			return provisioning.NewCreateCloudCredential(d.clients, d.roots, d.cloudCreds, d.src)
 		}},
 		{group: "project", make: func(d runDeps) runtime.Command { return projects.NewAddNamespace(d.clients) }},
 		{group: "project", make: func(d runDeps) runtime.Command {
@@ -211,7 +211,7 @@ func buildEntries() []entry {
 		}
 	}
 	entries = append(entries, entry{group: "patch", make: func(d runDeps) runtime.Command {
-		return provisioning.NewPatchCloudCredential(d.clients, d.cloudCreds, d.src)
+		return provisioning.NewPatchCloudCredential(d.clients, d.roots, d.cloudCreds, d.src)
 	}})
 	entries = append(entries, entry{group: "delete", make: func(d runDeps) runtime.Command {
 		return provisioning.NewDeleteCloudCredential(d.clients, d.roots, d.cloudCreds)

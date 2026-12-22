@@ -379,6 +379,56 @@ func ProvisioningClusterAfterForbidden(ctx context.Context, roots engine.RootCli
 	return &items[0], nil
 }
 
+// SettingAfterForbidden reads the Rancher setting name through the Steve API,
+// as the caller, after the Kubernetes Get of it failed with k8sErr, and returns
+// it in the shape that the Kubernetes API returns it. Rancher's RBAC lets a
+// standard user get settings, but Rancher's proxy to the local cluster refuses
+// them to a caller who cannot get the local cluster. It reads only when k8sErr
+// has HTTP status 403 and roots is not nil; the body of k8sErr can be a
+// Kubernetes Status or not, because the proxy's refusal can have none. A Steve
+// 403 or 404 returns k8sErr; any other error is that of steve.GetTypeObject.
+func SettingAfterForbidden(ctx context.Context, roots engine.RootClientFactory, name string, k8sErr error) (*unstructured.Unstructured, error) {
+	k, err := settingRow()
+	if err != nil {
+		return nil, err
+	}
+	if st, ok := clierr.HTTPStatus(k8sErr); !ok || st != http.StatusForbidden || roots == nil {
+		return nil, k8sErr
+	}
+	obj, err := steve.GetTypeObject(ctx, steve.RootFactoryGetter(roots), k.SteveType(), "", name)
+	if err != nil {
+		if steveRefused(err) {
+			return nil, k8sErr
+		}
+		return nil, err
+	}
+	return &unstructured.Unstructured{Object: steve.KubernetesObject(obj.Object)}, nil
+}
+
+// GetSetting reads the Rancher setting name through the Kubernetes API with the
+// client local and, after a 403, as SettingAfterForbidden reads it. Its errors
+// are those of the Kubernetes Get, or of SettingAfterForbidden after a 403.
+func GetSetting(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory, name string) (*unstructured.Unstructured, error) {
+	k, err := settingRow()
+	if err != nil {
+		return nil, err
+	}
+	obj, err := local.Get(ctx, k.GVR, "", name)
+	if err == nil {
+		return obj, nil
+	}
+	return SettingAfterForbidden(ctx, roots, name, err)
+}
+
+// settingRow is the row of the Rancher setting.
+func settingRow() (kinds.Kind, error) {
+	k, ok := kinds.ByKey("setting")
+	if !ok {
+		return kinds.Kind{}, clierr.New(clierr.CodeGeneric, "internal error: the setting kind is missing; report this as a defect in rancher-cli")
+	}
+	return k, nil
+}
+
 // steveListAfterForbidden is the common part of the readers above for the row
 // k: it calls read with the Steve getter only after a Kubernetes 403 and while
 // the row sets SteveReadOnForbidden, and returns the objects in the Kubernetes

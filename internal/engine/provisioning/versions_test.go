@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
@@ -95,6 +96,101 @@ func TestFetchVersionsMergesBothDistrosWithDefaults(t *testing.T) {
 	assert.True(t, byDistroVersion["rke2/v1.30.6+rke2r1"].Default, "rke2 default setting names v1.30.6+rke2r1")
 	assert.True(t, byDistroVersion["k3s/v1.30.5+k3s1"].Default, "k3s default setting names v1.30.5+k3s1")
 	assert.False(t, byDistroVersion["k3s/v1.30.6+k3s1"].Default)
+}
+
+// TestFetchVersionsReadsTheSettingsThroughSteveAfterA403 asserts that the
+// default-version settings and the supported range are read through Steve, as
+// the caller, after the Kubernetes API answers 403; that a Steve 403 leaves
+// no default marked, as before; and that no Steve request is sent when the
+// Kubernetes API serves the settings.
+func TestFetchVersionsReadsTheSettingsThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	const supportedRange = ">= 1.11.0 <=1.14.x"
+	values := map[string]string{
+		rke2DefaultVersionSetting: "1.30.6+rke2r1",
+		k3sDefaultVersionSetting:  "1.30.5+k3s1",
+		supportedRangeSetting:     supportedRange,
+	}
+	run := func(t *testing.T, client *fakeClient, steveStatus int) (rows []Version, rangeRaw string, warnings []string, settingPaths []string) {
+		t.Helper()
+		releases := releaseHandler(t, map[string][]string{
+			rke2ReleasePath: {"v1.30.5+rke2r1", "v1.30.6+rke2r1"},
+			k3sReleasePath:  {"v1.30.5+k3s1", "v1.30.6+k3s1"},
+		})
+		var mu sync.Mutex
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			name, ok := strings.CutPrefix(r.URL.Path, "/v1/management.cattle.io.settings/")
+			if !ok {
+				releases(w, r)
+				return
+			}
+			mu.Lock()
+			settingPaths = append(settingPaths, r.URL.Path)
+			mu.Unlock()
+			if steveStatus != http.StatusOK {
+				w.WriteHeader(steveStatus)
+				return
+			}
+			setting := settingObj(name, values[name])
+			setting.Object["id"] = name
+			setting.Object["type"] = "management.cattle.io.setting"
+			writeJSONFixture(t, w, setting.Object)
+		}))
+		defer srv.Close()
+		rows, rangeRaw, warnings, _, err := fetchVersionsDetailed(t.Context(), fakeRootFactory{rc: classifiedRoot{srv: srv}}, fakeFactory{c: client})
+		require.NoError(t, err)
+		mu.Lock()
+		defer mu.Unlock()
+		return rows, rangeRaw, warnings, slices.Clone(settingPaths)
+	}
+	defaults := func(rows []Version) []string {
+		var out []string
+		for _, r := range rows {
+			if r.Default {
+				out = append(out, r.Version)
+			}
+		}
+		return out
+	}
+	missing := func(name string) string {
+		return fmt.Sprintf("the %s setting is empty or missing on the server, or could not be read; no version is marked as the default", name)
+	}
+
+	t.Run("Steve serves the settings", func(t *testing.T) {
+		t.Parallel()
+		client := &fakeClient{getErr: clierr.FromResponse("GET the setting", http.MethodGet, http.StatusForbidden, nil, nil)}
+		rows, rangeRaw, warnings, paths := run(t, client, http.StatusOK)
+		assert.Equal(t, []string{"v1.30.6+rke2r1", "v1.30.5+k3s1"}, defaults(rows))
+		assert.Equal(t, supportedRange, rangeRaw)
+		assert.NotContains(t, warnings, missing(rke2DefaultVersionSetting))
+		assert.NotContains(t, warnings, missing(k3sDefaultVersionSetting))
+		assert.ElementsMatch(t, []string{
+			"/v1/management.cattle.io.settings/" + rke2DefaultVersionSetting,
+			"/v1/management.cattle.io.settings/" + k3sDefaultVersionSetting,
+			"/v1/management.cattle.io.settings/" + supportedRangeSetting,
+		}, paths)
+	})
+	t.Run("Steve answers 403", func(t *testing.T) {
+		t.Parallel()
+		client := &fakeClient{getErr: clierr.FromResponse("GET the setting", http.MethodGet, http.StatusForbidden, nil, nil)}
+		rows, rangeRaw, warnings, _ := run(t, client, http.StatusForbidden)
+		assert.Empty(t, defaults(rows))
+		assert.Empty(t, rangeRaw)
+		assert.Contains(t, warnings, missing(rke2DefaultVersionSetting))
+		assert.Contains(t, warnings, missing(k3sDefaultVersionSetting))
+	})
+	t.Run("the Kubernetes API serves the settings", func(t *testing.T) {
+		t.Parallel()
+		client := settingsClient(map[string]*unstructured.Unstructured{
+			rke2DefaultVersionSetting: settingObj(rke2DefaultVersionSetting, values[rke2DefaultVersionSetting]),
+			k3sDefaultVersionSetting:  settingObj(k3sDefaultVersionSetting, values[k3sDefaultVersionSetting]),
+			supportedRangeSetting:     settingObj(supportedRangeSetting, supportedRange),
+		})
+		rows, rangeRaw, _, paths := run(t, client, http.StatusOK)
+		assert.Equal(t, []string{"v1.30.6+rke2r1", "v1.30.5+k3s1"}, defaults(rows))
+		assert.Equal(t, supportedRange, rangeRaw)
+		assert.Empty(t, paths, "the server saw no settings path")
+	})
 }
 
 // TestFetchVersionsDefaultMarking asserts which rows the default-version

@@ -291,7 +291,7 @@ func readManagementCluster(ctx context.Context, client engine.ClusterClient, roo
 	if !clusterops.NeedsVersionManagementSetting(mgmt.Object) {
 		return mgmt, clusterops.SettingRead{}, nil
 	}
-	obj, err := client.Get(ctx, settingsGVR, "", versionManagementSetting)
+	obj, err := resources.GetSetting(ctx, client, roots, versionManagementSetting)
 	if err != nil {
 		return mgmt, clusterops.SettingRead{Code: clierr.From(err).Code}, nil
 	}

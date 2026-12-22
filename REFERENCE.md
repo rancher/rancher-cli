@@ -1127,6 +1127,19 @@ proxy to the local cluster refuses them to a caller who cannot get the local
 cluster. Name completion of a provisioning cluster, an etcd snapshot or a
 management node lists the objects through the Steve API.
 
+These commands read Rancher settings through the local cluster's Kubernetes API
+and, when that responds with 403, through the Steve API as the caller:
+`create virtual-cluster`, `get kubernetes-versions`, `create cluster`,
+`cluster upgrade`, `cluster set-upgrade-strategy`, `create resource` of a
+day-2 object of an imported cluster, and `create cloud-credential` and
+`patch cloud-credential` (the setting `kev2-operators`). Rancher's RBAC allows
+a standard user to get settings, but Rancher's proxy to the local cluster
+refuses them to a caller who cannot get the local cluster. When the Steve API
+also responds with 403 or 404, the command acts on the error of the Kubernetes
+API. Any other failure of the Steve API is the error that the command acts on.
+`get setting` and `support-bundle` read settings through the Kubernetes API
+only.
+
 `get namespaces` also reads through the Steve API when the Kubernetes API
 responds with 403 to the list of every namespace, as it does to a project owner
 or member: Rancher gives them permission to get the namespaces of their projects

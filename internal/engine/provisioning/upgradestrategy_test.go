@@ -106,7 +106,7 @@ func (f *upgradeFixture) importedWith(distro string, annotation *string, strateg
 }
 
 func (f *upgradeFixture) putVersionManagementSetting(value string) {
-	f.local.put(settingsGVR, "", versionManagementSetting, settingObj(versionManagementSetting, value))
+	f.local.put(kindGVR("setting"), "", versionManagementSetting, settingObj(versionManagementSetting, value))
 }
 
 // lastPreview is the object of the first dry-run of the fixture's local client.
@@ -953,6 +953,60 @@ func TestUpgradeStrategyWarnings(t *testing.T) {
 
 	t.Run("imported", func(t *testing.T) {
 		t.Parallel()
+		t.Run("version management through Steve after a 403", func(t *testing.T) {
+			t.Parallel()
+			refused := "GET settings//" + versionManagementSetting
+			versionManagementWarnings := func(warnings []string) []string {
+				var out []string
+				for _, w := range warnings {
+					if strings.Contains(w, "version management is off") || strings.Contains(w, "cannot tell whether version management") {
+						out = append(out, w)
+					}
+				}
+				return out
+			}
+			t.Run("Steve serves true", func(t *testing.T) {
+				t.Parallel()
+				f := newUpgradeFixture(t)
+				f.importedWith("rke2", nil, map[string]any{})
+				f.local.errs[refused] = statusError(http.StatusForbidden)
+				f.steve.setSetting(versionManagementSetting, "true")
+				eff, _, err := f.planStrategy(t, strategyInput("edge", "worker-concurrency", "2"))
+				require.NoError(t, err)
+				assert.Empty(t, versionManagementWarnings(eff.Warnings))
+				assert.Equal(t, []string{versionManagementSetting}, f.steve.settingRequests())
+			})
+			t.Run("Steve serves false", func(t *testing.T) {
+				t.Parallel()
+				f := newUpgradeFixture(t)
+				f.importedWith("rke2", nil, map[string]any{})
+				f.local.errs[refused] = statusError(http.StatusForbidden)
+				f.steve.setSetting(versionManagementSetting, "false")
+				eff, _, err := f.planStrategy(t, strategyInput("edge", "worker-concurrency", "2"))
+				require.NoError(t, err)
+				assert.Equal(t, []string{"version management is off for cluster edge; the strategy applies once it is on"}, versionManagementWarnings(eff.Warnings))
+			})
+			t.Run("Steve answers 403", func(t *testing.T) {
+				t.Parallel()
+				f := newUpgradeFixture(t)
+				f.importedWith("rke2", nil, map[string]any{})
+				f.local.errs[refused] = statusError(http.StatusForbidden)
+				f.steve.failSetting(versionManagementSetting, http.StatusForbidden)
+				eff, _, err := f.planStrategy(t, strategyInput("edge", "worker-concurrency", "2"))
+				require.NoError(t, err)
+				assert.Equal(t, []string{"cannot tell whether version management is on for cluster edge (the setting imported-cluster-version-management cannot be read: RBAC); the strategy applies once it is on"}, versionManagementWarnings(eff.Warnings))
+			})
+			t.Run("the Kubernetes API serves the setting", func(t *testing.T) {
+				t.Parallel()
+				f := newUpgradeFixture(t)
+				f.importedWith("rke2", nil, map[string]any{})
+				f.putVersionManagementSetting("true")
+				eff, _, err := f.planStrategy(t, strategyInput("edge", "worker-concurrency", "2"))
+				require.NoError(t, err)
+				assert.Empty(t, versionManagementWarnings(eff.Warnings))
+				assert.Empty(t, f.steve.settingRequests())
+			})
+		})
 		for name, tc := range map[string]struct {
 			annotation *string
 			setting    string

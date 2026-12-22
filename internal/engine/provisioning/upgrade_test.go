@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -218,6 +219,10 @@ func releaseServer(t *testing.T, rke2, k3s []string, store *steveStore) *httptes
 				_, _ = w.Write([]byte(body))
 				return
 			}
+			if name, ok := strings.CutPrefix(r.URL.Path, "/v1/management.cattle.io.settings/"); ok {
+				store.serveSetting(w, name)
+				return
+			}
 			if id, ok := strings.CutPrefix(r.URL.Path, "/v1/management.cattle.io.clusters/"); ok {
 				if status := store.clusterFailure(id); status != 0 {
 					w.WriteHeader(status)
@@ -261,6 +266,63 @@ type steveStore struct {
 	docPath   string
 	docStatus int
 	docBody   string
+	// settings are the settings that the test server returns through Steve, by
+	// name; settingStatus makes the read of a setting respond with the HTTP
+	// status, by name; settingReads is the name of every setting read.
+	settings      map[string]*unstructured.Unstructured
+	settingStatus map[string]int
+	settingReads  []string
+}
+
+// setSetting stores a setting as Steve returns it: the object with an id and a
+// type added.
+func (s *steveStore) setSetting(name, value string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settings == nil {
+		s.settings = map[string]*unstructured.Unstructured{}
+	}
+	obj := settingObj(name, value)
+	obj.Object["id"] = name
+	obj.Object["type"] = "management.cattle.io.setting"
+	s.settings[name] = obj
+}
+
+// failSetting makes the Steve read of the setting name respond with the HTTP
+// status.
+func (s *steveStore) failSetting(name string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settingStatus == nil {
+		s.settingStatus = map[string]int{}
+	}
+	s.settingStatus[name] = status
+}
+
+// settingRequests is the name of every setting that the test server returned
+// or refused through Steve.
+func (s *steveStore) settingRequests() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.settingReads)
+}
+
+// serveSetting responds to the Steve read of the setting name.
+func (s *steveStore) serveSetting(w http.ResponseWriter, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settingReads = append(s.settingReads, name)
+	if status := s.settingStatus[name]; status != 0 {
+		w.WriteHeader(status)
+		return
+	}
+	obj, ok := s.settings[name]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(obj.Object)
 }
 
 // failCluster makes the Steve read of the management Cluster id respond with
@@ -388,7 +450,7 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 	t.Helper()
 	local, downstream := newUpgradeClient(), newUpgradeClient()
 	ids := &[]string{}
-	local.put(settingsGVR, "", rke2DefaultVersionSetting, settingObj(rke2DefaultVersionSetting, "v1.31.5+rke2r1"))
+	local.put(kindGVR("setting"), "", rke2DefaultVersionSetting, settingObj(rke2DefaultVersionSetting, "v1.31.5+rke2r1"))
 	store := &steveStore{}
 	return &upgradeFixture{
 		steve: store,
@@ -673,7 +735,7 @@ func TestUpgradeImportedPreview(t *testing.T) {
 	t.Parallel()
 	f := newUpgradeFixture(t)
 	f.imported(nil, "v1.31.4+rke2r1", "v1.31.4+rke2r1", "True")
-	f.local.put(settingsGVR, "", versionManagementSetting, settingObj(versionManagementSetting, "true"))
+	f.local.put(kindGVR("setting"), "", versionManagementSetting, settingObj(versionManagementSetting, "true"))
 	eff, _, err := f.plan(t, upgradeInput("edge", "v1.31.5+rke2r1"))
 	require.NoError(t, err)
 	assert.Equal(t, "c-m-edge1", eff.DisplayName, "the display name is the written object's name")
@@ -695,6 +757,50 @@ func TestUpgradeImportedPreview(t *testing.T) {
 	warningsContain(t, eff.Warnings, "Newest successful snapshot of cluster edge: reg-snap, taken 2026-11-04T10:00:00Z")
 	warningsContain(t, eff.Warnings, "has no annotation rancher.io/imported-cluster-version-management; Rancher's admission webhook denies an update without it, and the command sets it to system-default")
 	assert.Equal(t, 1, f.local.requestsOf("GET settings//"+versionManagementSetting), "the Setting is read when the annotation is absent")
+}
+
+// TestUpgradeImportedReadsTheSettingThroughSteveAfterA403 asserts that the
+// command reads imported-cluster-version-management through Steve, as the
+// caller, after the Kubernetes API answers 403, and refuses as before when
+// Steve answers 403 too or the Kubernetes API serves the setting.
+func TestUpgradeImportedReadsTheSettingThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	refused := "GET settings//" + versionManagementSetting
+
+	t.Run("Steve serves the setting", func(t *testing.T) {
+		t.Parallel()
+		f := newUpgradeFixture(t)
+		f.imported(nil, "v1.31.4+rke2r1", "v1.31.4+rke2r1", "True")
+		f.local.errs[refused] = statusError(http.StatusForbidden)
+		f.steve.setSetting(versionManagementSetting, "true")
+		eff, _, err := f.plan(t, upgradeInput("edge", "v1.31.5+rke2r1"))
+		require.NoError(t, err)
+		for _, w := range eff.Warnings {
+			assert.NotContains(t, w, "cannot read the setting")
+		}
+		assert.Equal(t, []string{versionManagementSetting}, f.steve.settingRequests())
+	})
+	t.Run("Steve answers 403", func(t *testing.T) {
+		t.Parallel()
+		f := newUpgradeFixture(t)
+		f.imported(nil, "v1.31.4+rke2r1", "v1.31.4+rke2r1", "True")
+		f.local.errs[refused] = statusError(http.StatusForbidden)
+		f.steve.failSetting(versionManagementSetting, http.StatusForbidden)
+		_, _, err := f.plan(t, upgradeInput("edge", "v1.31.5+rke2r1"))
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
+		assert.Equal(t, "cannot read the setting imported-cluster-version-management (RBAC); set the annotation to true or false on cluster edge", ce.Message)
+		assert.Equal(t, []string{versionManagementSetting}, f.steve.settingRequests())
+	})
+	t.Run("the Kubernetes API serves the setting", func(t *testing.T) {
+		t.Parallel()
+		f := newUpgradeFixture(t)
+		f.imported(nil, "v1.31.4+rke2r1", "v1.31.4+rke2r1", "True")
+		f.local.put(kindGVR("setting"), "", versionManagementSetting, settingObj(versionManagementSetting, "true"))
+		_, _, err := f.plan(t, upgradeInput("edge", "v1.31.5+rke2r1"))
+		require.NoError(t, err)
+		assert.Empty(t, f.steve.settingRequests())
+	})
 }
 
 // TestUpgradeImportedKeepsAnAnnotation asserts a cluster that has the

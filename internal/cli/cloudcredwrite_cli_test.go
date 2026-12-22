@@ -24,16 +24,18 @@ import (
 )
 
 const (
-	ccCanary    = "fake-cc-canary-secret-0001"
-	ccLineOne   = "fake-cc-first-line-0001"
-	ccLineTwo   = "fake-cc-second-line-0002"
-	ccTabLine   = "fake-cc-second\tline-0002"
-	ccKube      = "apiVersion: v1\nclusters:\n- name: c\nusers:\n- name: u\n  user:\n    token: kubeconfig-user-x:" + ccCanary + "\n"
-	ccNodeDrv   = "/k8s/clusters/local/apis/management.cattle.io/v3/nodedrivers"
-	ccSecrets   = "/k8s/clusters/local/api/v1/namespaces/cattle-global-data/secrets"
-	ccReviews   = "/k8s/clusters/local/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
-	ccSettings  = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
-	ccNormanURL = "/v3/cloudcredentials"
+	ccCanary   = "fake-cc-canary-secret-0001"
+	ccLineOne  = "fake-cc-first-line-0001"
+	ccLineTwo  = "fake-cc-second-line-0002"
+	ccTabLine  = "fake-cc-second\tline-0002"
+	ccKube     = "apiVersion: v1\nclusters:\n- name: c\nusers:\n- name: u\n  user:\n    token: kubeconfig-user-x:" + ccCanary + "\n"
+	ccNodeDrv  = "/k8s/clusters/local/apis/management.cattle.io/v3/nodedrivers"
+	ccSecrets  = "/k8s/clusters/local/api/v1/namespaces/cattle-global-data/secrets"
+	ccReviews  = "/k8s/clusters/local/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+	ccSettings = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
+	// ccSteveSettings is the Steve route of the same setting.
+	ccSteveSettings = "/v1/management.cattle.io.settings/kev2-operators"
+	ccNormanURL     = "/v3/cloudcredentials"
 	// ccItemURL is the Norman route of the stored credential cc-abcde, which an
 	// update and a delete name.
 	ccItemURL = "/v3/cloudCredentials/cattle-global-data:cc-abcde"
@@ -134,6 +136,10 @@ type ccOptions struct {
 	clustersRefused bool
 	// storedDriver is the driver of the stored credential; amazonec2 when empty.
 	storedDriver string
+	// settingsViaSteve makes the Kubernetes API respond with 403 to the read of
+	// the kev2-operators setting, as Rancher's proxy to the local cluster does
+	// for a caller who cannot get the local cluster, and Steve serve it.
+	settingsViaSteve bool
 }
 
 func (o ccOptions) storedSecret(changed bool) string {
@@ -172,6 +178,10 @@ func ccStubWith(opts ccOptions, norman ccNorman, posts *[]string, listRefused bo
 			writeKubeJSON(w, http.StatusOK, `{"apiVersion":"v1","kind":"ClusterList","items":[]}`)
 		case r.URL.Path == ccNodeDrv && r.Method == http.MethodGet:
 			writeKubeJSON(w, http.StatusOK, ccDriverList(opts.dormant))
+		case opts.settingsViaSteve && r.URL.Path == ccSettings:
+			w.WriteHeader(http.StatusForbidden)
+		case opts.settingsViaSteve && r.URL.Path == ccSteveSettings:
+			writeKubeJSON(w, http.StatusOK, `{"id":"kev2-operators","type":"management.cattle.io.setting","metadata":{"name":"kev2-operators"},"value":"[{\"name\":\"alibaba\",\"active\":`+alibaba+`}]"}`)
 		case r.URL.Path == ccSettings:
 			writeKubeJSON(w, http.StatusOK, `{"apiVersion":"management.cattle.io/v3","kind":"Setting","value":"[{\"name\":\"alibaba\",\"active\":`+alibaba+`}]"}`)
 		case r.URL.Path == ccReviews:
@@ -262,6 +272,36 @@ func ccStringLeaves(v any) []string {
 		return out
 	}
 	return nil
+}
+
+// TestCloudCredentialCommandsReadTheOperatorSettingThroughSteve asserts that
+// create cloud-credential and patch cloud-credential of an alibaba credential,
+// run through the command tree, read the kev2-operators setting through Steve
+// after the Kubernetes API responds with 403, and refuse as before when Steve
+// marks the operator inactive. Not parallel: it sets the environment.
+func TestCloudCredentialCommandsReadTheOperatorSettingThroughSteve(t *testing.T) {
+	restoreRawArgv(t)
+	roots := wiredRoots(t)
+	create := []string{"create", "cloud-credential", "alibaba", "a", "--from-file", "accessKeySecret=-", "--dry-run"}
+	patch := []string{"patch", "cloud-credential", "cc-abcde", "--description", "new", "--dry-run"}
+	active := ccOptions{settingsViaSteve: true}
+	inactive := ccOptions{settingsViaSteve: true, alibabaOff: true}
+	patched := func(o ccOptions) ccOptions {
+		o.stored, o.storedDriver = true, "alibaba"
+		return o
+	}
+	t.Run("create with the operator active", func(t *testing.T) {
+		ccCheck(t, roots, ccCase{argv: create, stdin: ccCanary + "\n", opts: active, kind: "Effect", secrets: []string{ccCanary}})
+	})
+	t.Run("create with the operator inactive", func(t *testing.T) {
+		ccCheck(t, roots, ccCase{argv: create, stdin: ccCanary + "\n", opts: inactive, errCode: clierr.CodeValidation, secrets: []string{ccCanary}})
+	})
+	t.Run("patch with the operator active", func(t *testing.T) {
+		ccCheck(t, roots, ccCase{argv: patch, opts: patched(active), kind: "Effect"})
+	})
+	t.Run("patch with the operator inactive", func(t *testing.T) {
+		ccCheck(t, roots, ccCase{argv: patch, opts: patched(inactive), errCode: clierr.CodeValidation})
+	})
 }
 
 // ccCase is one command line with what it must end in.
