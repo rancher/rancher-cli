@@ -514,13 +514,14 @@ func TestCreateClusterVersionWarningPresentWhenNotDiscovered(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(releaseHandler(t, map[string][]string{
 		rke2ReleasePath: {"v1.30.5+rke2r1"},
-		k3sReleasePath:  {},
+		k3sReleasePath:  {"v1.30.5+k3s1"},
 	}))
 	defer srv.Close()
 
 	client := &ccRecClient{objects: map[string]*unstructured.Unstructured{
 		"cc-abc12":                secretObj("cc-abc12", nil, nil),
 		rke2DefaultVersionSetting: settingObj(rke2DefaultVersionSetting, "1.30.5+rke2r1"),
+		k3sDefaultVersionSetting:  settingObj(k3sDefaultVersionSetting, "1.30.5+k3s1"),
 	}}
 	cmd := NewCreateCluster(fakeFactory{c: client}, rootsFor(srv))
 
@@ -535,7 +536,7 @@ func TestCreateClusterVersionWarningPresentWhenNotDiscovered(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, eff.Warnings)
-	assert.Equal(t, `Kubernetes version "v1.99.9+rke2r1" is not among the rke2 and k3s releases the server lists (default versions: rke2 v1.30.5+rke2r1)`, eff.Warnings[0])
+	assert.Equal(t, `Kubernetes version "v1.99.9+rke2r1" is not among the RKE2 and K3s releases the server lists (default versions: RKE2 v1.30.5+rke2r1, K3s v1.30.5+k3s1)`, eff.Warnings[0])
 }
 
 // TestCreateClusterVersionWarningAbsentWhenDiscovered proves the converse:

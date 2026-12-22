@@ -292,26 +292,30 @@ func TestFetchVersionsDegradesEachDistroIndependently(t *testing.T) {
 		routes      map[string][]string
 		wantDistros []string
 		wantWarns   int
+		wantLeftOut []string
 	}{
 		{
 			name:        "k3s missing",
 			routes:      map[string][]string{rke2ReleasePath: {"v1.30.5+rke2r1"}},
 			wantDistros: []string{"rke2"},
 			// k3s 404-degrade warn + rke2 missing-default warn (no settings in this fixture).
-			wantWarns: 2,
+			wantWarns:   2,
+			wantLeftOut: []string{"K3s"},
 		},
 		{
 			name:        "rke2 missing",
 			routes:      map[string][]string{k3sReleasePath: {"v1.30.5+k3s1"}},
 			wantDistros: []string{"k3s"},
 			// rke2 404-degrade warn + k3s missing-default warn (no settings in this fixture).
-			wantWarns: 2,
+			wantWarns:   2,
+			wantLeftOut: []string{"RKE2"},
 		},
 		{
 			name:        "both missing",
 			routes:      map[string][]string{},
 			wantDistros: nil,
 			wantWarns:   2,
+			wantLeftOut: []string{"RKE2", "K3s"},
 		},
 	}
 	for _, tc := range cases {
@@ -330,6 +334,14 @@ func TestFetchVersionsDegradesEachDistroIndependently(t *testing.T) {
 			}
 			assert.Equal(t, tc.wantDistros, gotDistros)
 			assert.Len(t, warnings, tc.wantWarns)
+
+			var leftOut []string
+			for _, w := range warnings {
+				if _, after, ok := strings.Cut(w, "(it may be an older Rancher version); "); ok {
+					leftOut = append(leftOut, strings.TrimSuffix(after, " versions are left out"))
+				}
+			}
+			assert.Equal(t, tc.wantLeftOut, leftOut, "warnings: %v", warnings)
 		})
 	}
 }
@@ -391,7 +403,8 @@ func TestFetchVersionsDetailedBothDistrosHardFailSurfacesRKE2ErrorDeterministica
 	assert.Contains(t, ce.Message, rke2ReleasePath, "the surfaced error must be rke2's - the deterministic winner, never whichever raced first")
 	assert.NotContains(t, ce.Message, k3sReleasePath, "the unwrapped error must be rke2's alone, not a merged/generic one")
 
-	assert.ErrorContains(t, err, k3sReleasePath, "the k3s failure must be visible somewhere, not silently dropped")
+	require.ErrorContains(t, err, k3sReleasePath, "the k3s failure must be visible somewhere, not silently dropped")
+	assert.ErrorContains(t, err, "(fetching the K3s releases also failed: ")
 }
 
 // TestFetchVersionsDetailedClientResolutionErrorPrecedesReleaseFetchFailure

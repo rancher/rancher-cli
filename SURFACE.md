@@ -291,9 +291,11 @@ difference. Every description:
 - uses "e.g.", "control plane" and "omit for X".
 
 The test refuses the words listed in `test/conformance/rejectedwording_test.go` in command text and in the user
-documents it reads.
+documents it reads. The Kubernetes distributions are written RKE2 and K3s, except in a command, a value or an image name.
 
 Checked by: `TestRejectedWordingStaysOut` (test/conformance/rejectedwording_test.go)
+
+Checked by: `TestProductNamesAreSpelledAsRancherSpellsThem` (test/conformance/productnames_test.go)
 
 Not checked yet: one shared description per flag name and the style rules; their test is added with the table of
 shared descriptions.

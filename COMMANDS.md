@@ -131,7 +131,7 @@ Read nodes with `get node --cluster <cluster>` and the drain state with
 | Command | Purpose |
 |---|---|
 | `get cloud-credential [name...]` | List cloud credentials or show the named ones - secret values never shown |
-| `get kubernetes-versions` | List available Kubernetes versions (rke2/k3s), merged with the server's default and supported-range settings |
+| `get kubernetes-versions` | List available Kubernetes versions (RKE2/K3s), merged with the server's default and supported-range settings |
 | `inspect cluster <name-or-id>` | Composite cluster read: identity, connectivity, provisioning, machine pools, members, machines, registration commands (node command and import command; gated behind `--registration`) |
 | `inspect pod <name>` | Composite pod read: describe + recent logs |
 | `inspect deployment <name>` | Composite deployment read |

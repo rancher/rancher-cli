@@ -7692,7 +7692,7 @@
       "shape": "tabular",
       "stability": "beta",
       "toolset": "core",
-      "usage": "List available Kubernetes versions (rke2/k3s)"
+      "usage": "List available Kubernetes versions (RKE2/K3s)"
     },
     {
       "aliases": [

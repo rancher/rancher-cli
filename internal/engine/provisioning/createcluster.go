@@ -15,6 +15,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/provisioning/clusterops"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -491,10 +492,10 @@ func (c createClusterCmd) versionWarnings(ctx context.Context, k8sVersion string
 			return nil
 		}
 		if v.Default {
-			defaults = append(defaults, v.Distro+" "+v.Version)
+			defaults = append(defaults, clusterops.DistroName(v.Distro)+" "+v.Version)
 		}
 	}
-	msg := fmt.Sprintf("Kubernetes version %q is not among the rke2 and k3s releases the server lists", k8sVersion)
+	msg := fmt.Sprintf("Kubernetes version %q is not among the RKE2 and K3s releases the server lists", k8sVersion)
 	if len(defaults) > 0 {
 		msg += " (default versions: " + strings.Join(defaults, ", ") + ")"
 	}

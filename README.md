@@ -417,7 +417,7 @@ Requires the Go version set in go.mod (1.27); with the default
     make              # the full ci pipeline (build + validate)
 
 `make e2e-fidelity` boots the pinned `rancher/rancher-server` image from the
-Rancher chart in a k3s container, imports a pinned `rancher/k3s` container as
+Rancher chart in a K3s container, imports a pinned `rancher/k3s` container as
 a downstream cluster (about 19 min for a fresh boot), and
 checks that the fake Rancher the e2e suite runs against still behaves
 like the real one, downstream proxy behavior included; `make

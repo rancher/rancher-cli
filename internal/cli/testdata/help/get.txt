@@ -44,7 +44,7 @@ COMMANDS:
    job, jobs:                                                                  List jobs or show the named ones
    k3k-cluster, k3kclusters, k3k-clusters:                                     List k3k-clusters or show the named ones
    kubeconfig, kubeconfigs:                                                    List kubeconfigs or show the named ones
-   kubernetes-versions:                                                        List available Kubernetes versions (rke2/k3s)
+   kubernetes-versions:                                                        List available Kubernetes versions (RKE2/K3s)
    limitrange, limitranges, limits:                                            List limitranges or show the named ones
    machine, machines:                                                          List machines or show the named ones
    machinedeployment, machinedeployments:                                      List machinedeployments or show the named ones

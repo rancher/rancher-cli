@@ -305,7 +305,7 @@ func fetchVersionsDetailed(ctx context.Context, roots engine.RootClientFactory, 
 			if err != nil {
 				if clierr.IsNotFound(err) {
 					results[i].notFound = true
-					results[i].warning = d.releasePath + " was not found on the server (it may be an older Rancher version); " + d.distro + " versions are left out"
+					results[i].warning = d.releasePath + " was not found on the server (it may be an older Rancher version); " + clusterops.DistroName(d.distro) + " versions are left out"
 					return nil
 				}
 				results[i].err = err
@@ -338,7 +338,7 @@ func fetchVersionsDetailed(ctx context.Context, roots engine.RootClientFactory, 
 		err := results[i].err
 		for j := i + 1; j < len(distroSpecs); j++ {
 			if results[j].err != nil {
-				err = fmt.Errorf("%w (fetching the %s releases also failed: %v)", err, distroSpecs[j].distro, results[j].err)
+				err = fmt.Errorf("%w (fetching the %s releases also failed: %v)", err, clusterops.DistroName(distroSpecs[j].distro), results[j].err)
 			}
 		}
 		return nil, "", nil, nil, err
@@ -467,7 +467,7 @@ func NewGetKubernetesVersions(roots engine.RootClientFactory, clients engine.Clu
 func (c *getKubernetesVersionsCmd) Describe() runtime.Descriptor {
 	return runtime.Descriptor{
 		Name:        "get kubernetes-versions",
-		Usage:       "List available Kubernetes versions (rke2/k3s)",
+		Usage:       "List available Kubernetes versions (RKE2/K3s)",
 		Desc:        "Combines the releases the server lists with the server's default-version and supported-range settings. The output adds a newest field (NEWEST column) that marks the highest version of each distro in semver order. When the server's default-version setting for a distro is empty, missing or not one of the releases the server lists, no default is marked and the command warns.",
 		CommandType: runtime.ReadOnly,
 		Auth:        true,

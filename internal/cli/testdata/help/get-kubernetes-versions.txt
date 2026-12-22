@@ -1,5 +1,5 @@
 NAME:
-   rancher get kubernetes-versions - List available Kubernetes versions (rke2/k3s)
+   rancher get kubernetes-versions - List available Kubernetes versions (RKE2/K3s)
 
 USAGE:
    rancher get kubernetes-versions [flags]

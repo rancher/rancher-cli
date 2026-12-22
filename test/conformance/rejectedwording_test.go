@@ -145,6 +145,15 @@ import (
 //   - fleet workspace, the server's table: matching ignores case, so a row
 //     would also refuse "Fleet workspace" and "the server's Table".
 func TestRejectedWordingStaysOut(t *testing.T) {
+	for _, failure := range checkWording(rejectedWording, wordingPhraseAllowlist, wordingPathAllowlist, wordingUnits(t)) {
+		assert.Fail(t, failure)
+	}
+}
+
+// wordingUnits reads every text that TestRejectedWordingStaysOut lists. It
+// fails the test when a document has a fence that never closes.
+func wordingUnits(t *testing.T) []wordingUnit {
+	t.Helper()
 	tree := parseSourceTree()
 	require.NoError(t, tree.err)
 	require.NotEmpty(t, tree.files, "the walk saw no source files")
@@ -168,13 +177,10 @@ func TestRejectedWordingStaysOut(t *testing.T) {
 		units = append(units, readWordingScript(path, string(src))...)
 	}
 	if unreadable {
-		return
+		t.FailNow()
 	}
 	require.NotEmpty(t, units)
-
-	for _, failure := range checkWording(rejectedWording, wordingPhraseAllowlist, wordingPathAllowlist, units) {
-		assert.Fail(t, failure)
-	}
+	return units
 }
 
 // helpFlag is the part of a flag's entry in the schema golden that the help
