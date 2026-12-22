@@ -31,7 +31,7 @@ ORACLE_IMAGE="rancher/rancher-server:v2.16.0@sha256:ae86dc8a452b95e96cf4c9eddac9
 ORACLE_BOOT="helm"
 ORACLE_CHART="https://releases.rancher.com/server-charts/latest/rancher-2.16.0.tgz@sha256:d4d2f0cb4e6bdf1a797dfa416a375830594fa31eea04283a764a9a9ce3c849b7"
 ORACLE_LOCAL_K3S_IMAGE="rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332"
-PRIME_ORACLE_IMAGE="registry.rancher.com/rancher/rancher:v2.15.4@sha256:267f00014f4fa2f8db03ff305243fa4b0550daaf66cb6057b930294518a3c710"
+PRIME_ORACLE_IMAGE="registry.rancher.com/rancher/rancher:v2.15.5@sha256:41984b1c05a2679f7db8bdae819b7821968d615491641eb632b3585096cf4f3e"
 PRIME_ORACLE_BOOT="container"
 # CERT_MANAGER_MANIFEST is the cert-manager release every helm boot applies
 # before the chart; bumped through a reviewed change like the pins above.

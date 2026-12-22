@@ -9,11 +9,11 @@
       "clientPseudoVersion": "v0.0.0-20261130142006-f8f1c1deec3b"
     },
     "prime": {
-      "image": "registry.rancher.com/rancher/rancher:v2.15.4@sha256:267f00014f4fa2f8db03ff305243fa4b0550daaf66cb6057b930294518a3c710",
+      "image": "registry.rancher.com/rancher/rancher:v2.15.5@sha256:41984b1c05a2679f7db8bdae819b7821968d615491641eb632b3585096cf4f3e",
       "label": "org.opencontainers.image.oss.revision",
-      "commit": "ce34ff101b71dce516e898cabc819d3fad87f4da",
-      "pseudoVersion": "v0.0.0-20261124222923-ce34ff101b71",
-      "clientPseudoVersion": "v0.0.0-20261124222923-ce34ff101b71"
+      "commit": "52d9a1c9945ae1be985b53290d81e358e297fb02",
+      "pseudoVersion": "v0.0.0-20261216223305-52d9a1c9945a",
+      "clientPseudoVersion": "v0.0.0-20261216223305-52d9a1c9945a"
     }
   },
   "resources": [
