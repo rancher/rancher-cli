@@ -219,7 +219,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 		ct, err := createClusterToken(ctx, client, base, cred.Token, resolved, TokenDescription(hostname(), cred.Marker))
 		if err != nil {
 			st.ClusterToken = clusterTokenFate(ctx, ct, cred)
-			return FailLogin(freshCredentialError(err), clierr.StageClusterToken, st, cred, entry)
+			return FailLogin(freshCredentialError(missingClusterCreateError(err, resolved)), clierr.StageClusterToken, st, cred, entry)
 		}
 		owner := cred.UserID
 		if want := t.user.want(); want != "" {

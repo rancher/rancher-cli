@@ -2526,8 +2526,8 @@ at. A sign-in page is not a prompt: it reads nothing from stdin. kubectl
 gives the exec plugin no stdin when its own stdin is not a terminal, also
 when a person typed the command. A terminal on stderr is therefore enough
 for a sign-in page, and a prompt still needs one on stdin. The terminal
-window of Git Bash on Windows gives a program pipes; those pipes count for a
-sign-in page only.
+window of Git Bash on Windows can give a program pipes in place of a console;
+those pipes count for a sign-in page only.
 
 **An envelope names the profile its run used, and only the pipeline puts it there.**
 A coding agent that runs many `rancher` processes against several servers

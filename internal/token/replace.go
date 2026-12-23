@@ -393,7 +393,7 @@ func storedLoginNextStep(msg string, tok Token, answer config.RefusedAnswer) str
 // signs in.
 func withRefusedNextStep(msg string, tok Token, answer config.RefusedAnswer) string {
 	if answer == config.AnswerNoCluster {
-		return msg + "; check that the cluster exists and that you can access it"
+		return msg + "; " + checkCluster
 	}
 	if cmd, ok := config.RefusedLoginHint(tok.storedName, tok.storedEntry); ok {
 		return clierr.Text(msg, clierr.Lead("; to sign in again, run: "), cmd)

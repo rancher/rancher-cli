@@ -1100,7 +1100,14 @@ the warning on stderr. The message of its `NOT_FOUND` error, and of its `RBAC`
 error when Rancher refuses the get by id, names up to 10 clusters you can read,
 in the order Rancher lists them. The `candidates` of either error list up to
 10 clusters: those whose id or name contains the typed value, then the others,
-each part by id. Neither error names a command to run.
+each part by id. Neither error has a hint. A cluster that was deleted and
+imported again has a new id, and a kubeconfig written before has the old one.
+When the value can be a cluster id and you can read other clusters, both
+messages therefore say to download the kubeconfig from Rancher again or to write
+it from a profile with `rancher --profile <name> kubeconfig --cluster <id>`,
+where `<id>` is the new id. The plugin adds the same text when Rancher answers
+its request for a cluster token with HTTP 400, which means that the cluster does
+not exist.
 
 `get` of the `cluster` kind and `get projects` read through the local
 cluster's Kubernetes API. When Rancher refuses that read (a cluster or project
@@ -5859,8 +5866,8 @@ already and can be opened by hand.
 A SAML or OAuth sign-in is refused as `AUTH`, before any request that starts
 it, when nobody can see its link: neither stdin nor stderr is a terminal, or
 `--no-input` is set. On Windows the terminal window of Git Bash (or another
-Cygwin or MSYS shell) counts as a terminal here, although it gives a program a
-pipe in place of a console; it counts for a sign-in link only, never for a
+Cygwin or MSYS shell) counts as a terminal here, although it can give a program
+a pipe in place of a console; it counts for a sign-in link only, never for a
 prompt. A terminal on stderr is enough: kubectl gives the exec plugin no stdin
 when its own is not a terminal (`cat x.yaml | kubectl apply -f -`). A CI job
 that runs in a pseudo-terminal still waits for a person, and a command with
@@ -5978,7 +5985,10 @@ for '<name>'; run the command again`. The new token is checked before it is
 cached. When the server refuses it too, the plugin records it as refused, does
 not hand it to kubectl, and fails with `the server refused the cached token for
 '<name>' (<response>) at <time>; to remove it, run: rancher auth delete-token
-'<key>'`. It requests no other token for that key. About once every two minutes a call
+'<key>'`. When the response is the 404 for a missing cluster, the error first says
+to check that the cluster exists and that you can access it, and then `to remove
+the cached token, run:` with the same command. It requests no other token for
+that key. About once every two minutes a call
 checks the kept token again, and a check that the server accepts clears the
 refusal. The token
 that was refused first is in `tokens-not-in-use.yaml` with the reason

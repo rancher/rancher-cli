@@ -47,7 +47,36 @@ const (
 	// grantCluster is the remedy after Rancher refuses the user access to the
 	// cluster.
 	grantCluster = "an administrator can grant you access to cluster %s, or " + correctCluster
+	// checkCluster is the remedy when Rancher's proxy answers that it has no
+	// cluster for a token: a new token gets the same answer.
+	checkCluster = "check that the cluster exists and that you can access it"
 )
+
+// reimportedClusterRemedy is what an error adds for a cluster id that Rancher
+// does not know or does not let the user read. A cluster that was deleted and
+// imported again has a new id. The kubeconfig has the old id in the server URL as
+// well as in the `exec` block. Correcting --cluster alone does not help, and the
+// whole file has to be replaced. A user with no profile cannot run the command
+// and downloads the file: that step is a clause of its own, which stays when the
+// command is left out. The new id and a profile that can read the cluster are
+// unknown here, and the command has a placeholder for each.
+func reimportedClusterRemedy() string {
+	return clierr.Text("if the cluster was deleted and imported again, it has a new id: download its kubeconfig from Rancher again; or write it from a profile",
+		clierr.Lead(" with: "), kubeconfigRemedy("", ""))
+}
+
+// missingClusterCreateError adds the remedies for a cluster that does not exist
+// to err, the failure of a token create for cluster, when Rancher answered 400.
+// A create answers 400 for a cluster that does not exist, and the lookup before
+// the create can still find that cluster. Any other failure is returned as it is.
+func missingClusterCreateError(err error, cluster string) error {
+	status, _ := clierr.HTTPStatus(err)
+	if cluster == "" || status != http.StatusBadRequest {
+		return err
+	}
+	ce := clierr.From(err)
+	return ce.WithMessage(ce.Message + "; " + correctCluster + "; " + reimportedClusterRemedy()).WithCause(errors.Join(err, errFixInKubeconfig))
+}
 
 // clusterTokenNoun is what a message calls the token the sign-in creates: a
 // cluster token when it is scoped to a cluster, else a token for Rancher
@@ -110,7 +139,7 @@ func createRefusal(err error, cluster string, ext bool) signInRefusal {
 		case http.StatusForbidden:
 			return signInRefusal{err: withMarker(clierr.New(clierr.CodeRBAC, text).WithCause(err), errNoFixInKubeconfig), retry: fmt.Sprintf(grantCluster, quoted)}
 		case http.StatusBadRequest:
-			return signInRefusal{err: withMarker(clierr.New(clierr.From(err).Code, text).WithCause(err), errNoFixInKubeconfig), retry: correctCluster}
+			return signInRefusal{err: withMarker(clierr.New(clierr.From(err).Code, text).WithCause(err), errNoFixInKubeconfig), retry: correctCluster + "; " + reimportedClusterRemedy()}
 		}
 	}
 	switch {
@@ -119,7 +148,7 @@ func createRefusal(err error, cluster string, ext bool) signInRefusal {
 	case status == http.StatusForbidden:
 		return signInRefusal{err: signInTokenError(err, true), retry: fmt.Sprintf(grantCluster, quoted)}
 	case status == http.StatusBadRequest:
-		return signInRefusal{err: signInTokenError(err, true), retry: correctCluster}
+		return signInRefusal{err: signInTokenError(err, true), retry: correctCluster + "; " + reimportedClusterRemedy()}
 	}
 	return signInRefusal{err: signInTokenError(err, true)}
 }

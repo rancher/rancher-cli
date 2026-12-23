@@ -2819,39 +2819,44 @@ func TestPluginGetterErrors(t *testing.T) {
 	assert.False(t, ok, "a transport failure has no status")
 }
 
-// TestPluginClusterTextListsAtMostTen asserts the plugin NOT_FOUND names
-// the clusters the user can read, ten at most, then how many more, and no
-// command.
+// TestPluginClusterTextListsAtMostTen asserts that the plugin NOT_FOUND
+// error lists the clusters the user can read, ten at most, then how many more,
+// and, for a value that can be a cluster id, ends with the remedy for a cluster
+// with a new id.
 func TestPluginClusterTextListsAtMostTen(t *testing.T) {
 	t.Parallel()
 	list := []steve.Cluster{{ID: "c-abc", DisplayName: "prod"}, {ID: "c-def"}}
 	_, _, err := steve.MatchCluster(list, "web", pluginClusterText("web", list))
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
-	assert.Equal(t, "cluster not found: 'web'; it is not among the clusters you can read; pass a cluster id or display name; the clusters you can read: 'c-abc' (prod), 'c-def'", ce.Message)
+	assert.Equal(t, "cluster not found: 'web'; it is not among the clusters you can read; pass a cluster id or display name; the clusters you can read: 'c-abc' (prod), 'c-def'; "+reimportedClusterRemedy(), ce.Message)
 	assert.Empty(t, ce.Hint)
-	assert.NotContains(t, ce.Message, clierr.Rancher)
+
+	_, _, err = steve.MatchCluster(list, "my web", pluginClusterText("my web", list))
+	ce, ok = errors.AsType[*clierr.Error](err)
+	require.True(t, ok)
+	assert.True(t, strings.HasSuffix(ce.Message, "; the clusters you can read: 'c-abc' (prod), 'c-def'"), "a value that cannot be an id has no new id: %s", ce.Message)
 
 	list = nil
 	for i := range 12 {
 		list = append(list, steve.Cluster{ID: fmt.Sprintf("c-%02d", i)})
 	}
 	text := pluginClusterText("web", list)
-	assert.True(t, strings.HasSuffix(text.NotFound, "'c-08', 'c-09', and 2 more"), text.NotFound)
+	assert.True(t, strings.HasSuffix(text.NotFound, "'c-08', 'c-09', and 2 more; "+reimportedClusterRemedy()), text.NotFound)
 	assert.NotContains(t, text.NotFound, "'c-10'")
-	assert.True(t, strings.HasSuffix(text.RBACSuffix, "; the clusters you can read: 'c-00', 'c-01', 'c-02', 'c-03', 'c-04', 'c-05', 'c-06', 'c-07', 'c-08', 'c-09', and 2 more"), text.RBACSuffix)
+	assert.True(t, strings.HasSuffix(text.RBACSuffix, "; the clusters you can read: 'c-00', 'c-01', 'c-02', 'c-03', 'c-04', 'c-05', 'c-06', 'c-07', 'c-08', 'c-09', and 2 more; "+reimportedClusterRemedy()), text.RBACSuffix)
 	assert.True(t, strings.HasSuffix(text.NotFound, text.RBACSuffix), "one list builds both texts")
 }
 
 // TestPluginClusterTextRBACSuffix asserts the exec plugin's RBAC error for a
 // refused (HTTP 403) get of a cluster by its id lists the clusters the user can
-// read and names no command. The list has ten clusters at most, which
+// read and has the remedy for a cluster with a new id. The list has ten clusters at most, which
 // TestPluginClusterTextListsAtMostTen asserts. With no cluster to list the
 // suffix is empty and steve.ResolveCluster writes the message.
 func TestPluginClusterTextRBACSuffix(t *testing.T) {
 	t.Parallel()
 	list := []steve.Cluster{{ID: "c-abc", DisplayName: "prod"}, {ID: "c-def"}}
-	assert.Equal(t, "; the clusters you can read: 'c-abc' (prod), 'c-def'", pluginClusterText("web", list).RBACSuffix)
+	assert.Equal(t, "; the clusters you can read: 'c-abc' (prod), 'c-def'; "+reimportedClusterRemedy(), pluginClusterText("web", list).RBACSuffix)
 	assert.Empty(t, pluginClusterText("web", nil).RBACSuffix)
 	assert.Equal(t, clierr.Command{}, pluginClusterText("web", list).NotFoundHint)
 }

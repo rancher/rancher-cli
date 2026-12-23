@@ -33,6 +33,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/output"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/ui"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const (
@@ -2458,11 +2459,11 @@ const pluginClusterListMax = 10
 
 // pluginClusterText returns the message texts for the exec plugin's lookup of
 // cluster v. Its NOT_FOUND error and its RBAC error for a refused (HTTP 403)
-// get of the cluster by its id list the clusters the user can read and name no
-// command: the plugin's remedy commands add only --config, no global flag
-// selects a profile, and after a failed sign-in the config directory has
-// no login. With no cluster to list the suffix is empty and
-// steve.ResolveCluster writes the RBAC message for a user who can read none.
+// get of the cluster by its id list the clusters the user can read and give no
+// hint. When v can be a cluster id both end with reimportedClusterRemedy: the
+// lookup is where the call for a deleted cluster fails. With no cluster to
+// list the suffix is empty and steve.ResolveCluster writes the RBAC message
+// for a user who can read none.
 func pluginClusterText(v string, list []steve.Cluster) engine.MatchText {
 	names := make([]string, 0, min(len(list), pluginClusterListMax)+1)
 	for _, c := range list[:min(len(list), pluginClusterListMax)] {
@@ -2478,6 +2479,9 @@ func pluginClusterText(v string, list []steve.Cluster) engine.MatchText {
 	readable := ""
 	if len(names) > 0 {
 		readable = "; the clusters you can read: " + strings.Join(names, ", ")
+		if len(validation.IsDNS1123Subdomain(v)) == 0 {
+			readable += "; " + reimportedClusterRemedy()
+		}
 	}
 	return engine.MatchText{Noun: "cluster", Plural: "clusters", Flag: "--cluster",
 		NotFound: "cluster not found: " + clierr.ShellQuote(v) +
@@ -2706,7 +2710,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 			if created.Outcome == CreateUnknown {
 				err = unknownCreateError(err)
 			}
-			return Token{}, facts, binding, withLead(err, lead)
+			return Token{}, facts, binding, withLead(missingClusterCreateError(err, resolvedCluster), lead)
 		}
 	}
 	// The child token is CLI-created even when the stored parent is not:

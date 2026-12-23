@@ -702,6 +702,32 @@ func TestAResponseOutsideTheFixedListIsNeverShown(t *testing.T) {
 	assert.False(t, e.detail().RefusedAt.IsZero())
 }
 
+// TestAKeptTokenRefusedForItsClusterSaysToCheckTheCluster asserts that the
+// error for a kept token that Rancher refused with its 404 for a missing cluster
+// says to check the cluster before it gives the command that removes the token,
+// and that the error for a 401 says nothing about the cluster.
+func TestAKeptTokenRefusedForItsClusterSaysToCheckTheCluster(t *testing.T) {
+	for _, tc := range []struct {
+		answer config.RefusedAnswer
+		want   string
+	}{
+		{config.AnswerNoCluster, "; check that the cluster exists and that you can access it; to remove the cached token, run: rancher auth delete-token "},
+		{config.AnswerUnauthorized, "; to remove it, run: rancher auth delete-token "},
+	} {
+		t.Run(string(tc.answer), func(t *testing.T) {
+			e := newRecheckEnv(t, "flag")
+			marked, err := e.store.MarkCachedCredRefused(e.key, recheckToken, tc.answer, false)
+			require.NoError(t, err)
+			require.True(t, marked)
+			_, err = e.served()
+			require.Error(t, err)
+			_, rest, ok := strings.Cut(clierr.RemedyOpenersToWord(err.Error()), "Z")
+			require.True(t, ok, "the time of the refusal ends in Z: %v", err)
+			assert.True(t, strings.HasPrefix(rest, tc.want), rest)
+		})
+	}
+}
+
 // TestAFailedMarkOfARefusalEndsTheRunWithAClassifiedError asserts that a
 // store that cannot record the refusal fails the run with an error that has a
 // class, and serves nothing.

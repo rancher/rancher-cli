@@ -146,13 +146,14 @@ func storedLoginNoMatchError(t *testing.T, g *gatedCLIFacade, value string) (cod
 // that the exec plugin returns an RBAC error for a cluster the user cannot
 // read. The test server (gatedCLIFacade, the caller-scope gate in front of it)
 // refuses (HTTP 403) the plugin's get of that cluster by its id. The error
-// names the clusters the user can read and no command, carries them as
+// lists the clusters the user can read, gives the command that writes the
+// kubeconfig again for a cluster with a new id, carries the clusters as
 // candidates and creates nothing.
 func TestStoredLoginNoMatchRefusedByIDIsRBACListingTheReadableClusters(t *testing.T) {
 	g := newGatedCLIFacade(t)
 	code, message, hint, candidates := storedLoginNoMatchError(t, g, "web")
 	assert.Equal(t, clierr.CodeRBAC, code)
-	assert.Equal(t, "you cannot read cluster 'web' (GET /v1/management.cattle.io.clusters/web answered 403); the clusters you can read: 'c-abc' (prod), 'c-def' (c-abc)", message)
+	assert.Regexp(t, `^you cannot read cluster 'web' \(GET /v1/management\.cattle\.io\.clusters/web answered 403\); the clusters you can read: 'c-abc' \(prod\), 'c-def' \(c-abc\); if the cluster was deleted and imported again, it has a new id: download its kubeconfig from Rancher again; or write it from a profile with: rancher .*--profile <name> kubeconfig --cluster <id>$`, message)
 	assert.Empty(t, hint)
 	assert.Equal(t, []clierr.Candidate{{ID: "c-abc", Name: "prod"}, {ID: "c-def", Name: "c-abc"}}, candidates)
 	assert.Empty(t, g.clusterCreates())

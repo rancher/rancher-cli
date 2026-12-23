@@ -102,8 +102,9 @@ func cacheDirectoryReadOnly(err error) bool {
 
 // refusedTokenError is the error of a run that finds the server has refused
 // the cached token of key and so serves nothing. The response shown is one
-// of the fixed list, never text from the server; the one remedy removes the
-// record.
+// of the fixed list, never text from the server; the one command removes the
+// record. For Rancher's 404 for a missing cluster the text says first to check
+// the cluster.
 func refusedTokenError(anchor *config.CacheAnchor, identity, key, entry string, d config.CachedCredDetail) error {
 	shown := key
 	if identity != "" {
@@ -121,7 +122,12 @@ func refusedTokenError(anchor *config.CacheAnchor, identity, key, entry string, 
 		msg += " (" + string(d.RefusedAnswer) + ")"
 	}
 	msg += " at " + d.RefusedAt.UTC().Format(time.RFC3339)
-	text := clierr.Text(msg, clierr.Lead("; to remove it, run: "), clierr.NewCommand("auth delete-token").Arg(shown))
+	lead := clierr.Lead("; to remove it, run: ")
+	if d.RefusedAnswer == config.AnswerNoCluster {
+		msg += "; " + checkCluster
+		lead = "; to remove the cached token, run: "
+	}
+	text := clierr.Text(msg, lead, clierr.NewCommand("auth delete-token").Arg(shown))
 	return withMarker(clierr.New(clierr.CodeAuth, text), errNoFixInKubeconfig)
 }
 
