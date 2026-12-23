@@ -1411,6 +1411,38 @@ var table = []Kind{
 		},
 	},
 	{
+		// The MODE column is the CRD's printer column. ASSIGNED-PROJECTS is
+		// the annotation in which the Rancher UI keeps the projects that it
+		// assigns the policy to; the Rancher UI heads the column Assigned
+		// Projects.
+		Key: "virtualclusterpolicy", Name: "virtual-cluster-policy", Aliases: []string{"virtualclusterpolicies", "virtual-cluster-policies", "vcp"},
+		GVR:    schema.GroupVersionResource{Group: "k3k.io", Version: "v1beta1", Resource: "virtualclusterpolicies"},
+		Policy: NSNone, K8sKind: "VirtualClusterPolicy", Scope: Downstream, Deletable: true, Completable: true, Sensitive: true, CreateNotReversible: true,
+		Binding:      safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
+		Capability:   runtime.CapabilityRequirement{Tier: runtime.CapabilityDiscovery, Group: "k3k.io", Version: "v1beta1", Feature: "virtualclusterpolicies", Downstream: true, Unsupported: "k3k controller", Remedy: K3kInstallRemedy},
+		ObjectChecks: &ObjectChecks{Patch: virtualClusterPolicyPatchCheck},
+		GetDesc: "Lists the VirtualClusterPolicies (k3k.io) of the host cluster (--cluster). The k3k controller applies a policy to each namespace of that cluster " +
+			"that has the label policy.k3k.io/policy-name with the policy's name, and to the k3k Clusters in the namespace. " +
+			"MODE is spec.allowedMode, the only mode that a k3k Cluster in such a namespace may have. " +
+			"ASSIGNED-PROJECTS is the annotation policy.k3k.io/ui-project-ids, in which the Rancher UI keeps the projects that it assigns the policy to.",
+		CreateWarning: "the k3k controller applies the policy to every namespace of the host cluster whose label policy.k3k.io/policy-name has the name of the policy. " +
+			"It creates, changes or deletes the NetworkPolicy, ResourceQuota and LimitRange of the policy there as its spec says. " +
+			"It replaces or removes the pod-security.kubernetes.io labels, which a delete of the policy does not restore. " +
+			"A k3k Cluster there whose mode is not spec.allowedMode gets the Ready condition False",
+		DeleteCascadeWarning: "Kubernetes deletes the NetworkPolicy, ResourceQuota and LimitRange objects of the policy; " +
+			"the k3k controller removes the label policy.k3k.io/policy-name from the namespaces of the policy, " +
+			"removes their pod-security.kubernetes.io labels when the policy sets spec.podSecurityAdmissionLevel, " +
+			"and can recreate the pods of the k3k Clusters there. A label stays when the controller cannot update a namespace. " +
+			"While the controller is not running, every label stays, and a policy that has the finalizer of the controller stays too",
+		DeleteDesc: "The k3k controller removes the finalizer policy.k3k.io/finalizer of the policy after it cleans up the namespaces of the policy, " +
+			"and the wait ends when the policy is gone. With no k3k controller running, a policy that has the finalizer stays and the wait ends at --timeout; " +
+			"start the controller and it finishes the delete.",
+		Columns: []Column{
+			{Header: "MODE", Path: []string{"spec", "allowedMode"}},
+			{Header: "ASSIGNED-PROJECTS", Path: []string{"metadata", "annotations", "policy.k3k.io/ui-project-ids"}},
+		},
+	},
+	{
 		// The catalog rows read the catalog objects of a cluster. Every
 		// cluster has its own, hence Scope Downstream. The columns follow the
 		// server's table for each CRD: the same field paths, and its headers
@@ -1975,7 +2007,7 @@ func validateHandle(k Kind) error {
 	return nil
 }
 
-// K3kInstallRemedy is what the refusal of a k3k-cluster command says to do
+// K3kInstallRemedy is what the refusal of a command of a k3k.io kind says to do
 // on a cluster that does not serve the k3k.io API: on Rancher Prime with the
 // SUSE Virtual Clusters extension installed, use the Install K3K button, after
 // installing the extension with extension add-repository and extension

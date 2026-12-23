@@ -58,6 +58,7 @@ func TestRequirements(t *testing.T) {
 		{key: "role", want: downstream, ok: true},
 		{key: "rolebinding", want: downstream, ok: true},
 		{key: "clusterrole", want: downstream, ok: true},
+		{key: "virtualclusterpolicy", want: downstream, ok: true},
 		{key: "clusterrolebinding", want: downstream, ok: true},
 		{key: "project"},        // its own source lists the projects the caller can read
 		{key: "managementnode"}, // its own source lists the cluster's management nodes
@@ -322,6 +323,22 @@ func TestClusterRepoSourceOffersTheRepositoriesThatAreNotDisabled(t *testing.T) 
 	got := ClusterRepoSource().Complete(t.Context(), ls.Conn(1), completion.Request{Command: ChartsCommand, Flag: "repo", ClusterID: "c-x"})
 	assert.Equal(t, []string{"on", "unset", "nospec"}, got.Names)
 	assert.Equal(t, []string{"/k8s/clusters/c-x/apis/catalog.cattle.io/v1/clusterrepos"}, ls.Requested())
+}
+
+// TestTheVirtualClusterPolicySourceListsThePoliciesOfTheTypedCluster asserts
+// that the name completion of the virtual-cluster-policy kind lists the
+// policies of the typed cluster with one request, and sends none without a
+// cluster.
+func TestTheVirtualClusterPolicySourceListsThePoliciesOfTheTypedCluster(t *testing.T) {
+	t.Parallel()
+	ls := completiontest.NewFixed(t, listBody)
+	got := KindSource("virtualclusterpolicy").Complete(t.Context(), ls.Conn(1), completion.Request{ClusterID: "c-x"})
+	assert.Equal(t, []string{"b", "a"}, got.Names)
+	assert.Equal(t, []string{"/k8s/clusters/c-x/apis/k3k.io/v1beta1/virtualclusterpolicies"}, ls.Requested())
+
+	none := completiontest.NewFixed(t, listBody)
+	assert.Empty(t, KindSource("virtualclusterpolicy").Complete(t.Context(), none.Conn(1), completion.Request{}).Names)
+	assert.Empty(t, none.Requested())
 }
 
 // TestClusterRepoSourceAnswersNothingWithoutACluster asserts a line with no

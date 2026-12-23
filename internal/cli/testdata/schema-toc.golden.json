@@ -1,6 +1,6 @@
 {
   "cliVersion": "golden",
-  "commandCount": 281,
+  "commandCount": 284,
   "commonViewHint": "rancher schema --common",
   "effectSchema": {
     "actions": [
@@ -79,7 +79,7 @@
       "rancherAction"
     ]
   },
-  "generatedCommandCount": 189,
+  "generatedCommandCount": 192,
   "globalExitCodes": {
     "AMBIGUOUS_SELECTION": 2,
     "AUTH": 3,
@@ -175,10 +175,10 @@
       "name": "access"
     },
     {
-      "commandCount": 75,
+      "commandCount": 76,
       "desc": "Get one resource by name, or list all of a kind. Generated for every kind `rancher schema` lists; `rancher get cloud-credential` and `rancher get kubernetes-versions` are dedicated commands.",
       "generated": {
-        "count": 73,
+        "count": 74,
         "pattern": "get <kind>"
       },
       "name": "get"
@@ -234,25 +234,25 @@
       ]
     },
     {
-      "commandCount": 74,
+      "commandCount": 75,
       "desc": "Apply a partial update to a resource from a patch file or stdin. Generated for every kind `rancher schema` lists. `rancher patch cloud-credential` is a dedicated command with its own flags.",
       "generated": {
-        "count": 73,
+        "count": 74,
         "pattern": "patch <kind>"
       },
       "name": "patch"
     },
     {
-      "commandCount": 45,
+      "commandCount": 46,
       "desc": "Delete a resource by name. Generated for kinds that support deletion; some kinds add extra checks or cascade warnings. `rancher delete cloud-credential` is a dedicated command.",
       "generated": {
-        "count": 43,
+        "count": 44,
         "pattern": "delete <kind>"
       },
       "name": "delete"
     }
   ],
-  "kindCount": 73,
+  "kindCount": 74,
   "kinds": [
     "cluster",
     "project",
@@ -313,6 +313,7 @@
     "encryption-key-rotation",
     "certificate-rotation",
     "k3k-cluster",
+    "virtual-cluster-policy",
     "clusterrepo",
     "app",
     "operation",

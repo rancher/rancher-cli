@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -96,6 +97,13 @@ func TestEveryK3kRowAndCommandReadsTheControllerOnTheTargetCluster(t *testing.T)
 // which serves k3k.io only when hostServes is set.
 func k3kDiscoveryServer(t *testing.T, hostServes bool) *httptest.Server {
 	t.Helper()
+	return k3kRecordedDiscoveryServer(t, hostServes, nil)
+}
+
+// k3kRecordedDiscoveryServer is k3kDiscoveryServer that passes every request
+// to record first, when record is set.
+func k3kRecordedDiscoveryServer(t *testing.T, hostServes bool, record func(*http.Request)) *httptest.Server {
+	t.Helper()
 	groups := func(withK3k bool) string {
 		list := `{"name":"ext.cattle.io","versions":[{"groupVersion":"ext.cattle.io/v1","version":"v1"}],"preferredVersion":{"groupVersion":"ext.cattle.io/v1","version":"v1"}}`
 		if withK3k {
@@ -103,8 +111,11 @@ func k3kDiscoveryServer(t *testing.T, hostServes bool) *httptest.Server {
 		}
 		return `{"kind":"APIGroupList","apiVersion":"v1","groups":[` + list + `]}`
 	}
-	resources := `{"kind":"APIResourceList","groupVersion":"k3k.io/v1beta1","resources":[{"name":"clusters"}]}`
+	resources := `{"kind":"APIResourceList","groupVersion":"k3k.io/v1beta1","resources":[{"name":"clusters"},{"name":"virtualclusterpolicies"}]}`
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if record != nil {
+			record(r)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/management.cattle.io.clusters":
@@ -260,4 +271,96 @@ func TestDeleteVirtualClusterOnAHostWithoutK3kIsUnsupported(t *testing.T) {
 		assert.False(t, strings.HasPrefix(r, "DELETE "), "no delete is sent: %s", r)
 	}
 	assert.Equal(t, []string{"GET /k8s/clusters/c-abc/apis"}, hostRequests, "the command reads the API groups of the host and sends nothing after")
+}
+
+// runVirtualClusterPolicyCommand runs the CLI against a host cluster that
+// serves k3k.io only when hostServes is set, with a stored token, and returns
+// the exit status, the code and message of the error envelope on standard
+// error and the requests that reached the policy path of the host cluster.
+func runVirtualClusterPolicyCommand(t *testing.T, hostServes bool, argv []string) (status int, code, message string, policyRequests []string) {
+	t.Helper()
+	keyring.MockInit()
+	var mu sync.Mutex
+	srv := k3kRecordedDiscoveryServer(t, hostServes, func(r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/k8s/clusters/c-abc/apis/k3k.io/v1beta1/virtualclusterpolicies") {
+			mu.Lock()
+			defer mu.Unlock()
+			policyRequests = append(policyRequests, r.Method+" "+r.URL.Path)
+		}
+	})
+	cfgDir, home := t.TempDir(), t.TempDir()
+	t.Setenv(config.EnvConfigDir, cfgDir)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("KUBECONFIG", filepath.Join(home, "kubeconfig"))
+	t.Setenv(config.EnvCredentialStore, "file")
+	t.Setenv(config.EnvURL, "")
+	t.Setenv(config.EnvToken, "")
+	cfg := &config.Config{CredentialStore: "file", DefaultProfile: "x", Profiles: map[string]config.Server{"x": {URL: srv.URL, CA: string(pemFromServer(t, srv))}}}
+	cfg.SetPath(config.FilePath(cfgDir))
+	require.NoError(t, cfg.Write())
+	require.NoError(t, config.NewFileStore(cfgDir).SetToken(config.ServerRef{Name: "x", URL: srv.URL}, "u-owner:secret"))
+
+	root, err := BuildRoot("v-test")
+	require.NoError(t, err)
+	var out, errOut bytes.Buffer
+	root.Writer, root.ErrWriter = &out, &errOut
+	root.Reader = strings.NewReader("")
+	CaptureArgv(argv)
+	t.Cleanup(func() { CaptureArgv(nil) })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	runErr := root.Run(ctx, append([]string{"rancher"}, argv...))
+	status = exitCodeOf(root, runErr)
+
+	i := strings.Index(errOut.String(), "{")
+	require.GreaterOrEqual(t, i, 0, "no JSON in %q (stdout %q)", errOut.String(), out.String())
+	var env struct {
+		Data struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(errOut.String()[i:]), &env), errOut.String())
+	mu.Lock()
+	defer mu.Unlock()
+	return status, env.Data.Error.Code, env.Data.Error.Message, slices.Clone(policyRequests)
+}
+
+// TestVirtualClusterPolicyCommandsOnAHostWithoutK3kAreUnsupported asserts,
+// through the real CLI, that get, patch and delete of a virtual-cluster-policy
+// and create resource of a policy manifest on a host cluster that does not
+// serve k3k.io end with CAPABILITY_UNSUPPORTED and send no request to the
+// policy path, and that on a host that serves it the request reaches that path.
+func TestVirtualClusterPolicyCommandsOnAHostWithoutK3kAreUnsupported(t *testing.T) {
+	manifest := filepath.Join(t.TempDir(), "policy.yaml")
+	require.NoError(t, os.WriteFile(manifest, []byte("apiVersion: k3k.io/v1beta1\nkind: VirtualClusterPolicy\nmetadata:\n  name: p1\nspec:\n  allowedMode: virtual\n"), 0o600))
+	commands := []struct {
+		name string
+		argv []string
+	}{
+		{"get", []string{"get", "virtual-cluster-policy", "p1", "--cluster", "prod", "-o", "json"}},
+		{"patch", []string{"patch", "virtual-cluster-policy", "p1", "--cluster", "prod", "--patch", `[{"op":"add","path":"/metadata/labels","value":{"a":"b"}}]`, "--dry-run", "-o", "json"}},
+		{"delete", []string{"delete", "virtual-cluster-policy", "p1", "--cluster", "prod", "--dry-run", "-o", "json"}},
+		{"create resource", []string{"create", "resource", "-f", manifest, "--cluster", "prod", "--dry-run", "-o", "json"}},
+	}
+	for _, c := range commands {
+		t.Run("without k3k "+c.name, func(t *testing.T) {
+			status, code, message, requests := runVirtualClusterPolicyCommand(t, false, c.argv)
+			assert.Equal(t, 11, status)
+			assert.Equal(t, "CAPABILITY_UNSUPPORTED", code)
+			assert.Contains(t, message, "cluster c-abc has no k3k controller (the k3k.io API is not served)")
+			assert.Empty(t, requests)
+		})
+		t.Run("with k3k "+c.name, func(t *testing.T) {
+			_, code, _, requests := runVirtualClusterPolicyCommand(t, true, c.argv)
+			assert.NotEqual(t, "CAPABILITY_UNSUPPORTED", code)
+			assert.NotEmpty(t, requests, "the request reaches the policy path")
+			if c.name != "create resource" {
+				assert.Equal(t, "NOT_FOUND", code)
+			}
+		})
+	}
 }

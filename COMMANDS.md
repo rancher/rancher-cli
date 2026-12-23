@@ -231,9 +231,9 @@ Per-kind verb rules and kind notes:
 [REFERENCE.md](REFERENCE.md#project-scope---project).
 
 <!-- conformance:surface-counts -->
-Generated per kind from the 73-kind table: `get <kind>` (73), `patch <kind>`
-(73), `delete <kind>` (43 - 42 deletable kinds, including the Rancher role binding
+Generated per kind from the 74-kind table: `get <kind>` (74), `patch <kind>`
+(74), `delete <kind>` (44 - 43 deletable kinds, including the Rancher role binding
 kinds, `token`, `kubeconfig`, `management-token`, `user`, and `oidcclient`, plus a `provisioning-cluster` override) -
-189 generated commands, 281 total together with the fixed commands above. The authoritative, always-current list is
+192 generated commands, 284 total together with the fixed commands above. The authoritative, always-current list is
 `rancher schema --all -o json`.
 <!-- /conformance:surface-counts -->

@@ -602,8 +602,8 @@ func deleteWaitDesc(k kinds.Kind) string {
 }
 
 // TestDeleteDescEndsWithTheRowsDeleteDesc asserts every generated delete
-// describes the wait, and that only the project and management-token rows
-// add their own text after it.
+// describes the wait, and that only the project, management-token and
+// virtual-cluster-policy rows add their own text after it.
 func TestDeleteDescEndsWithTheRowsDeleteDesc(t *testing.T) {
 	t.Parallel()
 	var withText []string
@@ -616,7 +616,7 @@ func TestDeleteDescEndsWithTheRowsDeleteDesc(t *testing.T) {
 		withText = append(withText, k.Key)
 		assert.Equal(t, deleteGenericDesc(k)+" "+k.DeleteDesc, desc, k.Name)
 	}
-	assert.ElementsMatch(t, []string{"project", "managementtoken"}, withText)
+	assert.ElementsMatch(t, []string{"project", "managementtoken", "virtualclusterpolicy"}, withText)
 	project := mustKind(t, "project")
 	assert.Equal(t, deleteGenericDesc(project)+" "+project.DeleteDesc, NewDeleteProject(project, nil, nil).Describe().Desc)
 }

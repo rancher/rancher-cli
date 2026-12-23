@@ -1,0 +1,55 @@
+env RANCHER_CLI_URL=$TEST_RANCHER_URL
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+
+# The harness serves the VirtualClusterPolicy CRD, with an open schema, on
+# every cluster. No k3k controller runs: the preview is the server's dry-run
+# and the warnings say what the controller does.
+exec rancher create resource -f p1.yaml --cluster testcluster --dry-run -o json
+jsonquery stdout data.action create
+jsonquery stdout data.displayKind virtual-cluster-policy
+jsonquery stdout data.previewSource serverDryRun
+jsonquery stdout data.reversible false
+jsonquery stdout 'warnings.#(%"the k3k controller applies the policy to every namespace*")#|#' 1
+
+# A policy write is Sensitive: --apply alone is refused and writes nothing.
+! exec rancher create resource -f p1.yaml --cluster testcluster --apply
+stderr 'error \(CONFIRMATION_REQUIRED\):'
+! exec rancher get virtual-cluster-policy p1 --cluster testcluster
+stderr 'error \(NOT_FOUND\):'
+
+exec rancher create resource -f p1.yaml --cluster testcluster --apply --yes
+
+# The columns: the mode, and the projects that the Rancher UI assigns.
+exec rancher get virtual-cluster-policy --cluster testcluster
+stdout 'MODE'
+stdout 'ASSIGNED-PROJECTS'
+stdout 'p1 +virtual +c-abc:p-1'
+exec rancher get vcp p1 --cluster testcluster -o json
+jsonquery stdout data.spec.allowedMode virtual
+
+# A patch of the spec carries the controller's warning; a patch of an
+# annotation alone does not.
+exec rancher patch virtual-cluster-policy p1 --cluster testcluster --type merge -p '{"spec":{"defaultPriorityClass":"x"}}' --dry-run -o json
+jsonquery stdout 'warnings.#(%"the k3k controller applies the changed spec*")#|#' 1
+exec rancher patch virtual-cluster-policy p1 --cluster testcluster --type merge -p '{"metadata":{"annotations":{"policy.k3k.io/ui-project-ids":"c-abc:p-2"}}}' --dry-run -o json
+jsonquery stdout 'warnings.#(%"the k3k controller applies the changed spec*")' ''
+
+# A delete says what the controller does and what stays.
+exec rancher delete virtual-cluster-policy p1 --cluster testcluster --dry-run -o json
+jsonquery stdout 'warnings.#(%"Kubernetes deletes the NetworkPolicy*")#|#' 1
+exec rancher delete virtual-cluster-policy p1 --cluster testcluster --apply --yes
+! exec rancher get virtual-cluster-policy p1 --cluster testcluster
+stderr 'error \(NOT_FOUND\):'
+
+-- p1.yaml --
+apiVersion: k3k.io/v1beta1
+kind: VirtualClusterPolicy
+metadata:
+  name: p1
+  annotations:
+    policy.k3k.io/ui-project-ids: c-abc:p-1
+spec:
+  allowedMode: virtual
+  quota:
+    hard:
+      pods: "20"

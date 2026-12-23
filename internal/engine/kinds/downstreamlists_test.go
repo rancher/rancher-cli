@@ -13,12 +13,13 @@ const listableAcrossTheCluster = "every project role and cluster member may list
 // caller who may not list the kind across the cluster needs no Steve read of
 // it.
 var downstreamKindsWithNoNamespace = map[string]string{
-	"persistentvolume":   listableAcrossTheCluster,
-	"storageclass":       listableAcrossTheCluster,
-	"clusterrepo":        listableAcrossTheCluster,
-	"node":               "project owners and cluster members may list it across the cluster; Rancher gives no other role permission to get a node by name",
-	"clusterrole":        "no project role or cluster member has a rule on it, and the Steve API would list none",
-	"clusterrolebinding": "no project role or cluster member has a rule on it, and the Steve API would list none",
+	"persistentvolume":     listableAcrossTheCluster,
+	"storageclass":         listableAcrossTheCluster,
+	"clusterrepo":          listableAcrossTheCluster,
+	"node":                 "project owners and cluster members may list it across the cluster; Rancher gives no other role permission to get a node by name",
+	"clusterrole":          "no project role or cluster member has a rule on it, and the Steve API would list none",
+	"virtualclusterpolicy": "no project role or cluster member has a rule on it, and the Steve API would list none",
+	"clusterrolebinding":   "no project role or cluster member has a rule on it, and the Steve API would list none",
 }
 
 // TestEveryDownstreamKindSaysHowACallerWithoutAClusterListReadsIt asserts that

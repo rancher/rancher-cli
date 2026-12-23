@@ -322,7 +322,7 @@ Each topic is a file beside this one. Read `references/<topic>.md` before you wo
 | Roles, permissions, grants and removing access | `references/access.md` | you grant or revoke a role, ask what a subject may do, or remove all of a user's access |
 | Users, auth configs, settings, secrets and OIDC clients | `references/admin.md` | you create users or change passwords, read auth configs, change a feature flag or a setting, create secrets or OIDC clients |
 | Clusters, nodes, etcd snapshots, certificate rotations and encryption key rotations | `references/clusters.md` | you create, import or upgrade a cluster, get the node command of a custom cluster, run `inspect cluster`, work with machine configs or nodes, take or restore an etcd snapshot, or rotate certificates or encryption keys |
-| Virtual clusters | `references/virtual-clusters.md` | you create a k3k Cluster |
+| Virtual clusters | `references/virtual-clusters.md` | you handle k3k objects |
 | Helm repositories, apps and UI extensions | `references/apps.md` | you read charts, or install, upgrade or uninstall an app or an extension |
 | Waits, triage composites, logs and the support bundle | `references/triage.md` | you wait on an object, triage a workload, a project or a user, or collect logs |
 | kubeconfigs and the kubectl exec plugin | `references/kubectl.md` | you write a kubeconfig, kubectl fails to authenticate, or you log out and need to know what is revoked |

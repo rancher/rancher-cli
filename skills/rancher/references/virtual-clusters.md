@@ -19,3 +19,9 @@ k3k Cluster that `create k3k-cluster` created. On Rancher Prime, `rancher delete
 deletes the Rancher cluster and the objects on the host cluster that have the labels that
 `create virtual-cluster` writes. It lists any other object of those names, such as a k3k Cluster that
 `--from-k3k-cluster` imported, as not deleted, with the command that previews its delete. On any other edition these commands are refused with PRIME_REQUIRED.
+
+Read the VirtualClusterPolicies of a host cluster with `rancher get virtual-cluster-policy --cluster <c>`:
+MODE is the only mode that a k3k Cluster may have in a namespace with the label `policy.k3k.io/policy-name=<policy>`.
+Create one from a manifest with `rancher create resource -f <file> --cluster <c>`; `rancher patch virtual-cluster-policy`
+and `rancher delete virtual-cluster-policy` change or delete one, and their previews say what k3k then does to the
+namespaces of the policy and their k3k Clusters.

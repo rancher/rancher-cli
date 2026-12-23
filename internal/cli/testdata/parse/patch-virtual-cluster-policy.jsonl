@@ -1,0 +1,21 @@
+{"line":["patch","virtual-cluster-policy","--cluster","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"cluster":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","--cluster=v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"cluster":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","-cluster","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"cluster":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","--cluster"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --cluster; pass --help for usage","  hint: rancher schema"]}
+{"line":["patch","virtual-cluster-policy","--patch","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"patch":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","--patch=v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"patch":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","-p","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"patch":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","--patch-file","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"patch-file":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","--patch-file=v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"patch-file":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","-patch-file","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"patch-file":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","--type","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"type":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","--type=v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"type":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy","-type","v"],"kind":"runs","command":"patch virtual-cluster-policy","flags":{"type":"v"},"exit":0}
+{"line":["patch","virtual-cluster-policy"],"kind":"runs","command":"patch virtual-cluster-policy","exit":0}
+{"line":["patch","virtual-cluster-policy","--help"],"kind":"help","command":"patch virtual-cluster-policy","exit":0,"helpPath":"patch-virtual-cluster-policy.txt"}
+{"line":["patch","virtual-cluster-policy","x"],"kind":"runs","command":"patch virtual-cluster-policy","args":["x"],"exit":0}
+{"line":["patch","virtual-cluster-policy","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): unknown flag at argument 3 after rancher; pass --help for usage","  hint: rancher schema"]}
+{"line":["patch","virtualclusterpolicies"],"kind":"runs","command":"patch virtual-cluster-policy","exit":0}
+{"line":["patch","virtual-cluster-policies"],"kind":"runs","command":"patch virtual-cluster-policy","exit":0}
+{"line":["patch","vcp"],"kind":"runs","command":"patch virtual-cluster-policy","exit":0}
+{"line":["patch","virtualclusterpolicies","--help"],"kind":"help","command":"patch virtual-cluster-policy","exit":0,"helpPath":"patch-virtual-cluster-policy.txt"}

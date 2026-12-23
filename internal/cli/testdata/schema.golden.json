@@ -5316,6 +5316,54 @@
     },
     {
       "aliases": [
+        "virtualclusterpolicies",
+        "virtual-cluster-policies",
+        "vcp"
+      ],
+      "args": [
+        {
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
+      "desc": "Deletes the virtual-cluster-policy <name> with a resourceVersion precondition from its server-side dry-run preview. By default it waits until the object is gone, then returns (--wait=false turns the wait off). The object is gone when the server responds with not found (404), a watch reports it deleted, or an object with that name has a different uid from the one the command read before the delete (a new object took the name). --timeout (a positive duration, default 5m) limits how long it waits. A timeout, an interrupt, or an authentication or certificate failure after the delete request is an error whose details say the deletion was requested and name a get command to check it. When the server refuses (403) a read of an object the command read before the delete, the command stops waiting for that object; the result says deletion started, with a warning. When the Kubernetes authorizer refuses you permission to get the object, the command deletes it with a uid precondition from the response to its dry-run delete, not a resourceVersion precondition, and does not wait. The dry-run preview has uid and conflictDetection false, and the result says deletion started, with a warning. The k3k controller removes the finalizer policy.k3k.io/finalizer of the policy after it cleans up the namespaces of the policy, and the wait ends when the policy is gone. With no k3k controller running, a policy that has the finalizer stays and the wait ends at --timeout; start the controller and it finishes the delete.",
+      "destructive": "true",
+      "flags": [
+        {
+          "desc": "target cluster `id|name`",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "desc": "wait until the virtual-cluster-policy is gone before returning (default true; --wait=false returns once the server accepts the request)",
+          "name": "wait",
+          "type": "bool"
+        },
+        {
+          "desc": "wait `timeout`, a positive duration, e.g. 10m (default 5m)",
+          "name": "timeout",
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply",
+        "--yes"
+      ],
+      "group": "delete",
+      "name": "delete virtual-cluster-policy",
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Delete the virtual-cluster-policy"
+    },
+    {
+      "aliases": [
         "vmwarevsphereconfigs"
       ],
       "args": [
@@ -9675,6 +9723,61 @@
       "stability": "stable",
       "toolset": "core",
       "usage": "List users or show the named ones"
+    },
+    {
+      "aliases": [
+        "virtualclusterpolicies",
+        "virtual-cluster-policies",
+        "vcp"
+      ],
+      "args": [
+        {
+          "name": "name",
+          "type": "stringSlice"
+        }
+      ],
+      "auth": true,
+      "commandType": "readOnly",
+      "contract": "internal",
+      "desc": "Lists the VirtualClusterPolicies (k3k.io) of the host cluster (--cluster). The k3k controller applies a policy to each namespace of that cluster that has the label policy.k3k.io/policy-name with the policy's name, and to the k3k Clusters in the namespace. MODE is spec.allowedMode, the only mode that a k3k Cluster in such a namespace may have. ASSIGNED-PROJECTS is the annotation policy.k3k.io/ui-project-ids, in which the Rancher UI keeps the projects that it assigns the policy to.",
+      "flags": [
+        {
+          "desc": "target cluster `id|name`",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "aliases": [
+            "l"
+          ],
+          "desc": "filter a list by Kubernetes label `selector`, e.g. app=web,tier!=cache (kubectl's -l)",
+          "name": "selector",
+          "type": "string"
+        },
+        {
+          "desc": "wait for the resource to reach its default wait condition, or --for, before returning",
+          "name": "wait",
+          "type": "bool"
+        },
+        {
+          "desc": "wait for `condition`, e.g. state=active or condition=Ready (starts the wait)",
+          "name": "for",
+          "type": "string"
+        },
+        {
+          "desc": "wait `timeout`, e.g. 5m (default 120s; starts the wait)",
+          "name": "timeout",
+          "type": "string"
+        }
+      ],
+      "group": "get",
+      "name": "get virtual-cluster-policy",
+      "serverAccess": "read",
+      "shape": "tabular",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "List virtual-cluster-policies or show the named ones"
     },
     {
       "aliases": [
@@ -14884,6 +14987,65 @@
     },
     {
       "aliases": [
+        "virtualclusterpolicies",
+        "virtual-cluster-policies",
+        "vcp"
+      ],
+      "args": [
+        {
+          "name": "name",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "auth": true,
+      "commandType": "mutating",
+      "contract": "internal",
+      "destructive": "true",
+      "flags": [
+        {
+          "desc": "target cluster `id|name`",
+          "name": "cluster",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "aliases": [
+            "p"
+          ],
+          "desc": "inline `patch`: a list of RFC 6902 operations, or a JSON object with --type merge",
+          "name": "patch",
+          "type": "string"
+        },
+        {
+          "desc": "patch `file`, or - for stdin",
+          "name": "patch-file",
+          "type": "string"
+        },
+        {
+          "desc": "patch type: json (RFC 6902 operations, the default) or merge (RFC 7386 JSON merge patch)",
+          "enum": [
+            "json",
+            "merge"
+          ],
+          "name": "type",
+          "type": "string"
+        }
+      ],
+      "gates": [
+        "--apply",
+        "--yes"
+      ],
+      "group": "patch",
+      "name": "patch virtual-cluster-policy",
+      "serverAccess": "write",
+      "shape": "text",
+      "stability": "beta",
+      "toolset": "core",
+      "usage": "Patch the virtual-cluster-policy"
+    },
+    {
+      "aliases": [
         "vmwarevsphereconfigs"
       ],
       "args": [
@@ -16222,6 +16384,7 @@
         "get encryption-key-rotation",
         "get certificate-rotation",
         "get k3k-cluster",
+        "get virtual-cluster-policy",
         "get clusterrepo",
         "get app",
         "get operation",
@@ -16335,6 +16498,7 @@
         "patch encryption-key-rotation",
         "patch certificate-rotation",
         "patch k3k-cluster",
+        "patch virtual-cluster-policy",
         "patch clusterrepo",
         "patch app",
         "patch operation",
@@ -16391,6 +16555,7 @@
         "delete encryption-key-rotation",
         "delete certificate-rotation",
         "delete k3k-cluster",
+        "delete virtual-cluster-policy",
         "delete token",
         "delete management-token",
         "delete kubeconfig",
@@ -18549,6 +18714,45 @@
       },
       "version": "v1beta1",
       "waitDefault": "condition=Ready"
+    },
+    {
+      "aliases": [
+        "virtualclusterpolicies",
+        "virtual-cluster-policies",
+        "vcp"
+      ],
+      "completable": true,
+      "group": "k3k.io",
+      "key": "virtualclusterpolicy",
+      "name": "virtual-cluster-policy",
+      "namespacePolicy": "none",
+      "resource": "virtualclusterpolicies",
+      "scope": "downstream",
+      "sensitive": true,
+      "verbs": {
+        "create": {
+          "contract": "internal",
+          "note": "to create one from a manifest (<file> is the manifest file, or - for stdin; <cluster> is the cluster's id or name), run `rancher create resource -f <file> --cluster <cluster> --dry-run` and add --apply --yes after reading the preview; the k3k controller applies the policy to every namespace of the host cluster whose label policy.k3k.io/policy-name has the name of the policy. It creates, changes or deletes the NetworkPolicy, ResourceQuota and LimitRange of the policy there as its spec says. It replaces or removes the pod-security.kubernetes.io labels, which a delete of the policy does not restore. A k3k Cluster there whose mode is not spec.allowedMode gets the Ready condition False",
+          "stability": "beta",
+          "state": "available"
+        },
+        "delete": {
+          "contract": "internal",
+          "stability": "beta",
+          "state": "available"
+        },
+        "get": {
+          "contract": "internal",
+          "stability": "beta",
+          "state": "available"
+        },
+        "patch": {
+          "contract": "internal",
+          "stability": "beta",
+          "state": "available"
+        }
+      },
+      "version": "v1beta1"
     },
     {
       "aliases": [

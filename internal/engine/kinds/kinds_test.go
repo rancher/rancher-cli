@@ -26,6 +26,7 @@ var cliOnlyKinds = map[string]bool{
 	"clusterregistrationtoken": true,
 	"managementtoken":          true, // deprecated legacy v3 Token; no MCP tool counterpart
 	"token":                    true, // no rancher-ai-mcp counterpart
+	"virtualclusterpolicy":     true, // no rancher-ai-mcp counterpart
 
 	"etcdsnapshotsave":      true, // no rancher-ai-mcp counterpart
 	"etcdsnapshotrestore":   true, // no rancher-ai-mcp counterpart
@@ -1293,9 +1294,9 @@ func TestValidateRejectsDeleteNeedsGetOnARowWithoutTheGeneratedDelete(t *testing
 	require.ErrorContains(t, err, "DeleteNeedsGet")
 }
 
-// TestDeleteDescRowsAreTheProjectAndManagementToken asserts which rows add
+// TestDeleteDescRowsAreTheProjectManagementTokenAndVirtualClusterPolicy asserts which rows add
 // text to their generated delete's description.
-func TestDeleteDescRowsAreTheProjectAndManagementToken(t *testing.T) {
+func TestDeleteDescRowsAreTheProjectManagementTokenAndVirtualClusterPolicy(t *testing.T) {
 	t.Parallel()
 	var got []string
 	for _, k := range All() {
@@ -1303,7 +1304,7 @@ func TestDeleteDescRowsAreTheProjectAndManagementToken(t *testing.T) {
 			got = append(got, k.Key)
 		}
 	}
-	assert.ElementsMatch(t, []string{"project", "managementtoken"}, got)
+	assert.ElementsMatch(t, []string{"project", "managementtoken", "virtualclusterpolicy"}, got)
 }
 
 // TestRBACRows asserts each Kubernetes RBAC row field by field: the names, the

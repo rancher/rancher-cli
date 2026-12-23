@@ -1,9 +1,9 @@
 # bare schema is the TOC: orientation, not the manifest
 exec rancher schema -o json
 cp stdout toc.json
-jsonquery toc.json 'data.commandCount' 281
-jsonquery toc.json 'data.kindCount' 73
-jsonquery toc.json 'data.kinds.#' 73
+jsonquery toc.json 'data.commandCount' 284
+jsonquery toc.json 'data.kindCount' 74
+jsonquery toc.json 'data.kinds.#' 74
 # a named group is its description and command count, with no command list;
 # generated get/patch/delete <kind> commands are COLLAPSED on the bare TOC
 # (verify the actual values when writing this, like every count assertion)
@@ -12,9 +12,9 @@ jsonquery toc.json 'data.groups.#(name="auth").commands' ''
 jsonquery toc.json 'data.groups.#(name="access").commandCount' 6
 jsonquery toc.json 'data.groups.#(name="oidc-client").prime' true
 jsonquery toc.json 'data.groups.#(name="cluster").prime' ''
-jsonquery toc.json 'data.groups.#(name="get").commandCount' 75
-jsonquery toc.json 'data.groups.#(name="get").generated.count' 73
-jsonquery toc.json 'data.generatedCommandCount' 189
+jsonquery toc.json 'data.groups.#(name="get").commandCount' 76
+jsonquery toc.json 'data.groups.#(name="get").generated.count' 74
+jsonquery toc.json 'data.generatedCommandCount' 192
 # global contracts are disclosed on the bare TOC: the exit map and the
 # Effect contract - an agent parses --dry-run output without --all
 jsonquery toc.json 'data.effectSchema.actions.#' 3
@@ -24,7 +24,7 @@ jsonquery toc.json 'data.effectSchema.fields.#(name="writeVia").type' string
 # the full manifest is explicit: --all
 exec rancher schema --all -o json
 cp stdout schema.json
-jsonquery schema.json 'data.commands.#' 281
+jsonquery schema.json 'data.commands.#' 284
 jsonquery schema.json data.effectSchema.actions.0 create
 jsonquery schema.json 'data.commands.#(name="delete project").destructive' true
 jsonquery schema.json 'data.commands.#(name="get pod").aliases.0' pods

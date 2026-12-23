@@ -1,0 +1,20 @@
+{"line":["delete","virtual-cluster-policy","--cluster","v"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"cluster":"v"},"exit":0}
+{"line":["delete","virtual-cluster-policy","--cluster=v"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"cluster":"v"},"exit":0}
+{"line":["delete","virtual-cluster-policy","-cluster","v"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"cluster":"v"},"exit":0}
+{"line":["delete","virtual-cluster-policy","--cluster"],"kind":"error","command":"","errorClass":"missing value","exit":2,"stderr":["error (VALIDATION): flag needs an argument: --cluster; pass --help for usage","  hint: rancher schema"]}
+{"line":["delete","virtual-cluster-policy","--wait"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"wait":true},"exit":0}
+{"line":["delete","virtual-cluster-policy","--wait="],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["delete","virtual-cluster-policy","--wait=false"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"wait":false},"exit":0}
+{"line":["delete","virtual-cluster-policy","--wait= "],"kind":"refused","command":"","exit":2,"stderr":["error (VALIDATION): --wait= has an empty value; a bool flag typed with = takes true or false","  hint: write --wait or --wait=true|false"]}
+{"line":["delete","virtual-cluster-policy","-wait"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"wait":true},"exit":0}
+{"line":["delete","virtual-cluster-policy","--timeout","v"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"timeout":"v"},"exit":0}
+{"line":["delete","virtual-cluster-policy","--timeout=v"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"timeout":"v"},"exit":0}
+{"line":["delete","virtual-cluster-policy","-timeout","v"],"kind":"runs","command":"delete virtual-cluster-policy","flags":{"timeout":"v"},"exit":0}
+{"line":["delete","virtual-cluster-policy"],"kind":"runs","command":"delete virtual-cluster-policy","exit":0}
+{"line":["delete","virtual-cluster-policy","--help"],"kind":"help","command":"delete virtual-cluster-policy","exit":0,"helpPath":"delete-virtual-cluster-policy.txt"}
+{"line":["delete","virtual-cluster-policy","x"],"kind":"runs","command":"delete virtual-cluster-policy","args":["x"],"exit":0}
+{"line":["delete","virtual-cluster-policy","--bogus"],"kind":"error","command":"","errorClass":"undefined flag","exit":2,"stderr":["error (VALIDATION): flag provided but not defined: --bogus; pass --help for usage","  hint: rancher schema"]}
+{"line":["delete","virtualclusterpolicies"],"kind":"runs","command":"delete virtual-cluster-policy","exit":0}
+{"line":["delete","virtual-cluster-policies"],"kind":"runs","command":"delete virtual-cluster-policy","exit":0}
+{"line":["delete","vcp"],"kind":"runs","command":"delete virtual-cluster-policy","exit":0}
+{"line":["delete","virtualclusterpolicies","--help"],"kind":"help","command":"delete virtual-cluster-policy","exit":0,"helpPath":"delete-virtual-cluster-policy.txt"}

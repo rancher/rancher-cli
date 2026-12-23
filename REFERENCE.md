@@ -3179,6 +3179,38 @@ CRD's columns MODE, STATUS and POLICY.
   `create virtual-cluster <name> --cluster <c> --from-k3k-cluster <ns>/<name>` imports an existing one; see
   [Virtual clusters](#virtual-clusters).
 
+`rancher get virtual-cluster-policy --cluster <c>` lists the VirtualClusterPolicies (`virtualclusterpolicies.k3k.io`,
+short name `vcp`) of the host cluster `<c>`, with the columns MODE (`spec.allowedMode`) and ASSIGNED-PROJECTS (the
+annotation `policy.k3k.io/ui-project-ids`, in which the Rancher UI keeps the projects that it assigns the policy to).
+A policy has no namespace. The k3k controller applies a policy to each namespace of the host cluster that has the
+label `policy.k3k.io/policy-name` with the policy's name, and to the k3k Clusters in it;
+`rancher get namespace --cluster <c> --selector policy.k3k.io/policy-name=<name>` lists those namespaces.
+
+- `rancher create resource -f <file> --cluster <c> --dry-run` previews a policy from a manifest; add `--apply --yes`
+  after reading the preview. While the k3k controller runs, it creates in each namespace of the policy a NetworkPolicy
+  unless `spec.disableNetworkPolicy` is true, a ResourceQuota from `spec.quota` and a LimitRange from `spec.limit`. It
+  sets the `pod-security.kubernetes.io` labels from `spec.podSecurityAdmissionLevel` and removes them when the field is
+  not set. A k3k Cluster there whose `spec.mode` is not the policy's `allowedMode` gets the `Ready`
+  condition False with the reason `ValidationFailed`. With no controller running, none of this happens until it
+  starts. The preview warns about this.
+- `rancher patch virtual-cluster-policy <name> --cluster <c>` changes a policy and requires `--apply --yes`. While the
+  k3k controller runs, it applies a change of `spec` to each namespace of the policy and to the k3k Clusters in them,
+  and it can recreate their server and agent pods; with no controller running, this happens when it starts. The
+  preview warns about it. k3k does not let `spec.allowedMode` change: the server's dry-run refuses such a patch.
+- `rancher delete virtual-cluster-policy <name> --cluster <c>` deletes a policy and waits until it is gone. While the
+  k3k controller runs, it first removes the label `policy.k3k.io/policy-name` from each namespace of the policy. It also
+  removes the `pod-security.kubernetes.io` labels when the policy sets `spec.podSecurityAdmissionLevel`; it does not
+  restore labels that the namespace had before. Then it removes the finalizer `policy.k3k.io/finalizer` of the policy. A
+  label that it cannot remove stays. Kubernetes deletes the
+  NetworkPolicy, ResourceQuota and LimitRange that the policy created, and the k3k Clusters in those namespaces can
+  have their pods recreated. The namespaces stay.
+- With no k3k controller running, a policy that has the finalizer stays and the delete waits until `--timeout`; start
+  the controller and it finishes the delete. A policy that no controller has seen has no finalizer: its delete ends at
+  once and every label stays. The controller reports an error for each k3k Cluster in a namespace whose label has the
+  name of a policy that does not exist; the `rancher get namespace` command above lists the namespaces that have the
+  label.
+- Every `virtual-cluster-policy` command reads the discovery of the host cluster, as the `k3k-cluster` commands do.
+
 ## Virtual clusters
 
 Which command:
