@@ -121,11 +121,12 @@ type input struct {
 	s     map[string]string
 	b     map[string]bool
 	isSet map[string]bool
+	l     map[string][]string
 }
 
 func (i input) String(k string) string        { return i.s[k] }
 func (i input) Bool(k string) bool            { return i.b[k] }
-func (i input) Strings(string) []string       { return nil }
+func (i input) Strings(k string) []string     { return i.l[k] }
 func (i input) IsSet(k string) bool           { return i.isSet[k] }
 func (i input) Secrets(string) []secret.Value { return nil }
 func (i input) Args() []string                { return i.args }

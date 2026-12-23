@@ -80,7 +80,7 @@ var surfaceConcepts = []surfaceConcept{
 	{"debug", "debug"},
 	{"default", "default"},
 	{"delete-emptydir-data", "delete-emptydir-data"},
-	{"delete-namespaces", "delete-namespaces"},
+	{"delete-namespace", "delete-namespace"},
 	{"description", "description"},
 	{"destructive", "destructive"},
 	{"disable-openapi-validation", "disable-openapi-validation"},

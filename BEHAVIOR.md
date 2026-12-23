@@ -269,17 +269,25 @@ binding and a reason, and the reason is never empty. The binding is one of three
 caller gave; `label`, an object whose name the caller did not give, deleted only when its labels
 `cli.rancher.io/virtual-cluster-id` and `cli.rancher.io/virtual-cluster-uid` equal the Rancher cluster id and the uid
 of the provisioning cluster that the command read; or `listedByTheServer`, objects that a list of the server
-returned. A `label` row has the test that asserts its binding. The host deletes of
-`delete virtual-cluster` and the deletes that `create virtual-cluster` sends to replace an import object are `label`
-rows: the scan fails when the row of one of them has another binding, and their tests fail on a delete of a host object
-whose labels, as the test server serves them, do not match. `deletesWithoutALabel` lists the `listedByTheServer` rows,
-the deletes for which the rule asserts no label. The rule covers the deletes under
-internal/engine; updates are outside it, and token revokes are checked by
+returned. A `label` row, and an `argument` row that deletes several objects, has the test that asserts its binding. The
+host deletes of `delete virtual-cluster` and the deletes that `create virtual-cluster` sends to replace an import object
+are `label` rows: the scan fails when the row of one of them has another binding, and their tests fail on a delete of a
+host object whose labels, as the test server serves them, do not match.
+The namespace deletes of `delete project` are such an `argument` row.
+The command deletes only namespaces that `--delete-namespace` lists and refuses before any write when the list differs
+from the namespaces it would delete.
+It reads the namespaces again before the project delete and stops, keeping the project, if it finds one that is not
+being deleted.
+It does not stop for one that it deleted or waited for, or one that Kubernetes or Rancher never deletes.
+`deletesWithoutALabel` lists the `listedByTheServer` rows, the deletes for which the rule asserts no label. The rule
+covers the deletes under internal/engine; updates are outside it, and token revokes are checked by
 `TestTokenRevokesOnlyFromTheFilesThatMayDeleteTokens`.
 
 Checked by: `TestEveryDeleteUnderTheEngineSaysWhatBindsIt` (test/conformance/deletewaitcalls_test.go)
 
 Checked by: `TestDeleteVirtualClusterDeletesOnlyTheHostObjectsWithTheLabelsOfItsCluster`, `TestCreateVirtualClusterReplacesOnlyTheImportObjectsWithTheLabelsOfItsCluster` (internal/engine/k3k/virtualbinding_test.go)
+
+Checked by: `TestDeleteProjectDeletesOnlyTheNamespacesTheCallerListed`, `TestDeleteProjectRefusesAListThatDiffersInEitherDirection` (internal/engine/resources/deleteprojectlist_test.go)
 
 Exceptions: `deletesWithoutALabel` (test/conformance/deletewaitcalls_test.go)
 

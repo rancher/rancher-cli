@@ -38,7 +38,7 @@ func TestDeleteProjectFlagNamespaceWhoseDeleteResultIsUnknown(t *testing.T) {
 		}
 		return nil
 	}
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	planned := len(f.log)
 	_, err := exec(t.Context())
 	ce, ok := errors.AsType[*clierr.Error](err)
@@ -48,7 +48,7 @@ func TestDeleteProjectFlagNamespaceWhoseDeleteResultIsUnknown(t *testing.T) {
 	assert.True(t, ce.OutcomeUnknown)
 	assert.False(t, ce.RetryableInOutput())
 	assert.Equal(t, read, ce.Hint)
-	assert.Equal(t, "delete project stopped: deletion started for 1 namespaces, 1 not attempted, and whether the server deleted namespace tools is unknown; the project was kept; before you run the same command again, which reads the project's current namespaces, read the namespace with: "+read, ce.Message)
+	assert.Equal(t, "delete project stopped: deletion started for 1 namespaces, 1 not attempted, and whether the server deleted namespace tools is unknown; the project was kept; once you know, list the namespaces that remain with the plain --dry-run, then preview the delete for them; to find out, read the namespace with: "+read, ce.Message)
 	require.ErrorIs(t, err, io.EOF, "the delete's error stays the cause")
 	assert.Equal(t, []safety.Object{
 		{Kind: "namespace", Name: "apps", Outcome: "deletion started"},
@@ -81,7 +81,7 @@ func TestDeleteProjectFlagProjectWhoseDeleteResultIsUnknown(t *testing.T) {
 		}
 		return nil
 	}
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	_, err := exec(t.Context())
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
@@ -99,7 +99,7 @@ func TestDeleteProjectFlagProjectWhoseDeleteResultIsUnknown(t *testing.T) {
 // command out, with no hint.
 func TestDeleteProjectFlagNamespaceWhoseUnknownResultNamesItsOwnRead(t *testing.T) {
 	t.Parallel()
-	head := " is unknown; the project was kept; before you run the same command again, which reads the project's current namespaces, read the namespace"
+	head := " is unknown; the project was kept; once you know, list the namespaces that remain with the plain --dry-run, then preview the delete for them; to find out, read the namespace"
 	for _, tc := range []struct {
 		name, namespace, hint, tail string
 	}{
@@ -115,7 +115,7 @@ func TestDeleteProjectFlagNamespaceWhoseUnknownResultNamesItsOwnRead(t *testing.
 				}
 				return nil
 			}
-			_, exec := f.mustPlan(t, true)
+			_, exec := f.mustPlan(t, f.memberNames()...)
 			_, err := exec(t.Context())
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)

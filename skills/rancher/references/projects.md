@@ -7,17 +7,33 @@
   `kind`, `name`, `outcome` (and `code`, `message` for a failure). Rancher
   deletes the namespaces with the `field.cattle.io/creatorId` annotation
   (`rancher deletes`) and keeps the rest (`rancher keeps`); relay the lists and
-  the warnings before applying. `--delete-namespaces` also deletes the
-  namespaces, one at a time, waits until each is gone, then deletes the project
-  and waits for it; `default`, `kube-system`, `kube-public` (and `local`,
-  `fleet-local` on the local cluster) are `not deleted`. A namespace the command
+  the warnings before applying. To delete namespaces too, give
+  `--delete-namespace <name>` once per namespace, and list every namespace that
+  the command deletes. Take the list from the plain `--dry-run -o json`, the one
+  without `--delete-namespace`. The list is every item whose outcome is `rancher
+  deletes` or `rancher keeps`, except `default`, `kube-system` and
+  `kube-public`. On the local cluster, leave out `local` and `fleet-local` too.
+  Items `being deleted` may be added. An `unknown` item means that every run
+  with the flag is refused: you cannot read that namespace in full. A list that
+  differs is refused with `CONFLICT` before any write. Read
+  `data.error.details.notGiven` and `givenNotDeleted`. Then run the `hint`, the
+  `--dry-run` with the namespaces of the project then. The command deletes the
+  namespaces one at a time and waits until each is gone. A namespace that it
   deleted and saw gone is `deleted` in `data.objects`; one that was already
-  being deleted stays `being deleted`. A failure, or a namespace not gone within
-  `--timeout`, stops the run and the project is not deleted; the error carries
-  every item in `data.error.details.objects` (the project `not attempted`) and
-  `data.error.details.recovery`, `rancher get project`; run the same command
-  again. `delete project` also waits for the project's backing namespace when
-  you can read it, with or without `--delete-namespaces`.
+  being deleted stays `being deleted`. Before the project delete it reads the
+  namespaces again. It stops, keeping the project, if it finds one that is not
+  being deleted. The error is `CONFLICT`. It does not stop for one that it
+  deleted or waited for, or one that Kubernetes or Rancher never deletes. A
+  failure, or a namespace not gone within `--timeout`, stops the run, and the
+  project is not deleted. The error carries every item in
+  `data.error.details.objects` (the project `not attempted`) and
+  `data.error.details.recovery`, `rancher get project`. Follow the message and
+  the `hint`. For `AUTH` and `TLS_TRUST` the `hint` is their own: `rancher auth
+  login`, or the read of the project. For `TLS_TRUST` the message says how to
+  trust the certificate. Their message also says that, once that is fixed, the
+  plain `--dry-run` lists the namespaces that remain. `delete project` also
+  waits for the project's backing namespace when you can read it, with or
+  without `--delete-namespace`.
 
 - `project remove-namespace <ns>` also accepts a namespace with the project
   label and no project annotation, and makes sure its project label is

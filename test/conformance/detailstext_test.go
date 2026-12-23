@@ -409,6 +409,35 @@ func TestDetailsTextOfDeleteProjectPartialFailure(t *testing.T) {
 	})
 }
 
+// TestDetailsTextOfDeleteNamespacesDifference asserts the default-format text
+// of the namespace list difference with safe values: five missing names and a
+// count of the rest, the listed names that are not deleted with their reasons,
+// and no line for an empty list.
+func TestDetailsTextOfDeleteNamespacesDifference(t *testing.T) {
+	t.Parallel()
+	assertDetailsText(t, []detailsTextCase{
+		{"six missing names", resources.DeleteNamespacesDifference{
+			NotGiven: []string{"a1", "a2", "a3", "a4", "a5", "a6"}, NotGivenTotal: 6, GivenNotDeleted: []resources.GivenNotDeleted{}},
+			"error (GENERIC): m\n" +
+				"  missing: a1, a2, a3, a4, a5 and 1 more\n"},
+		{"two listed names with reasons", resources.DeleteNamespacesDifference{
+			NotGiven: []string{}, GivenNotDeleted: []resources.GivenNotDeleted{{Name: "x", Reason: "not a namespace"}, {Name: "default", Reason: "Kubernetes never deletes it"}}, GivenNotDeletedTotal: 2},
+			"error (GENERIC): m\n" +
+				"  given, not deleted: x (not a namespace)\n" +
+				"  given, not deleted: default (Kubernetes never deletes it)\n"},
+		{"seven listed names", resources.DeleteNamespacesDifference{
+			NotGiven: []string{}, GivenNotDeleted: []resources.GivenNotDeleted{{Name: "x1", Reason: "r"}, {Name: "x2", Reason: "r"}, {Name: "x3", Reason: "r"}, {Name: "x4", Reason: "r"}, {Name: "x5", Reason: "r"}, {Name: "x6", Reason: "r"}}, GivenNotDeletedTotal: 7},
+			"error (GENERIC): m\n" +
+				"  given, not deleted: x1 (r)\n" +
+				"  given, not deleted: x2 (r)\n" +
+				"  given, not deleted: x3 (r)\n" +
+				"  given, not deleted: x4 (r)\n" +
+				"  given, not deleted: x5 (r)\n" +
+				"  given, not deleted: 2 more\n"},
+		{"both empty", resources.DeleteNamespacesDifference{NotGiven: []string{}, GivenNotDeleted: []resources.GivenNotDeleted{}}, "error (GENERIC): m\n"},
+	})
+}
+
 // TestDetailsTextOfSkillReport asserts the default-format text of the skill
 // install report with safe values.
 func TestDetailsTextOfSkillReport(t *testing.T) {
@@ -766,6 +795,11 @@ var detailsRows = map[string]detailsRow{
 		},
 		notShown: map[string]string{"Objects[].Code": detailsNeverPrinted, "CommittedContextDetails.SecretName": detailsNeverPrinted},
 	},
+	"internal/engine/resources DeleteNamespacesDifference": {
+		typ:      reflect.TypeFor[resources.DeleteNamespacesDifference](),
+		variants: []detailsVariant{{name: "default"}},
+		notShown: map[string]string{},
+	},
 	"internal/engine/k3k VirtualClusterObjects": {
 		typ: reflect.TypeFor[k3k.VirtualClusterObjects](),
 		variants: []detailsVariant{
@@ -980,7 +1014,7 @@ func TestEveryDetailsPayloadShowsItsValuesAsEscapes(t *testing.T) {
 		}
 	}
 	slices.Sort(keys)
-	require.Len(t, keys, 18, "the scan found the 18 payload types: %v", keys)
+	require.Len(t, keys, 19, "the scan found the 19 payload types: %v", keys)
 	for _, key := range keys {
 		assert.Contains(t, detailsRows, key, "%s has no row in detailsRows", key)
 	}
@@ -1360,7 +1394,7 @@ func TestNoDetailsBodyEscapesOrFiltersAValue(t *testing.T) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(loads)) {
 		findings, roots, labels := scanDetailsText(loads[name])
-		assert.Equal(t, 19, roots, "%s: the scan started from every TextDetails method of the production tree", name)
+		assert.Equal(t, 20, roots, "%s: the scan started from every TextDetails method of the production tree", name)
 		assert.Positive(t, labels, "%s: the scan read labels", name)
 		for _, f := range findings {
 			t.Errorf("%s: %s", name, f)

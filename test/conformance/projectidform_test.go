@@ -50,6 +50,8 @@ var colonUseAllowlist = map[string]string{
 	"internal/engine/provisioning/cloudcredwrite.go#usesCredential":               "splits or joins <namespace>:<name>, the name of a cloud credential with its namespace",
 	"internal/engine/provisioning/complete/cloudcredential.go#storedDriverPrefix": "splits or joins <namespace>:<name>, the name of a cloud credential with its namespace",
 	"internal/engine/provisioning/complete/provisioning.go#cloudCredentialNames":  "splits or joins <namespace>:<name>, the name of a cloud credential with its namespace",
+	"internal/engine/kinds/complete/deleteproject.go#lineProject":                 "splits <cluster id>:<project id>, the project a user typed, in a completion that cannot import package projects; TestDeleteProjectNamespaceSourceReadsMembersAsTheProjectsPackageDoes asserts that it reads the form as projects.ParseQualifiedID does",
+	"internal/engine/kinds/complete/deleteproject.go#projectMember":               "joins <cluster id>:<project id> to compare it with the project annotation of a namespace, in a completion that cannot import package projects; TestDeleteProjectNamespaceSourceReadsMembersAsTheProjectsPackageDoes asserts that it agrees with projects.IsMember",
 	"internal/cli/dispatch.go#candidateToken":                                     "splits a completion candidate from its description",
 	"internal/cli/dispatch.go#formatCandidate":                                    "joins a completion candidate and its description",
 	"internal/cli/engine.go#jwtTokenID":                                           "splits a token into its name and secret",

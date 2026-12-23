@@ -233,6 +233,9 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "create virtual-cluster --mode", words: []string{"create", "virtual-cluster", "vc1", "--mode"}, want: []string{"hcp", "shared", "virtual"}, hits: map[string]int{}},
 		{name: "delete virtual-cluster <name>", words: []string{"delete", "virtual-cluster"}, want: []string{"vc1"}, hits: map[string]int{provVirtualPath: 1}},
 		{name: "delete virtual-cluster <name> with the network off", words: []string{"delete", "virtual-cluster"}, noNet: true, hits: map[string]int{}},
+		// delete project's --delete-namespace
+		{name: "delete project --delete-namespace without a cluster", words: []string{"delete", "project", "p-1", "--delete-namespace"}, hits: map[string]int{}},
+		{name: "delete project --delete-namespace with the network off", words: []string{"delete", "project", "p-1", "--cluster", "c-aaa11", "--delete-namespace"}, noNet: true, hits: map[string]int{}},
 		// the access questions' resource positional
 		{name: "access can resource with a cluster id", words: []string{"access", "can", "get", "--cluster", "c-aaa11"}, want: resources, hits: discovery},
 		{name: "access can resource with a cluster display name resolves it first", words: []string{"access", "can", "get", "--cluster", "prod"}, want: resources, hits: map[string]int{steveClustersPath: 2, discoveryCorePath: 1, discoveryGroupPath: 1}},

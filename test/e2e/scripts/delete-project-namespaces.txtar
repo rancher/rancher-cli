@@ -23,7 +23,7 @@ jsonquery keep.json data.objects.1.name del-ns-b
 
 # the preview with the flag lists the namespaces to delete and ends with the
 # project; its warning replaces the one without the flag.
-exec rancher delete project del-ns --cluster testcluster --delete-namespaces --dry-run -o json
+exec rancher delete project del-ns --cluster testcluster --delete-namespace del-ns-a --delete-namespace del-ns-b --dry-run -o json
 cp stdout flag.json
 jsonquery flag.json 'data.objects.#' 3
 jsonquery flag.json data.objects.0.outcome 'will be deleted'
@@ -31,12 +31,35 @@ jsonquery flag.json data.objects.1.outcome 'will be deleted'
 jsonquery flag.json data.objects.2.kind project
 jsonquery flag.json data.objects.2.name del-ns
 jsonquery flag.json data.objects.2.outcome 'will be deleted'
-jsonquery flag.json warnings.0 'deleting this project and its namespaces deletes everything in the namespaces marked "will be deleted"; namespaces marked "not deleted" are kept; the project''s role bindings and project-scoped secrets are deleted'
-exec rancher delete project del-ns --cluster testcluster --delete-namespaces --dry-run
+jsonquery flag.json warnings.0 'deleting this project and its namespaces deletes everything in the namespaces marked "will be deleted". Namespaces marked "not deleted" are kept. The project''s role bindings and project-scoped secrets are deleted. Before the project delete the command reads the namespaces again and stops, keeping the project, if it finds one that is not being deleted. It does not stop for one that it deleted or waited for, or one that Kubernetes or Rancher never deletes.'
+exec rancher delete project del-ns --cluster testcluster --delete-namespace del-ns-a --delete-namespace del-ns-b --dry-run
 stdout 'will be deleted: del-ns-a, del-ns-b'
 
+# a list that differs from the namespaces the command deletes is refused before
+# any write, the dry-run included, and the hint is the dry-run with them.
+! exec rancher delete project del-ns --cluster testcluster --delete-namespace del-ns-a --dry-run -o json
+cp stderr missing.json
+jsonquery missing.json data.error.code CONFLICT
+jsonquery missing.json data.error.details.notGiven.0 del-ns-b
+jsonquery missing.json data.error.details.notGivenTotal 1
+jsonquery missing.json data.error.details.givenNotDeletedTotal 0
+jsonquery missing.json data.error.hint 'rancher --config '''$WORK${/}rancher-config''' delete project ''del-ns'' --cluster ''c-test'' --delete-namespace ''del-ns-a'' --delete-namespace ''del-ns-b'' --dry-run'
+! exec rancher delete project del-ns --cluster testcluster --delete-namespace del-ns-a --delete-namespace del-ns-b --delete-namespace del-ns-x --dry-run -o json
+cp stderr extra.json
+jsonquery extra.json data.error.code CONFLICT
+jsonquery extra.json data.error.details.notGivenTotal 0
+jsonquery extra.json data.error.details.givenNotDeletedTotal 1
+jsonquery extra.json data.error.details.givenNotDeleted.0.name del-ns-x
+jsonquery extra.json data.error.details.givenNotDeleted.0.reason 'not a namespace of the project (a mistyped name, or a namespace that is gone or in another project)'
+! exec rancher delete project del-ns --cluster testcluster --delete-namespace del-ns-a --delete-namespace del-ns-a --dry-run -o json
+jsonquery stderr data.error.code VALIDATION
+! exec rancher delete project del-ns --cluster testcluster --delete-namespaces --dry-run -o json
+jsonquery stderr data.error.code VALIDATION
+exec rancher get namespace del-ns-a --cluster testcluster -o json
+jsonquery stdout data.status.phase Active
+
 # the flag does not weaken the gates.
-! exec rancher delete project del-ns --cluster testcluster --delete-namespaces --apply -o json
+! exec rancher delete project del-ns --cluster testcluster --delete-namespace del-ns-a --delete-namespace del-ns-b --apply -o json
 jsonquery stderr data.error.code CONFIRMATION_REQUIRED
 exec rancher get namespace del-ns-a --cluster testcluster -o json
 jsonquery stdout data.status.phase Active
@@ -44,7 +67,7 @@ jsonquery stdout data.status.phase Active
 # the run deletes the namespaces, then the project. A namespace is Terminating
 # here, not gone: the test cluster has no namespace controller to finish it,
 # so this run does not wait.
-exec rancher delete project del-ns --cluster testcluster --delete-namespaces --apply --yes --wait=false -o json
+exec rancher delete project del-ns --cluster testcluster --delete-namespace del-ns-a --delete-namespace del-ns-b --apply --yes --wait=false -o json
 cp stdout done.json
 jsonquery done.json kind ProjectDelete
 jsonquery done.json data.deleted del-ns
@@ -65,7 +88,7 @@ jsonquery stderr data.error.code NOT_FOUND
 # deleted, and the error names the project's get command and every object.
 exec rancher create project del-wait --cluster testcluster --apply
 exec rancher create namespace del-wait-a --project del-wait --cluster testcluster --apply
-! exec rancher delete project del-wait --cluster testcluster --delete-namespaces --apply --yes --timeout 2s -o json
+! exec rancher delete project del-wait --cluster testcluster --delete-namespace del-wait-a --apply --yes --timeout 2s -o json
 cp stderr kept.json
 jsonquery kept.json data.error.code GENERIC
 jsonquery kept.json data.error.details.committed true

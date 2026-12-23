@@ -385,7 +385,7 @@ var kindOverrideTable = map[string]kindOverride{
 		del: func(k kinds.Kind, d runDeps) runtime.Command { return k3k.NewDeleteK3kCluster(k, d.clients, d.roots) },
 	},
 	// project: delete lists the namespaces Rancher deletes and keeps, and
-	// --delete-namespaces deletes them with the project.
+	// --delete-namespace deletes the listed ones with the project.
 	"project": {
 		del: func(k kinds.Kind, d runDeps) runtime.Command {
 			return resources.NewDeleteProject(k, d.clients, d.roots)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
+	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/remedytest"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
@@ -22,9 +23,14 @@ import (
 )
 
 const (
-	textKeepWarning = "deleting this project keeps its namespaces and their workloads, except a namespace with the field.cattle.io/creatorId annotation (which Rancher writes on namespaces created through its v3 API): that namespace is deleted with everything in it. Rancher removes the project annotation from each kept namespace and deletes the project's role bindings and project-scoped secrets."
-	textFlagWarning = `deleting this project and its namespaces deletes everything in the namespaces marked "will be deleted"; namespaces marked "not deleted" are kept; the project's role bindings and project-scoped secrets are deleted`
-	textFlagHelp    = "also delete the project's namespaces and everything in them"
+	// textRemainHint ends the message of a failed namespace delete.
+	textRemainHint = "; the project was kept; the command in the hint previews the delete of the namespaces that remain; the delete also waits for the namespaces that are being deleted"
+	// textProjectChanged is the message of a project that changed after the
+	// run read it, when the hint is the plain dry-run.
+	textProjectChanged = "project p-1 changed after it was read; its namespaces were deleted or are being deleted; the project was kept; the command in the hint previews the delete of the project"
+	textKeepWarning    = "deleting this project keeps its namespaces and their workloads, except a namespace with the field.cattle.io/creatorId annotation (which Rancher writes on namespaces created through its v3 API): that namespace is deleted with everything in it. Rancher removes the project annotation from each kept namespace and deletes the project's role bindings and project-scoped secrets."
+	textFlagWarning    = `deleting this project and its namespaces deletes everything in the namespaces marked "will be deleted". Namespaces marked "not deleted" are kept. The project's role bindings and project-scoped secrets are deleted. Before the project delete the command reads the namespaces again and stops, keeping the project, if it finds one that is not being deleted. It does not stop for one that it deleted or waited for, or one that Kubernetes or Rancher never deletes.`
+	textFlagHelp       = "`name` of a namespace of the project to delete with everything in it; give it once per namespace"
 )
 
 // projClient is a scripted cluster client for the project delete: Get
@@ -32,9 +38,12 @@ const (
 // List answers the namespace LIST, Delete and PostReview record into the
 // shared log.
 type projClient struct {
-	log       *[]string
-	objs      map[string][]*unstructured.Unstructured
-	list      *unstructured.UnstructuredList
+	log  *[]string
+	objs map[string][]*unstructured.Unstructured
+	list *unstructured.UnstructuredList
+	// lists is the queue of answers to the namespace LIST: each List takes the
+	// next, the last repeats, and a nil entry or an empty queue answers list.
+	lists     []*unstructured.UnstructuredList
 	listErr   error
 	deleteErr func(ns, name, rv string, dryRun bool) error
 	review    engine.ReviewResponse
@@ -98,7 +107,16 @@ func (c *projClient) List(_ context.Context, gvr schema.GroupVersionResource, _,
 	if c.listErr != nil {
 		return nil, c.listErr
 	}
-	return c.list, nil
+	list := c.list
+	if len(c.lists) > 0 {
+		if next := c.lists[0]; next != nil {
+			list = next
+		}
+		if len(c.lists) > 1 {
+			c.lists = c.lists[1:]
+		}
+	}
+	return list, nil
 }
 
 func (c *projClient) Create(context.Context, schema.GroupVersionResource, string, *unstructured.Unstructured, bool) (*unstructured.Unstructured, error) {
@@ -254,7 +272,7 @@ func inProject(project string) nsOption {
 func member(name, rv string, opts ...nsOption) unstructured.Unstructured {
 	ns := unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Namespace",
-		"metadata": map[string]any{"name": name, "resourceVersion": rv},
+		"metadata": map[string]any{"name": name, "resourceVersion": rv, "uid": "uid-" + name},
 		"status":   map[string]any{"phase": "Active"},
 	}}
 	inProject("p-1")(&ns)
@@ -282,18 +300,34 @@ func newProjectFixture(t *testing.T, items ...unstructured.Unstructured) *projec
 
 func projectFactory(f *projectFixture) projFactory { return projFactory{local: f.local, down: f.down} }
 
-func (f *projectFixture) plan(t *testing.T, withFlag bool) (safety.Effect, runtime.ExecuteFunc, error) {
+// plan plans the run with one --delete-namespace value per name; with no
+// name it is the plain run.
+func (f *projectFixture) plan(t *testing.T, names ...string) (safety.Effect, runtime.ExecuteFunc, error) {
 	t.Helper()
 	return f.cmd.Plan(t.Context(), input{
 		args: []string{"p-1"},
 		s:    map[string]string{"cluster": "c-abc"},
-		b:    map[string]bool{FlagDeleteNamespaces: withFlag},
+		l:    map[string][]string{FlagDeleteNamespace: names},
 	})
 }
 
-func (f *projectFixture) mustPlan(t *testing.T, withFlag bool) (safety.Effect, runtime.ExecuteFunc) {
+// memberNames is the names of the members of project p-1 that the fixture's
+// first namespace list serves and that the command deletes or waits for: the
+// list that a run with the flag needs.
+func (f *projectFixture) memberNames() []string {
+	var names []string
+	for _, ns := range f.down.list.Items {
+		if ns.GetAnnotations()["field.cattle.io/projectId"] != "c-abc:p-1" || kinds.NeverDeletedReason(ns.GetName(), "c-abc") != "" {
+			continue
+		}
+		names = append(names, ns.GetName())
+	}
+	return names
+}
+
+func (f *projectFixture) mustPlan(t *testing.T, names ...string) (safety.Effect, runtime.ExecuteFunc) {
 	t.Helper()
-	eff, exec, err := f.plan(t, withFlag)
+	eff, exec, err := f.plan(t, names...)
 	require.NoError(t, err)
 	require.NotNil(t, exec)
 	return eff, exec
@@ -347,13 +381,13 @@ func TestDeleteProjectDescribesTheFlag(t *testing.T) {
 	assert.Equal(t, "delete project", d.Name)
 	var found bool
 	for _, f := range d.Flags {
-		if f.Name == FlagDeleteNamespaces {
+		if f.Name == FlagDeleteNamespace {
 			found = true
-			assert.Equal(t, "bool", f.Type)
+			assert.Equal(t, "stringSlice", f.Type)
 			assert.Equal(t, textFlagHelp, f.Desc)
 		}
 	}
-	assert.True(t, found, "the descriptor lists --delete-namespaces")
+	assert.True(t, found, "the descriptor lists --delete-namespace")
 }
 
 func TestDeleteProjectKeepsTheGenericRowWarning(t *testing.T) {
@@ -377,7 +411,7 @@ func TestDeleteProjectPreviewClassifiesTheNamespaces(t *testing.T) {
 		withProjectLabel,
 	)
 
-	eff, exec := f.mustPlan(t, false)
+	eff, exec := f.mustPlan(t)
 	assert.Equal(t, map[string]string{
 		"namespace/apps":   safety.OutcomeRancherKeeps,
 		"namespace/legacy": safety.OutcomeRancherDeletes,
@@ -417,7 +451,7 @@ func TestDeleteProjectResultShowsAHiddenCharacterInANamespaceNameAsAnEscape(t *t
 	t.Parallel()
 	const name = "app\u200bs"
 	f := newProjectFixture(t, member(name, "3"))
-	_, exec := f.mustPlan(t, false)
+	_, exec := f.mustPlan(t)
 	res, err := exec(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "project/p-1 deleted\n  namespaces:\n    rancher keeps: \"app\\u200bs\"\n", res.Text)
@@ -435,7 +469,7 @@ func TestDeleteProjectPreviewListsAtMostFiveNamesPerOutcome(t *testing.T) {
 		items = append(items, member(n, "1"))
 	}
 	f := newProjectFixture(t, items...)
-	eff, _ := f.mustPlan(t, false)
+	eff, _ := f.mustPlan(t)
 	assert.Equal(t, []string{
 		"namespaces:",
 		"  rancher keeps: a1, a2, a3, a4, a5 and 3 more",
@@ -459,7 +493,7 @@ func TestDeleteProjectPreviewSteveItemWithoutGetIsUnknown(t *testing.T) {
 		map[string]any{"id": "other", "metadata": map[string]any{"name": "other", "labels": map[string]any{"kubernetes.io/metadata.name": "other"},
 			"annotations": map[string]any{"field.cattle.io/projectId": "c-abc:p-2"}}},
 	)
-	eff, _ := f.mustPlan(t, false)
+	eff, _ := f.mustPlan(t)
 	assert.Equal(t, map[string]string{
 		"namespace/full":        safety.OutcomeRancherDeletes,
 		"namespace/without-get": safety.OutcomeUnknown,
@@ -476,7 +510,7 @@ func TestDeleteProjectProtectedNamesAreKeptInAPlainRun(t *testing.T) {
 		member("default", "1", creator), member("kube-system", "2", creator), member("kube-public", "3", creator),
 		member("legacy", "4", creator),
 	)
-	eff, _ := f.mustPlan(t, false)
+	eff, _ := f.mustPlan(t)
 	assert.Equal(t, map[string]string{
 		"namespace/default":     safety.OutcomeRancherKeeps,
 		"namespace/kube-public": safety.OutcomeRancherKeeps,
@@ -518,7 +552,11 @@ func TestDeleteProjectTerminatingNamespaceIsBeingDeleted(t *testing.T) {
 			t.Run(fmt.Sprintf("%s flag=%v", name, withFlag), func(t *testing.T) {
 				t.Parallel()
 				f := setup(t)
-				eff, _ := f.mustPlan(t, withFlag)
+				var names []string
+				if withFlag {
+					names = f.memberNames()
+				}
+				eff, _ := f.mustPlan(t, names...)
 				assert.Equal(t, safety.OutcomeBeingDeleted, objectsByName(eff.Objects)["namespace/ending"])
 				for _, call := range f.log {
 					assert.NotContains(t, call, "delete ending", "a namespace being deleted is not deleted again")
@@ -536,7 +574,7 @@ func TestDeleteProjectPreviewFailedReadWarnsAndDeletes(t *testing.T) {
 	f := newProjectFixture(t)
 	f.down.listErr = clierr.New(clierr.CodeGeneric, "the proxy failed")
 
-	eff, exec := f.mustPlan(t, false)
+	eff, exec := f.mustPlan(t)
 	assert.Equal(t, []string{
 		textKeepWarning,
 		"could not read the project's namespaces: the proxy failed; Rancher deletes those with the field.cattle.io/creatorId annotation and keeps the rest",
@@ -581,7 +619,7 @@ func TestDeleteProjectPreviewWarnsWhenTheCallerCannotSeeKeptNamespaces(t *testin
 			t.Parallel()
 			f := newProjectFixture(t, tt.items...)
 			f.down.review, f.down.reviewErr, f.down.listErr = tt.review, tt.reviewErr, tt.listErr
-			eff, _ := f.mustPlan(t, false)
+			eff, _ := f.mustPlan(t)
 			if tt.wantWarn {
 				assert.Contains(t, eff.Warnings, warning)
 			} else {
@@ -611,7 +649,7 @@ func TestDeleteProjectFlagListsAndDryRunsEveryNamespace(t *testing.T) {
 		member("kube-public", "3"), member("old", "4", terminating), member("legacy", "13", creator),
 	)
 
-	eff, _ := f.mustPlan(t, true)
+	eff, _ := f.mustPlan(t, f.memberNames()...)
 	assert.Equal(t, []string{textFlagWarning}, eff.Warnings)
 	assert.Equal(t, []safety.Object{
 		{Kind: "namespace", Name: "apps", Outcome: "will be deleted"},
@@ -654,7 +692,7 @@ func TestDeleteProjectFlagProtectedNamespacesOnTheLocalCluster(t *testing.T) {
 			}},
 		}
 		cmd := NewDeleteProject(mustKind(t, "project"), projFactory{local: client, down: client}, &steveRoots{}).(runtime.MutatingCommand)
-		eff, _, err := cmd.Plan(t.Context(), input{args: []string{"p-1"}, s: map[string]string{"cluster": "local"}, b: map[string]bool{FlagDeleteNamespaces: true}})
+		eff, _, err := cmd.Plan(t.Context(), input{args: []string{"p-1"}, s: map[string]string{"cluster": "local"}, l: map[string][]string{FlagDeleteNamespace: {"apps"}}})
 		require.NoError(t, err)
 		assert.Equal(t, []safety.Object{
 			{Kind: "namespace", Name: "apps", Outcome: "will be deleted"},
@@ -666,7 +704,7 @@ func TestDeleteProjectFlagProtectedNamespacesOnTheLocalCluster(t *testing.T) {
 	t.Run("downstream cluster", func(t *testing.T) {
 		t.Parallel()
 		f := newProjectFixture(t, member("local", "1"), member("fleet-local", "2"))
-		eff, _ := f.mustPlan(t, true)
+		eff, _ := f.mustPlan(t, f.memberNames()...)
 		assert.Equal(t, map[string]string{
 			"namespace/fleet-local": "will be deleted", "namespace/local": "will be deleted", "project/p-1": "will be deleted",
 		}, objectsByName(eff.Objects))
@@ -688,7 +726,7 @@ func TestDeleteProjectFlagLeavesANamespaceWithProjectLabelWithoutAnnotationAlone
 	withProjectLabel := unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{
 		"name": "with-project-label", "resourceVersion": "9", "labels": map[string]any{"field.cattle.io/projectId": "p-1"}}}}
 	f := newProjectFixture(t, member("apps", "1"), withProjectLabel)
-	eff, exec := f.mustPlan(t, true)
+	eff, exec := f.mustPlan(t, f.memberNames()...)
 	assert.Equal(t, map[string]string{"namespace/apps": "will be deleted", "project/p-1": "will be deleted"}, objectsByName(eff.Objects))
 	_, err := exec(t.Context())
 	require.NoError(t, err)
@@ -710,11 +748,11 @@ func TestDeleteProjectFlagRefusesAnUnknownNamespaceBeforeAnyWrite(t *testing.T) 
 		map[string]any{"id": "hidden", "metadata": map[string]any{"name": "hidden", "labels": map[string]any{},
 			"annotations": map[string]any{"field.cattle.io/projectId": "c-abc:p-1"}}},
 	)
-	_, _, err := f.plan(t, true)
+	_, _, err := f.plan(t, "hidden", "tools")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)
-	assert.Equal(t, "cannot read namespace hidden in full; --delete-namespaces needs to read each namespace it deletes in full; the hint previews deleting the project without its namespaces: add --apply --yes after reading the preview", ce.Message)
+	assert.Equal(t, "cannot read namespace hidden in full; --delete-namespace needs to read each namespace it deletes in full; the command in the hint previews deleting the project without its namespaces: add --apply --yes after reading the preview", ce.Message)
 	assert.Equal(t, clierr.Rancher+" delete project 'p-1' --cluster 'c-abc' --dry-run", ce.Hint)
 	for _, call := range f.log {
 		assert.False(t, strings.HasPrefix(call, "dry-run delete hidden") || strings.HasPrefix(call, "dry-run delete tools"), call)
@@ -728,11 +766,11 @@ func TestDeleteProjectFlagRefusesAFailedRead(t *testing.T) {
 	t.Parallel()
 	f := newProjectFixture(t)
 	f.down.listErr = clierr.New(clierr.CodeAuth, "the token expired")
-	_, _, err := f.plan(t, true)
+	_, _, err := f.plan(t, "apps")
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.Equal(t, "could not read the project's namespaces: the token expired; --delete-namespaces needs the full list before it deletes anything; the hint previews deleting the project without its namespaces: add --apply --yes after reading the preview", ce.Message)
+	assert.Equal(t, "could not read the project's namespaces: the token expired; --delete-namespace needs the full list before it deletes anything; the command in the hint previews deleting the project without its namespaces: add --apply --yes after reading the preview", ce.Message)
 	assert.Equal(t, clierr.Rancher+" delete project 'p-1' --cluster 'c-abc' --dry-run", ce.Hint)
 	assert.Equal(t, []string{"get c-abc/p-1", "get /c-abc-p-1", "dry-run delete c-abc/p-1 rv=5", "list namespaces"}, f.log)
 }
@@ -749,7 +787,7 @@ func TestDeleteProjectFlagRefusedNamespaceDryRunRefusesBeforeAnyWrite(t *testing
 		}
 		return nil
 	}
-	eff, exec, err := f.plan(t, true)
+	eff, exec, err := f.plan(t, f.memberNames()...)
 	require.Error(t, err)
 	assert.Nil(t, exec)
 	assert.Empty(t, eff.Objects)
@@ -778,7 +816,7 @@ func TestDeleteProjectFlagDeletesNamespacesInNameOrderThenTheProject(t *testing.
 		}
 		return nil
 	}
-	eff, exec := f.mustPlan(t, true)
+	eff, exec := f.mustPlan(t, f.memberNames()...)
 	planned := len(f.log)
 
 	res, err := exec(t.Context())
@@ -789,7 +827,7 @@ func TestDeleteProjectFlagDeletesNamespacesInNameOrderThenTheProject(t *testing.
 	assert.Equal(t, []string{
 		"delete apps rv=11", "delete tools rv=12", "delete vanished rv=14",
 		"get /apps", "get /old", "get /tools",
-		"delete c-abc/p-1 rv=5", "get c-abc/p-1",
+		"list namespaces", "delete c-abc/p-1 rv=5", "get c-abc/p-1",
 	}, f.log[planned:], "every namespace is waited for in name order before the project is deleted; the project is waited for after")
 
 	assert.Equal(t, "ProjectDelete", res.Kind)
@@ -819,15 +857,15 @@ func TestDeleteProjectFlagStopsAtTheFirstFailedNamespace(t *testing.T) {
 		}
 		return nil
 	}
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	planned := len(f.log)
 	_, err := exec(t.Context())
 	require.Error(t, err)
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeRBAC, ce.Code)
-	assert.Empty(t, ce.Hint)
-	assert.Equal(t, "delete project partially applied: deletion started for 1 namespaces, failed on tools, 1 not attempted; the project was kept; run the same command again, which reads the project's current namespaces", ce.Message)
+	assert.Equal(t, clierr.Rancher+" delete project 'p-1' --cluster 'c-abc' --delete-namespace 'tools' --delete-namespace 'zeta' --dry-run", ce.Hint)
+	assert.Equal(t, "delete project partially applied: deletion started for 1 namespaces, failed on tools, 1 not attempted"+textRemainHint, ce.Message)
 	assert.Equal(t, []safety.Object{
 		{Kind: "namespace", Name: "apps", Outcome: "deletion started"},
 		{Kind: "namespace", Name: "old", Outcome: "being deleted"},
@@ -850,7 +888,8 @@ func TestDeleteProjectFlagStopsAtTheFirstFailedNamespace(t *testing.T) {
 // TestDeleteProjectFlagFailureCounts asserts the counts in the partial
 // failure message: a first namespace that fails starts none, and a namespace
 // that was already gone before the failure counts as neither started nor not
-// attempted. The error has no hint.
+// attempted. The hint is the dry-run with the namespace that failed and the
+// ones not attempted.
 func TestDeleteProjectFlagFailureCounts(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -858,11 +897,13 @@ func TestDeleteProjectFlagFailureCounts(t *testing.T) {
 		gone    string
 		failing string
 		message string
+		hint    string
 		want    []safety.Object
 	}{
 		{
 			name: "the first namespace fails", failing: "apps",
-			message: "delete project partially applied: deletion started for 0 namespaces, failed on apps, 2 not attempted; the project was kept; run the same command again, which reads the project's current namespaces",
+			message: "delete project partially applied: deletion started for 0 namespaces, failed on apps, 2 not attempted" + textRemainHint,
+			hint:    clierr.Rancher + " delete project 'p-1' --cluster 'c-abc' --delete-namespace 'apps' --delete-namespace 'tools' --delete-namespace 'zeta' --dry-run",
 			want: []safety.Object{
 				{Kind: "namespace", Name: "apps", Outcome: "failed", Code: clierr.CodeRBAC, Message: "forbidden"},
 				{Kind: "namespace", Name: "tools", Outcome: "not attempted"},
@@ -872,7 +913,8 @@ func TestDeleteProjectFlagFailureCounts(t *testing.T) {
 		},
 		{
 			name: "an already gone namespace before the failure", gone: "apps", failing: "tools",
-			message: "delete project partially applied: deletion started for 0 namespaces, failed on tools, 1 not attempted; the project was kept; run the same command again, which reads the project's current namespaces",
+			message: "delete project partially applied: deletion started for 0 namespaces, failed on tools, 1 not attempted" + textRemainHint,
+			hint:    clierr.Rancher + " delete project 'p-1' --cluster 'c-abc' --delete-namespace 'tools' --delete-namespace 'zeta' --dry-run",
 			want: []safety.Object{
 				{Kind: "namespace", Name: "apps", Outcome: "already gone"},
 				{Kind: "namespace", Name: "tools", Outcome: "failed", Code: clierr.CodeRBAC, Message: "forbidden"},
@@ -896,12 +938,12 @@ func TestDeleteProjectFlagFailureCounts(t *testing.T) {
 				}
 				return nil
 			}
-			_, exec := f.mustPlan(t, true)
+			_, exec := f.mustPlan(t, f.memberNames()...)
 			_, err := exec(t.Context())
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, tt.message, ce.Message)
-			assert.Empty(t, ce.Hint)
+			assert.Equal(t, tt.hint, ce.Hint)
 			assert.Equal(t, tt.want, detailsOf(t, err).Objects)
 		})
 	}
@@ -937,14 +979,14 @@ func TestDeleteProjectFlagRetriesAConflictThatChangedOnlyTheUsedLimit(t *testing
 	moved.SetGeneration(2)
 	f.withProjectAnswers(deleteTestProject("5", "1"), moved)
 	f.local.deleteErr = conflictOnProject("5")
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	planned := len(f.log)
 
 	res, err := exec(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"delete c-abc/p-1 rv=5", "get c-abc/p-1", "delete c-abc/p-1 rv=7", "get c-abc/p-1",
-	}, f.log[planned+2:], "the re-read after the conflict, the retry, then the read that sees the project gone")
+	}, f.log[planned+3:], "the re-read after the conflict, the retry, then the read that sees the project gone")
 	_, objects := resultData(t, res)
 	assert.Equal(t, safety.Object{Kind: "project", Name: "p-1", Outcome: "deleted"}, objects[len(objects)-1])
 }
@@ -968,18 +1010,19 @@ func TestDeleteProjectFlagProjectChangedIsAConflict(t *testing.T) {
 			change(changed)
 			f.withProjectAnswers(deleteTestProject("5", "1"), changed)
 			f.local.deleteErr = conflictOnProject("5")
-			_, exec := f.mustPlan(t, true)
+			_, exec := f.mustPlan(t, f.memberNames()...)
 			planned := len(f.log)
 
 			_, err := exec(t.Context())
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeConflict, ce.Code)
-			assert.Equal(t, "project p-1 changed after it was read; its namespaces were deleted or are being deleted and the project was kept; run the same command again", ce.Message)
+			assert.Equal(t, textProjectChanged, ce.Message)
+			assert.Equal(t, clierr.Rancher+" delete project 'p-1' --cluster 'c-abc' --dry-run", ce.Hint)
 			objs := detailsOf(t, err).Objects
 			assert.Equal(t, "deleted", objectsByName(objs)["namespace/apps"])
 			assert.Equal(t, "failed", objectsByName(objs)["project/p-1"])
-			assert.Equal(t, []string{"delete apps rv=1", "get /apps", "delete c-abc/p-1 rv=5", "get c-abc/p-1"}, f.log[planned:], "the project is not deleted with the changed object")
+			assert.Equal(t, []string{"delete apps rv=1", "get /apps", "list namespaces", "delete c-abc/p-1 rv=5", "get c-abc/p-1"}, f.log[planned:], "the project is not deleted with the changed object")
 		})
 	}
 }
@@ -999,7 +1042,7 @@ func TestDeleteProjectFlagDoesNotRetryAConflictThatIsNotRetryable(t *testing.T) 
 		}
 		return clierr.New(clierr.CodeConflict, refused)
 	}
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	planned := len(f.log)
 
 	_, err := exec(t.Context())
@@ -1007,7 +1050,7 @@ func TestDeleteProjectFlagDoesNotRetryAConflictThatIsNotRetryable(t *testing.T) 
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
 	assert.Equal(t, refused, ce.Message)
-	assert.Equal(t, []string{"delete apps rv=1", "get /apps", "delete c-abc/p-1 rv=5"}, f.log[planned:], "the project is deleted once and not read again")
+	assert.Equal(t, []string{"delete apps rv=1", "get /apps", "list namespaces", "delete c-abc/p-1 rv=5"}, f.log[planned:], "the project is deleted once and not read again")
 	objs := detailsOf(t, err).Objects
 	assert.Equal(t, "deleted", objectsByName(objs)["namespace/apps"])
 	assert.Equal(t, "failed", objectsByName(objs)["project/p-1"])
@@ -1067,7 +1110,7 @@ func TestProjectSpecChanged(t *testing.T) {
 // changed.
 func TestDeleteProjectFlagGivesUpAfterThreeRetries(t *testing.T) {
 	t.Parallel()
-	f := newProjectFixture(t)
+	f := newProjectFixture(t, member("apps", "1"))
 	var answers []*unstructured.Unstructured
 	var rvs []string
 	for i := 5; i <= 12; i++ {
@@ -1076,14 +1119,15 @@ func TestDeleteProjectFlagGivesUpAfterThreeRetries(t *testing.T) {
 	}
 	f.withProjectAnswers(answers...)
 	f.local.deleteErr = conflictOnProject(rvs...)
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	planned := len(f.log)
 
 	_, err := exec(t.Context())
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeConflict, ce.Code)
-	assert.Equal(t, "project p-1 changed after it was read; its namespaces were deleted or are being deleted and the project was kept; run the same command again", ce.Message)
+	assert.Equal(t, textProjectChanged, ce.Message)
+	assert.Equal(t, clierr.Rancher+" delete project 'p-1' --cluster 'c-abc' --dry-run", ce.Hint)
 	var deletes int
 	for _, call := range f.log[planned:] {
 		if strings.HasPrefix(call, "delete c-abc/p-1") {
@@ -1105,7 +1149,7 @@ func TestDeleteProjectFlagProjectDeleteFailureKeepsItsCode(t *testing.T) {
 		}
 		return nil
 	}
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	_, err := exec(t.Context())
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
@@ -1124,7 +1168,7 @@ func TestDeleteProjectRefusesBeforeReadingNamespaces(t *testing.T) {
 	f.local.deleteErr = func(_, _, _ string, dryRun bool) error {
 		return clierr.New(clierr.CodeRBAC, "projects \"p-1\" is forbidden")
 	}
-	_, _, err := f.plan(t, true)
+	_, _, err := f.plan(t, f.memberNames()...)
 	require.ErrorContains(t, err, "forbidden")
 	assert.Equal(t, []string{"get c-abc/p-1", "get /c-abc-p-1", "dry-run delete c-abc/p-1 rv=5"}, f.log)
 }

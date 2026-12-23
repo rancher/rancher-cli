@@ -1597,54 +1597,99 @@ Every kind that `rancher schema` lists gets its generated verbs by these rules:
   `kind`, `name`, `outcome` and, for a failure, `code` and `message` (a `not
   deleted` item gives its reason in `message`). Text output shows at most five
   names per outcome and a count of the rest; JSON carries every item. Without
-  `--delete-namespaces` the outcomes say what Rancher will do: `rancher
-  deletes`, `rancher keeps`, `being deleted` (the namespace already has a
-  deletion timestamp or the Terminating phase) and `unknown` (you cannot get the
+  `--delete-namespace` the outcomes say what Rancher will do: `rancher deletes`,
+  `rancher keeps`, `being deleted` (the namespace already has a deletion
+  timestamp or the Terminating phase) and `unknown` (you cannot get the
   namespace, which hides its `field.cattle.io/creatorId` annotation). The CLI
-  deletes namespaces only when you pass `--delete-namespaces`. If the namespaces
-  cannot be read, the dry-run warns and the delete goes on. When a namespace is
-  kept, the dry-run sends one `SelfSubjectAccessReview` to the project's cluster
-  (verb `get`, resource `namespaces`, no name); if the cluster denies it, you
-  can get namespaces only through your project, and a warning names the kept
-  namespaces you will not be able to get after the delete. A failed review
-  gives no warning. `--delete-namespaces` also deletes the project's namespaces:
-  one at a time, in name order, each with the resourceVersion it was read with.
-  It then waits until every namespace it deleted, and every namespace that was
-  already being deleted, is gone, deletes the project, and waits until the
-  project and its backing namespace are gone, all within one `--timeout`. Each
-  namespace the command will delete gets a server-side dry-run delete first; the
-  namespaces left alone, described next, get none. The command is refused before
-  anything is deleted if the server refuses a dry-run delete, if you cannot get
-  one of the namespaces it will delete, or if reading the project's namespaces
-  fails. Namespaces already being deleted are listed and left alone. Kubernetes
-  never deletes `default`, `kube-system` and `kube-public` on any cluster, and
-  Rancher never deletes `local` and `fleet-local` on the local cluster: they are
-  listed as `not deleted` with that reason and skipped. With
-  `--delete-namespaces` the outcomes are `will be deleted` (dry-run), `deletion
+  deletes a namespace only when you list it with `--delete-namespace`. If the
+  namespaces cannot be read, the dry-run warns and the delete goes on. When a
+  namespace is kept, the dry-run sends one `SelfSubjectAccessReview` to the
+  project's cluster (verb `get`, resource `namespaces`, no name); if the cluster
+  denies it, you can get namespaces only through your project, and a warning
+  names the kept namespaces you will not be able to get after the delete. A
+  failed review gives no warning. `--delete-namespace <name>`, given once per
+  namespace, deletes the namespaces that you list, then the project. The list
+  has every namespace of the project that the command deletes. It may also have
+  namespaces of the project that are being deleted, and nothing else. The order
+  does not matter. The caller names what is deleted, because the namespaces of a
+  project can change between the preview and the apply. Each run, `--dry-run`
+  included, compares the list with the namespaces it reads. When they differ,
+  the command is refused with `CONFLICT` (exit 5, not retryable) before it sends
+  anything that changes the server. `data.error.details` has `notGiven` (the
+  namespaces the list lacks) and `givenNotDeleted` (each listed name with its
+  `reason`). Each is sorted and cut to 10 entries, and `notGivenTotal` and
+  `givenNotDeletedTotal` give the full counts. The `hint` is the `--dry-run`
+  with every namespace that the command deletes or waits for, in name order.
+  When the project has no such namespace, the hint is the plain `--dry-run`, the
+  one without `--delete-namespace`. The message says to delete the project
+  without `--delete-namespace`. A hint longer than 30000 characters is left out.
+  The message then gives the number of namespaces and the command that lists
+  them, `rancher delete project <id> --cluster <c> --dry-run -o json`. It also
+  says that you can delete the project without `--delete-namespace`, or delete
+  the namespaces one by one first. A name given twice is refused with
+  `VALIDATION` (exit 2). Each namespace the command will delete gets a
+  server-side dry-run delete first; the namespaces left alone, described next,
+  get none. The command is refused before anything is deleted if the server
+  refuses a dry-run delete or reading the project's namespaces fails. It is also
+  refused, whatever the list, when you cannot read a namespace of the project in
+  full. This does not apply to a namespace that is being deleted, or one that
+  Kubernetes or Rancher never deletes. Namespaces already being deleted are
+  listed and get no delete. Kubernetes never deletes `default`, `kube-system`
+  and `kube-public` on any cluster. Rancher never deletes `local` and
+  `fleet-local` on the local cluster. They are listed as `not deleted` with that
+  reason, and a list that has one of them is refused. The command deletes the
+  namespaces one at a time, in name order, each with the resourceVersion it was
+  read with. It then waits until every namespace it deleted, and every namespace
+  that was already being deleted, is gone. Before it deletes the project, with
+  or without the wait, it reads the project's namespaces again, as the first
+  read did. It stops, keeping the project, if it finds one that is not being
+  deleted. It does not stop for one that it deleted or waited for, or one that
+  Kubernetes or Rancher never deletes. When it stops, the error is `CONFLICT`.
+  `data.error.details.objects` lists each namespace that stopped it as `not
+  deleted` and the project as `not attempted`. The hint is the `--dry-run` with
+  the namespaces of the project then, or the plain `--dry-run` when you cannot
+  read one of them in full. A failed second read keeps its code, and its hint is
+  the plain `--dry-run`. Otherwise the command deletes the project and waits
+  until the project and its backing namespace are gone, all within one
+  `--timeout`. A window remains between the second read and the moment Rancher
+  removes the project. Rancher deletes a namespace that is added to the project
+  in that window when it has the `field.cattle.io/creatorId` annotation. For a
+  caller who reads the namespaces through the Steve API, the window starts
+  earlier, by the delay of the Steve cache. The CLI cannot close the window.
+  `delete project` without `--delete-namespace` is unchanged. With
+  `--delete-namespace` the outcomes are `will be deleted` (dry-run), `deletion
   started`, `deleted` (the command saw the object gone after its own delete),
   `already gone` (the namespace was gone when the delete was sent), `not
   deleted`, `being deleted` (a namespace that was already Terminating: the
   command does not delete it again and waits for it; the result still says
   `being deleted` after it is gone), `failed`, `unknown` (the delete was sent
   and the server did not say whether it applied it) and `not attempted`; the
-  project comes last in the list. If a namespace delete fails, the command stops and
-  does not delete the project: the error carries the failing call's code and
-  `data.error.details.objects` holds every item with its outcome. If the wait
-  for a namespace ends with an error (a timeout, an interrupt, `AUTH` or
-  `TLS_TRUST`), the command does not delete the project: it sends no project
-  delete, and the message says the project was kept and to run the same command
-  again. `data.error.details` has `committed`, `resourceKind` `project`,
-  `resourceName` and `recovery` (`rancher get project`) beside `objects`, which
-  lists the project as `not attempted`. When the project changes while its
-  namespaces are being deleted, the project delete is retried up to three times
-  with the new resourceVersion if only its used resource quota
+  project comes last in the list. If a namespace delete fails, the command stops
+  and does not delete the project. The error carries the failing call's code.
+  `data.error.details.objects` holds every item with its outcome. The hint is
+  the `--dry-run` with the namespaces that remain. If the wait for a namespace
+  ends with an error (a timeout, an interrupt, `AUTH` or `TLS_TRUST`), the
+  command sends no project delete. The message says the project was kept. The
+  hint is the `--dry-run` with the namespaces that are not known to be gone,
+  starting with the one whose wait failed. `AUTH` and `TLS_TRUST` are the
+  exception and keep their own hint. For `AUTH` it is `rancher auth login`. For
+  `TLS_TRUST` it is the read of the project, and the message says how to trust
+  the certificate. Their message ends with "; the project was kept; once that is
+  fixed, the plain --dry-run lists the namespaces that remain".
+  `data.error.details` has `committed`, `resourceKind` `project`, `resourceName`
+  and `recovery` (`rancher get project`) beside `objects`, which lists the
+  project as `not attempted`. When the project changes while its namespaces are
+  being deleted, the project delete is retried up to three times with the new
+  resourceVersion if only its used resource quota
   (`spec.resourceQuota.usedLimit`) and its status changed; any other change, or
   a fourth conflict, is `CONFLICT` and the project is not deleted. The wait for
   the namespaces can last up to `--timeout` after the dry-run preview read the
   project. The project can change in that time too. A change other than its used
-  resource quota and its status ends with `CONFLICT`: the project is not deleted
-  and its namespaces are deleted or being deleted. Run the same command again after any partial result: it reads the project's namespaces again, waits for the
-  ones already being deleted, and deletes the project only when they are gone.
+  resource quota and its status ends with `CONFLICT`. The project is not
+  deleted, and its namespaces are deleted or being deleted. The command in the
+  hint previews the delete of the project. With `--wait=false` the hint is the
+  `--dry-run` with the namespaces whose deletion started or that were being
+  deleted, when there are any.
   The result's `kind` stays `ProjectDelete`; its `data` has the fields
   `deleted`, `waited` and `objects`. The first line is `project/<id> deleted`
   when the command saw the project and its backing namespace deleted, else
@@ -2039,11 +2084,11 @@ result says `deletion started` with a note to log in again (or, if
 With the wait on, `delete project` also reads the project's backing namespace on
 the local cluster before the delete (`status.backingNamespace`, else the project
 id) and waits for it too when it can read it, with or without
-`--delete-namespaces`; when that read is refused (403) it does not wait for the
+`--delete-namespace`; when that read is refused (403) it does not wait for the
 namespace, warns, and `data.waited` is `false`. Any other server or network
 error on that read stops the command before it sends the delete, and fails a
 `--dry-run` the same way; nothing that changes the server is sent. With
-`--delete-namespaces` the command waits for the namespaces and then for the
+`--delete-namespace` the command waits for the namespaces and then for the
 project, as described under `delete project`; `--wait` and `--timeout` work as
 for every other delete, and `--wait=false` skips the wait and the read of the
 backing namespace.
@@ -5123,38 +5168,36 @@ unknown result is a token delete does not set it; the delete is
 `auth logout`, `auth delete-token` and `auth delete-profile` do not set it: a
 token whose delete has an unknown result is in `data.notRevoked` with reason
 `unknown`.
-`revoke` and `delete project --delete-namespaces`, which send a sequence of
-deletes, set it when the delete that stopped the sequence has an unknown
-result. `revoke`
-lists that binding in `details.failed` with `outcomeUnknown: true`, not in
-`details.deleted`, and the `hint` lists the bindings at the scope; read them
-before you run the same command again. `delete project --delete-namespaces`
-lists that namespace, or the project, as `unknown` in `details.objects` with
-the message of its delete, and the `hint` reads that namespace, or the
-project; after a namespace, the same command run again reads the project's
-current namespaces. The plain `delete project` returns the error of its
-delete, with the field and no `details.objects`. `create token` and `create
-kubeconfig` add to the message that the value of a token or kubeconfig the
-request created was never shown and cannot be read later, and the list that
-finds exactly that object: `get
-token` or `get kubeconfig` with `--selector` on the `cli.rancher.io/request-id`
-label the request sent, which is also their `hint`. `create oidc-client`,
-`oidc-client add-secret` and `oidc-client rotate-secret` add that a client
-secret may exist whose value was never shown, and how to rotate it (for
-`rotate-secret`, that the old value may have stopped working). `app install`, `app upgrade`, `app
-uninstall`, `extension install`, `extension upgrade`, `extension uninstall`,
-`node drain` and `node stop-drain` through Rancher's node action, and the cloud
-credential writes, which send a Rancher action or a request to Rancher's Norman
-API, set the field too, and word their message the same way as the other
-writes. For these a 500 is an unknown result, because Rancher responds 500 to
-an error it meets after it started the work. The exceptions are a 500 that
-refuses the pod Rancher runs Helm in (see "A refused Helm pod") and a 500 from
-the Harvester kubeconfig check, which wrote nothing. A 503 keeps the code the
-error codes table gives it. The field is
-never set on a dry run, which changes nothing, or on a request that was not
-sent, such as one whose connection was refused. A command stopped after such a
-request was sent ends with `INTERRUPTED` and keeps the field, the message and
-the `hint`.
+`revoke` and `delete project --delete-namespace`, which send a sequence of
+deletes, set it when the delete that stopped the sequence has an unknown result.
+`revoke` lists that binding in `details.failed` with `outcomeUnknown: true`, not
+in `details.deleted`, and the `hint` lists the bindings at the scope; read them
+before you run the same command again. `delete project --delete-namespace` lists
+that namespace, or the project, as `unknown` in `details.objects` with the
+message of its delete. The `hint` reads that namespace, or the project. After a
+namespace, read it, then list the namespaces that remain with the plain
+`--dry-run` and preview the delete for them. The plain `delete project` returns
+the error of its delete, with the field and no `details.objects`. `create token`
+and `create kubeconfig` add to the message that the value of a token or
+kubeconfig the request created was never shown and cannot be read later, and the
+list that finds exactly that object: `get token` or `get kubeconfig` with
+`--selector` on the `cli.rancher.io/request-id` label the request sent, which is
+also their `hint`. `create oidc-client`, `oidc-client add-secret` and
+`oidc-client rotate-secret` add that a client secret may exist whose value was
+never shown, and how to rotate it (for `rotate-secret`, that the old value may
+have stopped working). `app install`, `app upgrade`, `app uninstall`, `extension
+install`, `extension upgrade`, `extension uninstall`, `node drain` and `node
+stop-drain` through Rancher's node action, and the cloud credential writes,
+which send a Rancher action or a request to Rancher's Norman API, set the field
+too, and word their message the same way as the other writes. For these a 500 is
+an unknown result, because Rancher responds 500 to an error it meets after it
+started the work. The exceptions are a 500 that refuses the pod Rancher runs
+Helm in (see "A refused Helm pod") and a 500 from the Harvester kubeconfig
+check, which wrote nothing. A 503 keeps the code the error codes table gives it.
+The field is never set on a dry run, which changes nothing, or on a request that
+was not sent, such as one whose connection was refused. A command stopped after
+such a request was sent ends with `INTERRUPTED` and keeps the field, the message
+and the `hint`.
 
 `rancher create password-change-request` gives two of Rancher's responses to
 a PasswordChangeRequest a different error code, chosen by the text of the

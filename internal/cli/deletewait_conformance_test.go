@@ -304,7 +304,7 @@ func (c *dwClient) List(_ context.Context, gvr schema.GroupVersionResource, ns, 
 	if gvr.Resource == "namespaces" {
 		member := c.s.object(gvr, "", dwMember, c.s.uid)
 		c.s.mu.Lock()
-		if c.s.terminating {
+		if c.s.terminating || c.s.gone[dwMember] {
 			_ = unstructured.SetNestedField(member.Object, "Terminating", "status", "phase")
 		}
 		c.s.mu.Unlock()
@@ -460,7 +460,7 @@ type dwRow struct {
 	// runs, which differs from name for the row of a flag.
 	name    string
 	command string
-	// flagRun is the row of delete project with --delete-namespaces.
+	// flagRun is the row of delete project with --delete-namespace.
 	flagRun bool
 	k       kinds.Kind
 	e       entry
@@ -529,7 +529,7 @@ func dwRows(t *testing.T) []dwRow {
 		rows = append(rows, row)
 		if row.project() {
 			flagRow := row
-			flagRow.name += " --" + resources.FlagDeleteNamespaces
+			flagRow.name += " --" + resources.FlagDeleteNamespace
 			flagRow.flagRun = true
 			rows = append(rows, flagRow)
 		}
@@ -544,13 +544,14 @@ func (r dwRow) input(values map[string]string, bools map[string]bool) fieldCover
 	maps.Copy(v, values)
 	b := map[string]bool{}
 	maps.Copy(b, bools)
-	if r.flagRun {
-		b[resources.FlagDeleteNamespaces] = true
-	}
 	if len(b) == 0 {
 		b = nil
 	}
-	return fieldCoverageInput{args: []string{dwObject}, values: v, bools: b}
+	in := fieldCoverageInput{args: []string{dwObject}, values: v, bools: b}
+	if r.flagRun {
+		in.lists = map[string][]string{resources.FlagDeleteNamespace: {dwMember}}
+	}
+	return in
 }
 
 // dwRun is what one Plan and executor run gave.
@@ -966,14 +967,22 @@ func dwProjectRows(t *testing.T, r dwRow) {
 
 // dwProjectKept is the end of the message of a run that stopped because of a
 // namespace and did not delete the project.
-const dwProjectKept = "; the project was kept; run the same command again, which reads the project's current namespaces"
+const dwProjectKept = "; the project was kept; the command in the hint previews the delete of the namespaces that remain"
+
+// dwProjectKeptAfter is that end of the message when the wait ended with an
+// authentication or certificate error, which keep their own hint.
+const dwProjectKeptAfter = "; the project was kept; once that is fixed, the plain --dry-run lists the namespaces that remain"
+
+// dwProjectRemain is the hint of an error for a wait that ended with the
+// namespace not gone: the dry-run with that namespace.
+var dwProjectRemain = clierr.Rancher + " delete project '" + dwObject + "' --cluster '" + dwCluster + "' --delete-namespace '" + dwMember + "' --dry-run"
 
 // dwProjectRecovery is the get command the details of an error give as the
 // recovery when the project was not deleted.
 var dwProjectRecovery = clierr.Rancher + " get project '" + dwObject + "' --cluster '" + dwCluster + "'"
 
 // dwRequireNamespacesFirst asserts, for a successful run with
-// --delete-namespaces, that the namespace is read dwAfter+1 times after its
+// --delete-namespace, that the namespace is read dwAfter+1 times after its
 // delete, all before the project's delete, that every request goes to the
 // cluster that holds the object, and that the result lists the namespace and
 // the project as deleted.
@@ -1018,7 +1027,11 @@ func dwRequireNamespaceError(t *testing.T, s *dwServer, run dwRun, code string) 
 	require.True(t, ok, "a clierr error: %v", run.execErr)
 	assert.Equal(t, code, ce.Code)
 	assert.False(t, ce.Retryable)
-	assert.True(t, strings.HasSuffix(ce.Message, dwProjectKept), ce.Message)
+	kept := dwProjectKept
+	if code == clierr.CodeAuth || code == clierr.CodeTLSTrust {
+		kept = dwProjectKeptAfter
+	}
+	assert.True(t, strings.HasSuffix(ce.Message, kept), ce.Message)
 	details := dwDetails(t, ce)
 	assert.Equal(t, true, details["committed"])
 	assert.Equal(t, "project", details["resourceKind"])
@@ -1029,7 +1042,7 @@ func dwRequireNamespaceError(t *testing.T, s *dwServer, run dwRun, code string) 
 	return ce
 }
 
-// dwFlagRows asserts the rows only delete project --delete-namespaces has:
+// dwFlagRows asserts the rows only delete project --delete-namespace has:
 // if the wait for a namespace fails, the project is not deleted; a namespace
 // that was being deleted is waited for with no delete; a refused read of a
 // namespace is a warning; namespaces that are already gone or not deleted are
@@ -1070,7 +1083,7 @@ func dwFlagRows(t *testing.T, r dwRow, reg *runtime.Registry, gets map[string]en
 			run := r.run(t, s, nil, false, r.input(map[string]string{"timeout": "1s"}, nil))
 			ce := dwRequireNamespaceError(t, s, run, clierr.CodeGeneric)
 			assert.Equal(t, time.Second, run.elapsed)
-			assert.Equal(t, dwProjectRecovery, ce.Hint)
+			assert.Equal(t, dwProjectRemain, ce.Hint, "the hint is the dry-run with the namespace that is not gone")
 			require.ErrorContains(t, ce, "timed out after 1s waiting for namespace "+dwMember+" to be deleted; the deletion was requested")
 			recovery, _ := dwDetails(t, ce)["recovery"].(string)
 			dwRequireRecoveryReadsTheObject(t, r, gets, s, recovery)
@@ -1158,7 +1171,11 @@ func dwFlagRows(t *testing.T, r dwRow, reg *runtime.Registry, gets map[string]en
 			s := newDWServer()
 			s.extraMembers = []string{"default", "gone-ns"}
 			s.notFoundOnDelete["gone-ns"] = true
-			run := r.run(t, s, nil, false, r.input(nil, nil))
+			in := r.input(nil, nil)
+			if r.flagRun {
+				in.lists = map[string][]string{resources.FlagDeleteNamespace: {dwMember, "gone-ns"}}
+			}
+			run := r.run(t, s, nil, false, in)
 			run.requireSuccess(t, true, nil)
 			assert.Zero(t, s.count("get", "default", s.requests()))
 			assert.Zero(t, s.count("get", "gone-ns", s.requests()))

@@ -29,8 +29,9 @@ const (
 
 // engineDeleteRow is a function under internal/engine that sends a delete that
 // is not a dry run: file and function, what binds the delete to its object
-// (binding) and why, the test that asserts the binding of a label row, and the
-// reason the function does not wait for what it deletes (empty when it waits).
+// (binding) and why, the test that asserts the binding of a label row or of an
+// argument row that deletes several objects, and the reason the function does
+// not wait for what it deletes (empty when it waits).
 type engineDeleteRow struct {
 	file, function, binding, reason, test, noWait string
 }
@@ -45,8 +46,9 @@ var engineDeleteSends = []engineDeleteRow{
 		noWait: "the caller cannot get the object: every read of it would be refused, and the result says the command does not wait for it"},
 	{file: "internal/engine/resources/deleteproject.go", function: "deleteProjectCmd.deleteProject", binding: bindingArgument,
 		reason: "the project whose name the caller gave"},
-	{file: "internal/engine/resources/deleteproject.go", function: "deleteProjectCmd.execDeleteNamespaces", binding: bindingListedByTheServer,
-		reason: "the namespaces of the project whose name the caller gave, as the server lists them"},
+	{file: "internal/engine/resources/deleteproject.go", function: "deleteProjectCmd.execDeleteNamespaces", binding: bindingArgument,
+		reason: "the namespaces whose names the caller gave, each a namespace of the project when the run read it",
+		test:   "TestDeleteProjectDeletesOnlyTheNamespacesTheCallerListed"},
 	{file: "internal/engine/rbac/revoke.go", function: "revokeCmd.Plan", binding: bindingListedByTheServer,
 		reason: "the role bindings of the subject and the role that a list returned, each shown by name in the preview",
 		noWait: "revoke is not a delete command; it deletes role bindings"},
@@ -72,6 +74,17 @@ var deleteCallsWithoutWait = withReasonForNotWaiting(engineDeleteSends)
 var virtualHostDeleteRows = []string{
 	"internal/engine/k3k/virtualdelete.go execDeleteVirtual",
 	"internal/engine/k3k/virtualapply.go previewReplace",
+}
+
+// severalObjectArgumentRows are the functions of engineDeleteSends that delete
+// several objects whose names the caller gave. Rule 15 of BEHAVIOR.md makes
+// each an argument row with a test that asserts its binding. The list is
+// written by hand: the scan finds such a function when it sends its delete
+// inside a range statement, and a function that loops another way gets no
+// requirement until it is listed here. Each is a file and a function, as in
+// engineDeleteSends.
+var severalObjectArgumentRows = []string{
+	"internal/engine/resources/deleteproject.go deleteProjectCmd.execDeleteNamespaces",
 }
 
 // deletesWithoutALabel are the functions of engineDeleteSends whose binding is
@@ -130,6 +143,9 @@ type deleteSend struct {
 	// waitDeleted that follows the delete, binds its error result to a named
 	// variable and waits for the object the delete names.
 	waits bool
+	// inRange is true when the call sits inside a range statement of its
+	// innermost function: the function deletes more than one object.
+	inRange bool
 }
 
 // functionCalls are the calls of one innermost function: the function
@@ -138,6 +154,9 @@ type deleteSend struct {
 type functionCalls struct {
 	deletes []*ast.CallExpr
 	waits   []waitCall
+	// ranged says, for each of deletes, whether it is inside a range
+	// statement of this function.
+	ranged map[*ast.CallExpr]bool
 }
 
 // waitCall is a call of waitDeleted and whether its error result is bound to
@@ -168,10 +187,12 @@ type waitCall struct {
 // with six arguments in a non-test file under internal/engine: a call of another
 // arity, a call through a method value, a raw HTTP DELETE request and any
 // delete outside internal/engine are not seen (no DeleteCollection exists in
-// the repository). The behavior rows cover the delete commands the registry
-// builds and one row for delete project with --delete-namespaces, added by
-// hand: a new flag on another delete command that changes how it sends the
-// delete gets no row until someone adds one.
+// the repository). A three-clause for statement (the retry loop of
+// deleteProjectCmd.deleteProject is one) and a delete in a helper that a loop
+// calls are not seen as in a loop. The behavior rows cover the delete commands
+// the registry builds and one row for delete project with --delete-namespace,
+// added by hand: a new flag on another delete command that changes how it
+// sends the delete gets no row until someone adds one.
 func findDeleteSends(path string, src any) ([]deleteSend, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, src, 0)
@@ -217,6 +238,10 @@ func findDeleteSends(path string, src any) ([]deleteSend, error) {
 					return true
 				}
 				current.deletes = append(current.deletes, call)
+				if current.ranged == nil {
+					current.ranged = map[*ast.CallExpr]bool{}
+				}
+				current.ranged[call] = inRangeLoop(stack)
 			case *ast.Ident:
 				if fun.Name == "waitDeleted" {
 					current.waits = append(current.waits, waitCall{call: call, bound: errorBound(stack, call)})
@@ -226,11 +251,27 @@ func findDeleteSends(path string, src any) ([]deleteSend, error) {
 		})
 		for _, fn := range popped {
 			for _, del := range fn.deletes {
-				sends = append(sends, deleteSend{function: funcDeclName(fd), at: fset.Position(del.Pos()).String(), waits: waitsAfter(del, fn.waits)})
+				sends = append(sends, deleteSend{function: funcDeclName(fd), at: fset.Position(del.Pos()).String(), waits: waitsAfter(del, fn.waits), inRange: fn.ranged[del]})
 			}
 		}
 	}
 	return sends, nil
+}
+
+// inRangeLoop reports whether the call, the last node of stack, sits inside a
+// range statement before the innermost function declaration or function
+// literal that holds it: a call in a closure declared inside a range
+// statement is not in it.
+func inRangeLoop(stack []ast.Node) bool {
+	for i := len(stack) - 2; i >= 0; i-- {
+		switch stack[i].(type) {
+		case *ast.FuncDecl, *ast.FuncLit:
+			return false
+		case *ast.RangeStmt:
+			return true
+		}
+	}
+	return false
 }
 
 // errorBound reports whether the call, the last node of stack, is the only
@@ -517,12 +558,16 @@ func TestTheDeleteRuleFindsAWaitOnlyWhenItWaitsForTheDeletedObject(t *testing.T)
 // engineDeleteProblems returns one problem for each way that rows and the
 // sends that the scan found disagree: a send in a function that has no row, a
 // row whose function sends no delete, two rows for one function, a binding that
-// is none of the three, a row with an empty reason, and a label row whose test
-// is not declared. A function in labelRows ("file function") needs a row, and
-// the binding of that row is label. sends maps "file function" to the position
-// of a send in it; tests maps the name of each declared test function to its
-// files.
-func engineDeleteProblems(rows []engineDeleteRow, sends map[string]string, tests map[string][]string, labelRows []string) []string {
+// is none of the three, a row with an empty reason, a label row whose test is
+// not declared, and an argument row of a function that deletes several objects
+// whose test is not declared. A function in labelRows ("file function") needs
+// a row, and the binding of that row is label. A function in severalRows needs
+// a row, and the binding of that row is argument. A function in ranged, which
+// has a send in a range statement (one send in a range statement and one
+// outside it make the function ranged), or in severalRows has an argument row
+// that needs a declared test. sends maps "file function" to the position of a
+// send in it; tests maps the name of each declared test function to its files.
+func engineDeleteProblems(rows []engineDeleteRow, sends map[string]string, tests map[string][]string, labelRows []string, ranged map[string]bool, severalRows []string) []string {
 	var problems []string
 	rowed := map[string]bool{}
 	for _, r := range rows {
@@ -549,6 +594,18 @@ func engineDeleteProblems(rows []engineDeleteRow, sends map[string]string, tests
 		if slices.Contains(labelRows, id) && r.binding != bindingLabel {
 			problems = append(problems, fmt.Sprintf("%s: the row of a host delete of a virtual cluster has the binding %q, not %s", id, r.binding, bindingLabel))
 		}
+		several := slices.Contains(severalRows, id)
+		if several && r.binding != bindingArgument {
+			problems = append(problems, fmt.Sprintf("%s: the row of a delete of several named objects has the binding %q, not %s", id, r.binding, bindingArgument))
+		}
+		if r.binding == bindingArgument && (several || ranged[id]) && len(tests[r.test]) == 0 {
+			problems = append(problems, fmt.Sprintf("%s: the argument row of a delete of several named objects names the test %q, which is not declared", id, r.test))
+		}
+	}
+	for _, id := range severalRows {
+		if !rowed[id] {
+			problems = append(problems, id+": the table has no row for a delete of several named objects")
+		}
 	}
 	for _, id := range labelRows {
 		if !rowed[id] {
@@ -569,8 +626,11 @@ func engineDeleteProblems(rows []engineDeleteRow, sends map[string]string, tests
 // under internal/engine whose last argument (dryRun) is not the literal true
 // is in a function that has a row in engineDeleteSends, and that each row has
 // one of the three bindings, a reason, and for a label row the name of a test
-// that exists. It asserts that deletesWithoutALabel is the listedByTheServer
-// rows, and that the rows of virtualHostDeleteRows have the binding label. The
+// that exists. It asserts that an argument row of a function that deletes
+// several objects, one that sends its delete in a range statement or one in
+// severalObjectArgumentRows, names a test that exists. It asserts that
+// deletesWithoutALabel is the listedByTheServer rows, and that the rows of
+// virtualHostDeleteRows have the binding label. The
 // scan sees six-argument deletes under internal/engine only; updates,
 // a call of another arity, a call through a method value and a raw HTTP DELETE
 // are outside it, and token revokes outside internal/engine are checked by
@@ -582,6 +642,7 @@ func TestEveryDeleteUnderTheEngineSaysWhatBindsIt(t *testing.T) {
 	files, err := repositoryFiles()
 	require.NoError(t, err)
 	sends := map[string]string{}
+	ranged := map[string]bool{}
 	for _, path := range files {
 		if !strings.HasPrefix(path, "internal/engine/") || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			continue
@@ -590,11 +651,14 @@ func TestEveryDeleteUnderTheEngineSaysWhatBindsIt(t *testing.T) {
 		require.NoError(t, perr, path)
 		for _, send := range found {
 			sends[path+" "+send.function] = send.at
+			if send.inRange {
+				ranged[path+" "+send.function] = true
+			}
 		}
 	}
 	tests, err := surfaceDeclaredTests()
 	require.NoError(t, err)
-	assert.Empty(t, engineDeleteProblems(engineDeleteSends, sends, tests, virtualHostDeleteRows), "every delete under the engine is in a function with a row that says what binds it to its object")
+	assert.Empty(t, engineDeleteProblems(engineDeleteSends, sends, tests, virtualHostDeleteRows, ranged, severalObjectArgumentRows), "every delete under the engine is in a function with a row that says what binds it to its object")
 
 	var listed []struct{ file, function, reason string }
 	for _, r := range engineDeleteSends {
@@ -632,7 +696,7 @@ func TestTheDeleteBindingRuleFindsEachWayARowIsWrong(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			problems := engineDeleteProblems(tc.rows, tc.sends, tests, nil)
+			problems := engineDeleteProblems(tc.rows, tc.sends, tests, nil, nil, nil)
 			if tc.want == "" {
 				assert.Empty(t, problems)
 				return
@@ -655,7 +719,85 @@ func TestTheDeleteBindingRuleFindsEachWayARowIsWrong(t *testing.T) {
 			if tc.rows == nil {
 				sent = map[string]string{}
 			}
-			assert.Equal(t, []string{tc.want}, engineDeleteProblems(tc.rows, sent, tests, []string{"a.go f"}))
+			assert.Equal(t, []string{tc.want}, engineDeleteProblems(tc.rows, sent, tests, []string{"a.go f"}, nil, nil))
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		rows    []engineDeleteRow
+		sends   map[string]string
+		ranged  map[string]bool
+		several []string
+		want    string
+	}{
+		{"a row of a delete of several named objects that is not an argument row", []engineDeleteRow{{file: "a.go", function: "f", binding: bindingListedByTheServer, reason: "why"}}, sends, nil, []string{"a.go f"},
+			`a.go f: the row of a delete of several named objects has the binding "listedByTheServer", not argument`},
+		{"an argument row of a delete of several named objects without a declared test", []engineDeleteRow{{file: "a.go", function: "f", binding: bindingArgument, reason: "why"}}, sends, nil, []string{"a.go f"},
+			`a.go f: the argument row of a delete of several named objects names the test "", which is not declared`},
+		{"a delete of several named objects with no row", nil, map[string]string{}, nil, []string{"a.go f"},
+			"a.go f: the table has no row for a delete of several named objects"},
+		{"an argument row of a function that sends in a range statement without a declared test", []engineDeleteRow{{file: "a.go", function: "f", binding: bindingArgument, reason: "why", test: "TestMissing"}}, sends, map[string]bool{"a.go f": true}, nil,
+			`a.go f: the argument row of a delete of several named objects names the test "TestMissing", which is not declared`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{tc.want}, engineDeleteProblems(tc.rows, tc.sends, tests, nil, tc.ranged, tc.several))
+		})
+	}
+	severalRow := []engineDeleteRow{{file: "a.go", function: "f", binding: bindingArgument, reason: "why", test: "TestF"}}
+	assert.Empty(t, engineDeleteProblems(severalRow, sends, tests, nil, map[string]bool{"a.go f": true}, []string{"a.go f"}), "an argument row with a declared test")
+}
+
+// TestDeleteSendsInARangeLoopAreFound asserts findDeleteSends says whether a
+// delete sits inside a range statement of its own function: a delete in a range
+// statement does; one in a three-clause for statement, one in a closure
+// declared inside a range statement and called there, and one after the range
+// statement do not.
+func TestDeleteSendsInARangeLoopAreFound(t *testing.T) {
+	t.Parallel()
+	const head = "package p\n\nfunc f(ctx context.Context, c client, ns string, names []string) error {\n"
+	for _, tc := range []struct {
+		name string
+		body string
+		want []bool
+	}{
+		{"a delete in a range statement", head + `
+	for _, x := range names {
+		_ = c.Delete(ctx, gvr, ns, x, "1", false)
+	}
+	return nil
+}`, []bool{true}},
+		{"a delete in a three-clause for statement", head + `
+	for i := 0; i < 3; i++ {
+		_ = c.Delete(ctx, gvr, ns, names[i], "1", false)
+	}
+	return nil
+}`, []bool{false}},
+		{"a delete in a closure declared inside a range statement", head + `
+	for _, x := range names {
+		func() {
+			_ = c.Delete(ctx, gvr, ns, x, "1", false)
+		}()
+	}
+	return nil
+}`, []bool{false}},
+		{"a delete after a range statement", head + `
+	for _, x := range names {
+		_ = x
+	}
+	_ = c.Delete(ctx, gvr, ns, "n", "1", false)
+	return nil
+}`, []bool{false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sends, err := findDeleteSends("snippet.go", tc.body)
+			require.NoError(t, err)
+			var got []bool
+			for _, s := range sends {
+				got = append(got, s.inRange)
+			}
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }

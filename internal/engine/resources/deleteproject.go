@@ -1,9 +1,11 @@
 package resources
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,16 +14,25 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	kindscomplete "github.com/rancher/rancher-cli/internal/engine/kinds/complete"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/runtime/completion"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// FlagDeleteNamespaces is the `delete project` flag that also deletes the
-// project's namespaces.
-const FlagDeleteNamespaces = "delete-namespaces"
+// FlagDeleteNamespace is the delete project flag that takes the name of a
+// namespace of the project to delete with the project; it is given once per
+// namespace.
+const FlagDeleteNamespace = "delete-namespace"
+
+// namespaceHintLimit is the longest hint that lists namespace names, in
+// characters. The Windows command line holds 32767; the rest is room for the
+// path of the executable and the --config and --profile values that a printed
+// hint carries.
+const namespaceHintLimit = 30000
 
 const (
 	// creatorIDAnnotation marks a namespace Rancher deletes with its project;
@@ -35,10 +46,7 @@ const (
 	namespaceKind = "namespace"
 	projectKind   = "project"
 
-	reasonKubernetes = "Kubernetes never deletes it"
-	reasonLocal      = "Rancher never deletes it on the local cluster"
-
-	warningDeleteNamespaces = `deleting this project and its namespaces deletes everything in the namespaces marked "will be deleted"; namespaces marked "not deleted" are kept; the project's role bindings and project-scoped secrets are deleted`
+	warningDeleteNamespaces = `deleting this project and its namespaces deletes everything in the namespaces marked "will be deleted". Namespaces marked "not deleted" are kept. The project's role bindings and project-scoped secrets are deleted. Before the project delete the command reads the namespaces again and stops, keeping the project, if it finds one that is not being deleted. It does not stop for one that it deleted or waited for, or one that Kubernetes or Rancher never deletes.`
 )
 
 // DeleteProjectPartialFailure is the details payload of a `delete project`
@@ -89,8 +97,8 @@ type deleteProjectCmd struct {
 
 // NewDeleteProject builds `delete project <id> --cluster <c>`: the generic
 // delete plus a read of the project's namespaces. A plain run lists what
-// Rancher deletes and keeps; --delete-namespaces deletes the namespaces
-// itself, one at a time, before the project.
+// Rancher deletes and keeps; --delete-namespace deletes the namespaces that
+// it lists, one at a time, before the project.
 func NewDeleteProject(k kinds.Kind, clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
 	bare := k
 	bare.DeleteCascadeWarning = ""
@@ -100,9 +108,9 @@ func NewDeleteProject(k kinds.Kind, clients engine.ClusterClientFactory, roots e
 func (c *deleteProjectCmd) Describe() runtime.Descriptor {
 	d := c.inner.Describe()
 	d.Flags = append(d.Flags, runtime.ArgSpec{
-		Name: FlagDeleteNamespaces,
-		Type: "bool",
-		Desc: "also delete the project's namespaces and everything in them",
+		Name: FlagDeleteNamespace,
+		Type: "stringSlice",
+		Desc: "`name` of a namespace of the project to delete with everything in it; give it once per namespace",
 	})
 	return d
 }
@@ -117,7 +125,21 @@ type namespaceRead struct {
 	err      error
 }
 
+// LiveSource completes the --delete-namespace value.
+func (c *deleteProjectCmd) LiveSource() completion.Source {
+	return kindscomplete.DeleteProjectNamespaceSource()
+}
+
 func (c *deleteProjectCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, runtime.ExecuteFunc, error) {
+	listed := in.Strings(FlagDeleteNamespace)
+	seen := make(map[string]bool, len(listed))
+	for _, n := range listed {
+		if seen[n] {
+			return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("delete project: --delete-namespace %s is given twice", clierr.ShellQuote(n))).
+				WithHint(clierr.DirectoryFree("delete project --help"))
+		}
+		seen[n] = true
+	}
 	w, err := ParseDeleteWait(in)
 	if err != nil {
 		return safety.Effect{}, nil, err
@@ -137,8 +159,8 @@ func (c *deleteProjectCmd) Plan(ctx context.Context, in runtime.Input) (safety.E
 		return safety.Effect{}, nil, err
 	}
 	rd := c.readNamespaces(ctx, effectCluster, name)
-	if in.Bool(FlagDeleteNamespaces) {
-		return c.planDeleteNamespaces(ctx, eff, rd, local, project, newDeleteTarget(c.inner.k, ns, name, project, effectCluster), w)
+	if len(listed) > 0 {
+		return c.planDeleteNamespaces(ctx, eff, rd, local, project, newDeleteTarget(c.inner.k, ns, name, project, effectCluster), w, listed)
 	}
 	return c.planKeep(ctx, eff, innerExec, rd)
 }
@@ -181,7 +203,13 @@ func (c *deleteProjectCmd) readNamespaces(ctx context.Context, cluster, project 
 	if err != nil {
 		return namespaceRead{err: err}
 	}
-	items, viaSteve, err := steve.ProjectNamespaceObjects(ctx, downstream, steve.RootFactoryGetter(c.roots), cluster, project)
+	return readMembers(ctx, downstream, c.roots, cluster, project)
+}
+
+// readMembers reads the project's member namespaces through downstream, in
+// name order.
+func readMembers(ctx context.Context, downstream engine.ClusterClient, roots engine.RootClientFactory, cluster, project string) namespaceRead {
+	items, viaSteve, err := steve.ProjectNamespaceObjects(ctx, downstream, steve.RootFactoryGetter(roots), cluster, project)
 	if err != nil {
 		return namespaceRead{downstream: downstream, err: err}
 	}
@@ -220,7 +248,7 @@ func (c *deleteProjectCmd) planKeep(ctx context.Context, eff safety.Effect, inne
 		switch {
 		case rd.terminating(ns):
 			o.Outcome = safety.OutcomeBeingDeleted
-		case protectedReason(o.Name, eff.Cluster) != "":
+		case kinds.NeverDeletedReason(o.Name, eff.Cluster) != "":
 			// Kubernetes and Rancher refuse to delete these, whatever
 			// annotations they carry.
 			o.Outcome = safety.OutcomeRancherKeeps
@@ -321,25 +349,12 @@ func (c *deleteProjectCmd) cannotSeeOutsideProjects(ctx context.Context, downstr
 	return found && !allowed
 }
 
-// protectedReason is why nobody may delete the namespace, or "".
-func protectedReason(name, cluster string) string {
-	switch name {
-	case "default", "kube-system", "kube-public":
-		return reasonKubernetes
-	case "local", "fleet-local":
-		if cluster == engine.LocalCluster {
-			return reasonLocal
-		}
-	}
-	return ""
-}
-
 // readFailure is the refusal for a failed namespace read.
 func readFailure(err error, project, cluster string) error {
 	ce := clierr.From(err)
 	hint := deleteProjectHint(project, cluster)
 	return clierr.New(ce.Code, fmt.Sprintf(
-		"could not read the project's namespaces: %s; --delete-namespaces needs the full list before it deletes anything%s", ce.Message, deleteProjectHintNote(hint))).
+		"could not read the project's namespaces: %s; --delete-namespace needs the full list before it deletes anything%s", ce.Message, deleteProjectHintNote(hint))).
 		WithRetryable(ce.Retryable).
 		WithHintCommand(hint).
 		WithCause(err)
@@ -351,14 +366,14 @@ func deleteProjectHintNote(hint clierr.Command) string {
 	if !hint.OK() {
 		return ""
 	}
-	return "; the hint previews deleting the project without its namespaces: add --apply --yes after reading the preview"
+	return "; the command in the hint previews deleting the project without its namespaces: add --apply --yes after reading the preview"
 }
 
 func deleteProjectHint(project, cluster string) clierr.Command {
 	return clierr.NewCommand("delete project").Arg(project).FlagValue("--cluster", cluster).Flag("--dry-run")
 }
 
-// planDeleteNamespaces is the run with --delete-namespaces: every namespace
+// planDeleteNamespaces is the run with --delete-namespace: every namespace
 // of the project that the CLI may delete is dry-run deleted with its own
 // resourceVersion; the executor deletes them one at a time and the project
 // after them. When w turns the wait on, it first waits until every namespace
@@ -367,7 +382,7 @@ func deleteProjectHint(project, cluster string) clierr.Command {
 // namespace.
 // projectTarget names the project for the namespace waits: their errors name
 // it and give its get command.
-func (c *deleteProjectCmd) planDeleteNamespaces(ctx context.Context, eff safety.Effect, rd namespaceRead, local engine.ClusterClient, project *unstructured.Unstructured, projectTarget deleteTarget, w DeleteWait) (safety.Effect, runtime.ExecuteFunc, error) {
+func (c *deleteProjectCmd) planDeleteNamespaces(ctx context.Context, eff safety.Effect, rd namespaceRead, local engine.ClusterClient, project *unstructured.Unstructured, projectTarget deleteTarget, w DeleteWait, listed []string) (safety.Effect, runtime.ExecuteFunc, error) {
 	name, cluster := eff.DisplayName, eff.Cluster
 	if rd.err != nil {
 		return safety.Effect{}, nil, readFailure(rd.err, name, cluster)
@@ -380,7 +395,7 @@ func (c *deleteProjectCmd) planDeleteNamespaces(ctx context.Context, eff safety.
 		ns := &rd.members[i]
 		nsName := ns.GetName()
 		o := safety.Object{Kind: namespaceKind, Name: nsName}
-		switch reason := protectedReason(nsName, cluster); {
+		switch reason := kinds.NeverDeletedReason(nsName, cluster); {
 		case rd.terminating(ns):
 			o.Outcome = safety.OutcomeBeingDeleted
 			waits[nsName] = namespaceTarget(nsKind, ns, projectTarget)
@@ -389,7 +404,7 @@ func (c *deleteProjectCmd) planDeleteNamespaces(ctx context.Context, eff safety.
 		case rd.unknown(ns):
 			hint := deleteProjectHint(name, cluster)
 			return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf(
-				"cannot read namespace %s in full; --delete-namespaces needs to read each namespace it deletes in full%s", nsName, deleteProjectHintNote(hint))).
+				"cannot read namespace %s in full; --delete-namespace needs to read each namespace it deletes in full%s", nsName, deleteProjectHintNote(hint))).
 				WithHintCommand(hint)
 		default:
 			o.Outcome = safety.OutcomeWillBeDeleted
@@ -397,6 +412,9 @@ func (c *deleteProjectCmd) planDeleteNamespaces(ctx context.Context, eff safety.
 			waits[nsName] = namespaceTarget(nsKind, ns, projectTarget)
 		}
 		objs = append(objs, o)
+	}
+	if err := compareListed(listed, objs, name, cluster); err != nil {
+		return safety.Effect{}, nil, err
 	}
 	for i := range toDelete {
 		nsName := toDelete[i].GetName()
@@ -410,17 +428,25 @@ func (c *deleteProjectCmd) planDeleteNamespaces(ctx context.Context, eff safety.
 	objs = append(objs, safety.Object{Kind: projectKind, Name: name, Outcome: safety.OutcomeWillBeDeleted})
 	eff.Objects = objs
 	eff.Warnings = append(eff.Warnings, warningDeleteNamespaces)
+	handledUIDs := map[string]bool{}
+	for _, t := range waits {
+		if t.uid != "" {
+			handledUIDs[t.uid] = true
+		}
+	}
 	return eff, c.execDeleteNamespaces(eff, namespaceRun{
 		downstream: rd.downstream, local: local, ns: projectTarget.ns, project: project, toDelete: toDelete, waits: waits, w: w,
+		handledUIDs: handledUIDs,
 	}), nil
 }
 
-// namespaceRun is what the executor of a run with --delete-namespaces needs
+// namespaceRun is what the executor of a run with --delete-namespace needs
 // beyond the Effect: the client of the cluster the namespaces are on, the
 // client of the local cluster, the project as the Plan read it and its
 // metadata.namespace, the namespaces to delete, the wait for each namespace
 // of the project that the command deletes or that is already being deleted
-// (by namespace name), and how the run waits.
+// (by namespace name), how the run waits, and the uids of the namespaces in
+// waits.
 type namespaceRun struct {
 	downstream, local engine.ClusterClient
 	ns                string
@@ -428,6 +454,7 @@ type namespaceRun struct {
 	toDelete          []unstructured.Unstructured
 	waits             map[string]deleteTarget
 	w                 DeleteWait
+	handledUIDs       map[string]bool
 }
 
 // namespaceTarget is the wait for a namespace of the project that the command
@@ -475,8 +502,9 @@ func (r *runWaits) seen(cluster string, t deleteTarget) bool {
 // execDeleteNamespaces deletes the namespaces one at a time in name order,
 // each with the resourceVersion it was read with, then, with the wait on,
 // waits until each namespace it deleted and each namespace of the project
-// that was being deleted is gone, then deletes the project and waits for it
-// and its backing namespace. All the waits share one time limit. A failed
+// that was being deleted is gone, then reads the namespaces again, deletes the
+// project and waits for it and its backing namespace. All the waits share one
+// time limit. A failed
 // namespace delete or a wait for a namespace that ends with an error stops
 // the run and the project is not deleted; a wait that stops because the
 // server refused a read gives a warning and the run goes on.
@@ -517,7 +545,7 @@ func (c *deleteProjectCmd) execDeleteNamespaces(eff safety.Effect, run namespace
 			}
 		}
 		if failure != nil {
-			return runtime.Result{}, namespaceFailure(failure, objs, read)
+			return runtime.Result{}, namespaceFailure(failure, objs, read, eff.DisplayName, eff.Cluster)
 		}
 		end := deleteEnd{waited: run.w.mode == waitOn}
 		if run.w.mode == waitOn {
@@ -529,7 +557,7 @@ func (c *deleteProjectCmd) execDeleteNamespaces(eff safety.Effect, run namespace
 				rw.start()
 				nsEnd, err := waitDeleted(ctx, run.downstream, []deleteTarget{run.waits[o.Name]}, rw.deadline, run.w.timeoutText)
 				if err != nil {
-					return runtime.Result{}, namespaceWaitFailure(err, objs)
+					return runtime.Result{}, namespaceWaitFailure(err, objs, i, eff.DisplayName, eff.Cluster)
 				}
 				rw.mark(eff.Cluster, run.waits[o.Name])
 				if nsEnd.waited && o.Outcome == safety.OutcomeDeletionStarted {
@@ -539,7 +567,10 @@ func (c *deleteProjectCmd) execDeleteNamespaces(eff safety.Effect, run namespace
 				end.warnings = append(end.warnings, nsEnd.warnings...)
 			}
 		}
-		projectEnd, err := c.deleteProject(ctx, run.local, eff, run.ns, run.project, &objs[len(objs)-1], run.w, rw)
+		if err := c.readNamespacesAgain(ctx, eff, run, objs); err != nil {
+			return runtime.Result{}, err
+		}
+		projectEnd, err := c.deleteProject(ctx, run.local, eff, run.ns, run.project, &objs[len(objs)-1], run.w, rw, changedText(eff, objs, run.w))
 		if err != nil {
 			return runtime.Result{}, afterProjectDelete(err, objs)
 		}
@@ -555,13 +586,32 @@ func (c *deleteProjectCmd) execDeleteNamespaces(eff safety.Effect, run namespace
 	}
 }
 
-// namespaceWaitFailure is the error for a wait for a namespace that ended
-// with an error: the wait's error and code; its details name the project that
-// was not deleted and list the outcome of every object.
-func namespaceWaitFailure(err error, objs []safety.Object) error {
+// namespaceWaitKeptHintClause ends the message of a namespace wait that ended
+// with AUTH or TLS_TRUST: those errors keep their own hint, which does not list
+// the namespaces that remain, so the message says how to list them.
+const namespaceWaitKeptHintClause = "; the project was kept; once that is fixed, the plain --dry-run lists the namespaces that remain"
+
+// namespaceWaitFailure is the error for the wait for the namespace at index
+// failedAt of objs that ended with an error: the wait's error and code; its
+// details are the project that was not deleted and the outcome of every
+// object. Its hint is the dry-run with the namespaces from that one on that
+// are not known to be gone, except for AUTH and TLS_TRUST, which keep their
+// own hint.
+func namespaceWaitFailure(err error, objs []safety.Object, failedAt int, project, cluster string) error {
 	ce := clierr.From(err)
 	objs[len(objs)-1].Outcome = safety.OutcomeNotAttempted
-	return withCommittedObjects(ce.WithMessage(ce.Message+"; the project was kept; run the same command again, which reads the project's current namespaces"), objs)
+	var remain []string
+	for _, o := range objs[failedAt:] {
+		if o.Kind == namespaceKind && (o.Outcome == safety.OutcomeDeletionStarted || o.Outcome == safety.OutcomeBeingDeleted) {
+			remain = append(remain, o.Name)
+		}
+	}
+	if ce.Code == clierr.CodeAuth || ce.Code == clierr.CodeTLSTrust {
+		return withCommittedObjects(ce.WithMessage(ce.Message+namespaceWaitKeptHintClause), objs)
+	}
+	text, hint, hinted := namedHint(ce.Message, "; the project was kept; the command in the hint previews the delete of the namespaces that remain", project, cluster, remain)
+	out := ce.WithMessage(text).WithHint("")
+	return withCommittedObjects(withNamedHint(out, hint, hinted), objs)
 }
 
 // afterProjectDelete attaches every object's outcome to an error of the
@@ -592,7 +642,7 @@ func failedOutcome(ce *clierr.Error) string {
 // it failed: the error is GENERIC with OutcomeUnknown set, the message says
 // the namespace may be deleted and ends with read, the get of that namespace,
 // which is also the hint.
-func namespaceFailure(failure error, objs []safety.Object, read clierr.Command) error {
+func namespaceFailure(failure error, objs []safety.Object, read clierr.Command, project, cluster string) error {
 	ce := clierr.From(failure)
 	var started, notAttempted int
 	var failed string
@@ -609,7 +659,7 @@ func namespaceFailure(failure error, objs []safety.Object, read clierr.Command) 
 	}
 	if ce.OutcomeUnknown {
 		out := clierr.New(clierr.CodeGeneric, clierr.Text(fmt.Sprintf(
-			"delete project stopped: deletion started for %d namespaces, %d not attempted, and whether the server deleted namespace %s is unknown; the project was kept; before you run the same command again, which reads the project's current namespaces, read the namespace",
+			"delete project stopped: deletion started for %d namespaces, %d not attempted, and whether the server deleted namespace %s is unknown; the project was kept; once you know, list the namespaces that remain with the plain --dry-run, then preview the delete for them; to find out, read the namespace",
 			started, notAttempted, failed), clierr.Lead(" with: "), read)).
 			WithHintCommand(read).
 			WithCause(failure).
@@ -617,10 +667,16 @@ func namespaceFailure(failure error, objs []safety.Object, read clierr.Command) 
 		out.OutcomeUnknown = true
 		return out
 	}
-	return clierr.New(ce.Code, fmt.Sprintf(
-		"delete project partially applied: deletion started for %d namespaces, failed on %s, %d not attempted; the project was kept; run the same command again, which reads the project's current namespaces",
-		started, failed, notAttempted)).
-		WithRetryable(ce.Retryable).
+	var remain []string
+	for _, o := range objs {
+		if o.Kind == namespaceKind && (o.Outcome == safety.OutcomeNotAttempted || o.Name == failed) {
+			remain = append(remain, o.Name)
+		}
+	}
+	text, hint, hinted := namedHint(fmt.Sprintf(
+		"delete project partially applied: deletion started for %d namespaces, failed on %s, %d not attempted; the project was kept",
+		started, failed, notAttempted), "; the command in the hint previews the delete of the namespaces that remain; the delete also waits for the namespaces that are being deleted", project, cluster, remain)
+	return withNamedHint(clierr.New(ce.Code, text).WithRetryable(ce.Retryable), hint, hinted).
 		WithDetails(DeleteProjectPartialFailure{Objects: objs})
 }
 
@@ -641,7 +697,7 @@ func withProjectOutcome(err error, objs []safety.Object) error {
 // partial state. ns is the project's metadata.namespace, which is its cluster
 // id; the wait reads the project there. item is the project's item in the
 // result objects.
-func (c *deleteProjectCmd) deleteProject(ctx context.Context, local engine.ClusterClient, eff safety.Effect, ns string, read *unstructured.Unstructured, item *safety.Object, w DeleteWait, rw *runWaits) (deleteEnd, error) {
+func (c *deleteProjectCmd) deleteProject(ctx context.Context, local engine.ClusterClient, eff safety.Effect, ns string, read *unstructured.Unstructured, item *safety.Object, w DeleteWait, rw *runWaits, changed projectChangedText) (deleteEnd, error) {
 	name, cluster, rv := eff.DisplayName, eff.Cluster, eff.ResourceVersion
 	for attempt := 0; ; attempt++ {
 		err := local.Delete(ctx, c.k.GVR, cluster, name, rv, false)
@@ -675,14 +731,14 @@ func (c *deleteProjectCmd) deleteProject(ctx context.Context, local engine.Clust
 			return deleteEnd{}, c.projectFailed(item, err)
 		}
 		if attempt == projectRetries {
-			return deleteEnd{}, c.projectChanged(item, err)
+			return deleteEnd{}, c.projectChanged(item, err, changed)
 		}
 		current, gerr := local.Get(ctx, c.k.GVR, cluster, name)
 		if gerr != nil {
 			return deleteEnd{}, c.projectFailed(item, gerr)
 		}
 		if projectSpecChanged(read, current) {
-			return deleteEnd{}, c.projectChanged(item, err)
+			return deleteEnd{}, c.projectChanged(item, err, changed)
 		}
 		rv = current.GetResourceVersion()
 	}
@@ -694,12 +750,51 @@ func (c *deleteProjectCmd) projectFailed(item *safety.Object, err error) error {
 	return ce
 }
 
-func (c *deleteProjectCmd) projectChanged(item *safety.Object, err error) error {
+// projectChangedText is the message and the hint of the error for a project
+// that changed after the run read it; the run builds it before the project
+// delete.
+type projectChangedText struct {
+	message string
+	hint    clierr.Command
+}
+
+// changedText is the text of the error for a project that changed. With the
+// wait on, every namespace is gone and the hint is the plain dry-run. With
+// --wait=false it is the dry-run with the namespaces whose deletion started or
+// that were being deleted, unless there are none or the command with them is
+// too long.
+func changedText(eff safety.Effect, objs []safety.Object, w DeleteWait) projectChangedText {
+	project, cluster := eff.DisplayName, eff.Cluster
+	plain := projectChangedText{
+		message: fmt.Sprintf("project %s changed after it was read; its namespaces were deleted or are being deleted; the project was kept; the command in the hint previews the delete of the project", project),
+		hint:    deleteProjectHint(project, cluster),
+	}
+	if w.mode == waitOn {
+		return plain
+	}
+	var names []string
+	for _, o := range objs {
+		if o.Kind == namespaceKind && (o.Outcome == safety.OutcomeDeletionStarted || o.Outcome == safety.OutcomeBeingDeleted) {
+			names = append(names, o.Name)
+		}
+	}
+	if len(names) == 0 {
+		return plain
+	}
+	cmd, fits := namedPreview(project, cluster, names)
+	if !fits {
+		return plain
+	}
+	return projectChangedText{
+		message: fmt.Sprintf("project %s changed after it was read; the deletion of its namespaces started; the project was kept; the command in the hint previews the delete with the namespaces that are being deleted", project),
+		hint:    cmd,
+	}
+}
+
+func (c *deleteProjectCmd) projectChanged(item *safety.Object, err error, changed projectChangedText) error {
 	ce := clierr.From(err)
 	item.Outcome, item.Code, item.Message = safety.OutcomeFailed, ce.Code, ce.Message
-	return clierr.New(clierr.CodeConflict, fmt.Sprintf(
-		"project %s changed after it was read; its namespaces were deleted or are being deleted and the project was kept; run the same command again",
-		item.Name)).WithCause(err)
+	return clierr.New(clierr.CodeConflict, changed.message).WithHintCommand(changed.hint).WithCause(err)
 }
 
 // projectSpecChanged reports whether the project differs from the one the
@@ -719,3 +814,221 @@ func projectSpecChanged(before, after *unstructured.Unstructured) bool {
 }
 
 var _ runtime.MutatingCommand = (*deleteProjectCmd)(nil)
+
+// DeleteNamespacesDifference is the details payload of a delete project run
+// whose --delete-namespace list differs from the namespaces it deletes: the
+// namespaces the list lacks and the listed names it does not delete, each
+// sorted and cut to clierr.CandidateLimit, with the totals.
+type DeleteNamespacesDifference struct {
+	NotGiven             []string          `json:"notGiven"`
+	NotGivenTotal        int               `json:"notGivenTotal"`
+	GivenNotDeleted      []GivenNotDeleted `json:"givenNotDeleted"`
+	GivenNotDeletedTotal int               `json:"givenNotDeletedTotal"`
+}
+
+// GivenNotDeleted is a listed name that the run does not delete, and why.
+type GivenNotDeleted struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// TextDetails lists the missing names, then each listed name that the run
+// does not delete with its reason, five of each at most.
+func (d DeleteNamespacesDifference) TextDetails() []clierr.DetailLine {
+	var lines []clierr.DetailLine
+	if len(d.NotGiven) > 0 {
+		parts := []clierr.DetailPart{clierr.LabelPart("missing")}
+		for i, n := range d.NotGiven[:min(len(d.NotGiven), 5)] {
+			sep := ", "
+			if i == 0 {
+				sep = ": "
+			}
+			parts = append(parts, clierr.ValuePart(sep, n))
+		}
+		if d.NotGivenTotal > 5 {
+			parts = append(parts, clierr.LabelPart(fmt.Sprintf(" and %d more", d.NotGivenTotal-5)))
+		}
+		lines = append(lines, clierr.Line(parts...))
+	}
+	for _, g := range d.GivenNotDeleted[:min(len(d.GivenNotDeleted), 5)] {
+		lines = append(lines, clierr.Line(clierr.ValuePart("given, not deleted: ", g.Name), clierr.ValuePart(" (", g.Reason), clierr.LabelPart(")")))
+	}
+	if d.GivenNotDeletedTotal > 5 {
+		lines = append(lines, clierr.Line(clierr.LabelPart(fmt.Sprintf("given, not deleted: %d more", d.GivenNotDeletedTotal-5))))
+	}
+	return lines
+}
+
+// reasonNotAMember is why the run does not delete a listed name that is not a
+// namespace of the project.
+const reasonNotAMember = "not a namespace of the project (a mistyped name, or a namespace that is gone or in another project)"
+
+// compareListed refuses a list that differs from the namespaces that objs
+// deletes: a namespace that the run deletes and that the list lacks, or a
+// listed name that the run neither deletes nor waits for.
+func compareListed(listed []string, objs []safety.Object, project, cluster string) error {
+	listedSet := make(map[string]bool, len(listed))
+	for _, n := range listed {
+		listedSet[n] = true
+	}
+	covered := map[string]bool{}
+	reasons := map[string]string{}
+	var notGiven, hintNames []string
+	for _, o := range objs {
+		switch o.Outcome {
+		case safety.OutcomeWillBeDeleted:
+			covered[o.Name] = true
+			hintNames = append(hintNames, o.Name)
+			if !listedSet[o.Name] {
+				notGiven = append(notGiven, o.Name)
+			}
+		case safety.OutcomeBeingDeleted:
+			covered[o.Name] = true
+			hintNames = append(hintNames, o.Name)
+		case safety.OutcomeNotDeleted:
+			reasons[o.Name] = o.Message
+		}
+	}
+	var given []GivenNotDeleted
+	for _, n := range slices.Sorted(maps.Keys(listedSet)) {
+		if covered[n] {
+			continue
+		}
+		given = append(given, GivenNotDeleted{Name: n, Reason: cmp.Or(reasons[n], reasonNotAMember)})
+	}
+	if len(notGiven) == 0 && len(given) == 0 {
+		return nil
+	}
+	details := DeleteNamespacesDifference{
+		NotGiven: []string{}, NotGivenTotal: len(notGiven), GivenNotDeleted: []GivenNotDeleted{}, GivenNotDeletedTotal: len(given),
+	}
+	details.NotGiven = append(details.NotGiven, notGiven[:min(len(notGiven), clierr.CandidateLimit)]...)
+	details.GivenNotDeleted = append(details.GivenNotDeleted, given[:min(len(given), clierr.CandidateLimit)]...)
+	text, hint, hinted := namedHint(fmt.Sprintf(
+		"the --delete-namespace names differ from the namespaces that this command deletes: %d missing from the list, %d in the list that it does not delete; a name may be mistyped, or the project's namespaces changed; nothing was deleted",
+		len(notGiven), len(given)), "; the command in the hint previews the delete with the project's namespaces now", project, cluster, hintNames)
+	return withNamedHint(clierr.New(clierr.CodeConflict, text), hint, hinted).WithDetails(details)
+}
+
+// namedPreview is the dry-run of the delete with each of names as a
+// --delete-namespace value, in the order given, or the plain dry-run when
+// names is empty. fits is false when a name cannot be written in the command
+// or the command is longer than namespaceHintLimit.
+func namedPreview(project, cluster string, names []string) (cmd clierr.Command, fits bool) {
+	cmd = clierr.NewCommand("delete project").Arg(project).FlagValue("--cluster", cluster)
+	for _, n := range names {
+		cmd = cmd.FlagValue("--delete-namespace", n)
+	}
+	full := cmd.Flag("--dry-run")
+	return full, full.OK() && len(full.String()) <= namespaceHintLimit
+}
+
+// namedHint is the message and the hint of a refusal that lists namespace
+// names. The message ends with clause and the hint is the dry-run with names.
+// With no names the message says so and the hint is the plain dry-run. When
+// the hint cannot hold the names the message says how to read them and
+// hinted is false. The caller builds the error and keeps its own code.
+func namedHint(message, clause, project, cluster string, names []string) (text string, hint clierr.Command, hinted bool) {
+	if len(names) == 0 {
+		return message + "; the project has no namespace that this command deletes or waits for; delete it without --delete-namespace, as the command in the hint previews",
+			deleteProjectHint(project, cluster), true
+	}
+	cmd, fits := namedPreview(project, cluster, names)
+	if !fits {
+		read := deleteProjectHint(project, cluster).FlagText(" -o json")
+		return clierr.Text(fmt.Sprintf(
+			"%s; this message has no hint because the command for the %d namespaces would be too long; delete the project without --delete-namespace, or delete the namespaces one by one first; list them", message, len(names)),
+			clierr.Lead(" with: "), read), clierr.Command{}, false
+	}
+	return message + clause, cmd, true
+}
+
+// withNamedHint sets the hint of e from the result of namedHint.
+func withNamedHint(e *clierr.Error, hint clierr.Command, hinted bool) *clierr.Error {
+	if !hinted {
+		return e
+	}
+	return e.WithHintCommand(hint)
+}
+
+// readNamespacesAgain reads the project's namespaces again before the project
+// delete, as the first read did. A namespace whose uid is one that the run
+// deleted or waited for is skipped, whatever its state. So is one that is being
+// deleted, since it is deleted whatever the project delete does, and one that
+// Kubernetes or Rancher never deletes. Any other namespace stops the run, one
+// that the caller cannot read in full included, whether it has a listed name or
+// not.
+func (c *deleteProjectCmd) readNamespacesAgain(ctx context.Context, eff safety.Effect, run namespaceRun, objs []safety.Object) error {
+	rd := readMembers(ctx, run.downstream, c.roots, eff.Cluster, eff.DisplayName)
+	if rd.err != nil {
+		return secondReadFailure(rd.err, objs, eff.DisplayName, eff.Cluster)
+	}
+	var found, hintNames []string
+	var unknownName string
+	for i := range rd.members {
+		ns := &rd.members[i]
+		name := ns.GetName()
+		protected := kinds.NeverDeletedReason(name, eff.Cluster) != ""
+		switch {
+		case rd.terminating(ns):
+			hintNames = append(hintNames, name)
+		case protected:
+		case rd.unknown(ns):
+			if unknownName == "" {
+				unknownName = name
+			}
+		default:
+			hintNames = append(hintNames, name)
+		}
+		switch {
+		case run.handledUIDs[string(ns.GetUID())], rd.terminating(ns), protected:
+		default:
+			found = append(found, name)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return namespacesFound(found, objs, hintNames, unknownName, eff.DisplayName, eff.Cluster)
+}
+
+// namespacesFound is the stop of a run whose second read found namespaces
+// that it did not delete or wait for: each is an item of the details before
+// the project, which was not attempted. unknownName is the first namespace that
+// the caller cannot read in full, or empty.
+func namespacesFound(found []string, objs []safety.Object, hintNames []string, unknownName string, project, cluster string) error {
+	objs[len(objs)-1].Outcome = safety.OutcomeNotAttempted
+	items := make([]safety.Object, 0, len(found))
+	for _, n := range found {
+		items = append(items, safety.Object{Kind: namespaceKind, Name: n, Outcome: safety.OutcomeNotDeleted, Message: "in the project, and this command did not delete or wait for it"})
+	}
+	all := slices.Concat(objs[:len(objs)-1], items, objs[len(objs)-1:])
+	more := ""
+	if len(found) > 1 {
+		more = fmt.Sprintf(" (and %d more)", len(found)-1)
+	}
+	message := fmt.Sprintf(
+		"delete project stopped: namespace %s%s is in the project, and this command neither deleted nor waited for it; the project was kept",
+		found[0], more)
+	if unknownName != "" {
+		return clierr.New(clierr.CodeConflict, message+"; you cannot read namespace "+unknownName+" in full, and --delete-namespace needs to read each namespace in full; the command in the hint previews the delete of the project").
+			WithHintCommand(deleteProjectHint(project, cluster)).
+			WithDetails(DeleteProjectPartialFailure{Objects: all})
+	}
+	text, hint, hinted := namedHint(message, "; the command in the hint previews the delete with the project's namespaces now", project, cluster, hintNames)
+	return withNamedHint(clierr.New(clierr.CodeConflict, text), hint, hinted).
+		WithDetails(DeleteProjectPartialFailure{Objects: all})
+}
+
+// secondReadFailure is the stop of a run whose second read of the namespaces
+// failed: the read's code, the project not attempted.
+func secondReadFailure(err error, objs []safety.Object, project, cluster string) error {
+	ce := clierr.From(err)
+	objs[len(objs)-1].Outcome = safety.OutcomeNotAttempted
+	return clierr.New(ce.Code, fmt.Sprintf(
+		"could not read the project's namespaces again: %s; the project was kept; the command in the hint previews the delete of the project", ce.Message)).
+		WithRetryable(ce.Retryable).
+		WithHintCommand(deleteProjectHint(project, cluster)).
+		WithCause(err).
+		WithDetails(DeleteProjectPartialFailure{Objects: objs})
+}

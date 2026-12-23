@@ -20,17 +20,24 @@ import (
 
 var waitProjectRecovery = clierr.Rancher + " get project 'p-1' --cluster 'c-abc'"
 
+// waitDryRunPrefix starts the hint of a wait that ended with an error: the
+// dry-run of the delete with the namespaces not known to be gone.
+var waitDryRunPrefix = clierr.Rancher + " delete project 'p-1' --cluster 'c-abc'"
+
 const (
-	waitProjectKept = "; the project was kept; run the same command again, which reads the project's current namespaces"
+	waitProjectKept = "; the project was kept; the command in the hint previews the delete of the namespaces that remain"
+	// waitProjectKeptAfter ends the message of a wait that ended with AUTH or
+	// TLS_TRUST, which keep their own hint.
+	waitProjectKeptAfter = "; the project was kept; once that is fixed, the plain --dry-run lists the namespaces that remain"
 	// foreverGets is a number of GETs no test reaches: the object stays.
 	foreverGets = 1 << 30
 )
 
-// flagInput is the input of a run with --delete-namespaces and the given
-// flags; every flag it gives is set.
-func flagInput(values map[string]string, bools map[string]bool) input {
+// flagInput is the input of a run with one --delete-namespace value per name
+// of l and the given flags; every flag it gives is set.
+func flagInput(l []string, values map[string]string, bools map[string]bool) input {
 	in := input{args: []string{"p-1"}, s: map[string]string{"cluster": "c-abc"},
-		b: map[string]bool{FlagDeleteNamespaces: true}, isSet: map[string]bool{FlagDeleteNamespaces: true}}
+		b: map[string]bool{}, l: map[string][]string{FlagDeleteNamespace: l}, isSet: map[string]bool{FlagDeleteNamespace: true}}
 	for k, v := range values {
 		in.s[k], in.isSet[k] = v, true
 	}
@@ -109,7 +116,7 @@ func TestDeleteProjectWithNamespacesWaitsForEveryNamespaceBeforeTheProject(t *te
 		f.down.stays("/tools", 1)
 		f.local.objs["/c-abc-p-1"] = []*unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "c-abc-p-1"}}}}
 		f.local.stays("/c-abc-p-1", 1)
-		_, exec := f.mustPlan(t, true)
+		_, exec := f.mustPlan(t, f.memberNames()...)
 		f.local.stays("c-abc/p-1", 1)
 		f.local.lingerSeen = map[string]int{}
 		planned := len(f.log)
@@ -142,7 +149,7 @@ func TestDeleteProjectWithNamespacesWaitsForEveryNamespaceBeforeTheProject(t *te
 func TestDeleteProjectWithNamespacesWaitsForANamespaceThatIsBeingDeleted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newProjectFixture(t, member("apps", "1"), member("old", "4", terminating))
-		_, exec := f.mustPlan(t, true)
+		_, exec := f.mustPlan(t, f.memberNames()...)
 		f.down.stays("/old", 2)
 		planned := len(f.log)
 
@@ -162,30 +169,34 @@ func TestDeleteProjectWithNamespacesWaitsForANamespaceThatIsBeingDeleted(t *test
 // TestDeleteProjectWithNamespacesDoesNotDeleteTheProjectWhenANamespaceIsNotGoneWithinTheTimeLimit
 // asserts a namespace that is still there at the time limit, one the command
 // deleted and one that was being deleted, ends the run with an error that
-// says the project was kept, names the project in its committed details and
-// its get command as the hint, lists every object with the project not
-// attempted, and sends no delete of the project.
+// says the project was kept, names the project in its committed details,
+// has the dry-run with the namespaces not known to be gone as the hint, lists
+// every object with the project not attempted, and sends no delete of the
+// project.
 func TestDeleteProjectWithNamespacesDoesNotDeleteTheProjectWhenANamespaceIsNotGoneWithinTheTimeLimit(t *testing.T) {
 	for name, tc := range map[string]struct {
 		members []unstructured.Unstructured
 		stuck   string
+		hint    string
 		want    map[string]string
 	}{
 		"a namespace the command deleted": {
 			members: []unstructured.Unstructured{member("apps", "1"), member("tools", "2")},
 			stuck:   "apps",
+			hint:    waitDryRunPrefix + " --delete-namespace 'apps' --delete-namespace 'tools' --dry-run",
 			want:    map[string]string{"namespace/apps": "deletion started", "namespace/tools": "deletion started", "project/p-1": "not attempted"},
 		},
 		"a namespace that was being deleted": {
 			members: []unstructured.Unstructured{member("apps", "1"), member("old", "4", terminating)},
 			stuck:   "old",
+			hint:    waitDryRunPrefix + " --delete-namespace 'old' --dry-run",
 			want:    map[string]string{"namespace/apps": "deleted", "namespace/old": "being deleted", "project/p-1": "not attempted"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newProjectFixture(t, tc.members...)
-				_, exec := f.planInput(t, flagInput(map[string]string{"timeout": "7s"}, nil))
+				_, exec := f.planInput(t, flagInput(f.memberNames(), map[string]string{"timeout": "7s"}, nil))
 				f.down.stays("/"+tc.stuck, foreverGets)
 				planned := len(f.log)
 				start := time.Now()
@@ -196,7 +207,7 @@ func TestDeleteProjectWithNamespacesDoesNotDeleteTheProjectWhenANamespaceIsNotGo
 				require.True(t, ok)
 				assert.Equal(t, clierr.CodeGeneric, ce.Code)
 				assert.False(t, ce.Retryable)
-				assert.Equal(t, waitProjectRecovery, ce.Hint)
+				assert.Equal(t, tc.hint, ce.Hint)
 				assert.True(t, strings.HasPrefix(ce.Message, "timed out after 7s waiting for namespace "+tc.stuck+" to be deleted; the deletion was requested; last state: "), ce.Message)
 				assert.True(t, strings.HasSuffix(ce.Message, waitProjectKept), ce.Message)
 				details := detailsOf(t, err)
@@ -216,25 +227,30 @@ func TestDeleteProjectWithNamespacesDoesNotDeleteTheProjectWhenANamespaceIsNotGo
 
 // TestDeleteProjectWithNamespacesNamespaceWaitErrorsNameTheProject asserts an
 // interrupt, an authentication failure and a certificate failure during the
-// wait for a namespace keep their code and hint, end the run before the
-// project's delete and name the project in the committed details.
+// wait for a namespace keep their code, end the run before the project's
+// delete and name the project in the committed details. The interrupt has the
+// dry-run with the namespaces not known to be gone as the hint; the two
+// failures keep the hint that the wait gave them, and their message says what
+// to do after it.
 func TestDeleteProjectWithNamespacesNamespaceWaitErrorsNameTheProject(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err       error
 		code      string
-		hint      string
 		interrupt bool
+		// ownHint is the hint that the wait's error keeps; empty for the
+		// interrupt, which has the dry-run.
+		ownHint string
 	}{
-		"authentication failure": {err: clierr.New(clierr.CodeAuth, "the server rejected the credential (401)").WithHint(clierr.Rancher + " auth login"), code: clierr.CodeAuth, hint: clierr.Rancher + " auth login"},
-		"certificate failure":    {err: clierr.New(clierr.CodeTLSTrust, "the server's certificate is not trusted"), code: clierr.CodeTLSTrust, hint: waitProjectRecovery},
-		"interrupt":              {code: clierr.CodeGeneric, hint: waitProjectRecovery, interrupt: true},
+		"authentication failure": {err: clierr.New(clierr.CodeAuth, "the server rejected the credential (401)").WithHint(clierr.Rancher + " auth login"), code: clierr.CodeAuth, ownHint: clierr.Rancher + " auth login"},
+		"certificate failure":    {err: clierr.New(clierr.CodeTLSTrust, "the server's certificate is not trusted"), code: clierr.CodeTLSTrust, ownHint: waitProjectRecovery},
+		"interrupt":              {code: clierr.CodeGeneric, interrupt: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newProjectFixture(t, member("apps", "1"), member("tools", "2"))
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				_, exec := f.mustPlan(t, true)
+				_, exec := f.mustPlan(t, f.memberNames()...)
 				f.down.stays("/apps", 0)
 				if tc.interrupt {
 					f.down.stays("/tools", foreverGets)
@@ -253,8 +269,13 @@ func TestDeleteProjectWithNamespacesNamespaceWaitErrorsNameTheProject(t *testing
 				require.True(t, ok)
 				assert.Equal(t, tc.code, ce.Code)
 				assert.False(t, ce.Retryable)
-				assert.Equal(t, tc.hint, ce.Hint)
-				assert.True(t, strings.HasSuffix(ce.Message, waitProjectKept), ce.Message)
+				if tc.ownHint != "" {
+					assert.Equal(t, tc.ownHint, ce.Hint)
+					assert.True(t, strings.HasSuffix(ce.Message, waitProjectKeptAfter), ce.Message)
+				} else {
+					assert.Equal(t, waitDryRunPrefix+" --delete-namespace 'tools' --dry-run", ce.Hint)
+					assert.True(t, strings.HasSuffix(ce.Message, waitProjectKept), ce.Message)
+				}
 				details := detailsOf(t, err)
 				require.NotNil(t, details.CommittedContextDetails)
 				assert.Equal(t, "project", details.ResourceKind)
@@ -275,7 +296,7 @@ func TestDeleteProjectWithNamespacesNamespaceWaitErrorsNameTheProject(t *testing
 func TestDeleteProjectWithNamespacesRefusedNamespaceReadIsAWarning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newProjectFixture(t, member("apps", "1"), member("tools", "2"))
-		_, exec := f.mustPlan(t, true)
+		_, exec := f.mustPlan(t, f.memberNames()...)
 		f.down.getErr = map[string]error{"/apps": forbidden()}
 		planned := len(f.log)
 
@@ -306,7 +327,7 @@ func TestDeleteProjectWithNamespacesDoesNotReadNamespacesAlreadyGoneOrNotDeleted
 			}
 			return nil
 		}
-		_, exec := f.mustPlan(t, true)
+		_, exec := f.mustPlan(t, f.memberNames()...)
 		planned := len(f.log)
 		res, err := exec(t.Context())
 		require.NoError(t, err)
@@ -334,7 +355,7 @@ func TestDeleteProjectWithNamespacesProjectWaitErrorsKeepTheCommittedDetails(t *
 			synctest.Test(t, func(t *testing.T) {
 				f := newProjectFixture(t, member("apps", "1"))
 				f.local.objs["/c-abc-p-1"] = []*unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "c-abc-p-1"}}}}
-				_, exec := f.planInput(t, flagInput(map[string]string{"timeout": "3s"}, nil))
+				_, exec := f.planInput(t, flagInput(f.memberNames(), map[string]string{"timeout": "3s"}, nil))
 				f.local.stays(tc.stuck, foreverGets)
 
 				_, err := exec(t.Context())
@@ -373,7 +394,7 @@ func TestDeleteProjectWithNamespacesTimeLimitCoversEveryWait(t *testing.T) {
 			}
 			return nil
 		}
-		_, exec := f.planInput(t, flagInput(map[string]string{"timeout": "5s"}, nil))
+		_, exec := f.planInput(t, flagInput(f.memberNames(), map[string]string{"timeout": "5s"}, nil))
 		planned := len(f.log)
 
 		_, err := exec(t.Context())
@@ -386,7 +407,7 @@ func TestDeleteProjectWithNamespacesTimeLimitCoversEveryWait(t *testing.T) {
 }
 
 // TestDeleteProjectWithNamespacesTakesWaitAndTimeout asserts
-// --delete-namespaces takes --wait and --timeout like every other delete:
+// --delete-namespace takes --wait and --timeout like every other delete:
 // --wait and --timeout are accepted, --wait=false sends nothing after the
 // deletes, reads no backing namespace and says deletion started with no
 // warning, and --wait=false with --timeout is refused before any request.
@@ -394,7 +415,7 @@ func TestDeleteProjectWithNamespacesTakesWaitAndTimeout(t *testing.T) {
 	t.Run("--wait and --timeout", func(t *testing.T) {
 		t.Parallel()
 		f := newProjectFixture(t, member("apps", "1"))
-		_, exec := f.planInput(t, flagInput(map[string]string{"timeout": "1m"}, map[string]bool{"wait": true}))
+		_, exec := f.planInput(t, flagInput(f.memberNames(), map[string]string{"timeout": "1m"}, map[string]bool{"wait": true}))
 		res, err := exec(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, "project/p-1 deleted\n  namespaces:\n    deleted: apps\n", res.Text)
@@ -403,13 +424,13 @@ func TestDeleteProjectWithNamespacesTakesWaitAndTimeout(t *testing.T) {
 		t.Parallel()
 		f := newProjectFixture(t, member("apps", "1"))
 		f.local.objs["/c-abc-p-1"] = []*unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "c-abc-p-1"}}}}
-		_, exec := f.planInput(t, flagInput(nil, map[string]bool{"wait": false}))
+		_, exec := f.planInput(t, flagInput(f.memberNames(), nil, map[string]bool{"wait": false}))
 		assert.NotContains(t, f.log, "get /c-abc-p-1", "the backing namespace is not read")
 		planned := len(f.log)
 		res, err := exec(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, "project/p-1 deletion started\n  namespaces:\n    deletion started: apps\n", res.Text)
-		assert.Equal(t, []string{"delete apps rv=1", "delete c-abc/p-1 rv=5"}, f.log[planned:], "nothing is read after the project's delete")
+		assert.Equal(t, []string{"delete apps rv=1", "list namespaces", "delete c-abc/p-1 rv=5"}, f.log[planned:], "the namespaces are read again before the project's delete and nothing is read after it")
 		data, ok := res.Data.(map[string]any)
 		require.True(t, ok)
 		assert.Equal(t, false, data["waited"])
@@ -418,7 +439,7 @@ func TestDeleteProjectWithNamespacesTakesWaitAndTimeout(t *testing.T) {
 	t.Run("--wait=false --timeout", func(t *testing.T) {
 		t.Parallel()
 		f := newProjectFixture(t, member("apps", "1"))
-		_, _, err := f.cmd.Plan(t.Context(), flagInput(map[string]string{"timeout": "1m"}, map[string]bool{"wait": false}))
+		_, _, err := f.cmd.Plan(t.Context(), flagInput(f.memberNames(), map[string]string{"timeout": "1m"}, map[string]bool{"wait": false}))
 		require.ErrorContains(t, err, "--wait=false conflicts with --timeout; remove one")
 		assert.Equal(t, clierr.CodeValidation, clierr.From(err).Code)
 		assert.Empty(t, f.log, "no request")
@@ -426,14 +447,14 @@ func TestDeleteProjectWithNamespacesTakesWaitAndTimeout(t *testing.T) {
 }
 
 // TestDeleteProjectWithNamespacesWaitsForTheBackingNamespace asserts the run
-// with --delete-namespaces reads the project's backing namespace in the Plan,
+// with --delete-namespace reads the project's backing namespace in the Plan,
 // before any delete, as the run without it does, and waits for it after the
 // project's delete.
 func TestDeleteProjectWithNamespacesWaitsForTheBackingNamespace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newProjectFixture(t, member("apps", "1"))
 		f.local.objs["/c-abc-p-1"] = []*unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "c-abc-p-1"}}}}
-		_, exec := f.mustPlan(t, true)
+		_, exec := f.mustPlan(t, f.memberNames()...)
 		assert.Equal(t, []string{"get c-abc/p-1", "get /c-abc-p-1"}, f.log[:2], "the backing namespace is read in the Plan, before any delete")
 		f.local.stays("/c-abc-p-1", 1)
 		planned := len(f.log)
@@ -453,7 +474,7 @@ func TestDeleteProjectWithNamespacesBackingNamespaceRefusedIsAWarning(t *testing
 	t.Parallel()
 	f := newProjectFixture(t, member("apps", "1"))
 	f.local.getErr = map[string]error{"/c-abc-p-1": forbidden()}
-	_, exec := f.mustPlan(t, true)
+	_, exec := f.mustPlan(t, f.memberNames()...)
 	res, err := exec(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"you cannot get namespace c-abc-p-1 (the project's backing namespace on the local cluster); the command does not wait for it"}, res.Warnings)
@@ -471,13 +492,13 @@ func TestDeleteProjectWaitReadsTheProjectWhereItWasDeleted(t *testing.T) {
 	f := newProjectFixture(t, member("apps", "1"))
 	cmd, ok := f.cmd.(*deleteProjectCmd)
 	require.True(t, ok)
-	_, ns, name, _, effectCluster, err := cmd.inner.fetch(t.Context(), flagInput(nil, nil))
+	_, ns, name, _, effectCluster, err := cmd.inner.fetch(t.Context(), flagInput(nil, nil, nil))
 	require.NoError(t, err)
 	assert.Equal(t, "p-1", name)
 	assert.Equal(t, "c-abc", ns)
 	assert.Equal(t, effectCluster, ns, "the project's metadata.namespace is its cluster id")
 
-	eff, exec := f.mustPlan(t, true)
+	eff, exec := f.mustPlan(t, f.memberNames()...)
 	assert.Equal(t, ns, eff.Cluster)
 	planned := len(f.log)
 	_, err = exec(t.Context())
@@ -499,7 +520,7 @@ func TestDeleteProjectWithNamespacesSkipsAWaitThatRepeatsAnother(t *testing.T) {
 		}
 		client.objs["/c-abc-p-1"] = []*unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "c-abc-p-1"}}}}
 		cmd := NewDeleteProject(mustKind(t, "project"), projFactory{local: client, down: client}, &steveRoots{}).(runtime.MutatingCommand)
-		_, exec, err := cmd.Plan(t.Context(), input{args: []string{"p-1"}, s: map[string]string{"cluster": "local"}, b: map[string]bool{FlagDeleteNamespaces: true}})
+		_, exec, err := cmd.Plan(t.Context(), input{args: []string{"p-1"}, s: map[string]string{"cluster": "local"}, l: map[string][]string{FlagDeleteNamespace: {"c-abc-p-1"}}})
 		require.NoError(t, err)
 		client.stays("/c-abc-p-1", 1)
 		planned := len(log)

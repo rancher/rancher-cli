@@ -39,14 +39,15 @@ const (
 // reason, keyed by "<package directory> <type>". An entry whose type gains a
 // MapText, or that matches no type with TextDetails, fails.
 var textDetailsAllowed = map[string]string{
-	"internal/clierr PrimeRequiredDetails":         holdsNoCommand,
-	"internal/clierr CapabilityUnsupportedDetails": holdsNoCommand,
-	"internal/clierr ConfigVersionDetails":         holdsNoCommand,
-	"internal/skillinstall Report":                 holdsNoCommand,
-	"internal/token directWaitDetails":             holdsNoCommand,
-	"internal/client/tlstrust Details":             holdsNoCommand,
-	"internal/engine/observe BundleFailureDetails": holdsNoCommand,
-	"internal/commands/auth UserMismatchDetails":   holdsNoCommand,
+	"internal/clierr PrimeRequiredDetails":                 holdsNoCommand,
+	"internal/clierr CapabilityUnsupportedDetails":         holdsNoCommand,
+	"internal/clierr ConfigVersionDetails":                 holdsNoCommand,
+	"internal/skillinstall Report":                         holdsNoCommand,
+	"internal/token directWaitDetails":                     holdsNoCommand,
+	"internal/client/tlstrust Details":                     holdsNoCommand,
+	"internal/engine/observe BundleFailureDetails":         holdsNoCommand,
+	"internal/commands/auth UserMismatchDetails":           holdsNoCommand,
+	"internal/engine/resources DeleteNamespacesDifference": holdsNoCommand,
 }
 
 // textDetailsType is which of the methods the rule reads a type declares.

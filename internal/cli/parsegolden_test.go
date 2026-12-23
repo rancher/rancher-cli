@@ -937,6 +937,10 @@ func parseFiles(t *testing.T) []goldenFile {
 	}
 	add(getPod, sourceTwice, nil, []string{"-o", "json", "-o", "yaml", "get", "pod"})
 	add(createProject, sourceTwice, nil, append(slices.Clone(createProject), "--yes", "--yes=false"))
+	// A flag that takes a value takes the next word whatever it is: the run
+	// has the name --apply and no --apply.
+	deleteProject := []string{"delete", "project"}
+	add(deleteProject, sourceBaseline, nil, append(slices.Clone(deleteProject), "--delete-namespace", "--apply"))
 
 	sliceRows := func(path []string, cmd *Command) {
 		for _, f := range cmd.Flags {

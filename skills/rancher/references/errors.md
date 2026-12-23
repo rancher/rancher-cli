@@ -63,25 +63,27 @@
   delete of an object you cannot get says to ask a user who can get it. `create
   user` keeps the field on an error after the user was created. `revoke` and
   `delete project` set it when the delete that stopped them has an unknown
-  result: `revoke` lists that binding in `details.failed` with
-  `outcomeUnknown: true`, not in `details.deleted` (`details.objects` lists every
-  binding with its `role`, `""` for a binding that has none, and this one with
-  the outcome `unknown`), and its `hint` lists the bindings, and
-  `delete project --delete-namespaces` lists the object as
-  `unknown` in `details.objects`; read those objects, then run the same
-  command again for the objects that remain. After a lost response of `create
-  token` or `create kubeconfig`, the value of a token or kubeconfig the
-  request created was never shown and cannot be read later: the message names
-  the `get --selector` list, on the `cli.rancher.io/request-id` label the
-  request sent, that finds exactly that object; it is also the `hint`. After a
-  lost response of `create oidc-client`, `oidc-client add-secret` or
-  `oidc-client rotate-secret`, a client secret may exist whose value was never
-  shown: rotate it as the message says. `app install`, `app upgrade`, `app
-  uninstall`, `extension install`, `extension upgrade`, `extension uninstall`,
-  `node drain`, `node stop-drain` and the cloud credential writes set the field
-  too; for them a 500 is an unknown result, except a 500 that refuses the pod
-  Rancher runs Helm in (`app` and `extension`) and a 500 from the Harvester
-  kubeconfig check of a cloud credential, which wrote nothing.
+  result: `revoke` lists that binding in `details.failed` with `outcomeUnknown:
+  true`, not in `details.deleted` (`details.objects` lists every binding with
+  its `role`, `""` for a binding that has none, and this one with the outcome
+  `unknown`), and its `hint` lists the bindings. `delete project
+  --delete-namespace` lists the object as `unknown` in `details.objects`. Read
+  those objects. After a `revoke`, run the same command again for the bindings
+  that remain. After a `delete project`, list the namespaces that remain with
+  the plain `--dry-run` (the one without `--delete-namespace`), then preview the
+  delete for them. After a lost response of `create token` or `create
+  kubeconfig`, the value of a token or kubeconfig the request created was never
+  shown and cannot be read later: the message names the `get --selector` list,
+  on the `cli.rancher.io/request-id` label the request sent, that finds exactly
+  that object; it is also the `hint`. After a lost response of `create
+  oidc-client`, `oidc-client add-secret` or `oidc-client rotate-secret`, a
+  client secret may exist whose value was never shown: rotate it as the message
+  says. `app install`, `app upgrade`, `app uninstall`, `extension install`,
+  `extension upgrade`, `extension uninstall`, `node drain`, `node stop-drain`
+  and the cloud credential writes set the field too; for them a 500 is an
+  unknown result, except a 500 that refuses the pod Rancher runs Helm in (`app`
+  and `extension`) and a 500 from the Harvester kubeconfig check of a cloud
+  credential, which wrote nothing.
 
 - A temporary 403 from Kubernetes admission (the server could not check the
   request yet) is `GENERIC` and retryable. The message is the Status message,
