@@ -34,13 +34,13 @@ func TestTheNoTerminalErrorSaysToLogInWithoutATerminalAfterItsFacts(t *testing.T
 		err        error
 		code       string
 	}{
-		{"one auth config", "interactive login required for auth config local; this call has no terminal to answer it",
+		{"one auth config", "interactive login required for auth config local; this call has no terminal",
 			&needsTerminal{authConfig: "local"}, clierr.CodeAuth},
-		{"several auth configs, none that signs in without a terminal", "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it",
+		{"several auth configs, none that signs in without a terminal", "interactive login required for one of the auth configs local, openldap; this call has no terminal",
 			&providerChoiceNeedsTerminal{text: "choose", configs: []string{"local", "openldap"}}, clierr.CodeAuth},
 		{"several auth configs, with candidates", "this server has several auth configs and this call has no terminal to choose one",
 			&providerChoiceNeedsTerminal{text: "choose", configs: []string{"local", "corp-saml"},
-				noTerminal: []clierr.Candidate{{ID: "corp-saml", Name: "corp-saml"}}}, clierr.CodeAmbiguousSelection},
+				browserSignIn: []clierr.Candidate{{ID: "corp-saml", Name: "corp-saml"}}}, clierr.CodeAmbiguousSelection},
 	}
 	facts := []struct {
 		name  string

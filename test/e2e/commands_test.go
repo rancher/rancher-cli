@@ -992,7 +992,8 @@ func (p *scriptedPrompter) ReadLine(_ context.Context) (string, error) { return 
 
 func (p *scriptedPrompter) Notice(string) {}
 
-func (p *scriptedPrompter) CanPrompt() bool { return true }
+func (p *scriptedPrompter) CanPrompt() bool         { return true }
+func (p *scriptedPrompter) CanShowSignInPage() bool { return true }
 
 func (p *scriptedPrompter) NoInput() bool { return false }
 

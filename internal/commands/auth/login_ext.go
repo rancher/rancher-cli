@@ -30,8 +30,9 @@ import (
 //
 // idpClient dials the identity provider; production passes a client that
 // trusts only the operating system store, so caPEM never extends past the
-// Rancher origin.
-func resolveProviderLoginToken(ctx context.Context, server, caPEM string, idpClient *http.Client, in runtime.Input, p runtime.Prompter) (token.LoginCredential, error) {
+// Rancher origin. openPage opens a sign-in page in the browser; nil opens it
+// with the default opener of the system.
+func resolveProviderLoginToken(ctx context.Context, server, caPEM string, idpClient *http.Client, openPage func(pageURL string) error, in runtime.Input, p runtime.Prompter) (token.LoginCredential, error) {
 	serverURL, err := url.Parse(server)
 	if err != nil {
 		return token.LoginCredential{}, clierr.New(clierr.CodeValidation, "invalid Rancher server URL")
@@ -61,6 +62,7 @@ func resolveProviderLoginToken(ctx context.Context, server, caPEM string, idpCli
 		AuthFlow:     in.String("auth-flow"),
 		CAFlag:       "--cacert",
 		IdPClient:    idpClient,
+		OpenPage:     openPage,
 		ResponseType: "json",
 	}, ttlMs, p)
 	if err != nil {

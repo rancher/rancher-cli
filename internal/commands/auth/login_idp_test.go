@@ -52,7 +52,7 @@ func runProviderLogin(t *testing.T, srv *httptest.Server) (runtime.Descriptor, s
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "azureADProvider"}, Pos: []string{"prod"}}
 	var stderr bytes.Buffer
 	cmd := newPlainLoginCmd(dir, store)
-	_, err := cmd.Execute(t.Context(), in, ui.New(&stderr, strings.NewReader(""), false, false))
+	_, err := cmd.Execute(t.Context(), in, ui.New(&stderr, strings.NewReader(""), false, false).WithErrTerminal(true))
 	require.Error(t, err)
 	return cmd.Describe(), stderr.String(), err
 }

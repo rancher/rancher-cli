@@ -27,6 +27,65 @@ func TestCanPrompt(t *testing.T) {
 	assert.False(t, New(nil, nil, false, false).CanPrompt(), "no TTY disables")
 }
 
+// TestCanShowSignInPage asserts that a person can see the link to a sign-in
+// page when stdin or stderr is a terminal, or either is the pipe of a Cygwin
+// or MSYS terminal, and --no-input is not set; and that the pipe of such a
+// terminal never lets a prompt through.
+func TestCanShowSignInPage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		p         *Prompter
+		show, ask bool
+	}{
+		{"no terminal", New(nil, nil, false, false), false, false},
+		{"stdin", New(nil, nil, false, true), true, true},
+		{"stderr", New(nil, nil, false, false).WithErrTerminal(true), true, false},
+		{"a Cygwin or MSYS terminal pipe", New(nil, nil, false, false).WithCygwinTerminal(func() bool { return true }), true, false},
+		{"no Cygwin or MSYS terminal pipe", New(nil, nil, false, false).WithCygwinTerminal(func() bool { return false }), false, false},
+		{"stdin and --no-input", New(nil, nil, true, true), false, false},
+		{"stderr and --no-input", New(nil, nil, true, false).WithErrTerminal(true), false, false},
+		{"a Cygwin or MSYS terminal pipe and --no-input", New(nil, nil, true, false).WithCygwinTerminal(func() bool { return true }), false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.show, tc.p.CanShowSignInPage())
+			assert.Equal(t, tc.ask, tc.p.CanPrompt())
+		})
+	}
+}
+
+// TestCanShowSignInPageAsksAboutACygwinPipeLast asserts that the query of the
+// Cygwin or MSYS terminal pipe runs only when CanShowSignInPage is asked, and
+// only when --no-input is not set and neither stdin nor stderr is a terminal.
+func TestCanShowSignInPageAsksAboutACygwinPipeLast(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		p       func(query func() bool) *Prompter
+		asked   bool
+		queries int
+	}{
+		{"never asked", func(q func() bool) *Prompter { return New(nil, nil, false, false).WithCygwinTerminal(q) }, false, 0},
+		{"neither stream is a terminal", func(q func() bool) *Prompter { return New(nil, nil, false, false).WithCygwinTerminal(q) }, true, 1},
+		{"stdin is a terminal", func(q func() bool) *Prompter { return New(nil, nil, false, true).WithCygwinTerminal(q) }, true, 0},
+		{"stderr is a terminal", func(q func() bool) *Prompter {
+			return New(nil, nil, false, false).WithErrTerminal(true).WithCygwinTerminal(q)
+		}, true, 0},
+		{"--no-input", func(q func() bool) *Prompter { return New(nil, nil, true, false).WithCygwinTerminal(q) }, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			queries := 0
+			p := tc.p(func() bool { queries++; return false })
+			if tc.asked {
+				p.CanShowSignInPage()
+			}
+			assert.Equal(t, tc.queries, queries)
+		})
+	}
+}
+
 func TestNoInput(t *testing.T) {
 	t.Parallel()
 	assert.True(t, New(nil, nil, true, true).NoInput())

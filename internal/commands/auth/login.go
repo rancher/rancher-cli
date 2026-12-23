@@ -60,6 +60,9 @@ type loginCmd struct {
 	// system roots only); tests inject a client pinned to their IdP fixture.
 	// nil means the production default.
 	newIdPClient func() *http.Client
+	// openPage opens a sign-in page in the browser, beside newIdPClient; nil
+	// is the default opener.
+	openPage func(pageURL string) error
 	// beforeCommitHook runs inside the config lock, before the commit reads
 	// the current entry state, so a test can make a concurrent change land
 	// exactly in the window the snapshot check guards. nil in production.
@@ -789,7 +792,7 @@ func (l loginCmd) authenticateAndStore(ctx context.Context, in runtime.Input, p 
 	// did happen.
 	st := token.LoginStates{Config: clierr.ConfigNotWritten, Again: run.again()}
 	st.Warnings = append(st.Warnings, earlyWarnings...)
-	cred, authErr := resolveLoginToken(ctx, serverURL, connBytes, l.idpClient, in, p)
+	cred, authErr := resolveLoginToken(ctx, serverURL, connBytes, l.idpClient, l.openPage, in, p)
 	bearer := cred.Token
 	viaProvider := cred.Provenance != token.ProvenanceUserSupplied
 	if ae, ok := errors.AsType[*token.AcquireError](authErr); ok {
@@ -1160,7 +1163,7 @@ func (l loginCmd) commitPreCheck(run loginRun, snap register.AuthSnapshot, user,
 // where it came from: only a credential the provider sign-in flow produced
 // needs no second verification round-trip, since a server-issued token is
 // authenticated by construction.
-func resolveLoginToken(ctx context.Context, server, caPEM string, newIdPClient func() *http.Client, in runtime.Input, p runtime.Prompter) (token.LoginCredential, error) {
+func resolveLoginToken(ctx context.Context, server, caPEM string, newIdPClient func() *http.Client, openPage func(pageURL string) error, in runtime.Input, p runtime.Prompter) (token.LoginCredential, error) {
 	if in.Bool("token-stdin") {
 		if in.String("auth-provider") != "" || in.String("auth-flow") != "" || in.String("ttl") != "" {
 			return token.LoginCredential{}, clierr.New(clierr.CodeValidation,
@@ -1183,14 +1186,14 @@ func resolveLoginToken(ctx context.Context, server, caPEM string, newIdPClient f
 		var pasted string
 		pasted, err = p.ReadLine(ctx)
 		cred = token.UserSupplied(pasted)
-	// The provider flow is allowed without a TTY when --auth-provider is
-	// explicitly named: the finer-grained gates already inside it (SAML's
-	// NoInput check, basicAuth's per-prompt CanPrompt check, OAuth's lack of
-	// any TTY requirement) are the real gate - mirroring how `auth get-token`
-	// already runs its OAuth device-code/auth-code flows headlessly. Without
-	// an explicit provider, the paste-or-provider menu itself needs a TTY.
+	// The provider flow is entered without a TTY on stdin when --auth-provider
+	// is given: the checks inside it are the real gate - basicAuth's
+	// per-prompt CanPrompt check, and the CanShowSignInPage check of SAML and
+	// OAuth, which refuses with no terminal on stdin or stderr, with the piped
+	// token as the remedy (token.AuthLoginRemedy). Without an explicit
+	// provider, the paste-or-provider menu itself needs a TTY.
 	case p.CanPrompt() || in.String("auth-provider") != "":
-		cred, err = promptForToken(ctx, server, caPEM, newIdPClient, in, p)
+		cred, err = promptForToken(ctx, server, caPEM, newIdPClient, openPage, in, p)
 	default:
 		return token.LoginCredential{}, clierr.New(clierr.CodeValidation, "token required; pipe it via --token-stdin, or run in a terminal")
 	}
@@ -1224,9 +1227,9 @@ func resolveLoginToken(ctx context.Context, server, caPEM string, newIdPClient f
 // newIdPClient is a constructor, not a client: the identity-provider client
 // is built only on the provider branches, so a pasted or piped token never
 // pays for a transport it will not use.
-func promptForToken(ctx context.Context, server, caPEM string, newIdPClient func() *http.Client, in runtime.Input, p runtime.Prompter) (token.LoginCredential, error) {
+func promptForToken(ctx context.Context, server, caPEM string, newIdPClient func() *http.Client, openPage func(pageURL string) error, in runtime.Input, p runtime.Prompter) (token.LoginCredential, error) {
 	if in.String("auth-provider") != "" || in.String("auth-flow") != "" {
-		return resolveProviderLoginToken(ctx, server, caPEM, newIdPClient(), in, p)
+		return resolveProviderLoginToken(ctx, server, caPEM, newIdPClient(), openPage, in, p)
 	}
 	p.Notice("1) paste an API token\n2) sign in via an identity provider")
 	choice, err := p.Prompt(ctx, "Select [1]: ")
@@ -1238,7 +1241,7 @@ func promptForToken(ctx context.Context, server, caPEM string, newIdPClient func
 		pasted, err := p.PromptSecret(ctx, "Enter token (id:secret): ")
 		return token.UserSupplied(pasted), err
 	case "2":
-		return resolveProviderLoginToken(ctx, server, caPEM, newIdPClient(), in, p)
+		return resolveProviderLoginToken(ctx, server, caPEM, newIdPClient(), openPage, in, p)
 	default:
 		return token.LoginCredential{}, clierr.New(clierr.CodeAmbiguousSelection, "select 1 (paste) or 2 (identity provider); re-run and answer 1 or 2")
 	}

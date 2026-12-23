@@ -1,11 +1,18 @@
 # The identity-provider stub runs on its own TLS origin, trusted through
 # SSL_CERT_FILE, which Go reads into the system pool on every platform.
 
-# Device-code login against the facade's IdP stub: non-TTY is
-# allowed here (asserted by TestOAuthDeviceCodeFlowNonTTYAllowed) - no ttyin
-# needed. Login completes after the stub's pending polls; the stored
-# credential is asserted by exercising it, never by string-matching the
-# token itself.
+# Device-code login against the facade's IdP stub. With neither stdin nor
+# stderr a terminal nobody can see the page and the code. The login is
+# refused before any request that starts it.
+! exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider azureADProvider --auth-flow devicecode --default
+stderr 'interactive login required for auth config'
+stderr 'token-stdin'
+
+# With a terminal on stdin the login completes after the stub's pending
+# polls; the stored credential is asserted by exercising it, never by
+# string-matching the token itself.
+[!unix] skip 'ttyin (real pty) is unix-only'
+ttyin -stdin terminal.txt
 exec rancher auth login e2e --url $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --auth-provider azureADProvider --auth-flow devicecode --default
 exists $RANCHER_CLI_CONFIG_DIR/config.yaml
 
@@ -13,3 +20,6 @@ exists $RANCHER_CLI_CONFIG_DIR/config.yaml
 # apiserver, and inspect-cluster.txtar seeds management clusters of its own.
 exec rancher get clusters -o json
 jsonquery stdout 'data.#(metadata.name=="c-test").metadata.name' c-test
+
+-- terminal.txt --
+unused

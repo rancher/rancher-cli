@@ -291,7 +291,7 @@ func TestUserIDEntryOwnerRefusesBeforeAnyRequest(t *testing.T) {
 		_, err := x.call("kube-c-test", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "interactive login required for auth config local; this call has no terminal to answer it"), msg)
+		assert.True(t, strings.HasPrefix(msg, "interactive login required for auth config local; this call has no terminal"), msg)
 		assert.False(t, x.usedBearer(bobLogin), "no request is made with the other user's login")
 		assert.NotContains(t, x.store.reads(), "prod", "and it is not read")
 	})
@@ -506,7 +506,7 @@ func TestUserIDNeverReadsOrWritesAnotherUsersPluginLoginEntry(t *testing.T) {
 		_, err := x.call("prod-c-test", "user-carol", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in as 'user-carol'; "+
+		assert.Equal(t, "interactive login required for auth config local; this call has no terminal; run kubectl once in a terminal and sign in as 'user-carol'; "+
 			"or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
 			"rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin; or, if the profile 'prod' has a login, write the kubeconfig again from it with: rancher --profile 'prod' kubeconfig --cluster 'c-test'", msg)
 		assert.Equal(t, "rancher auth login 'prod' --url '"+x.serverID()+"' --token-stdin", clierr.ExpandRemedies(ce.Hint, ""))

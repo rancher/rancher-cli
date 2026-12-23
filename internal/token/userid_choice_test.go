@@ -114,7 +114,7 @@ func TestUserIDWithoutANameChoosesAmongTheEntriesRecordingTheUser(t *testing.T) 
 		_, err := x.call("", "user-alice", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "interactive login required for auth config local; this call has no terminal to answer it"), msg)
+		assert.True(t, strings.HasPrefix(msg, "interactive login required for auth config local; this call has no terminal"), msg)
 		assert.Empty(t, x.store.reads())
 		assert.Empty(t, x.cachedIn("c-test", "", "user-alice"))
 	})
@@ -196,7 +196,7 @@ func TestSeveralPluginLoginEntriesSignInACallWithoutUserID(t *testing.T) {
 		t.Helper()
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.True(t, strings.HasPrefix(msg, "interactive login required for auth config local; this call has no terminal to answer it"), msg)
+		assert.True(t, strings.HasPrefix(msg, "interactive login required for auth config local; this call has no terminal"), msg)
 		return msg
 	}
 	t.Run("before any is read", func(t *testing.T) {
@@ -331,7 +331,7 @@ func TestUserIDWithoutAClusterAsksForATokenForRancherItself(t *testing.T) {
 		_, err := x.callIn("", "", "user-carol", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Equal(t, "interactive login required for auth config local; this call has no terminal to answer it; "+
+		assert.Equal(t, "interactive login required for auth config local; this call has no terminal; "+
 			"run kubectl once in a terminal and sign in as 'user-carol'; the token it keeps lasts until it expires; "+
 			"<new-name> stands for a name of your choice; or to log in without a terminal, pipe an API token of Rancher user 'user-carol' to: "+
 			"rancher auth login <new-name> --url '"+x.serverID()+"' --token-stdin", msg)

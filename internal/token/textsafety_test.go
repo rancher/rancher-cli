@@ -340,7 +340,7 @@ func TestSignInMessagesKeepServerValuesOnTheirLines(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		p := newEventPrompter(ui.New(&written, nil, true, false))
-		_, err := samlAuth(t.Context(), srv.Client(), &loginInput{server: srv.URL}, p)
+		_, err := samlAuth(t.Context(), srv.Client(), &loginInput{server: srv.URL, openPage: func(string) error { return nil }}, p)
 		require.NoError(t, err)
 		assertNotice(t, noticeWith(t, p, "error deleting auth token"), written.String(), "deleteError")
 	})
@@ -428,18 +428,28 @@ func TestSignInMessagesKeepServerValuesOnTheirLines(t *testing.T) {
 		assertNotice(t, noticeWith(t, p, "To sign in"), written.String(), "userCode", "verificationURI")
 	})
 
-	t.Run("a sign-in address the browser did not open", func(t *testing.T) {
+	t.Run("the sign-in address of an auth-code sign-in", func(t *testing.T) {
 		provider := azureProvider("https://idp.invalid/<authUrl>\u202e\u2028\u0085\u009b", "https://idp.invalid/devicecode", "https://idp.invalid/token")
 		var written bytes.Buffer
 		p := newEventPrompter(ui.New(&written, nil, false, false))
 		browser := func(string) error { return errors.New("no display") }
 		_, err := oauthAuthCodeAuth(t.Context(), failingTransportClient(t), &loginInput{server: "https://rancher.invalid", authProvider: "azureADProvider"}, provider, 50*time.Millisecond, browser, p)
 		require.Error(t, err)
-		msg := noticeWith(t, p, "Failed to open browser automatically")
+		msg := noticeWith(t, p, "Sign in with the identity provider at")
 		assertPaths(t, msg, "authUrl")
 		assert.True(t, clierr.HasRemovalMark(msg), "the notice has the removal mark")
 		shown := clierr.WithoutRemovalMark(msg)
 		assert.Equal(t, output.PrintableLines(shown), shown, "the sign-in address has no character the writer filter removes")
+	})
+
+	t.Run("the reason a browser did not open", func(t *testing.T) {
+		provider := azureProvider("https://idp.invalid/authorize", "https://idp.invalid/devicecode", "https://idp.invalid/token")
+		var written bytes.Buffer
+		p := newEventPrompter(ui.New(&written, nil, false, false))
+		browser := func(string) error { return errors.New(hostileValue("openReason")) }
+		_, err := oauthAuthCodeAuth(t.Context(), failingTransportClient(t), &loginInput{server: "https://rancher.invalid", authProvider: "azureADProvider"}, provider, 50*time.Millisecond, browser, p)
+		require.Error(t, err)
+		assertNotice(t, noticeWith(t, p, "The browser did not open"), written.String(), "openReason")
 	})
 
 	t.Run("the expiry of a stored session token that cannot be recorded", func(t *testing.T) {

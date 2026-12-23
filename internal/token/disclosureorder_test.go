@@ -80,27 +80,35 @@ func TestAPluginSignInRefusedBeforeItsFirstPromptDisclosesNothing(t *testing.T) 
 		name    string
 		server  func(t *testing.T) *httptest.Server
 		noInput bool
-		extra   map[string]string
-		want    string
+		// errTTY is set when stderr is a terminal and stdin is not.
+		errTTY bool
+		extra  map[string]string
+		want   string
 	}{
 		{name: "several providers and no --auth-provider",
+			server: serverOf("localProvider", "oktaProvider"), errTTY: true,
+			want: "this server has several auth configs and this call has no terminal to choose one"},
+		{name: "several providers and no terminal on either stream",
 			server: serverOf("localProvider", "oktaProvider"),
-			want:   "this server has several auth configs and this call has no terminal to choose one"},
+			want:   "interactive login required for one of the auth configs local, okta"},
 		{name: "a basic provider and no terminal",
 			server: serverOf("localProvider"),
 			want:   "interactive login required for auth config local"},
 		{name: "the provider list refused",
 			server: refusingServer, want: "error listing auth providers"},
+		{name: "SAML with no terminal",
+			server: serverOf("oktaProvider"),
+			want:   "interactive login required for auth config okta"},
 		{name: "SAML under --no-input",
 			server:  serverOf("oktaProvider"),
 			noInput: true, want: "interactive login required for auth config okta"},
 		{name: "the device-authorization request failing",
-			server: deviceFailsServer, extra: map[string]string{"auth-provider": "azureADProvider"},
+			server: deviceFailsServer, extra: map[string]string{"auth-provider": "azureADProvider"}, errTTY: true,
 			want: "failed to initiate device authorization"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var errw bytes.Buffer
-			p := ui.New(&errw, strings.NewReader(""), tc.noInput, false)
+			p := ui.New(&errw, strings.NewReader(""), tc.noInput, false).WithErrTerminal(tc.errTTY)
 			err := runProviderChoice(t, tc.server(t), "plugin login", p, tc.extra, false)
 			require.ErrorContains(t, err, tc.want)
 			assert.NotContains(t, errw.String(), plaintextDisclosureMark)
@@ -155,8 +163,8 @@ func TestAPluginSignInNamesItsConfigBeforeTheDisclosure(t *testing.T) {
 }
 
 // TestAPluginSAMLSignInDisclosesBeforeItsRequestID asserts that with no
-// terminal, where the sign-in is a page to open, the disclosure comes right
-// before the notice that asks for it.
+// stdin and a terminal on stderr, where the sign-in is a page to open, the
+// disclosure comes right before the notice that asks for it.
 func TestAPluginSAMLSignInDisclosesBeforeItsRequestID(t *testing.T) {
 	t.Setenv(config.EnvToken, "")
 	t.Setenv(config.EnvURL, "")
@@ -166,7 +174,7 @@ func TestAPluginSAMLSignInDisclosesBeforeItsRequestID(t *testing.T) {
 	restore := SetSAMLTimingForTest(50*time.Millisecond, 10*time.Millisecond)
 	t.Cleanup(restore)
 	srv := providersServer(t, "localProvider", "oktaProvider")
-	p := newEventPrompter(noTerminal())
+	p := newEventPrompter(stderrTerminal())
 	err := runProviderChoice(t, srv, "plugin login", p, map[string]string{"auth-provider": "oktaProvider"}, false)
 	require.ErrorContains(t, err, "timed out")
 	assert.Equal(t, 1, p.count(plaintextDisclosureMark), "events %q", p.events)
@@ -185,7 +193,7 @@ func TestAPluginOAuthDeviceSignInDisclosesBeforeItsCode(t *testing.T) {
 	cfg.SetPath(config.FilePath(dir))
 	require.NoError(t, cfg.Write())
 	cmd := tokenCmd{dir: dir, store: config.NewFileStore(dir), anchor: anchorFor(dir)}
-	p := newEventPrompter(interactivePrompter())
+	p := newEventPrompter(stderrTerminal())
 	_, _, err := cmd.pluginLogin(t.Context(), pluginLoginInput{
 		server: so.rancherURL, serverID: config.CanonicalServerIdentity(so.rancherURL), clusterID: "c-1", clients: clientsOver(so.rancherClient),
 		authProvider: "azureADProvider", authFlow: deviceAuthFlow, wantName: "n",

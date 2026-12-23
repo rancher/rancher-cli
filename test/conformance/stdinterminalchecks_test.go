@@ -18,12 +18,13 @@ import (
 // mode the way a check of stdin does. Each has one such check, and a reason it
 // is not a second answer to "is stdin a terminal".
 var stdinCheckAllowed = map[string]string{
-	"internal/cli/adapter.go buildIO":               "makes the pipeline's stdin flag from the file descriptor of the reader of the run; the one place the flag is made",
-	"internal/cli/adapter.go fileIsTTY":             "asks about stdout and stderr, for color and layout; never stdin",
-	"internal/cli/filesource.go Read":               "refuses a --from-file path that opens to a terminal; the file is opened by its path, which may or may not be stdin",
-	"internal/cli/filesource.go canShareReadOffset": "reads the mode of a file opened by path to tell whether it can share the read offset of stdin; it does not ask whether stdin is a terminal",
-	"internal/ui/prompter.go PromptSecret":          "decides whether to turn off terminal echo from the descriptor of the reader it was given; whether to prompt at all comes from the pipeline's stdin flag, through CanPrompt",
-	"internal/ui/prompter.go readPasswordTTY":       "saves the state of a descriptor PromptSecret found to be a terminal, to restore echo after the password",
+	"internal/cli/adapter.go buildIO":                   "makes the pipeline's stdin flag from the file descriptor of the reader of the run; the one place the flag is made",
+	"internal/cli/adapter.go fileIsTTY":                 "asks about stdout and stderr, for color and layout; never stdin",
+	"internal/cli/cygwinpty_windows.go isCygwinPtyPipe": "asks about the pipe of a Cygwin or MSYS terminal on stdin or stderr, by its name, for the sign-in page only; a pipe that is not a console never counts as a terminal for a prompt",
+	"internal/cli/filesource.go Read":                   "refuses a --from-file path that opens to a terminal; the file is opened by its path, which may or may not be stdin",
+	"internal/cli/filesource.go canShareReadOffset":     "reads the mode of a file opened by path to tell whether it can share the read offset of stdin; it does not ask whether stdin is a terminal",
+	"internal/ui/prompter.go PromptSecret":              "decides whether to turn off terminal echo from the descriptor of the reader it was given; whether to prompt at all comes from the pipeline's stdin flag, through CanPrompt",
+	"internal/ui/prompter.go readPasswordTTY":           "saves the state of a descriptor PromptSecret found to be a terminal, to restore echo after the password",
 }
 
 // stdinImportAllowed are the production files that import a package whose

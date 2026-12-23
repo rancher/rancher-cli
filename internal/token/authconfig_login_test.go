@@ -258,6 +258,7 @@ func (usernameRefused) PromptSecret(context.Context, string) (string, error) {
 func (usernameRefused) ReadLine(context.Context) (string, error) { return "", ui.ErrNoInput }
 func (usernameRefused) Notice(string)                            {}
 func (usernameRefused) CanPrompt() bool                          { return true }
+func (usernameRefused) CanShowSignInPage() bool                  { return true }
 func (usernameRefused) NoInput() bool                            { return false }
 
 // configsServer is a Rancher that lists the given auth configs, as an id
@@ -292,16 +293,16 @@ func TestASAMLConfigOfSeveralNamesTheProviderToSelect(t *testing.T) {
 	const labelNotice = `Select "Okta" (auth config okta) on the Rancher sign-in page in your browser; the CLI cannot select it for you. If the page opens on another provider, use "Choose a different provider".`
 
 	srv := configsServer(t, [2]string{"okta", "oktaProvider"}, [2]string{"okta-eu", "oktaProvider"}, [2]string{"local", "localProvider"})
-	p := newEventPrompter(noTerminal())
-	_, err := AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{CAFlag: "--cacert", Server: srv.URL, AuthProvider: "okta-eu", ResponseType: "json"}, 0, p)
+	p := newEventPrompter(stderrTerminal())
+	_, err := AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{OpenPage: noBrowserOpen, CAFlag: "--cacert", Server: srv.URL, AuthProvider: "okta-eu", ResponseType: "json"}, 0, p)
 	require.ErrorContains(t, err, "timed out")
 	require.GreaterOrEqual(t, p.at(idNotice), 0, "events %q", p.events)
 	assert.Less(t, p.at(idNotice), p.at("Login Request Id"), "events %q", p.events)
 	assert.Zero(t, p.count("Signing in through"), "events %q", p.events)
 
 	one := configsServer(t, [2]string{"okta", "oktaProvider"}, [2]string{"local", "localProvider"})
-	p = newEventPrompter(noTerminal())
-	_, err = AcquireLoginCredential(t.Context(), one.Client(), LoginRequest{CAFlag: "--cacert", Server: one.URL, AuthProvider: "okta", ResponseType: "json"}, 0, p)
+	p = newEventPrompter(stderrTerminal())
+	_, err = AcquireLoginCredential(t.Context(), one.Client(), LoginRequest{OpenPage: noBrowserOpen, CAFlag: "--cacert", Server: one.URL, AuthProvider: "okta", ResponseType: "json"}, 0, p)
 	require.ErrorContains(t, err, "timed out")
 	assert.Zero(t, p.count(labelNotice), "one SAML config: nothing to say; events %q", p.events)
 
@@ -328,16 +329,16 @@ func TestAGenericSAMLConfigAmongSeveralNamesTheProviderToSelect(t *testing.T) {
 		"okta":      `Select "Okta" (auth config okta)` + tail,
 		"corp-saml": `Select "corp-saml"` + tail,
 	} {
-		p := newEventPrompter(noTerminal())
-		_, err := AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{CAFlag: "--cacert", Server: srv.URL, AuthProvider: chosen, ResponseType: "json"}, 0, p)
+		p := newEventPrompter(stderrTerminal())
+		_, err := AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{OpenPage: noBrowserOpen, CAFlag: "--cacert", Server: srv.URL, AuthProvider: chosen, ResponseType: "json"}, 0, p)
 		require.ErrorContains(t, err, "timed out", chosen)
 		require.GreaterOrEqual(t, p.at(notice), 0, "%s: events %q", chosen, p.events)
 		assert.Less(t, p.at(notice), p.at("Login Request Id"), "%s: events %q", chosen, p.events)
 	}
 
 	one := configsServer(t, [2]string{"corp-saml", "genericSAMLProvider"}, [2]string{"local", "localProvider"})
-	p := newEventPrompter(noTerminal())
-	_, err := AcquireLoginCredential(t.Context(), one.Client(), LoginRequest{CAFlag: "--cacert", Server: one.URL, AuthProvider: "corp-saml", ResponseType: "json"}, 0, p)
+	p := newEventPrompter(stderrTerminal())
+	_, err := AcquireLoginCredential(t.Context(), one.Client(), LoginRequest{OpenPage: noBrowserOpen, CAFlag: "--cacert", Server: one.URL, AuthProvider: "corp-saml", ResponseType: "json"}, 0, p)
 	require.ErrorContains(t, err, "timed out")
 	assert.Zero(t, p.count(`Select "corp-saml"`+tail), "one SAML config: nothing to say; events %q", p.events)
 }
@@ -446,7 +447,7 @@ func TestTwoAzureConfigsUseTheChosenOnesClientEndpointsAndName(t *testing.T) {
 			cred, err := AcquireLoginCredential(t.Context(), so.client, LoginRequest{
 				CAFlag: "--cacert",
 				Server: so.url, AuthProvider: chosen.name, AuthFlow: deviceAuthFlow, IdPClient: so.client, ResponseType: "json",
-			}, 0, interactivePrompter())
+			}, 0, stderrTerminal())
 			require.NoError(t, err)
 			assert.Equal(t, chosen.user, cred.UserID)
 			assert.Equal(t, []testrancher.IdPRequest{{Path: "/idp/" + chosen.name + "/devicecode", ClientID: "facade-client-" + chosen.name}}, so.f.IdPRequests())
@@ -463,7 +464,7 @@ func TestAnAzureSignInOfTheGetTokenLoginsSendsTheConfigName(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		so := twoAzureConfigs(t)
 		input := &loginInput{caFlag: "--cacert", server: so.url, authProvider: "eu-azure", authFlow: deviceAuthFlow, idpClient: so.client, responseType: "json"}
-		res, err := loginAndGenerateCred(t.Context(), so.client, input, interactivePrompter())
+		res, err := loginAndGenerateCred(t.Context(), so.client, input, stderrTerminal())
 		require.NoError(t, err)
 		assert.Equal(t, CreateKnown, res.Create.Outcome)
 		assert.Equal(t, []testrancher.LoginRecord{{Type: "azureADProvider", ConfigName: "eu-azure", HasConfigName: true}}, so.f.LoginRecords())

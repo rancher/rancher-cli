@@ -76,25 +76,28 @@ func oauthAuth(ctx context.Context, client *http.Client, input *loginInput, prov
 	flow, flowSource := resolveAuthFlow(input.authFlow)
 	input.authFlow = strings.ToLower(flow)
 
-	if p.NoInput() {
-		return notAttempted, interactiveLoginRequired(input.authConfigName(), true)
+	switch input.authFlow {
+	case authCodeFlow, deviceAuthFlow, "":
+	default:
+		// The value is never printed: a variable set by mistake can hold a
+		// secret. It is checked before the terminal: a mistyped value is a
+		// validation error whatever the call can show.
+		return notAttempted, withMarker(clierr.New(clierr.CodeValidation,
+			fmt.Sprintf("%s value is not one of %s", flowSource, iruntime.OneOf(AuthFlowValues()))), errFixInKubeconfig)
+	}
+
+	if !p.CanShowSignInPage() {
+		return notAttempted, interactiveLoginRequired(input.authConfigName(), p.NoInput())
 	}
 
 	if input.idpClient == nil {
 		return notAttempted, marked(errors.New("identity provider client is not configured"), errNoFixInKubeconfig)
 	}
 
-	switch input.authFlow {
-	case authCodeFlow:
-		return oauthAuthCodeAuth(ctx, client, input, provider, oauthCodeFlowTimeout, openBrowser, p)
-	case deviceAuthFlow, "":
-		return oauthDeviceCodeAuth(ctx, client, input, provider, p)
-	default:
-		// The value is never printed: a variable set by mistake can hold a
-		// secret.
-		return notAttempted, withMarker(clierr.New(clierr.CodeValidation,
-			fmt.Sprintf("%s value is not one of %s", flowSource, iruntime.OneOf(AuthFlowValues()))), errFixInKubeconfig)
+	if input.authFlow == authCodeFlow {
+		return oauthAuthCodeAuth(ctx, client, input, provider, oauthCodeFlowTimeout, input.pageOpener(), p)
 	}
+	return oauthDeviceCodeAuth(ctx, client, input, provider, p)
 }
 
 func getCallbackPort(p iruntime.Prompter) (int, error) {
@@ -169,10 +172,7 @@ func oauthAuthCodeAuth(
 	}()
 
 	input.signInStarts(p)
-	p.Notice("\nOpening browser for authentication...\n")
-	if err := openBrowser(authURL); err != nil {
-		p.Notice(clierr.Sprintf("Failed to open browser automatically (%v). Please open the following URL manually:\n%s\n", err, output.FilterValue(authURL)).Marked())
-	}
+	showSignInPage(p, authCodeSignInLead, authURL, openBrowser)
 
 	timeout := time.NewTimer(timeoutAfter)
 	defer timeout.Stop()
@@ -319,6 +319,9 @@ func oauthDeviceCodeAuth(ctx context.Context, client *http.Client, input *loginI
 		output.FilterValue(deviceAuthResp.VerificationURI),
 		output.FilterValue(deviceAuthResp.UserCode),
 	).Marked())
+	if complete := deviceAuthResp.VerificationURIComplete; isDeviceCodePage(complete, deviceAuthResp.VerificationURI) {
+		openSignInPage(p, complete, input.pageOpener())
+	}
 
 	oauthToken, err := oauthConfig.DeviceAccessToken(ctxWithClient, deviceAuthResp)
 	if err != nil {

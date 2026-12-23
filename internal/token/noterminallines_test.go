@@ -134,13 +134,13 @@ func lineHeads() []lineHead {
 		WithCause(&unsupportedConfigRefused{config: unsupportedAuthConfig{ID: "corp-gh", Type: "githubProvider"}})
 	return []lineHead{
 		{name: "one auth config", code: clierr.CodeAuth, err: interactiveLoginRequired("local", false),
-			head: "interactive login required for auth config local; this call has no terminal to answer it"},
+			head: "interactive login required for auth config local; this call has no terminal"},
 		{name: "several auth configs, none that signs in without a terminal", code: clierr.CodeAuth,
 			err:  clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{configs: []string{"local", "openldap"}}),
-			head: "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it"},
+			head: "interactive login required for one of the auth configs local, openldap; this call has no terminal"},
 		{name: "several auth configs, with candidates", code: clierr.CodeAmbiguousSelection, choice: true,
 			err: clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{
-				configs: []string{"local", "okta"}, noTerminal: []clierr.Candidate{{ID: "okta", Name: "okta"}}}),
+				configs: []string{"local", "okta"}, browserSignIn: []clierr.Candidate{{ID: "okta", Name: "okta"}}}),
 			head: "this server has several auth configs and this call has no terminal to choose one"},
 		{name: "an auth config this CLI cannot sign in with", code: clierr.CodeCapabilityUnsupported, unsupported: true, err: unsupported,
 			head: unsupported.Message},

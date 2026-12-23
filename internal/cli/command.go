@@ -90,6 +90,11 @@ type Command struct {
 	Version           string
 	Writer, ErrWriter io.Writer
 	Reader            io.Reader
+
+	// cygwinPipe asks whether a stream is the pipe of a Cygwin or MSYS
+	// terminal, on the root only; nil is fileIsCygwinPty. A test replaces it
+	// to count the queries.
+	cygwinPipe func(stream any) bool
 }
 
 // Root returns the root of the tree c belongs to.

@@ -782,6 +782,7 @@ var rootErrWriterReferences = map[string][]string{
 	"internal/cli.buildIO": {
 		"no text: the writer becomes the invocation's error output",
 		"no text: the terminal check of the error output",
+		"no text: the check for the pipe of a Cygwin or MSYS terminal on the error output",
 	},
 	"internal/cli.Adapt": {
 		"filtered: the error block of a refused flag value, written by WriteError (rows: error block)",

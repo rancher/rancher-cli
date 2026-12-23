@@ -170,24 +170,32 @@ func (cannotPrompt) PromptSecret(context.Context, string) (string, error) { retu
 func (cannotPrompt) ReadLine(context.Context) (string, error)             { return "", ui.ErrNoInput }
 func (cannotPrompt) Notice(string)                                        {}
 func (cannotPrompt) CanPrompt() bool                                      { return false }
+func (cannotPrompt) CanShowSignInPage() bool                              { return false }
 func (cannotPrompt) NoInput() bool                                        { return false }
 
 // TestTheSAMLSignInGivesTheHookBeforeItsRequestID asserts the hook runs
 // right before the notice that asks someone to open the login page, with
-// no terminal as much as with one, and not at all under --no-input.
+// stderr as the only terminal as much as with stdin too, and not at all with
+// no terminal or under --no-input.
 func TestTheSAMLSignInGivesTheHookBeforeItsRequestID(t *testing.T) {
 	restore := SetSAMLTimingForTest(50*time.Millisecond, 10*time.Millisecond)
 	t.Cleanup(restore)
 	srv := providersServer(t, "oktaProvider")
 
-	p := newEventPrompter(noTerminal())
-	_, err := AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{CAFlag: "--cacert", Server: srv.URL, BeforeSignIn: p.hook}, 0, p)
+	p := newEventPrompter(stderrTerminal())
+	_, err := AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{OpenPage: noBrowserOpen, CAFlag: "--cacert", Server: srv.URL, BeforeSignIn: p.hook}, 0, p)
 	require.ErrorContains(t, err, "timed out")
 	p.requireHookBefore(t, "Login Request Id")
 
-	p = newEventPrompter(ui.Discard())
+	p = newEventPrompter(noTerminal())
 	_, err = AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{CAFlag: "--cacert", Server: srv.URL, BeforeSignIn: p.hook}, 0, p)
 	_, ok := errors.AsType[*needsTerminal](err)
+	require.True(t, ok, "got %v", err)
+	assert.Empty(t, p.events)
+
+	p = newEventPrompter(ui.Discard())
+	_, err = AcquireLoginCredential(t.Context(), srv.Client(), LoginRequest{CAFlag: "--cacert", Server: srv.URL, BeforeSignIn: p.hook}, 0, p)
+	_, ok = errors.AsType[*needsTerminal](err)
 	require.True(t, ok, "got %v", err)
 	assert.Empty(t, p.events)
 }
@@ -202,7 +210,7 @@ func TestTheOAuthDeviceCodeSignInGivesTheHookBeforeItsCode(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			so := splitOriginFacadeInMemory(t)
-			p := newEventPrompter(interactivePrompter())
+			p := newEventPrompter(stderrTerminal())
 			_, err := AcquireLoginCredential(t.Context(), so.rancherClient, LoginRequest{
 				CAFlag: "--cacert",
 				Server: so.rancherURL, AuthProvider: "azureADProvider", AuthFlow: deviceAuthFlow, IdPClient: so.idpClient, BeforeSignIn: p.hook,
@@ -214,7 +222,7 @@ func TestTheOAuthDeviceCodeSignInGivesTheHookBeforeItsCode(t *testing.T) {
 	t.Run("the device-authorization request fails", func(t *testing.T) {
 		t.Parallel()
 		so := splitOriginFacade(t)
-		p := newEventPrompter(interactivePrompter())
+		p := newEventPrompter(stderrTerminal())
 		_, err := AcquireLoginCredential(t.Context(), so.rancherClient, LoginRequest{
 			CAFlag: "--cacert",
 			Server: so.rancherURL, AuthProvider: "azureADProvider", AuthFlow: deviceAuthFlow, IdPClient: so.rancherClient, BeforeSignIn: p.hook,
@@ -237,7 +245,7 @@ func TestTheOAuthDeviceCodeSignInGivesTheHookBeforeItsCode(t *testing.T) {
 	t.Run("no identity provider client", func(t *testing.T) {
 		t.Parallel()
 		so := splitOriginFacade(t)
-		p := newEventPrompter(interactivePrompter())
+		p := newEventPrompter(stderrTerminal())
 		_, err := AcquireLoginCredential(t.Context(), so.rancherClient, LoginRequest{
 			CAFlag: "--cacert",
 			Server: so.rancherURL, AuthProvider: "azureADProvider", AuthFlow: deviceAuthFlow, BeforeSignIn: p.hook,
@@ -248,8 +256,8 @@ func TestTheOAuthDeviceCodeSignInGivesTheHookBeforeItsCode(t *testing.T) {
 }
 
 // TestTheOAuthAuthCodeSignInGivesTheHookBeforeTheBrowser asserts the hook
-// runs right before the notice that the browser is opening, and the URL
-// notice for a browser that did not open follows it; and that a callback
+// runs right before the notice with the sign-in link, and the notice for a
+// browser that did not open follows it; and that a callback
 // port that is invalid or cannot be listened on fails before the hook.
 func TestTheOAuthAuthCodeSignInGivesTheHookBeforeTheBrowser(t *testing.T) {
 	so := splitOriginFacade(t)
@@ -277,16 +285,16 @@ func TestTheOAuthAuthCodeSignInGivesTheHookBeforeTheBrowser(t *testing.T) {
 		}
 		_, err := oauthAuthCodeAuth(t.Context(), so.rancherClient, newInput(p), provider, 5*time.Second, browser, p)
 		require.NoError(t, err)
-		p.requireHookBefore(t, "Opening browser for authentication")
+		p.requireHookBefore(t, "Sign in with the identity provider at")
 	})
 	t.Run("the browser does not open", func(t *testing.T) {
 		p := newEventPrompter(ui.Discard())
 		browser := func(string) error { return errors.New("no display") }
 		_, err := oauthAuthCodeAuth(t.Context(), so.rancherClient, newInput(p), provider, 50*time.Millisecond, browser, p)
 		require.Error(t, err)
-		p.requireHookBefore(t, "Opening browser for authentication")
-		require.GreaterOrEqual(t, p.at("Failed to open browser automatically"), 0)
-		assert.Less(t, p.at("hook"), p.at("Failed to open browser automatically"), "the URL notice follows the hook")
+		p.requireHookBefore(t, "Sign in with the identity provider at")
+		require.GreaterOrEqual(t, p.at("The browser did not open (no display)"), 0)
+		assert.Less(t, p.at("Sign in with the identity provider at"), p.at("The browser did not open"), "the link is printed before the notice that the browser did not open")
 	})
 	t.Run("an invalid callback port", func(t *testing.T) {
 		t.Setenv("RANCHER_CLI_OAUTH_CALLBACK_PORT", "70000")

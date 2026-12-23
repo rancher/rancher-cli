@@ -38,6 +38,9 @@ type legacyTokenCmd struct {
 	// dispatch, where the invocation's own anchor - the one the root hook
 	// built beside its config snapshot - is used instead.
 	anchor *config.CacheAnchor
+	// openPage opens a sign-in page in the browser; nil is the default
+	// opener.
+	openPage func(pageURL string) error
 }
 
 // NewLegacyTokenCommand builds the `token` shim command. dir and store are
@@ -177,7 +180,7 @@ func (c legacyTokenCmd) execute(ctx context.Context, in runtime.Input, p runtime
 	// The anchor rides into the slow path too: its cache re-check on the
 	// resolved key judges records by the same anchor the fast path used,
 	// and a command built without one serves nothing from the cache.
-	res, err := tokenCmd{dir: dir, store: store, anchor: anchor}.runWithParams(ctx, runParams{
+	res, err := tokenCmd{dir: dir, store: store, anchor: anchor, openPage: c.openPage}.runWithParams(ctx, runParams{
 		Server: server,
 		// The slot namespaces the legacy user under the "legacy:" prefix, which
 		// the native get-token command rejects as a --name value, so shim entries

@@ -1722,7 +1722,40 @@ func TestOAuthDeviceCodeFlowNoInputIsAuthError(t *testing.T) {
 	assert.Equal(t, clierr.CodeAuth, ce.Code, "device-code flow with NoInput must fast-fail AUTH before network")
 }
 
-func TestOAuthDeviceCodeFlowNonTTYAllowed(t *testing.T) {
+// TestOAuthDeviceCodeFlowWithNoTerminalIsAuthError asserts that the
+// device-code flow is refused before it sends a request to start the sign-in
+// when neither stdin nor stderr is a terminal: nobody could see the page and
+// the code.
+func TestOAuthDeviceCodeFlowWithNoTerminalIsAuthError(t *testing.T) {
+	t.Parallel()
+	var started atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/v1-public/authproviders") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"type":"azureADProvider"}]}`))
+			return
+		}
+		started.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cmd := newTokenCommandForTest(t, dir, config.NewFileStore(dir)).(runtime.ReadCommand)
+	_, err := cmd.Execute(t.Context(),
+		tin{s: map[string]string{"server": srv.URL, "name": "prod", "cluster": "c-1", "auth-flow": "devicecode"}},
+		noTerminal())
+	var ce *clierr.Error
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, clierr.CodeAuth, ce.Code)
+	require.ErrorContains(t, err, "interactive login required")
+	assert.Zero(t, started.Load(), "no request that starts a sign-in")
+}
+
+// TestOAuthDeviceCodeFlowWithStderrTerminalStartsTheSignIn asserts that with
+// stderr as the only terminal the device-code flow gets past the check and
+// fails later, on the identity provider.
+func TestOAuthDeviceCodeFlowWithStderrTerminalStartsTheSignIn(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/v1-public/authproviders") {
@@ -1735,14 +1768,12 @@ func TestOAuthDeviceCodeFlowNonTTYAllowed(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	var errBuf strings.Builder
-	p := ui.New(&errBuf, strings.NewReader(""), false, false)
-	cmd := newTokenCommandForTest(t, dir, config.NewFileStore(dir)).(runtime.ReadCommand)
+	cmd := withOpener(newTokenCommandForTest(t, dir, config.NewFileStore(dir)), noBrowserOpen)
 	_, err := cmd.Execute(t.Context(),
-		tin{s: map[string]string{"server": srv.URL, "name": "prod", "auth-flow": "devicecode"}},
-		p)
-	require.Error(t, err, "device-code will fail on OAuth config/network, but not on the gate")
-	assert.NotContains(t, err.Error(), "interactive login required", "non-TTY must bypass the gate, fail later")
+		tin{s: map[string]string{"server": srv.URL, "name": "prod", "cluster": "c-1", "auth-flow": "devicecode"}},
+		stderrTerminal())
+	require.Error(t, err, "device-code will fail on OAuth config/network, but not on the check")
+	assert.NotContains(t, err.Error(), "interactive login required")
 }
 
 func TestOAuthAuthCodeFlowNoInputIsAuthError(t *testing.T) {
@@ -1767,11 +1798,41 @@ func TestOAuthAuthCodeFlowNoInputIsAuthError(t *testing.T) {
 	assert.Equal(t, clierr.CodeAuth, ce.Code, "authcode flow with NoInput must fast-fail AUTH before network")
 }
 
-func TestOAuthAuthCodeFlowNonTTYAllowed(t *testing.T) {
-	// Not parallel: sets a process-wide env var. authcode, once past the gate,
+// TestOAuthAuthCodeFlowWithNoTerminalIsAuthError asserts that the auth-code
+// flow is refused before it starts a listener, even with a callback port that
+// would fail it later, when neither stdin nor stderr is a terminal: nobody
+// could see the link.
+func TestOAuthAuthCodeFlowWithNoTerminalIsAuthError(t *testing.T) {
+	// Not parallel: sets a process-wide env var.
+	t.Setenv("RANCHER_CLI_OAUTH_CALLBACK_PORT", "70000")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/v1-public/authproviders") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"type":"azureADProvider","authUrl":"https://idp.example/authorize","deviceAuthUrl":"https://idp.example/devicecode","tokenUrl":"https://idp.example/token"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cmd := newTokenCommandForTest(t, dir, config.NewFileStore(dir)).(runtime.ReadCommand)
+	_, err := cmd.Execute(t.Context(),
+		tin{s: map[string]string{"server": srv.URL, "name": "prod", "cluster": "c-1", "auth-flow": "authcode"}},
+		noTerminal())
+	var ce *clierr.Error
+	require.ErrorAs(t, err, &ce)
+	assert.Equal(t, clierr.CodeAuth, ce.Code)
+	require.ErrorContains(t, err, "interactive login required")
+	assert.NotContains(t, err.Error(), "callback port", "the check comes before the callback port is read")
+}
+
+// TestOAuthAuthCodeFlowWithStderrTerminalStartsTheSignIn asserts that with
+// stderr as the only terminal the auth-code flow gets past the check.
+func TestOAuthAuthCodeFlowWithStderrTerminalStartsTheSignIn(t *testing.T) {
+	// Not parallel: sets a process-wide env var. authcode, once past the check,
 	// opens a browser and waits ~5m on a loopback callback; forcing an invalid
-	// callback port makes it fail fast right after the gate, so the test proves
-	// the gate is bypassed for non-TTY without entering that wait.
+	// callback port makes it fail fast right after the check.
 	t.Setenv("RANCHER_CLI_OAUTH_CALLBACK_PORT", "70000") // out of range -> getCallbackPort errors
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/v1-public/authproviders") {
@@ -1784,15 +1845,13 @@ func TestOAuthAuthCodeFlowNonTTYAllowed(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	var errBuf strings.Builder
-	p := ui.New(&errBuf, strings.NewReader(""), false, false)
-	cmd := newTokenCommandForTest(t, dir, config.NewFileStore(dir)).(runtime.ReadCommand)
+	cmd := withOpener(newTokenCommandForTest(t, dir, config.NewFileStore(dir)), noBrowserOpen)
 	_, err := cmd.Execute(t.Context(),
 		tin{s: map[string]string{"server": srv.URL, "name": "prod", "cluster": "c-1", "auth-flow": "authcode"}},
-		p)
+		stderrTerminal())
 	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "interactive login required", "non-TTY must bypass the gate")
-	assert.ErrorContains(t, err, "callback port", "should fail past the gate on the forced port error")
+	assert.NotContains(t, err.Error(), "interactive login required")
+	assert.ErrorContains(t, err, "callback port", "should fail past the check on the forced port error")
 }
 
 func TestOAuthAuthCodeAuthHonorsCallerContext(t *testing.T) {
@@ -2014,7 +2073,7 @@ func TestSAMLAuthAbortsPromptlyOnCtxCancel(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		input := &loginInput{caFlag: "--cacert", server: srv.URL}
+		input := &loginInput{caFlag: "--cacert", server: srv.URL, openPage: func(string) error { return nil }}
 
 		go func() {
 			time.Sleep(50 * time.Millisecond) // fake clock - before the first 500ms tick

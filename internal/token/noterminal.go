@@ -9,10 +9,11 @@ import (
 	"github.com/rancher/rancher-cli/internal/config"
 )
 
-// needsTerminal is why a sign-in was refused: it has to ask someone, and
-// nobody can answer here. The sign-in prompts give it, and both auth
-// login and the exec plugin reach them; each says what to do about it in
-// its own terms. authConfig is the name of the auth config the sign-in
+// needsTerminal is why a sign-in was refused: it has to ask someone, or show
+// a sign-in page, and nobody can answer or see it here. The sign-in prompts
+// and the browser sign-ins (SAML and OAuth) give it, and both auth login and
+// the exec plugin reach them; each says what to do about it in its own
+// terms. authConfig is the name of the auth config the sign-in
 // was for; noInput is set when --no-input is the reason, in a terminal or
 // not.
 type needsTerminal struct {
@@ -28,15 +29,18 @@ func (e *needsTerminal) Error() string {
 // config was chosen: the server offers several, and nobody can answer the
 // menu here. text is the refusal's message without the note; configs are
 // the names --auth-provider can take for the offered entries, in the
-// server's order; noTerminal are those among them that sign in with no
-// terminal (SAML and OAuth, and only without --no-input), as candidates;
+// server's order; browserSignIn are those among them that sign in in a
+// browser (SAML and OAuth), as candidates, listed only when a person can see
+// the sign-in page (Prompter.CanShowSignInPage);
 // note names the providers the server advertises that this CLI cannot use,
 // "" when there are none.
 type providerChoiceNeedsTerminal struct {
-	text       string
-	configs    []string
-	noTerminal []clierr.Candidate
-	note       string
+	text          string
+	configs       []string
+	browserSignIn []clierr.Candidate
+	note          string
+	// noInput is set when --no-input is why nobody can answer the menu.
+	noInput bool
 }
 
 func (e *providerChoiceNeedsTerminal) Error() string { return e.text }
@@ -75,6 +79,9 @@ type noTerminalCall struct {
 	// config the identified entry records: the login and the sign-in the
 	// remedies name are made through it.
 	authConfig string
+	// noInput is set when --no-input is why the call was refused: the
+	// remedies then say to run without it. withNoTerminalRemedies sets it.
+	noInput bool
 }
 
 // withNoTerminalRemedies is the exec plugin's form of that refusal. kubectl
@@ -102,9 +109,10 @@ type noTerminalCall struct {
 //
 // The refusal to choose between several auth configs with no terminal to
 // answer the menu gets the same remedies. It offers, as candidates and in
-// the message, the auth configs that sign in with no terminal, and is
-// AMBIGUOUS_SELECTION; when none does, or under --no-input, it is the
-// AUTH refusal of a sign-in prompt for all of them.
+// the message, the auth configs that sign in in a browser, and is
+// AMBIGUOUS_SELECTION; when none does, or when no person can see a sign-in
+// page (no terminal on stdin or stderr, or --no-input), it is the AUTH
+// refusal of a sign-in prompt for all of them.
 //
 // The refusal of an auth config this CLI cannot sign in with keeps its code,
 // CAPABILITY_UNSUPPORTED: a terminal would not make the auth config usable,
@@ -118,19 +126,21 @@ func (t tokenCmd) withNoTerminalRemedies(err error, call noTerminalCall) error {
 		return t.unsupportedConfigRemedy(err, call)
 	}
 	if nt, ok := errors.AsType[*needsTerminal](err); ok {
-		head := "interactive login required for auth config " + nt.authConfig + "; this call has no terminal to answer it"
+		head := "interactive login required for auth config " + nt.authConfig + noTerminalReason(nt.noInput)
+		call.noInput = nt.noInput
 		return t.noTerminalError(err, call, clierr.CodeAuth, head, "", nil, "")
 	}
 	pc, ok := errors.AsType[*providerChoiceNeedsTerminal](err)
 	if !ok {
 		return err
 	}
-	if len(pc.noTerminal) == 0 {
-		head := "interactive login required for one of the auth configs " + strings.Join(pc.configs, ", ") + "; this call has no terminal to answer it"
+	if len(pc.browserSignIn) == 0 {
+		head := "interactive login required for one of the auth configs " + strings.Join(pc.configs, ", ") + noTerminalReason(pc.noInput)
+		call.noInput = pc.noInput
 		return t.noTerminalError(err, call, clierr.CodeAuth, head, "", nil, pc.note)
 	}
-	names := make([]string, 0, len(pc.noTerminal))
-	for _, c := range pc.noTerminal {
+	names := make([]string, 0, len(pc.browserSignIn))
+	for _, c := range pc.browserSignIn {
 		names = append(names, c.ID)
 	}
 	note := pc.note
@@ -143,7 +153,16 @@ func (t tokenCmd) withNoTerminalRemedies(err error, call noTerminalCall) error {
 		note = clierr.WithLeftOutNote(note)
 	}
 	head := "this server has several auth configs and this call has no terminal to choose one"
-	return t.noTerminalError(err, call, clierr.CodeAmbiguousSelection, head, choice, pc.noTerminal, note)
+	return t.noTerminalError(err, call, clierr.CodeAmbiguousSelection, head, choice, pc.browserSignIn, note)
+}
+
+// noTerminalReason is the end of the head of a refusal that no terminal can
+// answer: --no-input when that is the reason, else the missing terminal.
+func noTerminalReason(noInput bool) string {
+	if noInput {
+		return "; this call has --no-input"
+	}
+	return "; this call has no terminal"
 }
 
 // unsupportedConfigRemedy is the exec plugin's form of the refusal of an
@@ -265,13 +284,19 @@ func (t tokenCmd) noTerminalError(cause error, call noTerminalCall, code, head, 
 	// and the kubeconfig written again from a profile that has a login
 	// follow. Each is a line of its own.
 	var steps []string
+	runKubectl := "run kubectl once in a terminal and "
+	if call.noInput {
+		runKubectl = "remove --no-input from the args of the exec block, then " + runKubectl
+	}
 	switch {
 	case call.keepsLogin:
-		steps = append(steps, "run kubectl once in a terminal and "+signIn)
+		steps = append(steps, runKubectl+signIn)
 	case call.name != "" || user != "":
 		// Only the cluster token is kept, under this call's --name or, for
 		// a call with --user-id, under its user.
-		steps = append(steps, "run kubectl once in a terminal and "+signIn+"; the token it keeps lasts until it expires")
+		steps = append(steps, runKubectl+signIn+"; the token it keeps lasts until it expires")
+	case call.noInput:
+		steps = append(steps, "remove --no-input from the args of the exec block in the kubeconfig and add --name or --user-id to it, since a sign-in in a terminal would not be kept")
 	default:
 		steps = append(steps, "add --name or --user-id to the exec block in the kubeconfig, since a sign-in in a terminal would not be kept")
 	}

@@ -45,6 +45,7 @@ func (f *fakePrompter) PromptSecret(ctx context.Context, msg string) (string, er
 func (f *fakePrompter) ReadLine(ctx context.Context) (string, error) { return f.Prompt(ctx, "") }
 func (f *fakePrompter) Notice(msg string)                            { f.notices = append(f.notices, msg) }
 func (f *fakePrompter) CanPrompt() bool                              { return f.canPrompt }
+func (f *fakePrompter) CanShowSignInPage() bool                      { return f.canPrompt }
 func (f *fakePrompter) NoInput() bool                                { return !f.canPrompt }
 
 func TestConfigEditNoTTYIsValidationNamingPath(t *testing.T) {

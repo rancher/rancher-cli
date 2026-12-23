@@ -32,6 +32,8 @@ import (
 	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/rancher/rancher-cli/internal/testtransport"
+	"github.com/rancher/rancher-cli/internal/token"
+	"github.com/rancher/rancher-cli/internal/token/signintest"
 	"github.com/rogpeppe/go-internal/testscript"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,6 +84,18 @@ var scriptOptions = map[string]func(*testrancher.Options){
 		o.Users = []testrancher.User{{Name: "e2e-user", Password: "e2e-pass", UserID: "user-e2e"}, {Name: "e2e-other", Password: "pw-other", UserID: "user-other"}}
 	},
 	"auth-login-providers": func(o *testrancher.Options) { o.ExtraProviders = []string{"githubProvider"} },
+	// A SAML sign-in with no terminal is refused before it starts; the
+	// provider is listed so that the refusal shows its auth config. A call that
+	// starts the sign-in anyway prints its link and polls the authtokens
+	// collection, and the facade responds to the first poll with a server error. A
+	// missing refusal then ends the call in about ten seconds, and the check
+	// finds the request for the sign-in token.
+	"get-token-saml-no-terminal": func(o *testrancher.Options) {
+		o.ExtraProviders = []string{"oktaProvider"}
+		signInRequests = &requestLog{}
+		o.RequestHook = signInRequests.add
+		o.Fallthrough = authTokenPollFails(o.Fallthrough)
+	},
 	// A kubeconfig sign-in creates a v3 token, and a standard user's proxy
 	// delete of a v3 token answers 403, as Rancher's does.
 	"delete-token-v3": func(o *testrancher.Options) {
@@ -279,6 +293,21 @@ func rancherVersionRoute(next http.Handler, prime string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"Version":"v2.15.3","GitCommit":"abc","RancherPrime":"` + prime + `"}`))
+	})
+}
+
+// authTokenPollFails responds to every request for the authtokens collection,
+// which a browser sign-in polls for its token, with a server error, and
+// passes every other request on.
+func authTokenPollFails(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/v1-public/authtokens/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"type":"error","status":"500","message":"the sign-in token is not served in this scenario"}`))
 	})
 }
 
@@ -1027,6 +1056,10 @@ func (a *factsAnswers) wrap(next http.Handler) http.Handler {
 // Rancher received, for its check.
 var storedLoginRequests *requestLog
 
+// signInRequests is every request the get-token-saml-no-terminal scenario's
+// server received.
+var signInRequests *requestLog
+
 // requestLog keeps the method, path and bearer of each request.
 type requestLog struct {
 	mu   sync.Mutex
@@ -1295,11 +1328,12 @@ func storedCluster(id string) (map[string]any, bool) {
 // scriptChecks run after their script, with the facade it ran against, for
 // the assertions a script cannot make about what the server recorded.
 var scriptChecks = map[string]func(t testscript.T, f *testrancher.Facade){
-	"login-recovery":       checkLoginRecovery,
-	"exec-token-reuse":     checkExecTokenReuse,
-	"orphan-helper-erase":  checkOrphanHelperErase,
-	"exec-plugin-facts":    checkExecPluginFacts,
-	"get-token-two-logins": checkStoredLoginBearers,
+	"login-recovery":             checkLoginRecovery,
+	"exec-token-reuse":           checkExecTokenReuse,
+	"orphan-helper-erase":        checkOrphanHelperErase,
+	"exec-plugin-facts":          checkExecPluginFacts,
+	"get-token-two-logins":       checkStoredLoginBearers,
+	"get-token-saml-no-terminal": checkNoSignInTokenRequest,
 }
 
 // scriptSkipped reports whether the script ended in a skip (a `[!unix]
@@ -1948,8 +1982,10 @@ func TestMain(m *testing.M) {
 	seedManagementToken()
 
 	restore := testtransport.GuardDefaultTransport()
+	finishBrowserOpenCheck := signintest.FailOnBrowserOpen(token.SetDefaultPageOpenerForTest)
 	code := m.Run()
 	code = testrancher.FailOnWritesWithoutFieldManager(code, os.Stderr)
+	code = finishBrowserOpenCheck(code, os.Stderr)
 	if err := restore(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		code = 1
@@ -2171,6 +2207,42 @@ func TestSeedBearerHasOneOwner(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "the seed bearer revokes another owner's token")
 }
 
+// stubBrowserLaunchers puts stub open and xdg-open programs, the launchers
+// the binary starts to open a sign-in page on macOS and Linux, in a directory
+// of the scenario, first on its PATH. Each appends its arguments to a file
+// and exits 1, and the end of the scenario fails when the file is not empty:
+// a scenario that opens a page in a browser fails and never starts one. The
+// in-process commands of this package are covered by the TestMain check of
+// the default opener. Windows opens a page through ShellExecute, which needs
+// no program on the PATH. The stubs would not see it there, and none are
+// written.
+func stubBrowserLaunchers(e *testscript.Env) error {
+	if testfs.OnWindows() {
+		return nil
+	}
+	dir := filepath.Join(e.WorkDir, ".browser-launchers")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	const stub = "#!/bin/sh\nprintf '%s\\n' \"${0##*/} $*\" >> \"$(dirname \"$0\")/calls\"\nexit 1\n"
+	for _, name := range []string{"open", "xdg-open"} {
+		if err := testfs.WriteExecutableFile(filepath.Join(dir, name), []byte(stub)); err != nil {
+			return err
+		}
+	}
+	e.Setenv("PATH", dir+string(os.PathListSeparator)+e.Getenv("PATH"))
+	e.Defer(func() {
+		calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			e.T().Fatal(err)
+		}
+		if len(bytes.TrimSpace(calls)) > 0 {
+			e.T().Fatal("the scenario started a browser launcher:\n" + string(calls))
+		}
+	})
+	return nil
+}
+
 func TestScenarios(t *testing.T) {
 	resetWaitRequests()
 	// Registered before testscript.Run: a cleanup runs after the parallel
@@ -2182,6 +2254,9 @@ func TestScenarios(t *testing.T) {
 		Dir: "scripts",
 		Setup: func(e *testscript.Env) error {
 			e.Setenv("PATH", filepath.Dir(binPath)+string(os.PathListSeparator)+e.Getenv("PATH"))
+			if err := stubBrowserLaunchers(e); err != nil {
+				return err
+			}
 
 			// go-internal v1.14.1 names workdirs "script-<name>"
 			// (testscript.go:453); "<name>" is the txtar base name. Failing
@@ -3011,6 +3086,19 @@ func checkExecPluginFacts(t testscript.T, f *testrancher.Facade) {
 		}
 		if f.ValidBearer(b) {
 			t.Fatal("an install id request carried a token that is still valid: the sign-in did not delete its login token")
+		}
+	}
+}
+
+// checkNoSignInTokenRequest asserts that the refused browser sign-in made no
+// request for the sign-in token: it never reached the authtokens collection.
+func checkNoSignInTokenRequest(t testscript.T, f *testrancher.Facade) {
+	signInRequests.mu.Lock()
+	seen := slices.Clone(signInRequests.list)
+	signInRequests.mu.Unlock()
+	for _, r := range seen {
+		if strings.HasPrefix(r.path, "/v1-public/authtokens/") {
+			t.Fatal(fmt.Sprintf("a refused browser sign-in made a request for the sign-in token: %+v", r))
 		}
 	}
 }

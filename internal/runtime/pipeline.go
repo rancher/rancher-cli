@@ -41,10 +41,18 @@ type IO struct {
 	// OutTTY and ErrTTY report whether stdout and stderr are each a real
 	// terminal - decided independently, since one stream can be redirected
 	// while the other is not (`rancher get pod | less` still colors
-	// stderr). Distinct from IsTTY above, which is stdin-only and feeds the
-	// prompter, not styling.
+	// stderr). Distinct from IsTTY above, which is stdin-only. IsTTY feeds
+	// the prompter's CanPrompt, and ErrTTY also feeds its CanShowSignInPage.
 	OutTTY bool
 	ErrTTY bool
+	// CygwinTTY is set when stdin or stderr is the pipe that the terminal of a
+	// Cygwin or MSYS shell (Git Bash's mintty) gives a program in place of a
+	// console. It counts for CanShowSignInPage only: a password prompt cannot
+	// read from such a pipe, and the color check reads ErrTTY. It is a function
+	// because the query can wait on a pipe that another process holds: it runs
+	// only when a command asks, once, and only when neither stream is a
+	// terminal. nil is false.
+	CygwinTTY func() bool
 
 	// ReadOnly is the OR of three sources - config `readOnly: true`, a
 	// non-empty RANCHER_CLI_READONLY, and --read-only - resolved once per
@@ -375,7 +383,7 @@ func checkPlan(eff safety.Effect, exec ExecuteFunc) *clierr.Error {
 
 // runRead executes a read command.
 func runRead(ctx context.Context, c ReadCommand, in Input, streams IO, b safety.Binding) (int, *clierr.Error) {
-	p := ui.New(streams.Err, streams.In, streams.NoInput, streams.IsTTY).WithNoticeRewrite(streams.ExpandText)
+	p := ui.New(streams.Err, streams.In, streams.NoInput, streams.IsTTY).WithErrTerminal(streams.ErrTTY).WithCygwinTerminal(streams.CygwinTTY).WithNoticeRewrite(streams.ExpandText)
 	execCtx := withReadOnly(ctx, streams.ReadOnly, streams.ReadOnlySources)
 	res, err := c.Execute(execCtx, textTableInput{Input: in, textTable: textRenderFormat(streams.Format)}, p)
 	if err != nil {

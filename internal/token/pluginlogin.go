@@ -21,6 +21,7 @@ type pluginLoginInput struct {
 	authProvider, authFlow             string
 	exactAuthConfig                    bool
 	newIdPClient                       func() *http.Client
+	openPage                           func(pageURL string) error
 	wantName                           string
 	ignoreCurrentContext               bool
 	// shim is set for the legacy token command, which takes --cacerts.
@@ -38,6 +39,7 @@ func (t tokenCmd) pluginInput(server, serverID, caPEM, clusterID string, clients
 	return pluginLoginInput{server: server, serverID: serverID, caPEM: caPEM, clusterID: clusterID, clients: clients,
 		authProvider: params.AuthProvider, authFlow: params.AuthFlow, exactAuthConfig: params.exactAuthConfig(),
 		newIdPClient: func() *http.Client { return httpx.NewExternal(httpx.DefaultTimeout) },
+		openPage:     t.openPage,
 		wantName:     params.Name, ignoreCurrentContext: params.legacyShim, shim: params.legacyShim}
 }
 
@@ -180,7 +182,7 @@ func (t tokenCmd) pluginLogin(ctx context.Context, in pluginLoginInput, p runtim
 			ca = ""
 		}
 		req := LoginRequest{Server: in.server, AuthProvider: in.authProvider, ExactAuthConfig: in.exactAuthConfig,
-			AuthFlow: in.authFlow, CAFlag: caFlagName(in.shim), IdPClient: in.newIdPClient(), ResponseType: "json"}
+			AuthFlow: in.authFlow, CAFlag: caFlagName(in.shim), IdPClient: in.newIdPClient(), OpenPage: in.openPage, ResponseType: "json"}
 		if disclosure.text != "" {
 			// Said when the sign-in is about to ask someone to act, never
 			// for one refused before that. A sign-in that reaches the commit

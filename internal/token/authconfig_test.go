@@ -257,12 +257,12 @@ func TestAnEntryWithNoIDIsNeverNamedToThePlugin(t *testing.T) {
 		&AuthProvider{Type: "oktaProvider"},
 		&AuthProvider{Type: "azureADProvider", ID: "azuread"},
 	}
-	_, err := selectAuthProvider(t.Context(), ps, nil, "", false, noTerminal())
+	_, err := selectAuthProvider(t.Context(), ps, nil, "", false, stderrTerminal())
 	var cause *providerChoiceNeedsTerminal
 	require.ErrorAs(t, err, &cause)
 	assert.Equal(t, []string{"local", "azuread"}, cause.configs)
 	var ids []string
-	for _, c := range cause.noTerminal {
+	for _, c := range cause.browserSignIn {
 		ids = append(ids, c.ID)
 	}
 	assert.Equal(t, []string{"azuread"}, ids)

@@ -15,6 +15,8 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/provisioning"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/rancher/rancher-cli/internal/testtransport"
+	"github.com/rancher/rancher-cli/internal/token"
+	"github.com/rancher/rancher-cli/internal/token/signintest"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -75,7 +77,10 @@ func TestWithoutUpdatedGoldens(t *testing.T) {
 // shortens the interval of the cluster commands' waits once, before any test
 // runs; the wait tests then run in parallel. A run with -update does not count
 // the files it writes under testdata/help, testdata/parse and
-// testdata/candidates.
+// testdata/candidates. A test that signs in through a browser gives its
+// sign-in an opener of its own (the OpenPage of a login request, or the
+// opener of a command): the default opener records its call and fails the
+// package.
 func TestMain(m *testing.M) {
 	provisioning.SetClusterWaitIntervalForTest(time.Millisecond)
 	catalog.SetWaitTimingForTest(10*time.Millisecond, 2*time.Second)
@@ -85,9 +90,11 @@ func TestMain(m *testing.M) {
 	restore := testtransport.GuardDefaultTransport()
 	execErrorHook = judgeExecExit
 	finishCacheWriteCheck := config.CheckCacheWritesForTest()
+	finishBrowserOpenCheck := signintest.FailOnBrowserOpen(token.SetDefaultPageOpenerForTest)
 	code := m.Run()
 	code = finishCacheWriteCheck(code, os.Stderr)
 	code = testrancher.FailOnWritesWithoutFieldManager(code, os.Stderr)
+	code = finishBrowserOpenCheck(code, os.Stderr)
 	code = failOnExecExitViolations(code, os.Stderr)
 	if err := restore(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

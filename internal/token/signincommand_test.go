@@ -71,7 +71,9 @@ func TestExecPluginSignInOverSAMLWithAClusterWorks(t *testing.T) {
 		p := &urlRecorder{handoffPrompter: newHandoffPrompter(t, func(id, key string) { x.f.DepositAuthToken(id, key) })}
 		in := x.input("local", "kc")
 		in.s["auth-provider"] = "oktaProvider"
-		res, err := x.command(x.store).Execute(t.Context(), in, p)
+		cmd := x.command(x.store)
+		cmd.openPage = noBrowserOpen
+		res, err := cmd.Execute(t.Context(), in, p)
 		require.NoError(t, err)
 		assert.Contains(t, p.loginURL(), "responseType=kubeconfig")
 		assert.Equal(t, []string{res.Data.(*execCredential).Status.Token}, x.f.BearersOfKind("ext"))
@@ -129,7 +131,9 @@ func TestExecPluginWarnsOfALoginTokenItCouldNotDelete(t *testing.T) {
 				p := &urlRecorder{handoffPrompter: newHandoffPrompter(t, func(id, key string) { x.f.DepositAuthToken(id, key) })}
 				in := x.input("local", "kc")
 				in.s["auth-provider"] = "oktaProvider"
-				res, err := x.command(x.store).Execute(t.Context(), in, p)
+				cmd := x.command(x.store)
+				cmd.openPage = noBrowserOpen
+				res, err := cmd.Execute(t.Context(), in, p)
 				require.NoError(t, err, "reuse %v", reuse)
 				require.Len(t, res.Warnings, 1, "reuse %v", reuse)
 				assert.True(t, strings.HasPrefix(res.Warnings[0], "the transient kubeconfig token v3/"), res.Warnings[0])
@@ -452,7 +456,7 @@ func TestExecPluginSignInWithoutATerminalRefusesBeforeAnyToken(t *testing.T) {
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
-	assert.True(t, strings.HasPrefix(oneLine(ce.Message), "interactive login required for auth config local; this call has no terminal to answer it; run kubectl once in a terminal and sign in; the token it keeps lasts until it expires; or to log in without a terminal, pipe an API token to: "), ce.Message)
+	assert.True(t, strings.HasPrefix(oneLine(ce.Message), "interactive login required for auth config local; this call has no terminal; run kubectl once in a terminal and sign in; the token it keeps lasts until it expires; or to log in without a terminal, pipe an API token to: "), ce.Message)
 	assert.Nil(t, ce.Details)
 	assert.Zero(t, x.f.LoginCount())
 	assert.Zero(t, x.f.TokenCount())

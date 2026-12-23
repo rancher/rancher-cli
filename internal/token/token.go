@@ -120,6 +120,9 @@ type loginInput struct {
 	// beforeSignIn, when set, runs once, right before the sign-in's first
 	// prompt or notice that asks someone to act (see signInStarts).
 	beforeSignIn func()
+	// openPage opens a sign-in page in the browser; nil is the default
+	// opener, as nil idpClient is the production client of the caller.
+	openPage openBrowserFunc
 }
 
 // signInStarts says the sign-in's notice and runs the hook, each if there
@@ -256,6 +259,9 @@ type tokenCmd struct {
 	// recheck is what the check of a cached token needs of the call; set by
 	// runWithParams before the first read of the cache, nil elsewhere.
 	recheck *recheckCall
+	// openPage opens a sign-in page in the browser, beside the identity
+	// provider client of the plugin login; nil is the default opener.
+	openPage func(pageURL string) error
 }
 
 // clientFor is newClient or its production default. opts.WrapTransport
@@ -613,6 +619,7 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		authFlow:        params.AuthFlow,
 		usernameDefault: params.UsernameDefault,
 		caFlag:          caFlagName(params.legacyShim),
+		openPage:        t.openPage,
 	}
 
 	// The sign-in client is built here, before the stored login is read, as
@@ -1301,6 +1308,9 @@ type LoginRequest struct {
 	// IdPClient dials the identity provider's OAuth endpoints (see
 	// loginInput.idpClient). Required for OAuth providers.
 	IdPClient *http.Client
+	// OpenPage opens a sign-in page in the browser, beside IdPClient; nil
+	// opens it with the default opener of the system.
+	OpenPage func(pageURL string) error
 	// ResponseType is the shape asked of Rancher's login endpoint. Empty
 	// asks for json.
 	ResponseType string
@@ -1350,8 +1360,8 @@ func loginAndGenerateCred(ctx context.Context, client *http.Client, input *login
 	input.notice = signInNotice(authProviders, selectedProvider)
 
 	if samlProviders[input.authProvider] {
-		if p.NoInput() {
-			return SessionAcquireResult{}, interactiveLoginRequired(input.authConfigName(), true)
+		if !p.CanShowSignInPage() {
+			return SessionAcquireResult{}, interactiveLoginRequired(input.authConfigName(), p.NoInput())
 		}
 		return samlAuth(ctx, client, input, p)
 	}
@@ -1546,7 +1556,7 @@ func samlAuth(ctx context.Context, client *http.Client, input *loginInput, p run
 
 	input.signInStarts(p)
 	p.Notice(fmt.Sprintf("\nLogin Request Id: %s\n", id))
-	p.Notice(fmt.Sprintf("\nLogin to Rancher Server at %s \n", loginURL))
+	showSignInPage(p, samlSignInLead, loginURL.String(), input.pageOpener())
 
 	timeout := time.NewTimer(samlAuthTimeout)
 	defer timeout.Stop()
@@ -1897,16 +1907,17 @@ func chooseAuthConfig(ctx context.Context, entries []typedProvider, note string,
 	ce := withMarker(clierr.New(clierr.CodeAmbiguousSelection, msg).WithCandidates(authConfigCandidates(entries)), errFixInKubeconfig)
 	if !p.CanPrompt() {
 		// Nobody could answer the menu: the exec plugin builds its remedies
-		// from this cause.
-		cause := &providerChoiceNeedsTerminal{text: failure, note: note}
+		// from this cause. A SAML or OAuth auth config is offered as a
+		// remedy only when a person can see its sign-in page.
+		cause := &providerChoiceNeedsTerminal{text: failure, note: note, noInput: p.NoInput()}
 		for _, prov := range entries {
 			if prov.GetID() == "" {
 				continue
 			}
 			cause.configs = append(cause.configs, prov.GetID())
 			typ := prov.GetType()
-			if !p.NoInput() && (samlProviders[typ] || oauthProviders[typ]) {
-				cause.noTerminal = append(cause.noTerminal, clierr.Candidate{ID: prov.GetID(), Name: authConfigLabel(prov)})
+			if p.CanShowSignInPage() && (samlProviders[typ] || oauthProviders[typ]) {
+				cause.browserSignIn = append(cause.browserSignIn, clierr.Candidate{ID: prov.GetID(), Name: authConfigLabel(prov)})
 			}
 		}
 		ce = ce.WithCause(cause)

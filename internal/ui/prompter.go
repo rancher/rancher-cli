@@ -38,6 +38,12 @@ type Prompter struct {
 	in      io.Reader
 	noInput bool
 	isTTY   bool
+	// errTTY is set when stderr, where every notice goes, is a terminal.
+	errTTY bool
+	// cygwinTTY reports whether stdin or stderr is the pipe of a Cygwin or MSYS
+	// terminal, which a Go program cannot read as a terminal. It is asked only
+	// when the answer can change CanShowSignInPage; nil is false.
+	cygwinTTY func() bool
 	// rewrite maps a notice before it is written; nil writes it as given.
 	rewrite func(string) string
 }
@@ -55,6 +61,24 @@ func (p *Prompter) WithNoticeRewrite(f func(string) string) *Prompter {
 	return p
 }
 
+// WithErrTerminal records whether stderr is a terminal, which decides
+// CanShowSignInPage. It returns p, for use at construction; New leaves it
+// false.
+func (p *Prompter) WithErrTerminal(errTTY bool) *Prompter {
+	p.errTTY = errTTY
+	return p
+}
+
+// WithCygwinTerminal sets the function that reports whether stdin or stderr is
+// the pipe of a Cygwin or MSYS terminal. It counts for CanShowSignInPage only:
+// a prompt cannot read from such a pipe. CanShowSignInPage calls it only when
+// --no-input is not set and neither stdin nor stderr is a terminal. It returns
+// p, for use at construction; New leaves it false.
+func (p *Prompter) WithCygwinTerminal(cygwinTTY func() bool) *Prompter {
+	p.cygwinTTY = cygwinTTY
+	return p
+}
+
 // Discard is a Prompter currently used only by tests: prompts fail, notices
 // vanish. Kept deliberately despite no production callers - it is the test
 // suite's standard fixture.
@@ -65,10 +89,21 @@ func Discard() *Prompter {
 // CanPrompt is the single source of truth for whether prompting is allowed.
 func (p *Prompter) CanPrompt() bool { return p.isTTY && !p.noInput }
 
-// NoInput reports whether interaction is disabled entirely (the --no-input flag).
-// Distinct from CanPrompt: a print-and-poll flow (SAML, OAuth device-code) needs a
-// user to act out-of-band (!NoInput) but no terminal, whereas reading stdin needs
-// a TTY (CanPrompt).
+// CanShowSignInPage reports whether a person can see the link to a sign-in
+// page (SAML, OAuth): stdin or stderr is a terminal, or the pipe of a Cygwin
+// or MSYS terminal, and --no-input is not set. A browser sign-in reads
+// nothing and does not need stdin. kubectl gives the exec plugin no stdin when
+// its own is not a terminal, while the plugin's stderr is kubectl's.
+func (p *Prompter) CanShowSignInPage() bool {
+	if p.noInput {
+		return false
+	}
+	return p.isTTY || p.errTTY || (p.cygwinTTY != nil && p.cygwinTTY())
+}
+
+// NoInput reports whether interaction is disabled entirely (the --no-input
+// flag). Distinct from CanPrompt and CanShowSignInPage, which also need a
+// terminal.
 func (p *Prompter) NoInput() bool { return p.noInput }
 
 // noticeFilterNote is the line Notice writes after a notice from which a

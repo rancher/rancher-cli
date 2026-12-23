@@ -126,7 +126,7 @@ func TestNoStoredLoginAnswersACallThatNamesNoUserOrAnEntry(t *testing.T) {
 						err := call.run(x)
 						ce, msg := refusal(t, err)
 						assert.Equal(t, clierr.CodeAuth, ce.Code)
-						assert.Contains(t, msg, "this call has no terminal to answer it")
+						assert.Contains(t, msg, "this call has no terminal")
 						for _, login := range logins {
 							assert.False(t, x.usedBearer(login), "no request carries a login stored with auth login")
 						}
@@ -267,7 +267,7 @@ func TestAnIdentifiedEntryWithNoLoginFallsBackOnlyToItsRecordedUsersPluginLogin(
 		_, err := x.call("profile-c-test", "", "", nil)
 		ce, msg := refusal(t, err)
 		assert.Equal(t, clierr.CodeAuth, ce.Code)
-		assert.Contains(t, msg, "this call has no terminal to answer it")
+		assert.Contains(t, msg, "this call has no terminal")
 		assert.False(t, x.usedBearer(alice))
 		assert.False(t, x.usedBearer(bob))
 	})

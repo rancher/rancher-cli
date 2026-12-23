@@ -1,0 +1,10 @@
+# A SAML sign-in needs a person who can see its link. With neither stdin nor
+# stderr a terminal, as under kubectl in a job, auth get-token is refused as
+# AUTH before any request that starts the sign-in, and does not wait: the
+# server responds to a poll for the sign-in token with an error. A call that
+# starts the sign-in ends in seconds and fails here, and the scenario's check
+# asserts that no request for the sign-in token was made.
+! exec rancher auth get-token --server $TEST_RANCHER_URL --cacert $TEST_RANCHER_CACERT --cluster c-test --name saml-no-terminal --auth-provider oktaProvider -o json
+jsonquery stderr data.error.code AUTH
+stderr 'interactive login required for auth config okta'
+! stderr 'Login to Rancher Server at'

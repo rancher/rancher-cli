@@ -206,7 +206,7 @@ func TestAcquireLegacyFallbackNoticeCallsASAMLTokenAKubeconfigToken(t *testing.T
 	synctest.Test(t, func(t *testing.T) {
 		f, client := samlProviderFacadeInMemory(t, testrancher.Options{Legacy: true})
 		p := newHandoffPrompter(t, func(id, pub string) { f.DepositAuthToken(id, pub) })
-		cred, err := AcquireLoginCredential(t.Context(), client, LoginRequest{CAFlag: "--cacert", Server: rancherOrigin, AuthProvider: "oktaProvider", ResponseType: "json"}, 0, p)
+		cred, err := AcquireLoginCredential(t.Context(), client, LoginRequest{OpenPage: noBrowserOpen, CAFlag: "--cacert", Server: rancherOrigin, AuthProvider: "oktaProvider", ResponseType: "json"}, 0, p)
 		require.NoError(t, err)
 		assert.Equal(t, ProvenanceLegacySession, cred.Provenance)
 		notices := strings.Join(p.notices, "\n")
@@ -225,7 +225,7 @@ func TestAcquireSAMLTimeoutCarriesNotAttemptedCleanups(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f, client := samlProviderFacadeInMemory(t, testrancher.Options{})
 		start := time.Now()
-		_, err := AcquireLoginCredential(t.Context(), client, LoginRequest{CAFlag: "--cacert", Server: rancherOrigin, AuthProvider: "oktaProvider", ResponseType: "json"}, 0, newHandoffPrompter(t, nil))
+		_, err := AcquireLoginCredential(t.Context(), client, LoginRequest{OpenPage: noBrowserOpen, CAFlag: "--cacert", Server: rancherOrigin, AuthProvider: "oktaProvider", ResponseType: "json"}, 0, newHandoffPrompter(t, nil))
 		ae, ok := errors.AsType[*AcquireError](err)
 		require.True(t, ok, "got %v", err)
 		assert.Equal(t, samlAuthTimeout, time.Since(start), "the whole SAML timeout elapsed on the fake clock")
@@ -385,11 +385,11 @@ func (h *handoffPrompter) Notice(msg string) {
 
 func newHandoffPrompter(tb testing.TB, onHandoff func(requestID, publicKey string)) *handoffPrompter {
 	tb.Helper()
-	return &handoffPrompter{Prompter: ui.New(io.Discard, strings.NewReader(""), false, false), tb: tb, onHandoff: onHandoff}
+	return &handoffPrompter{Prompter: ui.New(io.Discard, strings.NewReader(""), false, false).WithErrTerminal(true), tb: tb, onHandoff: onHandoff}
 }
 
 func samlInput(server string) *loginInput {
-	return &loginInput{caFlag: "--cacert", server: server, authProvider: "oktaProvider", responseType: "json"}
+	return &loginInput{caFlag: "--cacert", server: server, authProvider: "oktaProvider", responseType: "json", openPage: noBrowserOpen}
 }
 
 // assertAuthTokensOnly asserts the SAML wire protocol: the CLI never posts a login

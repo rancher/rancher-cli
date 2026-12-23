@@ -502,7 +502,7 @@ func pluginRefusalRows(t *testing.T) []pluginRefusalRow {
 	needs := interactiveLoginRequired("local", false)
 	noneCanAnswer := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{configs: []string{"local", "openldap"}})
 	someCanAnswer := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{
-		configs: []string{"local", "okta"}, noTerminal: []clierr.Candidate{{ID: "okta", Name: "okta"}}})
+		configs: []string{"local", "okta"}, browserSignIn: []clierr.Candidate{{ID: "okta", Name: "okta"}}})
 	cfg := &config.Config{Profiles: map[string]config.Server{
 		"prod":  {URL: serverURL},
 		"other": {URL: "https://other.example.com"},

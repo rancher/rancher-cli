@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -251,13 +250,6 @@ func newSplitOrigin(t *testing.T, inMemory bool) *splitOrigin {
 	return so
 }
 
-// interactivePrompter allows the device-code flow past oauthAuth's NoInput
-// gate without reading a terminal: the flow only prints a notice, never
-// reads a line.
-func interactivePrompter() *ui.Prompter {
-	return ui.New(io.Discard, strings.NewReader(""), false, false)
-}
-
 // TestDeviceCodeFlowSucceedsAcrossSplitOrigins asserts the topology this flow
 // exists for: Rancher on one self-signed origin, the identity provider on
 // another, each verified by its own client, and the flow completes.
@@ -269,7 +261,7 @@ func TestDeviceCodeFlowSucceedsAcrossSplitOrigins(t *testing.T) {
 		cred, err := AcquireLoginCredential(t.Context(), so.rancherClient, LoginRequest{
 			CAFlag: "--cacert",
 			Server: so.rancherURL, AuthProvider: "azureADProvider", AuthFlow: deviceAuthFlow, IdPClient: so.idpClient,
-		}, 0, interactivePrompter())
+		}, 0, stderrTerminal())
 		require.NoError(t, err)
 		assert.NotEmpty(t, cred.Token)
 		// One device-authorization request, one pending poll, one token issue.
@@ -319,7 +311,7 @@ func TestDeviceCodeFlowWithRancherClientAsIdPClientFailsUnknownAuthority(t *test
 	_, err := AcquireLoginCredential(t.Context(), so.rancherClient, LoginRequest{
 		CAFlag: "--cacert",
 		Server: so.rancherURL, AuthProvider: "azureADProvider", AuthFlow: deviceAuthFlow, IdPClient: so.rancherClient,
-	}, 0, interactivePrompter())
+	}, 0, stderrTerminal())
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
@@ -335,7 +327,7 @@ func TestDeviceCodeFlowNilIdPClientIsError(t *testing.T) {
 	_, err := AcquireLoginCredential(t.Context(), so.rancherClient, LoginRequest{
 		CAFlag: "--cacert",
 		Server: so.rancherURL, AuthProvider: "azureADProvider", AuthFlow: deviceAuthFlow,
-	}, 0, interactivePrompter())
+	}, 0, stderrTerminal())
 	require.ErrorContains(t, err, "identity provider client is not configured")
 }
 
@@ -558,7 +550,7 @@ func TestDeviceCodeFlowRancherRejectionIsAnAuthError(t *testing.T) {
 		_, err := AcquireLoginCredential(t.Context(), so.rancherClient, LoginRequest{
 			CAFlag: "--cacert",
 			Server: so.rancherURL, AuthProvider: "azureADProvider", AuthFlow: deviceAuthFlow, IdPClient: so.idpClient,
-		}, 0, interactivePrompter())
+		}, 0, stderrTerminal())
 		require.Error(t, err)
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, "got %v", err)

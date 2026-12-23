@@ -247,7 +247,7 @@ func TestTheAuthProviderFragmentOfTheNoTerminalRefusalIsDroppedForANameThatCanno
 	call := noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: url}
 	refuse := func(t *testing.T, id string) string {
 		t.Helper()
-		cause := &providerChoiceNeedsTerminal{text: "choose", configs: []string{"local", id}, noTerminal: []clierr.Candidate{{ID: id, Name: id}}}
+		cause := &providerChoiceNeedsTerminal{text: "choose", configs: []string{"local", id}, browserSignIn: []clierr.Candidate{{ID: id, Name: id}}}
 		err := tokenCmd{dir: t.TempDir()}.withNoTerminalRemedies(cause, call)
 		ce, ok := errors.AsType[*clierr.Error](err)
 		require.True(t, ok, "got %v", err)

@@ -129,8 +129,12 @@ with the keychain reachable, then run the command again.
 - SAML/OAuth provider flows also live on `rancher auth get-token`
   (`--auth-provider` takes an auth config name, `--auth-flow
   devicecode|authcode`) - the kubeconfig exec
-  plugin drives them automatically; that path creates cached exec credentials,
-  not a stored login session.
+  plugin runs them; that path creates cached exec credentials, not a stored
+  login session. They print a link and open it in the browser when they can,
+  and a person signs in there. The call needs a terminal on stdin or stderr to
+  show the link (the terminal window of Git Bash counts): with neither, or under
+  `--no-input`, it is refused as `AUTH` (exit 3). Use a piped API token
+  (`auth login --token-stdin`).
 
 - Kubeconfigs that use the exec plugin log in once per cluster by default.
   `rancher config set-token-reuse on` lets the plugin keep one login

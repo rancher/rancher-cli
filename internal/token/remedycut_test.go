@@ -46,7 +46,7 @@ var cutFacts = []cutRule{
 	{"signInLeftover", "may have been created through", "may have been created through"},
 	{"signInLeftover", "from a directory signed in as", "from a directory signed in as"},
 	{"signInLeftover", "expires at", "expires at"},
-	{"tokenCmd.noTerminalError", "", "no terminal to"},
+	{"tokenCmd.noTerminalError", "", "this call has no terminal"},
 	{"tokenCmd.withStoreConflictSteps", "", "conflict"},
 	{"userCheck.checkCreatedOwner", "belongs to Rancher user", "belongs to Rancher user"},
 	{"userCheck.entryNameTooLong", "", "would have a name of"},

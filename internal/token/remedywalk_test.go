@@ -91,7 +91,7 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 	add("no terminal, no --name", nt.withNoTerminalRemedies(interactiveLoginRequired("local", false),
 		noTerminalCall{clusterID: "c-1", serverURL: "https://r.example.com"}))
 	choice := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{
-		configs: []string{"local", "okta"}, noTerminal: []clierr.Candidate{{ID: "okta", Name: "okta"}}})
+		configs: []string{"local", "okta"}, browserSignIn: []clierr.Candidate{{ID: "okta", Name: "okta"}}})
 	add("no terminal, a provider choice", nt.withNoTerminalRemedies(choice,
 		noTerminalCall{name: "prod-c-1", clusterID: "c-1", serverURL: "https://r.example.com", keepsLogin: true}))
 	none := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{

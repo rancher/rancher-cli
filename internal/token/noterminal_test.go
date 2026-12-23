@@ -39,8 +39,13 @@ func localProviderServer(t *testing.T) *httptest.Server {
 }
 
 // noTerminal is the prompter kubectl gives the plugin when it runs it
-// with no terminal attached.
+// with neither stdin nor stderr a terminal.
 func noTerminal() *ui.Prompter { return ui.New(io.Discard, strings.NewReader(""), false, false) }
+
+// stderrTerminal is the prompter kubectl gives the plugin when stdin is
+// piped and stderr is a terminal: a person can see a sign-in page but
+// cannot answer a prompt.
+func stderrTerminal() *ui.Prompter { return noTerminal().WithErrTerminal(true) }
 
 // TestTheExecPluginNamesTheRemediesWithoutATerminal asserts what the exec
 // plugin says when it has no stored credential and no terminal to sign in
@@ -201,7 +206,7 @@ func TestTheExecPluginNamesTheRemediesWithoutATerminal(t *testing.T) {
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeAuth, ce.Code)
-			require.ErrorContains(t, err, "interactive login required for auth config local; this call has no terminal to answer it")
+			require.ErrorContains(t, err, "interactive login required for auth config local; this call has no terminal")
 			require.ErrorContains(t, err, "to log in without a terminal, pipe an API token to: "+tc.login)
 			switch {
 			case tc.perCluster:
@@ -368,6 +373,7 @@ func (usernameOnly) PromptSecret(context.Context, string) (string, error) {
 func (usernameOnly) ReadLine(context.Context) (string, error) { return "", ui.ErrNoInput }
 func (usernameOnly) Notice(string)                            {}
 func (usernameOnly) CanPrompt() bool                          { return true }
+func (usernameOnly) CanShowSignInPage() bool                  { return true }
 func (usernameOnly) NoInput() bool                            { return false }
 
 // TestNoTerminalRemedyDoesNotSuggestANameRegisteredElsewhere asserts the

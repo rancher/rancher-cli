@@ -98,6 +98,7 @@ func (prompter) PromptSecret(context.Context, string) (string, error) { return "
 func (prompter) ReadLine(context.Context) (string, error)             { return "", nil }
 func (prompter) Notice(string)                                        {}
 func (prompter) CanPrompt() bool                                      { return false }
+func (prompter) CanShowSignInPage() bool                              { return false }
 func (prompter) NoInput() bool                                        { return true }
 
 var (

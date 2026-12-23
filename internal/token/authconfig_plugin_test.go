@@ -42,13 +42,13 @@ func TestASeveralMatchWithoutATerminalNamesTheConfigsToThePlugin(t *testing.T) {
 			entries: [][2]string{{"local", "localProvider"}, {"corp-ldap", "openLdapProvider"}, {"eu-ldap", "openLdapProvider"}, {"corp-azure", "azureADProvider"}},
 			want:    "openLdapProvider",
 			code:    clierr.CodeAuth,
-			head:    "interactive login required for one of the auth configs corp-ldap, eu-ldap; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
+			head:    "interactive login required for one of the auth configs corp-ldap, eu-ldap; this call has no terminal; run kubectl once in a terminal and sign in",
 		},
 	} {
 		for _, lane := range choiceLanes {
 			t.Run(tc.name+", "+lane, func(t *testing.T) {
 				srv := configsServer(t, tc.entries...)
-				err := runProviderChoice(t, srv, lane, noTerminal(), map[string]string{"auth-provider": tc.want}, false)
+				err := runProviderChoice(t, srv, lane, stderrTerminal(), map[string]string{"auth-provider": tc.want}, false)
 				ce, ok := errors.AsType[*clierr.Error](err)
 				require.True(t, ok, "got %v", err)
 				assert.Equal(t, tc.code, ce.Code)

@@ -788,7 +788,7 @@ func TestSignInOverSAMLUsesTheKubeconfigTokenAsTheLoginToken(t *testing.T) {
 		srv := httptest.NewTestServer(t, f)
 		rt := hostTransport{hostOf(rancherOrigin): srv.Client().Transport}
 		p := &urlRecorder{handoffPrompter: newHandoffPrompter(t, func(id, key string) { f.DepositAuthToken(id, key) })}
-		input := &loginInput{caFlag: "--cacert", server: rancherOrigin, authProvider: "oktaProvider"}
+		input := &loginInput{caFlag: "--cacert", server: rancherOrigin, authProvider: "oktaProvider", openPage: noBrowserOpen}
 		si, err := signInForClusterToken(t.Context(), rt.client(), input, cluster, p)
 		return f, log, si, p.loginURL(), err
 	}

@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	neturl "net/url"
@@ -290,12 +291,70 @@ func TestLoginTokenStdinRejectsProviderFlags(t *testing.T) {
 	}
 }
 
-// TestLoginProviderFlowNonTTYAllowedWithExplicitProvider mirrors get-token's
-// own TestOAuthDeviceCodeFlowNonTTYAllowed: naming --auth-provider explicitly
-// must reach the provider flow without a TTY - the finer-grained gates
-// inside it (OAuth needs none for device-code) are the real gate, not
-// login's own outer CanPrompt check.
-func TestLoginProviderFlowNonTTYAllowedWithExplicitProvider(t *testing.T) {
+// TestLoginProviderFlowWithNoTerminalIsRefusedWithTheTokenRemedy asserts that
+// passing --auth-provider gets past login's outer check, and that
+// with neither stdin nor stderr a terminal each browser sign-in (SAML, OAuth
+// auth-code and OAuth device-code) is then refused before it sends a request
+// that starts a sign-in, to Rancher or to the identity provider, with the
+// piped token as the remedy.
+func TestLoginProviderFlowWithNoTerminalIsRefusedWithTheTokenRemedy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		flags  map[string]string
+		config string
+	}{
+		{"SAML", map[string]string{"auth-provider": "oktaProvider"}, "okta"},
+		{"OAuth auth-code", map[string]string{"auth-provider": "azureADProvider", "auth-flow": "authcode"}, "azuread"},
+		{"OAuth device-code", map[string]string{"auth-provider": "azureADProvider", "auth-flow": "devicecode"}, "azuread"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var rancherRequests, idpConnections atomic.Int32
+			idp := httptest.NewUnstartedServer(http.NotFoundHandler())
+			idp.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+				if state == http.StateNew {
+					idpConnections.Add(1)
+				}
+			}
+			idp.StartTLS()
+			t.Cleanup(idp.Close)
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/v1-public/authproviders") {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"data":[{"type":"oktaProvider","id":"okta"},{"type":"azureADProvider","id":"azuread","authUrl":"` + idp.URL + `/authorize","deviceAuthUrl":"` + idp.URL + `/devicecode","tokenUrl":"` + idp.URL + `/token"}]}`))
+					return
+				}
+				rancherRequests.Add(1)
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(fake.Close)
+
+			dir, store := cmdtest.FilePolicyDir(t)
+			seedServer(t, dir, "prod", fake.URL, "", false)
+			in := cmdtest.Input{Str: tc.flags, Pos: []string{"prod"}}
+			p := ui.New(&bytes.Buffer{}, strings.NewReader(""), false, false) // no terminal, no --no-input
+			opens := 0
+			cmd := newPlainLoginCmd(dir, store)
+			cmd.openPage = func(string) error { opens++; return nil }
+			_, err := cmd.Execute(t.Context(), in, p)
+			var ce *clierr.Error
+			require.ErrorAs(t, err, &ce)
+			assert.Equal(t, clierr.CodeAuth, ce.Code)
+			require.ErrorContains(t, err, "interactive login required for auth config "+tc.config)
+			require.ErrorContains(t, err, "run in a terminal")
+			require.ErrorContains(t, err, "--token-stdin", "the remedy is the piped token")
+			assert.Zero(t, rancherRequests.Load(), "no request to Rancher that starts a sign-in")
+			assert.Zero(t, idpConnections.Load(), "no connection to the identity provider")
+			assert.Zero(t, opens, "no browser opens")
+		})
+	}
+}
+
+// TestLoginProviderFlowWithStderrTerminalStartsTheSignIn asserts that with
+// stderr as the only terminal and --auth-provider given, login gets past
+// both checks and fails later, on the identity provider.
+func TestLoginProviderFlowWithStderrTerminalStartsTheSignIn(t *testing.T) {
 	t.Parallel()
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/v1-public/authproviders") {
@@ -310,10 +369,11 @@ func TestLoginProviderFlowNonTTYAllowedWithExplicitProvider(t *testing.T) {
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", fake.URL, "", false)
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "azureADProvider", "auth-flow": "devicecode"}, Pos: []string{"prod"}}
-	p := ui.New(&bytes.Buffer{}, strings.NewReader(""), false, false) // no TTY, no --no-input
-	_, err := newPlainLoginCmd(dir, store).Execute(t.Context(), in, p)
-	require.Error(t, err, "device-code will fail on OAuth config/network, but not on login's own gate")
-	assert.NotContains(t, err.Error(), "token required", "non-TTY must bypass login's outer gate when --auth-provider is explicit")
+	p := ui.New(&bytes.Buffer{}, strings.NewReader(""), false, false).WithErrTerminal(true)
+	_, err := noBrowser(newPlainLoginCmd(dir, store)).Execute(t.Context(), in, p)
+	require.Error(t, err, "device-code will fail on OAuth config/network, but not on a check")
+	assert.NotContains(t, err.Error(), "token required")
+	assert.NotContains(t, err.Error(), "interactive login required")
 }
 
 func TestLoginTokenViaPrompt(t *testing.T) {
@@ -1535,7 +1595,7 @@ func TestLoginProviderFlowDeviceCodeAcrossSplitOrigins(t *testing.T) {
 	cmd := newPlainLoginCmd(dir, store)
 	cmd.newIdPClient = func() *http.Client { return idpClient }
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "azureADProvider", "auth-flow": "devicecode"}, Pos: []string{"prod"}}
-	_, err = cmd.Execute(t.Context(), in, ui.New(io.Discard, strings.NewReader(""), false, false))
+	_, err = cmd.Execute(t.Context(), in, ui.New(io.Discard, strings.NewReader(""), false, false).WithErrTerminal(true))
 	require.NoError(t, err)
 	tok, err := store.GetToken(config.ServerRef{Name: "prod"})
 	require.NoError(t, err)
@@ -1569,7 +1629,7 @@ func TestLoginProviderFlowRancherClientNeverReachesIdP(t *testing.T) {
 	require.NoError(t, err)
 	cmd.newIdPClient = func() *http.Client { return rancherPinned }
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "azureADProvider", "auth-flow": "devicecode"}, Pos: []string{"prod"}}
-	_, err = cmd.Execute(t.Context(), in, ui.New(io.Discard, strings.NewReader(""), false, false))
+	_, err = cmd.Execute(t.Context(), in, ui.New(io.Discard, strings.NewReader(""), false, false).WithErrTerminal(true))
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, clierr.CodeAuth, ce.Code)
@@ -1693,8 +1753,9 @@ func (k *commitThenErrorKeyring) Delete(service, user string) error {
 
 // depositingPrompter stands in for the browser on the SAML path: it reads
 // the published login URL and runs onHandoff before the CLI's first poll.
-// The embedded prompter is silent and non-TTY with NoInput false - the SAML
-// gate refuses a NoInput prompter before any browser handoff.
+// The embedded prompter is silent, with stderr as its only terminal and
+// NoInput false: the SAML check refuses a prompter with no terminal on
+// stdin or stderr before the sign-in starts.
 type depositingPrompter struct {
 	runtime.Prompter
 	tb testing.TB
@@ -1724,7 +1785,7 @@ func (h *depositingPrompter) Notice(msg string) {
 
 func newDepositingPrompter(tb testing.TB, onHandoff func(requestID, publicKey string)) *depositingPrompter {
 	tb.Helper()
-	return &depositingPrompter{Prompter: ui.New(io.Discard, strings.NewReader(""), false, false), tb: tb, onHandoff: onHandoff}
+	return &depositingPrompter{Prompter: ui.New(io.Discard, strings.NewReader(""), false, false).WithErrTerminal(true), tb: tb, onHandoff: onHandoff}
 }
 
 func countOf(lines []string, s string) int {
@@ -1951,7 +2012,7 @@ func TestLoginSuccessWithFailedSAMLTokenCleanupNamesAKubeconfigToken(t *testing.
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", srv.URL, "", false)
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "oktaProvider"}, Pos: []string{"prod"}}
-	res, err := newPlainLoginCmd(dir, store).Execute(t.Context(), in, newDepositingPrompter(t, func(id, pub string) { f.DepositAuthToken(id, pub) }))
+	res, err := noBrowser(newPlainLoginCmd(dir, store)).Execute(t.Context(), in, newDepositingPrompter(t, func(id, pub string) { f.DepositAuthToken(id, pub) }))
 	require.NoError(t, err)
 	residual := res.Data.(map[string]any)["residualTokens"].([]clierr.TokenFate)
 	require.Len(t, residual, 1)
@@ -1979,7 +2040,7 @@ func TestLoginPrintsASignInURLTheDashboardSignInPageAccepts(t *testing.T) {
 	seedServer(t, dir, "prod", srv.URL, "", false)
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "oktaProvider"}, Pos: []string{"prod"}}
 	p := newDepositingPrompter(t, func(id, pub string) { f.DepositAuthToken(id, pub) })
-	_, err := newPlainLoginCmd(dir, store).Execute(t.Context(), in, p)
+	_, err := noBrowser(newPlainLoginCmd(dir, store)).Execute(t.Context(), in, p)
 	require.NoError(t, err)
 	// The prompter fails the test on a sign-in URL the dashboard sign-in page
 	// would refuse, so a printed sign-in URL is an accepted one.
@@ -2004,7 +2065,7 @@ func TestLoginSignsInWithAGenericSAMLConfigName(t *testing.T) {
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", srv.URL, "", false)
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "corp-saml"}, Pos: []string{"prod"}}
-	res, err := newPlainLoginCmd(dir, store).Execute(t.Context(), in, newDepositingPrompter(t, func(id, pub string) { f.DepositAuthToken(id, pub) }))
+	res, err := noBrowser(newPlainLoginCmd(dir, store)).Execute(t.Context(), in, newDepositingPrompter(t, func(id, pub string) { f.DepositAuthToken(id, pub) }))
 	require.NoError(t, err)
 	assert.Equal(t, "LoginResult", res.Kind)
 	stored, err := store.GetToken(config.ServerRef{Name: "prod"})
@@ -2068,7 +2129,7 @@ func TestLoginReadOnlyHelperRecoveryMatrix(t *testing.T) {
 				provider = "oktaProvider"
 			}
 			in := cmdtest.Input{Str: map[string]string{"auth-provider": provider}, Pos: []string{"prod"}}
-			_, err := newPlainLoginCmd(dir, unsupportedStore{}).Execute(t.Context(), in, p)
+			_, err := noBrowser(newPlainLoginCmd(dir, unsupportedStore{})).Execute(t.Context(), in, p)
 			ce, d := decodeLoginFailure(t, err)
 			assert.Equal(t, clierr.CodeHelperCannotStore, ce.Code)
 			var residual []clierr.TokenFate
@@ -2225,7 +2286,7 @@ func TestLoginSAMLTimeoutRecoveryNamesHandoffFacts(t *testing.T) {
 	dir, store := cmdtest.FilePolicyDir(t)
 	seedServer(t, dir, "prod", srv.URL, "", false)
 	in := cmdtest.Input{Str: map[string]string{"auth-provider": "oktaProvider"}, Pos: []string{"prod"}}
-	_, err := newPlainLoginCmd(dir, store).Execute(t.Context(), in, newDepositingPrompter(t, nil))
+	_, err := noBrowser(newPlainLoginCmd(dir, store)).Execute(t.Context(), in, newDepositingPrompter(t, nil))
 	_, d := decodeLoginFailure(t, err)
 	assert.Equal(t, clierr.StageAuthentication, d.Stage)
 	assert.Empty(t, d.OperationMarker, "no marked create was attempted")

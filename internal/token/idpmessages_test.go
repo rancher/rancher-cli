@@ -2,8 +2,10 @@ package token
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -56,9 +58,19 @@ var idpCalls = []idpCall{
 	{name: "legacy token, plugin login", shim: true, flags: map[string]string{"user": "alice", "cluster": "c-1"}, reuse: true},
 }
 
-// runIdPCall runs the call against srv with a prompter that has no terminal
-// and returns its error and what the call wrote to stderr.
+// runIdPCall runs the call against srv with a prompter whose stdin is not a
+// terminal and whose stderr is, and returns its error and what the call wrote to stderr.
 func runIdPCall(t *testing.T, c idpCall, srv *httptest.Server, extra map[string]string) (runtime.Descriptor, string, error) {
+	t.Helper()
+	return runIdPCallWith(t.Context(), t, c, srv, extra, noBrowserOpen, func(stderr io.Writer) *ui.Prompter {
+		return ui.New(stderr, strings.NewReader(""), false, false).WithErrTerminal(true)
+	})
+}
+
+// runIdPCallWith is runIdPCall with the context, the opener of sign-in pages
+// and the prompter the caller gives: newPrompter builds the prompter over the
+// writer that collects stderr.
+func runIdPCallWith(ctx context.Context, t *testing.T, c idpCall, srv *httptest.Server, extra map[string]string, open func(pageURL string) error, newPrompter func(stderr io.Writer) *ui.Prompter) (runtime.Descriptor, string, error) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "rancher")
 	cfg := &config.Config{CredentialStore: "file", TokenReuse: c.reuse}
@@ -67,15 +79,15 @@ func runIdPCall(t *testing.T, c idpCall, srv *httptest.Server, extra map[string]
 
 	var cmd runtime.ReadCommand
 	if c.shim {
-		cmd = NewLegacyTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)).(runtime.ReadCommand)
+		cmd = withOpener(NewLegacyTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)), open)
 	} else {
-		cmd = NewTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)).(runtime.ReadCommand)
+		cmd = withOpener(NewTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)), open)
 	}
 	flags := map[string]string{"server": srv.URL, "auth-provider": "azureADProvider"}
 	maps.Copy(flags, c.flags)
 	maps.Copy(flags, extra)
 	var stderr bytes.Buffer
-	_, err := cmd.Execute(t.Context(), tin{s: flags}, ui.New(&stderr, strings.NewReader(""), false, false))
+	_, err := cmd.Execute(ctx, tin{s: flags}, newPrompter(&stderr))
 	require.Error(t, err)
 	return cmd.Describe(), stderr.String(), err
 }
@@ -177,7 +189,7 @@ func TestAuthFlowFromTheEnvironmentIsCaseInsensitive(t *testing.T) {
 			provider, err := selectAuthProvider(t.Context(), providers, nil, "azureADProvider", false, ui.Discard())
 			require.NoError(t, err)
 			input := &loginInput{caFlag: "--cacert", server: so.rancherURL, authProvider: "azureADProvider", idpClient: so.idpClient}
-			_, err = oauthAuth(t.Context(), so.rancherClient, input, provider, interactivePrompter())
+			_, err = oauthAuth(t.Context(), so.rancherClient, input, provider, stderrTerminal())
 			require.ErrorContains(t, err, "invalid callback port value")
 			assert.Equal(t, authCodeFlow, input.authFlow)
 		})

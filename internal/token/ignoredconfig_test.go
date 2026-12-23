@@ -342,7 +342,7 @@ func TestTheNoTerminalRefusalInADirectoryOfAnotherVersionNamesItsSteps(t *testin
 				assert.Empty(t, hint, "no command runs as written while the file is there")
 				opening := "this directory's config file is refused by every command except the kubectl plugin: " + path
 				if tc.terminal {
-					assert.Contains(t, message, "this call has no terminal to answer it; ")
+					assert.Contains(t, message, "this call has no terminal; ")
 					opening = "or, without a terminal: " + opening
 				}
 				require.Contains(t, message, opening)

@@ -155,7 +155,7 @@ func AcquireLoginCredential(ctx context.Context, client *http.Client, req LoginR
 		return LoginCredential{}, callerCAFlagMissing("LoginRequest.CAFlag")
 	}
 	input := &loginInput{server: req.Server, authProvider: req.AuthProvider, authFlow: req.AuthFlow, exactAuthConfig: req.ExactAuthConfig,
-		caFlag: req.CAFlag, idpClient: req.IdPClient, responseType: req.ResponseType, beforeSignIn: req.BeforeSignIn}
+		caFlag: req.CAFlag, idpClient: req.IdPClient, openPage: req.OpenPage, responseType: req.ResponseType, beforeSignIn: req.BeforeSignIn}
 	st, err := acquireLogin(ctx, client, input, p)
 	if err != nil {
 		return LoginCredential{}, err

@@ -34,6 +34,7 @@ func signInThroughTheBrowser(t *testing.T, opts testrancher.Options, authProvide
 		p := newHandoffPrompter(t, func(id, pub string) { f.DepositAuthToken(id, pub) })
 		input := samlInput(rancherOrigin)
 		input.authProvider = authProvider
+		input.openPage = noBrowserOpen
 		res, err := loginAndGenerateCred(t.Context(), client, input, p)
 		require.NoError(t, err)
 		assert.Equal(t, wantID, input.configName, "the list entry the sign-in picked")

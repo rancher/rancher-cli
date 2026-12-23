@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -120,6 +121,10 @@ func buildIO(c *Command, in *Input) runtime.IO {
 	if fp, ok := reader.(*os.File); ok {
 		isTTY = term.IsTerminal(int(fp.Fd()))
 	}
+	isPipe := fileIsCygwinPty
+	if r.cygwinPipe != nil {
+		isPipe = r.cygwinPipe
+	}
 	readOnly, readOnlySources := in.readOnlyState()
 	return runtime.IO{
 		Out:             r.Writer,
@@ -135,6 +140,7 @@ func buildIO(c *Command, in *Input) runtime.IO {
 		IsTTY:           isTTY,
 		OutTTY:          fileIsTTY(r.Writer),
 		ErrTTY:          fileIsTTY(r.ErrWriter),
+		CygwinTTY:       sync.OnceValue(func() bool { return isPipe(reader) || isPipe(r.ErrWriter) }),
 		ReadOnly:        readOnly,
 		ReadOnlySources: readOnlySources,
 	}

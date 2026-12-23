@@ -136,6 +136,7 @@ func (stderrPrompter) PromptSecret(context.Context, string) (string, error) { re
 func (stderrPrompter) ReadLine(context.Context) (string, error)             { return "", nil }
 func (stderrPrompter) Notice(msg string)                                    { fmt.Fprintln(os.Stderr, msg) }
 func (stderrPrompter) CanPrompt() bool                                      { return false }
+func (stderrPrompter) CanShowSignInPage() bool                              { return false }
 func (stderrPrompter) NoInput() bool                                        { return true }
 
 var (

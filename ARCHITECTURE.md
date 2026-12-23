@@ -85,6 +85,7 @@ what drifted the previous revision of this doc).
 | `internal/commands/telemetrycmd` | The `telemetry` group: `status`, `on`, `off`, `reset`, `show` and `upload`, as local commands over `internal/telemetry` and the config file's `telemetry` key. They read no credential and import no client; `upload` sends through a function `internal/cli` passes it, and the others make no request; a conformance test limits their direct imports and their use of `internal/config`. |
 | `internal/remedytest` | Test-only: the top-level commands that read a config directory (the schema manifest golden's commands less `clierr.DirectoryFreeCommands`), which the checks that every remedy command names the directory share, and the helpers a details payload's per-type test uses to walk, plant and classify its text fields (`TextPaths`, `PlantMarked`, `FieldLists`, `AssertEveryFieldClassified`, `AssertMappedAsListed`). No production importer. |
 | `internal/testfs` | Test-only: helpers for the places Windows differs from Unix (`Symlink` skips where the account cannot create symlinks, `RestrictAccess` skips on Windows and as root, `DirectoryInPlaceOfFile`, `Snapshot` and `Tree` with slash-separated paths and no directory time on Windows, `RequireOwnerOnly`, `GrantEveryoneRead` (on Windows gives Everyone read access to a directory, which new entries inherit; does nothing on other systems), and on Windows `ReadACL`, `ReadHandleACL` (the access list read through an open handle), `ACL.HasEntryForAnotherUser` and `CurrentUser`), which tests call instead of `runtime.GOOS`, `os.Symlink`, `os.Chmod`, `os.Geteuid`, `ModTime` and the raw access list calls; `EnvWithoutGit` is the environment of every process a test starts, without the `GIT_*` variables git sets for a hook (tests never call `os.Environ`). No production importer. |
+| `internal/token/signintest` | Test-only: `FailOnBrowserOpen`, which the `TestMain` of a package whose tests reach a browser sign-in installs. It replaces the default opener of sign-in pages with one that opens nothing and records the page and the test that asked, and the package fails when a test opened one: a test that signs in through a browser gives its sign-in an opener of its own. No production importer. |
 | `internal/testtransport` | Test-only: `GuardDefaultTransport`, which a test binary that starts httptest servers installs in `TestMain` so a request through `http.DefaultTransport` fails (an httptest server's `Close` closes that transport's idle connections, which breaks such a request in another test). A test sends requests through the server's own client instead. It also holds the helpers a test server uses to stand in for a server that never answers: they wait for the request's context to end, then abort the connection with no response, because a handler that returns sends an implicit 200 that a client whose cancellation lands in the same instant can read. No production importer; `internal/testrancher` imports it. |
 | `internal/commands/cmdtest` | Test-only fakes and fixtures the local command packages share: input, prompter, config view, fake credential helper, lock-ordering harness, an exec-plugin process and the harness that holds one mid-call while a command runs. No production importer. |
 | `internal/cli/completions` | The four in-repo shell completion scripts `completion <shell>` emits (adapted from urfave/cli's own, MIT-attributed), embedded via `go:embed`. |
@@ -142,7 +143,7 @@ what drifted the previous revision of this doc).
 | `internal/nodesemver` | The version ranges of Rancher UI extension charts, read with the rules of the Node.js semver package that the Rancher UI evaluates them with: `Satisfies` (a version against a range, with the default options: a prerelease version satisfies a range only through a comparator with the same major, minor and patch and a prerelease) and `Coerce` (the `major.minor.patch` found in a string). Go's constraint libraries read some of these ranges differently. It imports the standard library only and makes no request. A golden of cases recorded from the Node.js module is the test of record. |
 | `internal/secret` | `Value` is a secret value the CLI reads from a flag, a file or stdin. Every printing and encoding method of a `Value` writes `<hidden>` (`fmt` with any verb, `encoding/json`, YAML, `log/slog`, templates); `Value` stores its text behind a pointer to a string; `fmt` printing the struct by reflection prints an address, not the text. Only `Reveal` returns the text, and a test in `test/conformance` lists every call of `Reveal` with its reason. It imports the standard library only, which a test in `test/conformance` asserts. |
 | `internal/clierr` | Structured CLI error type with stable error codes, exit-code mapping, and candidate/hint enrichment; the one status table every server answer goes through (`FromStatus`), with the request wording it uses, and the constructor for answers read without client-go (`ResponseError`). |
-| `internal/ui` | TTY prompter/notifier: prompts and notices to stderr, refusing interaction without a TTY or under `--no-input`; every notice passes `output.PrintableLines`, and every prompt label passes `clierr.LineText` and then `output.PrintableLines`. |
+| `internal/ui` | TTY prompter/notifier: prompts and notices to stderr, refusing a prompt without a TTY on stdin or under `--no-input`, and a browser sign-in (`CanShowSignInPage`) without a TTY on stdin or stderr or under `--no-input`; on Windows the pipe of a Cygwin or MSYS terminal counts as a TTY for the sign-in only; every notice passes `output.PrintableLines`, and every prompt label passes `clierr.LineText` and then `output.PrintableLines`. |
 | `internal/skillinstall` | Installs the embedded rancher agents skill into coding-agent harness skill directories (claude, codex, copilot, agents) with env-override support, user/project scope resolution, presence detection, and provenance/digest stamping. |
 | `internal/testrancher` | Test-only fake of Rancher's public auth surface (`/v1-public/*`) and the ext.cattle.io/v1 Token store's imperative create/revoke behavior, plus a Rancher that names each token it makes after the credential that asked, for the e2e harness and unit tests. A request whose context has ended before the fake answers, or while it answers, still changes its state but gets no complete response: the connection is aborted. No production package may import it. |
 | `internal/testrancher/fidelity` | The fidelity oracle for that fake: data-defined probes recorded against a real, digest-pinned Rancher (`make e2e-fidelity`), compared with an upcoming Rancher minor (`E2E_FIDELITY_DRIFT=1`) and replayed against the composite facade by `make e2e`, so drift from real-server behavior fails the build or is pinned as an explicit, machine-checked divergence. Probes marked `Downstream: true` run against the k3s cluster the oracle imports on every boot (`make e2e-fidelity` exports its id as `E2E_FIDELITY_DOWNSTREAM`), or against a Rancher you run yourself with its own downstream cluster (`make e2e-fidelity-downstream`); they are skipped when no downstream id is exported. Test-only. |
@@ -207,6 +208,7 @@ graph TD
     remedytest["internal/remedytest"]
     testfs["internal/testfs"]
     testtransport["internal/testtransport"]
+    signintest["internal/token/signintest"]
     config["internal/config"]
     credhelper["credhelper"]
     install["install"]
@@ -1386,6 +1388,7 @@ the remedy moves into the message.
 **Auth-provider subsystem (`internal/token`).** Login discovers providers at
 `/v1-public/authproviders` and then runs the matching flow: **basic**
 (username/password), **SAML** (generates an RSA-2048 keypair, sends the public key,
+prints the sign-in link and opens it in the browser,
 polls the auth-token URL every 10s up to 15 min, and decrypts the returned token with
 RSA-OAEP/SHA-256), or **OAuth / Azure AD** (device-code by default, or PKCE auth-code
 with a `127.0.0.1` callback). All of this HTTP goes through
@@ -2509,6 +2512,22 @@ key until the record is removed, a later check accepts the token, or the
 token expires. Several kubectl commands often run at the same time. No run
 waits for the check of another. A run that finds another run creating the
 new token fails at once and says to run the command again.
+
+**A browser sign-in prints its link, and needs a terminal where a person can see it.**
+A SAML or OAuth sign-in waits for a person in a browser. The link is easy to
+miss under kubectl and the tools built on it, and the command then looks as
+if it hangs. The CLI therefore prints the link and opens the page when it
+can. With no terminal nobody sees the link, and an agent or a CI job would
+wait until the sign-in times out. The CLI refuses such a sign-in before it
+sends a request that starts one. A graphical client that runs kubectl
+without a terminal is refused too, although the browser could open there.
+The CLI cannot tell that client from a job on a machine that nobody looks
+at. A sign-in page is not a prompt: it reads nothing from stdin. kubectl
+gives the exec plugin no stdin when its own stdin is not a terminal, also
+when a person typed the command. A terminal on stderr is therefore enough
+for a sign-in page, and a prompt still needs one on stdin. The terminal
+window of Git Bash on Windows gives a program pipes; those pipes count for a
+sign-in page only.
 
 **An envelope names the profile its run used, and only the pipeline puts it there.**
 A coding agent that runs many `rancher` processes against several servers

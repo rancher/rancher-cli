@@ -36,7 +36,7 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 	needs := interactiveLoginRequired("local", false)
 	none := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{configs: []string{"local", "openldap"}})
 	some := clierr.New(clierr.CodeAmbiguousSelection, "x").WithCause(&providerChoiceNeedsTerminal{
-		configs: []string{"local", "okta"}, noTerminal: []clierr.Candidate{{ID: "okta", Name: "okta"}}})
+		configs: []string{"local", "okta"}, browserSignIn: []clierr.Candidate{{ID: "okta", Name: "okta"}}})
 	heads := []struct {
 		name   string
 		err    error
@@ -44,8 +44,8 @@ func TestNoTerminalRemediesNameTheUserForACallWithUserID(t *testing.T) {
 		head   string
 		choice string
 	}{
-		{"a sign-in prompt", needs, clierr.CodeAuth, "interactive login required for auth config local; this call has no terminal to answer it", ""},
-		{"a menu no config can answer", none, clierr.CodeAuth, "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it", ""},
+		{"a sign-in prompt", needs, clierr.CodeAuth, "interactive login required for auth config local; this call has no terminal", ""},
+		{"a menu no config can answer", none, clierr.CodeAuth, "interactive login required for one of the auth configs local, openldap; this call has no terminal", ""},
 		{"a menu some configs can answer", some, clierr.CodeAmbiguousSelection, "this server has several auth configs and this call has no terminal to choose one",
 			"; or add --auth-provider okta to the command (in a kubeconfig, to the exec block's args) to sign in through okta in a browser"},
 	}

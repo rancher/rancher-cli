@@ -5828,8 +5828,10 @@ The value is matched in this order:
    terminal gets a menu of only those; with no terminal the call fails with
    `AMBIGUOUS_SELECTION` and an error that lists their names, each valid as
    given to `--auth-provider`. Through the exec plugin, its remedies name
-   `--auth-provider` with the auth configs that sign in without a terminal;
-   when none does, or under `--no-input`, the refusal is `AUTH`.
+   `--auth-provider` with the auth configs that sign in in a browser (SAML and
+   OAuth), only when stderr is a terminal (the terminal window of Git Bash
+   counts); when none does, when neither stdin nor stderr is a terminal, or
+   under `--no-input`, the refusal is `AUTH`.
 3. When no auth config this CLI can sign in with matched, an auth config of a
    type this CLI cannot sign in with whose provider type or provider name is
    the value fails the way an auth config named by the value does (the first in
@@ -5849,7 +5851,26 @@ no `configName`.
 A SAML sign-in goes through the Rancher sign-in page in the browser, which
 makes its own choice among the SAML auth configs. The CLI cannot pass the
 chosen one to it; when several SAML auth configs are enabled, the CLI says
-which one to select, in the words the page shows.
+which one to select, in the words the page shows. The CLI prints the link
+to the page, then opens it in the browser. When the browser cannot be started,
+the call says so with the reason and the sign-in goes on: the link is printed
+already and can be opened by hand.
+
+A SAML or OAuth sign-in is refused as `AUTH`, before any request that starts
+it, when nobody can see its link: neither stdin nor stderr is a terminal, or
+`--no-input` is set. On Windows the terminal window of Git Bash (or another
+Cygwin or MSYS shell) counts as a terminal here, although it gives a program a
+pipe in place of a console; it counts for a sign-in link only, never for a
+prompt. A terminal on stderr is enough: kubectl gives the exec plugin no stdin
+when its own is not a terminal (`cat x.yaml | kubectl apply -f -`). A CI job
+that runs in a pseudo-terminal still waits for a person, and a command with
+stderr redirected shows no link. A graphical client that runs kubectl with no
+terminal gets this refusal too, although the browser could open the page. Sign
+in once in a terminal, or pipe an API token (`rancher auth login <name>
+--token-stdin`). The OAuth device-code flow opens the page with the code filled
+in (the `verification_uri_complete` that the identity provider sends) only when
+both addresses are https and have the same host and port, and that one has no
+user part.
 
 Without `--user-id` the flag chooses the auth config of a new sign-in only. A
 cached exec credential, a stored login and a kubectl login (token
@@ -5897,8 +5918,10 @@ share one), else the saved CA of the first kubectl login for the URL by sorted
 name. A server taken from `RANCHER_CLI_URL` takes its CA like a
 typed `--server`. The plugin ignores the default profile
 in every part of this section. It supports SAML,
-OAuth (device-code / auth-code), and basic auth flows; long-poll flows can
-be canceled with Ctrl-C. List cached credentials with `rancher auth list-tokens`.
+OAuth (device-code / auth-code), and basic auth flows. SAML and OAuth need a
+terminal on stdin or stderr to show the link (the terminal window of Git Bash
+counts). Long-poll flows can be canceled with Ctrl-C. List cached credentials
+with `rancher auth list-tokens`.
 Clear them with `rancher auth delete-token [<name>]`. That deletes the
 cache records, then revokes the cluster tokens the plugin created and
 recorded in them (see [Revoking the CLI's tokens](#revoking-the-clis-tokens));

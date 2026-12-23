@@ -74,10 +74,10 @@ func runProviderChoice(t *testing.T, srv *httptest.Server, lane string, p runtim
 	switch lane {
 	case "plugin login", "no plugin login":
 		flags["cluster"], flags["name"] = "c-1", "prod-c-1"
-		cmd = NewTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)).(runtime.ReadCommand)
+		cmd = withOpener(NewTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)), noBrowserOpen)
 	default:
 		flags["user"] = "alice"
-		cmd = NewLegacyTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)).(runtime.ReadCommand)
+		cmd = withOpener(NewLegacyTokenCommand(dir, config.NewFileStore(dir), anchorFor(dir)), noBrowserOpen)
 	}
 	maps.Copy(flags, extra)
 	_, err := cmd.Execute(t.Context(), tin{s: flags}, p)
@@ -89,9 +89,9 @@ func runProviderChoice(t *testing.T, srv *httptest.Server, lane string, p runtim
 // plugin's refusal to pick one of several auth providers with no terminal
 // to ask on: on every lane it is a fresh error with the no-terminal
 // remedies, no login-failure details and no "run the kubectl command
-// again" recovery, whose candidates are only the providers that sign in
-// with no terminal, and is a plain AUTH refusal with none when no provider
-// can.
+// again" recovery, whose candidates are only the providers that sign in in
+// a browser, and only when stderr is a terminal, and is a plain AUTH refusal
+// with none when no provider can or nobody can see its sign-in page.
 func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 	t.Setenv(config.EnvToken, "")
 	t.Setenv(config.EnvURL, "")
@@ -119,10 +119,10 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			name:      "only basic providers",
 			providers: []string{"localProvider", "openLdapProvider"},
 			code:      clierr.CodeAuth,
-			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
+			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal; run kubectl once in a terminal and sign in",
 		},
 		{
-			name:       "one provider signs in without a terminal",
+			name:       "one provider signs in in a browser",
 			providers:  []string{"localProvider", "oktaProvider"},
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"okta"},
@@ -130,7 +130,7 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			choice:     "; or add --auth-provider okta to the command (in a kubeconfig, to the exec block's args) to sign in through okta in a browser",
 		},
 		{
-			name:       "several providers sign in without a terminal",
+			name:       "several providers sign in in a browser",
 			providers:  []string{"localProvider", "oktaProvider", "azureADProvider"},
 			code:       clierr.CodeAmbiguousSelection,
 			candidates: []string{"okta", "azuread"},
@@ -142,7 +142,14 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			providers: []string{"localProvider", "oktaProvider"},
 			prompter:  func() runtime.Prompter { return noInputWithTerminal() },
 			code:      clierr.CodeAuth,
-			head:      "interactive login required for one of the auth configs local, okta; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
+			head:      "interactive login required for one of the auth configs local, okta; this call has --no-input; remove --no-input from the args of the exec block, then run kubectl once in a terminal and sign in",
+		},
+		{
+			name:      "no terminal on either stream leaves no provider that signs in",
+			providers: []string{"localProvider", "oktaProvider"},
+			prompter:  func() runtime.Prompter { return noTerminal() },
+			code:      clierr.CodeAuth,
+			head:      "interactive login required for one of the auth configs local, okta; this call has no terminal; run kubectl once in a terminal and sign in",
 		},
 		{
 			name:       "a call for a user",
@@ -166,7 +173,7 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			name:      "an unsupported provider advertised, none that signs in",
 			providers: []string{"localProvider", "openLdapProvider", "githubProvider"},
 			code:      clierr.CodeAuth,
-			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal to answer it; run kubectl once in a terminal and sign in",
+			head:      "interactive login required for one of the auth configs local, openldap; this call has no terminal; run kubectl once in a terminal and sign in",
 			tail:      "; " + unsupportedNote([]string{"githubProvider"}),
 		},
 		{
@@ -187,7 +194,7 @@ func TestAProviderChoiceWithoutATerminalNamesTheRemedies(t *testing.T) {
 			}
 			t.Run(tc.name+", "+lane, func(t *testing.T) {
 				srv := providersServer(t, tc.providers...)
-				var p runtime.Prompter = noTerminal()
+				var p runtime.Prompter = stderrTerminal()
 				if tc.prompter != nil {
 					p = tc.prompter()
 				}
@@ -239,28 +246,28 @@ func TestAProviderChoiceRemediesMatchTheLane(t *testing.T) {
 	srv := providersServer(t, "localProvider", "oktaProvider")
 	url := config.CanonicalServerIdentity(srv.URL)
 
-	err := runProviderChoice(t, srv, "plugin login", noTerminal(), nil, false)
+	err := runProviderChoice(t, srv, "plugin login", stderrTerminal(), nil, false)
 	require.ErrorContains(t, err, "run kubectl once in a terminal and sign in")
 	assert.NotContains(t, err.Error(), "until the cached token expires")
 	ce, _ := errors.AsType[*clierr.Error](err)
 	assert.Equal(t, clierr.RancherOwnProfile+" auth login 'prod' --url "+clierr.ShellQuote(url)+" --token-stdin", ce.Hint)
 
-	err = runProviderChoice(t, srv, "no plugin login", noTerminal(), nil, false)
+	err = runProviderChoice(t, srv, "no plugin login", stderrTerminal(), nil, false)
 	require.ErrorContains(t, err, "run kubectl once in a terminal and sign in; the token it keeps lasts until it expires")
 
-	err = runProviderChoice(t, srv, "legacy shim", noTerminal(), nil, false)
+	err = runProviderChoice(t, srv, "legacy shim", stderrTerminal(), nil, false)
 	require.ErrorContains(t, err, "<new-name> stands for a name of your choice; or to log in without a terminal, pipe an API token to: "+clierr.RancherOwnProfile+" auth login <new-name> --url "+clierr.ShellQuote(url)+" --token-stdin")
 	ce, _ = errors.AsType[*clierr.Error](err)
 	assert.Empty(t, ce.Hint, "the shim's slot is no name auth login accepts")
 }
 
-// TestSelectAuthProviderRecordsWhoSignsInWithoutATerminal asserts the
-// refusal between several providers carries the cause the exec plugin
-// builds its remedies from when nobody can answer the menu, with the
-// providers that need no terminal - SAML and OAuth, and only without
-// --no-input - and carries none when someone could answer it and gave an
-// invalid pick.
-func TestSelectAuthProviderRecordsWhoSignsInWithoutATerminal(t *testing.T) {
+// TestSelectAuthProviderRecordsWhoSignsInInABrowser asserts the refusal
+// between several providers carries the cause the exec plugin builds its
+// remedies from when nobody can answer the menu, with the providers that
+// sign in in a browser - SAML and OAuth, and only when stderr is a terminal
+// and without --no-input - and carries none when someone could answer it and
+// gave an invalid pick.
+func TestSelectAuthProviderRecordsWhoSignsInInABrowser(t *testing.T) {
 	t.Parallel()
 	azure := &AzureADProvider{}
 	azure.Type = "azureADProvider"
@@ -269,17 +276,22 @@ func TestSelectAuthProviderRecordsWhoSignsInWithoutATerminal(t *testing.T) {
 		&AuthProvider{Type: "localProvider", ID: "local"}, &AuthProvider{Type: "oktaProvider", ID: "okta"}, azure, &AuthProvider{Type: "openLdapProvider", ID: "openldap"},
 	}
 
-	_, err := selectAuthProvider(t.Context(), ps, []unsupportedAuthConfig{{Type: "githubProvider"}}, "", false, noTerminal())
+	_, err := selectAuthProvider(t.Context(), ps, []unsupportedAuthConfig{{Type: "githubProvider"}}, "", false, stderrTerminal())
 	cause, ok := errors.AsType[*providerChoiceNeedsTerminal](err)
 	require.True(t, ok, "got %v", err)
 	assert.Equal(t, []string{"local", "okta", "azuread", "openldap"}, cause.configs)
-	assert.Equal(t, []clierr.Candidate{{ID: "okta", Name: "okta"}, {ID: "azuread", Name: "azuread"}}, cause.noTerminal)
+	assert.Equal(t, []clierr.Candidate{{ID: "okta", Name: "okta"}, {ID: "azuread", Name: "azuread"}}, cause.browserSignIn)
 	assert.Equal(t, unsupportedNote([]string{"githubProvider"}), cause.note)
+
+	_, err = selectAuthProvider(t.Context(), ps, nil, "", false, noTerminal())
+	cause, ok = errors.AsType[*providerChoiceNeedsTerminal](err)
+	require.True(t, ok, "got %v", err)
+	assert.Empty(t, cause.browserSignIn, "with no terminal on either stream nobody can see the sign-in page")
 
 	_, err = selectAuthProvider(t.Context(), ps, nil, "", false, noInputWithTerminal())
 	cause, ok = errors.AsType[*providerChoiceNeedsTerminal](err)
 	require.True(t, ok, "got %v", err)
-	assert.Empty(t, cause.noTerminal, "--no-input refuses the SAML and OAuth flows too")
+	assert.Empty(t, cause.browserSignIn, "--no-input refuses the SAML and OAuth flows too")
 
 	var errBuf strings.Builder
 	_, err = selectAuthProvider(t.Context(), ps, nil, "", false, ui.New(&errBuf, newLineReader("not a number"), false, true))
