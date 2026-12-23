@@ -328,3 +328,15 @@ Checked by: `TestAfterRecoveryOfAFailedRevokeHasTheDirectoryOrIsEmpty` (internal
 Checked by: `TestEveryClierrRevokeUseIsAV3SiteOrAnAdministratorsDelete` (test/conformance/revokecallers_test.go)
 
 Exceptions: none.
+
+## 17. A cached credential that the server refuses stops being served
+
+The kubectl exec plugin asks the server whether a cached token still works at most about once every two minutes while the token is used, at the endpoint kubectl uses: the Rancher proxy or an Authorized Cluster Endpoint. When the server refuses the token (HTTP 401, or Rancher's 404 for its cluster), the plugin records the time and a short fixed text of the refusal on the cached record, and no later run hands that token to kubectl. A token the server had accepted and then refused is replaced once: one process at a time requests the new token for a key, and a later run does it when an earlier attempt ended before it finished. When the attempt ends, the refused record is in tokens-not-in-use.yaml, or it is deleted when nothing proves the CLI created the token. The new token is checked before it is cached. When the server refuses it too and it can be cached, the plugin keeps it recorded as refused and never hands it to kubectl, fails with an error that gives the server's response, and requests no other token for that key until the user acts or a later check of the kept token is accepted, which clears the refusal. When the server refuses it and it cannot be cached, or it is the stored login credential itself, the run fails with an error that says so and hands nothing to kubectl, no record of that token is kept, and the next run starts again as a run with no cached token. A record with a refusal is checked by one request to the endpoint only; it never goes through the wait for an Authorized Cluster Endpoint to accept a new token. A record with no refusal that has not yet been seen to work at an Authorized Cluster Endpoint goes through that wait instead. The wait never refuses the token: when the endpoint does not accept it in time, the token is handed to kubectl with a warning, as before. A later delete of a moved token follows rule 16.
+
+Checked by: `TestEveryCacheHitPathChecksADueRecord` (internal/token/recheck_test.go)
+
+Checked by: `TestARefusingServerGetsOneNewToken` (internal/token/replace_test.go)
+
+Checked by: `TestEveryCachedTokenReachesKubectlThroughTheRecheck` (test/conformance/recheck_test.go)
+
+Exceptions: none.

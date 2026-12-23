@@ -418,9 +418,13 @@ func TestYAMLWritersReadBackEveryRefusedCharacter(t *testing.T) {
 	} {
 		t.Run(file.name, func(t *testing.T) {
 			yamlWriter[map[string]cachedCred]{
-				name:       "fileStore.writeCacheFiles",
-				jsonExempt: map[string]string{"{}.expiry": "the fixed time the fill sets"},
-				fix:        func(*map[string]cachedCred) {},
+				name: "fileStore.writeCacheFiles",
+				jsonExempt: map[string]string{
+					"{}.expiry":    "the fixed time the fill sets",
+					"{}.checkedAt": "the fixed time the fill sets",
+					"{}.refusedAt": "the fixed time the fill sets",
+				},
+				fix: func(*map[string]cachedCred) {},
 				file: func(dir string, _ *map[string]cachedCred) string {
 					return filepath.Join(dir, file.name)
 				},

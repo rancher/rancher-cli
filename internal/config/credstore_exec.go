@@ -397,6 +397,18 @@ func (s *execStore) SetCachedCred(key, token string, expiry time.Time, name, ser
 func (s *execStore) MarkCachedCredReady(key, token, fingerprint string) (bool, error) {
 	return s.cache.MarkCachedCredReady(key, token, fingerprint)
 }
+func (s *execStore) ClaimCachedCredCheck(key, token string, interval time.Duration) (bool, error) {
+	return s.cache.ClaimCachedCredCheck(key, token, interval)
+}
+func (s *execStore) MarkCachedCredRefused(key, token string, answer RefusedAnswer, owed bool) (bool, error) {
+	return s.cache.MarkCachedCredRefused(key, token, answer, owed)
+}
+func (s *execStore) ClearCachedCredRefused(key, token string) (bool, error) {
+	return s.cache.ClearCachedCredRefused(key, token)
+}
+func (s *execStore) ReplaceRefusedCachedCred(key string, req ReplaceRequest) (ReplaceResult, error) {
+	return s.cache.ReplaceRefusedCachedCred(key, req)
+}
 func (s *execStore) DeleteAllCachedCreds(files ...string) error {
 	return s.cache.DeleteAllCachedCreds(files...)
 }

@@ -203,7 +203,7 @@ func TestUserIDKeyIsOneKeyOnBothPaths(t *testing.T) {
 		{"prod", "https://r.ex", "c-1", "u-a"},
 		{"prod-c-1", "r.ex:8443", "c-1", "user-xyz"},
 	} {
-		got, ok := computeCacheProbeKey(tc.name, tc.server, tc.cluster, tc.userID, "")
+		got, _, ok := computeCacheProbeKey(tc.name, tc.server, tc.cluster, tc.userID, "")
 		require.True(t, ok)
 		assert.Equal(t, config.CacheKeyFor(tc.name, config.CanonicalServerIdentity(ApplyDefaultScheme(tc.server)), tc.cluster, tc.userID, ""), got)
 	}

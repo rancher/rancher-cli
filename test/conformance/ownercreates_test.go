@@ -53,6 +53,8 @@ const (
 var ownerOnlyCreateAllowlist = map[string]requestAllowance{
 	"internal/config/configdir.go:EnsureDir:MkdirAll":                 {4, "the parents of the config directory, which are made with mode 0700 and nothing else, and three calls that return the error os.MkdirAll returns for an empty name or an existing path that is not a directory, or accept a directory another process created first; they create the directory itself only in a race"},
 	"internal/config/credstoreid.go:createIdentityRoot:hardenACLHook": {1, "the credential identity directory that already exists: the list is set again on every write; a new directory is created with its list by fsacl.Mkdir"},
+	"internal/config/credstore.go:tryWithCacheLock:flock.New":         {1, "a lock file: it has no data, and it inherits the list of the config directory"},
+	"internal/config/lock.go:TryAcquireReplaceLock:flock.New":         {1, "a lock file: it has no data, and it inherits the list of the config directory"},
 	"internal/config/lock.go:tryDirLock:flock.New":                    {1, "a lock file: it holds no data, and it inherits the list of the config directory"},
 	"internal/config/lock.go:waitForFlock:flock.New":                  {1, "a lock file: it holds no data, and it inherits the list of the config directory"},
 	"internal/config/write.go:(package level):Harden":                 {1, "the seam of the repair of the credential identity directory that already exists"},

@@ -95,8 +95,9 @@ func readCacheROFromFile(path string) ([]CachedCredInfo, error) {
 	})
 }
 
-// ReadOnlyCachedCred returns the token and expiry for a single cache entry by
-// key, reading token-cache.yaml directly without loading config.yaml and
+// ReadOnlyCachedCred returns the detail of a single cache entry by key (its
+// token and expiry, and the values that decide its state), reading
+// token-cache.yaml directly without loading config.yaml and
 // without pruning expired entries. Returns ErrNoToken when the entry is absent
 // or expired. Used by the legacy token shim's fast-path probe so that a broken
 // config.yaml can never block a warm cache hit.
@@ -118,7 +119,7 @@ func readCacheROFromFile(path string) ([]CachedCredInfo, error) {
 // deletes: it is read-only by contract, and the resolved path that
 // follows a miss is where a record the reader can prove is not its own is
 // cleaned up.
-func ReadOnlyCachedCred(dir, key string, anchor *CacheAnchor) (token string, expiry time.Time, notice string, err error) {
+func ReadOnlyCachedCred(dir, key string, anchor *CacheAnchor) (detail CachedCredDetail, notice string, err error) {
 	path := filepath.Join(dir, "token-cache.yaml")
 	// Open once and use handle.Stat() for the permission warning so this
 	// fast path - a fresh OS process on every kubectl exec-credential
@@ -126,9 +127,9 @@ func ReadOnlyCachedCred(dir, key string, anchor *CacheAnchor) (token string, exp
 	f, err := openFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", time.Time{}, "", ErrNoToken
+			return CachedCredDetail{}, "", ErrNoToken
 		}
-		return "", time.Time{}, "", err
+		return CachedCredDetail{}, "", err
 	}
 	defer func() { _ = f.Close() }()
 
@@ -142,23 +143,23 @@ func ReadOnlyCachedCred(dir, key string, anchor *CacheAnchor) (token string, exp
 
 	b, rerr := io.ReadAll(f)
 	if rerr != nil {
-		return "", time.Time{}, notice, rerr
+		return CachedCredDetail{}, notice, rerr
 	}
 	var m map[string]cachedCred
 	if uerr := yaml.Unmarshal(b, &m); uerr != nil {
-		return "", time.Time{}, notice, uerr
+		return CachedCredDetail{}, notice, uerr
 	}
 	cred, ok := m[key]
 	if !ok {
-		return "", time.Time{}, notice, ErrNoToken
+		return CachedCredDetail{}, notice, ErrNoToken
 	}
 	if !cred.Expiry.IsZero() && time.Now().After(cred.Expiry) {
-		return "", time.Time{}, notice, ErrNoToken
+		return CachedCredDetail{}, notice, ErrNoToken
 	}
 	if !anchor.validFor(key, cred) {
-		return "", time.Time{}, notice, ErrNoToken
+		return CachedCredDetail{}, notice, ErrNoToken
 	}
-	return cred.Token, cred.Expiry, notice, nil
+	return anchor.detailOf(cred), notice, nil
 }
 
 // ReadFileTokenSilent reads the login token of profile serverName from

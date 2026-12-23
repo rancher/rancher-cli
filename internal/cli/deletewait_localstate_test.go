@@ -98,6 +98,17 @@ func (s *lsStore) DeleteCachedCredsIfUnchanged(map[string]string) ([]string, []s
 }
 func (s *lsStore) ResolvedBackend() (string, bool) { return "", true }
 
+func (s *lsStore) ClaimCachedCredCheck(string, string, time.Duration) (bool, error) {
+	return false, nil
+}
+func (s *lsStore) MarkCachedCredRefused(string, string, config.RefusedAnswer, bool) (bool, error) {
+	return false, nil
+}
+func (s *lsStore) ClearCachedCredRefused(string, string) (bool, error) { return false, nil }
+func (s *lsStore) ReplaceRefusedCachedCred(string, config.ReplaceRequest) (config.ReplaceResult, error) {
+	return config.ReplaceKeyChanged, nil
+}
+
 var _ config.CredStore = (*lsStore)(nil)
 
 // lsServer responds as Rancher does around the delete of one token: the

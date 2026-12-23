@@ -18,5 +18,12 @@ func openFile(name string) (*os.File, error) { return os.Open(name) }
 // removeFile is os.Remove; see renameFile.
 func removeFile(name string) error { return os.Remove(name) }
 
+// renameFileOnce is renameFile with one attempt; on this system the two are
+// the same call.
+func renameFileOnce(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
+
+// isShareError is false: see renameFile.
+func isShareError(error) bool { return false }
+
 // removeAll is os.RemoveAll; see renameFile.
 func removeAll(path string) error { return os.RemoveAll(path) }

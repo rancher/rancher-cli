@@ -59,7 +59,7 @@ var statusAllowlist = map[string]string{
 	"internal/client/kube/answered.go:RoundTrip":             "the status selects a Retry-After rewrite and a per-call record, never an error",
 	"internal/engine/access/fanout.go:fanOutFailure":         "records a review's status beside the classified error it carries",
 	"internal/engine/access/review.go:postReview":            "decides on ReviewResponse.Status, the typed status beside the classified Mapped error",
-	"internal/token/directwait.go:probeDirect":               "the status selects a readiness probe outcome, never an error",
+	"internal/token/directwait.go:probeReview":               "the status selects a readiness probe or check outcome, never an error",
 	"internal/token/identity.go:classifyCreate":              "the status selects a create outcome, never an error",
 	"internal/token/revoke.go:revokeToken":                   "the status is recorded as text in a revoke outcome, never an error",
 	"internal/token/revoke.go:readToken":                     "the status selects whether a record is dropped or kept, never an error",

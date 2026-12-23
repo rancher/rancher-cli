@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
@@ -141,7 +140,10 @@ func (c legacyTokenCmd) execute(ctx context.Context, in runtime.Input, p runtime
 	// after a re-login as another user it is the previous user's cluster
 	// credential.
 	anchor := shimAnchor(dir, c.anchor)
-	probedKey, noticed, r, hit, warn := shimProbeFlagCache(dir, name, server, cluster, anchor, p)
+	probedKey, noticed, r, hit, due, warn, perr := shimProbeFlagCache(dir, name, server, cluster, anchor, p)
+	if perr != nil {
+		return runtime.Result{}, perr
+	}
 	if hit {
 		return r, nil
 	}
@@ -189,6 +191,7 @@ func (c legacyTokenCmd) execute(ctx context.Context, in runtime.Input, p runtime
 		UsernameDefault: user,
 		ProbedKey:       probedKey,
 		ProbedNoticed:   noticed,
+		ProbedDue:       due,
 		legacyShim:      true,
 	}, p)
 	// The `token` entry is bare: no NoticeSource is ever wired onto
@@ -264,35 +267,31 @@ func shimAnchor(dir string, given *config.CacheAnchor) *config.CacheAnchor {
 // anchor is already resolved by shimAnchor - resolving it a second time
 // here could reach a different answer than the caller's, and then the two
 // halves of one invocation would judge records by two anchors.
-func shimProbeFlagCache(dir, name, server, cluster string, anchor *config.CacheAnchor, p runtime.Prompter) (key string, noticed bool, r runtime.Result, hit bool, warn string) {
-	return probeCacheWith(name, server, cluster, "", "", func(k string) (string, time.Time, string, error) {
-		type read struct {
-			token  string
-			expiry time.Time
-		}
+func shimProbeFlagCache(dir, name, server, cluster string, anchor *config.CacheAnchor, p runtime.Prompter) (key string, noticed bool, r runtime.Result, hit, due bool, warn string, err error) {
+	return probeCacheWith(anchor, name, server, cluster, "", "", func(k string) (config.CachedCredDetail, string, error) {
 		// The loose-permission notice belongs to the file, not to the
 		// record: it is found on the way in and has to reach the caller
 		// whether the record is served, judged away, or absent.
 		var notice string
-		got, ok, err := config.CachedHit(anchor, func(a *config.CacheAnchor) (read, bool, error) {
-			tok, expiry, n, rerr := config.ReadOnlyCachedCred(dir, k, a)
+		got, ok, err := config.CachedHit(anchor, func(a *config.CacheAnchor) (config.CachedCredDetail, bool, error) {
+			d, n, rerr := config.ReadOnlyCachedCred(dir, k, a)
 			if n != "" {
 				notice = n
 			}
 			if rerr != nil {
 				if errors.Is(rerr, config.ErrNoToken) {
-					return read{}, false, nil
+					return config.CachedCredDetail{}, false, nil
 				}
-				return read{}, false, rerr
+				return config.CachedCredDetail{}, false, rerr
 			}
-			return read{token: tok, expiry: expiry}, true, nil
+			return d, true, nil
 		})
 		if err != nil {
-			return "", time.Time{}, notice, err
+			return config.CachedCredDetail{}, notice, err
 		}
 		if !ok {
-			return "", time.Time{}, notice, config.ErrNoToken
+			return config.CachedCredDetail{}, notice, config.ErrNoToken
 		}
-		return got.token, got.expiry, notice, nil
+		return got, notice, nil
 	}, p)
 }

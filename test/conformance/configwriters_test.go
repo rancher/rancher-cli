@@ -35,7 +35,7 @@ const configYAMLFile = "config.yaml"
 // or remove a file for their callers, and configWriteHooks the variables that
 // hold such a function for a test to replace.
 var (
-	configWrapperFuncs = []string{"atomicWriteFile", "renameFile", "removeFile", "removeAll"}
+	configWrapperFuncs = []string{"atomicWriteFile", "atomicWriteFileOnce", "renameFile", "renameFileOnce", "removeFile", "removeAll"}
 	configWriteHooks   = []string{"createTempHook", "createFileHook", "hardenACLHook", "mkdirDir"}
 )
 
@@ -85,19 +85,24 @@ var configWriterRows = []configWriterRow{
 	{"internal/config/pin.go", "WritePin", "config.atomicWriteFile", 1, "credstore-pin"},
 	{"internal/config/tokensnotinuse.go", "fileStore.writeCacheFile", "yamlwrite.Marshal", 1, "token-cache.yaml or tokens-not-in-use.yaml, by the path its caller passes"},
 	{"internal/config/tokensnotinuse.go", "fileStore.writeCacheFile", "config.atomicWriteFile", 1, "token-cache.yaml or tokens-not-in-use.yaml, by the path its caller passes"},
+	{"internal/config/tokensnotinuse.go", "fileStore.writeCacheFile", "config.atomicWriteFileOnce", 1, "token-cache.yaml or tokens-not-in-use.yaml, by the path its caller passes, in one attempt"},
 	{"internal/config/tokensnotinuse.go", "fileStore.writeCacheFile", "config.removeFile", 1, "token-cache.yaml or tokens-not-in-use.yaml, by the path its caller passes"},
 	{"internal/config/write.go", "", "fsacl.CreateFile (value)", 1, hookValueReason},
 	{"internal/config/write.go", "", "fsacl.CreateTemp (value)", 1, hookValueReason},
 	{"internal/config/write.go", "", "fsacl.Harden (value)", 1, hookValueReason},
 	{"internal/config/write.go", "WriteRawConfig", "config.atomicWriteFile", 1, configYAMLFile},
-	{"internal/config/write.go", "atomicWriteFile", "config.createTempHook", 1, tempBesidePath},
-	{"internal/config/write.go", "atomicWriteFile", "config.removeFile", 3, "the temporary file beside the path its caller passes"},
-	{"internal/config/write.go", "atomicWriteFile", "config.renameFile", 1, callerPath},
+	{"internal/config/write.go", "atomicWriteFile", "config.removeFile (value)", 1, "the removal that writeFileAtomically makes of the temporary file beside the path its caller passes"},
+	{"internal/config/write.go", "atomicWriteFile", "config.renameFile (value)", 1, "the rename that writeFileAtomically makes onto the path its caller passes"},
+	{"internal/config/write.go", "atomicWriteFileOnce", "config.removeFile (value)", 1, "the removal that writeFileAtomically makes of the temporary file beside the path its caller passes"},
+	{"internal/config/write.go", "atomicWriteFileOnce", "config.renameFileOnce (value)", 1, "the rename that writeFileAtomically makes onto the path its caller passes, in one attempt"},
+	{"internal/config/write.go", "writeFileAtomically", "config.createTempHook", 1, tempBesidePath},
 	{"internal/config/write_other.go", "removeAll", "os.RemoveAll", 1, callerPath},
 	{"internal/config/write_other.go", "removeFile", "os.Remove", 1, callerPath},
+	{"internal/config/write_other.go", "renameFileOnce", "os.Rename", 1, callerPath},
 	{"internal/config/write_other.go", "renameFile", "os.Rename", 1, callerPath},
 	{"internal/config/write_windows.go", "removeAll", "os.RemoveAll", 1, callerPath},
 	{"internal/config/write_windows.go", "removeFile", "os.Remove", 1, callerPath},
+	{"internal/config/write_windows.go", "renameFileOnce", "os.Rename", 1, callerPath},
 	{"internal/config/write_windows.go", "renameFile", "os.Rename", 1, callerPath},
 	{"internal/telemetry/fsroot.go", "root.Chtimes", "os.Root.Chtimes", 1, telemetryRootPath},
 	{"internal/telemetry/fsroot.go", "root.Link", "os.Root.Link", 1, telemetryRootPath},

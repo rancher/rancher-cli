@@ -187,6 +187,38 @@ func (l *lazyStore) MarkCachedCredReady(key, token, fingerprint string) (bool, e
 	return s.MarkCachedCredReady(key, token, fingerprint)
 }
 
+func (l *lazyStore) ClaimCachedCredCheck(key, token string, interval time.Duration) (bool, error) {
+	s, err := l.backend()
+	if err != nil {
+		return false, err
+	}
+	return s.ClaimCachedCredCheck(key, token, interval)
+}
+
+func (l *lazyStore) MarkCachedCredRefused(key, token string, answer RefusedAnswer, owed bool) (bool, error) {
+	s, err := l.backend()
+	if err != nil {
+		return false, err
+	}
+	return s.MarkCachedCredRefused(key, token, answer, owed)
+}
+
+func (l *lazyStore) ClearCachedCredRefused(key, token string) (bool, error) {
+	s, err := l.backend()
+	if err != nil {
+		return false, err
+	}
+	return s.ClearCachedCredRefused(key, token)
+}
+
+func (l *lazyStore) ReplaceRefusedCachedCred(key string, req ReplaceRequest) (ReplaceResult, error) {
+	s, err := l.backend()
+	if err != nil {
+		return ReplaceKeyChanged, err
+	}
+	return s.ReplaceRefusedCachedCred(key, req)
+}
+
 func (l *lazyStore) DeleteAllCachedCreds(files ...string) error {
 	s, err := l.backend()
 	if err != nil {

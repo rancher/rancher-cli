@@ -191,7 +191,11 @@ type runParams struct {
 	UsernameDefault string
 	ProbedKey       string
 	ProbedNoticed   bool
-	legacyShim      bool
+	// ProbedDue says the probe of ProbedKey found a record that needs a
+	// check with the server, which only the resolved path can make: the
+	// key is read again there although it was probed.
+	ProbedDue  bool
+	legacyShim bool
 }
 
 // authConfigOfCall is the auth config the call's tokens must be made
@@ -249,6 +253,9 @@ type tokenCmd struct {
 	// user is the call's --user-id with what its remedies name, set with
 	// resolved: every token the call hands kubectl must be that user's.
 	user userCheck
+	// recheck is what the check of a cached token needs of the call; set by
+	// runWithParams before the first read of the cache, nil elsewhere.
+	recheck *recheckCall
 }
 
 // clientFor is newClient or its production default. opts.WrapTransport
@@ -451,7 +458,7 @@ func (t tokenCmd) run(ctx context.Context, in runtime.Input, p runtime.Prompter)
 
 	flagServer := in.String("server")
 	var flagKey string
-	var noticed bool
+	var noticed, flagDue bool
 	// The flag-only fast path serves a cached credential without reading
 	// its readiness record; with a cluster entry in KUBERNETES_EXEC_INFO
 	// the resolved path must decide whether that endpoint still needs a
@@ -461,7 +468,11 @@ func (t tokenCmd) run(ctx context.Context, in runtime.Input, p runtime.Prompter)
 	if ec, err := loadExecCluster(); err == nil && ec == nil {
 		var r runtime.Result
 		var hit bool
-		flagKey, noticed, r, hit = t.probeFlagCache(name, flagServer, in.String("cluster"), userID, authConfig, p)
+		var perr error
+		flagKey, noticed, r, hit, flagDue, perr = t.probeFlagCache(name, flagServer, in.String("cluster"), userID, authConfig, p)
+		if perr != nil {
+			return runtime.Result{}, perr
+		}
 		if hit {
 			return r, nil
 		}
@@ -477,6 +488,7 @@ func (t tokenCmd) run(ctx context.Context, in runtime.Input, p runtime.Prompter)
 		UserID:        userID,
 		ProbedKey:     flagKey,
 		ProbedNoticed: noticed,
+		ProbedDue:     flagDue,
 	}, p)
 	if err != nil {
 		return res, t.withStoreConflictSteps(err, flagServer, name, in.String("cluster"))
@@ -490,7 +502,7 @@ const emptyTokenMessage = "authentication returned an empty token; check the aut
 // runWithParams runs the full get-token flow (config resolution, cache,
 // auth) from an already-populated runParams. tokenCmd.run calls it after the
 // flag fast path; the legacy token shim calls it directly.
-func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime.Prompter) (runtime.Result, error) {
+func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime.Prompter) (_ runtime.Result, err error) {
 	// Reject any --name starting with the legacy prefix unless the caller is
 	// the shim (legacyShim, an unexported field only shim.go sets). This
 	// guard lives here - not just in run() - so every runWithParams caller is
@@ -528,6 +540,9 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		directTarget = ec
 	}
 	var loginWarnings []string
+	// attempt is set when this run replaces a cached token the server
+	// refused.
+	var attempt *replacement
 	// signIn is set when this invocation signed in to create a cluster
 	// token (token reuse off).
 	var signIn *clusterSignIn
@@ -535,6 +550,8 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		loginWarnings = append(loginWarnings, execInfoEnv+" could not be read ("+ecErr.Error()+"); not waiting for the direct endpoint")
 	}
 
+	clients := t.callClients(server, caPEM, caFrom, params)
+	t.recheck = &recheckCall{base: server, clusterID: clusterID, identity: serverID, clients: clients, newDirectClient: t.directClientFor()}
 	switch {
 	case params.Name == "" && params.UserID == "":
 		p.Notice("caching disabled: no --name; each call re-authenticates")
@@ -547,15 +564,44 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		// fast-path probe NOTICED a real store error (ProbedNoticed) - a clean miss
 		// on the flag key must NOT suppress a distinct error on the resolved key,
 		// which would degrade the invariant from "exactly once" to "zero notices".
-		if cacheKey != params.ProbedKey {
+		if cacheKey != params.ProbedKey || params.ProbedDue {
 			quiet := params.ProbedNoticed
-			r, hit, err := t.cachedResultQ(ctx, cacheKey, quiet, p, directTarget, params.Name)
-			if err != nil {
-				return runtime.Result{}, err
+			ans, hit, qerr := t.cachedResultQ(ctx, cacheKey, quiet, p, directTarget, params.Name)
+			if qerr != nil {
+				return runtime.Result{}, qerr
 			}
-			if hit {
+			if hit && ans.Replace == nil {
+				r := ans.Result
 				r.Warnings = append(r.Warnings, loginWarnings...)
 				return r, nil
+			}
+			if hit {
+				// One run at a time replaces the token of a key. The lock stays
+				// taken to the end of the run, and the record is read again once
+				// it is taken: another run may have replaced it.
+				att, release, served, lerr := t.beginReplacement(ctx, cacheKey, quiet, p, directTarget, params.Name)
+				if lerr != nil {
+					return runtime.Result{}, lerr
+				}
+				if served != nil {
+					release()
+					r := *served
+					r.Warnings = append(r.Warnings, loginWarnings...)
+					return r, nil
+				}
+				defer release()
+				attempt = att
+				if attempt != nil {
+					// A run that ends without a token and was not cancelled
+					// moves the refused record away. The next run starts as a
+					// run with no cached token. A cancelled run leaves it for the
+					// next one.
+					defer func() {
+						if err != nil && !attempt.finished && ctx.Err() == nil {
+							t.endWithoutToken(attempt, p)
+						}
+					}()
+				}
 			}
 		}
 	}
@@ -569,7 +615,6 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		caFlag:          caFlagName(params.legacyShim),
 	}
 
-	clients := t.callClients(server, caPEM, caFrom, params)
 	// The sign-in client is built here, before the stored login is read, as
 	// the call's client always was. For a call without --skip-verify it is the
 	// verified client, so a CA that does not parse fails the call before any
@@ -708,18 +753,29 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 	// only after Rancher has synced it there; wait for that endpoint to
 	// authenticate it before kubectl uses it. One wait, whichever producer
 	// made the token; a cached token skips it.
+	//
+	// A replacement attempt checks every new token this way, the stored
+	// login token itself included, and a wait that ends after a 401 refuses
+	// the token.
 	markReady := false
-	if directTarget != nil && rancherToken.fresh != nil {
-		ready, werr := waitDirectReady(ctx, directTarget, rancherToken.Token, directWaitBound, t.directClientFor())
+	var newAnswer config.RefusedAnswer
+	if directTarget != nil && (rancherToken.fresh != nil || attempt != nil) {
+		ready, refused, werr := waitDirectReady(ctx, directTarget, rancherToken.Token, directWaitBound, t.directClientFor())
 		switch {
 		case werr == nil && ready:
 			markReady = true
+		case werr == nil && refused && attempt != nil:
+			newAnswer = config.AnswerUnauthorizedAtEndpoint
 		case werr == nil:
 			loginWarnings = append(loginWarnings, directNotReadyWarning(config.DisplayServerURL(directTarget.server), params.Name))
 		default:
 			if unavailable, ok := errors.AsType[*directProbeUnavailable](werr); ok {
 				loginWarnings = append(loginWarnings, fmt.Sprintf("the direct endpoint %s cannot be probed (%v); the credential is returned without waiting for it", config.DisplayServerURL(directTarget.server), unavailable.err))
 				break
+			}
+			if rancherToken.fresh == nil {
+				// No token of this run's making: nothing is revoked.
+				return runtime.Result{}, withMarker(clierr.New(clierr.CodeGeneric, "cancelled while waiting for the Authorized Cluster Endpoint to accept the new credential").WithCause(werr), errNoFixInKubeconfig)
 			}
 			// The caller cancelled: the token that would now be orphaned
 			// is revoked with the bearer that created it, detached from the
@@ -735,7 +791,29 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 		}
 	}
 
-	if params.Name != "" || params.UserID != "" {
+	if attempt != nil {
+		if directTarget == nil {
+			answer, cerr := t.checkNewToken(ctx, rancherToken.Token)
+			if cerr != nil {
+				return runtime.Result{}, t.newTokenCheckCancelled(ctx, cerr, rancherToken, signIn, loginWarnings)
+			}
+			newAnswer = answer
+		}
+		out, winner, ferr := t.finishReplacement(ctx, attempt, replaceInput{
+			key: cacheKey, token: rancherToken, expiry: tokenExpiry, name: params.Name, serverID: serverID, clusterID: clusterID,
+			answer: newAnswer, legacyShim: params.legacyShim, markReady: markReady, direct: directTarget,
+		}, p)
+		if ferr != nil {
+			if signIn != nil {
+				ferr = signIn.withSignInFate(ferr, loginWarnings)
+			}
+			return runtime.Result{}, ferr
+		}
+		if out == replaceServeWinner {
+			winner.Warnings = append(winner.Warnings, loginWarnings...)
+			return winner, nil
+		}
+	} else if params.Name != "" || params.UserID != "" {
 		switch {
 		case tokenExpiry.IsZero() && !params.legacyShim:
 			// A zero expiry would be cached and read back as never-expiring
@@ -783,18 +861,8 @@ func (t tokenCmd) runWithParams(ctx context.Context, params runParams, p runtime
 // lookup refuses, which writes nothing and says nothing; the credential is
 // returned either way.
 func (t tokenCmd) writeCacheRecord(key string, tok Token, expiry time.Time, name, serverID, clusterID string, p runtime.Prompter) bool {
-	b := tok.recordBinding()
-	if b.Refused() {
-		// The call's lookup refuses the call as the directory now stands,
-		// so nothing is cached; the next call's refusal names the remedy.
-		return false
-	}
-	if err := b.CheckStore(); err != nil {
-		cause := err.Error()
-		if changed, ok := errors.AsType[*config.CacheStoreChangedError](err); ok {
-			cause = changed.Cause
-		}
-		p.Notice(fmt.Sprintf("not caching: the credential store for %s changed during this call (%s)", recordSubject(b, serverID), cause))
+	b, verdict := bindingToWrite(tok, serverID, p)
+	if verdict != bindingWritable {
 		return false
 	}
 	err := t.store.SetCachedCred(key, tok.Token, expiry, name, serverID, clusterID, b)
@@ -807,6 +875,39 @@ func (t tokenCmd) writeCacheRecord(key string, tok Token, expiry time.Time, name
 	}
 	p.Notice("cache write failed: " + err.Error())
 	return false
+}
+
+// bindingVerdict is whether a record may be written for a credential.
+type bindingVerdict int
+
+const (
+	bindingWritable bindingVerdict = iota
+	// bindingRefused: the call's lookup refuses the call as the directory
+	// now stands. Nothing is cached and nothing is said; the next call's
+	// refusal gives the remedy.
+	bindingRefused
+	// bindingStoreChanged: the credential store changed during the call. The
+	// notice that nothing is cached has been printed.
+	bindingStoreChanged
+)
+
+// bindingToWrite is the binding a record for tok is written under and
+// whether one may be written. A new record and the replacement of a refused
+// one both decide it here.
+func bindingToWrite(tok Token, serverID string, p runtime.Prompter) (config.CacheBinding, bindingVerdict) {
+	b := tok.recordBinding()
+	if b.Refused() {
+		return b, bindingRefused
+	}
+	if err := b.CheckStore(); err != nil {
+		cause := err.Error()
+		if changed, ok := errors.AsType[*config.CacheStoreChangedError](err); ok {
+			cause = changed.Cause
+		}
+		p.Notice(fmt.Sprintf("not caching: the credential store for %s changed during this call (%s)", recordSubject(b, serverID), cause))
+		return b, bindingStoreChanged
+	}
+	return b, bindingWritable
 }
 
 // resumeCacheWrites is what a miss does when its record was refused for
@@ -849,56 +950,107 @@ func recordSubject(b config.CacheBinding, serverID string) string {
 // token is re-probed there first (a shorter bound than a fresh token's) and
 // the record marked on success; a mark refused because the record changed
 // underneath is a miss, and a cancelled re-probe is the error.
-func (t tokenCmd) cachedResultQ(ctx context.Context, key string, quiet bool, p runtime.Prompter, direct *execCluster, entry string) (runtime.Result, bool, error) {
-	return config.CachedHit(t.anchor, func(a *config.CacheAnchor) (runtime.Result, bool, error) {
+func (t tokenCmd) cachedResultQ(ctx context.Context, key string, quiet bool, p runtime.Prompter, direct *execCluster, entry string) (cacheAnswer, bool, error) {
+	return config.CachedHit(t.anchor, func(a *config.CacheAnchor) (cacheAnswer, bool, error) {
 		return t.cachedResultOnce(ctx, key, quiet, p, direct, entry, a)
 	})
 }
 
+// cacheAnswer is what a pass over a cache record gives a run that hits.
+type cacheAnswer struct {
+	// Result is the credential to serve.
+	Result runtime.Result
+	// Replace is the record the server refused that has a pending replacement:
+	// there is nothing to serve, and the run replaces it.
+	Replace *config.CachedCredDetail
+}
+
 // cachedResultOnce is one pass of the warm-hit path: the record read, the
-// readiness re-probe and the mark. The binding-stamp confirmation that
-// follows it is the caller's, so it lands after the re-probe rather than
-// before - a login that completed while this waited on an endpoint must
-// still turn the hit into a miss.
-func (t tokenCmd) cachedResultOnce(ctx context.Context, key string, quiet bool, p runtime.Prompter, direct *execCluster, entry string, anchor *config.CacheAnchor) (runtime.Result, bool, error) {
-	d, err := t.store.GetCachedCredDetail(key, anchor)
-	if err != nil {
-		if removed, ok := errors.AsType[*config.CacheRecordRemovedError](err); ok {
-			// Printed whatever quiet says: the record has left its key, so
-			// no later read reports it again.
-			p.Notice(removedRecordNotice(removed, shownCacheKey(anchor, removed)))
-		} else if !errors.Is(err, config.ErrNoToken) && !quiet {
-			p.Notice("cache read failed: " + err.Error())
+// check with the server of a record that is due, the readiness re-probe and
+// the mark. The binding-stamp confirmation that follows it is the caller's,
+// so it lands after the re-probe rather than before - a login that completed
+// while this waited on an endpoint must still turn the hit into a miss.
+// A record the server refused is never served: it ends in an error, or, for
+// a record with a pending replacement, in the result that says to replace it.
+// A record that changes under its check is read again, once.
+func (t tokenCmd) cachedResultOnce(ctx context.Context, key string, quiet bool, p runtime.Prompter, direct *execCluster, entry string, anchor *config.CacheAnchor) (cacheAnswer, bool, error) {
+	for rereads := 0; ; rereads++ {
+		d, err := t.store.GetCachedCredDetail(key, anchor)
+		if err != nil {
+			if removed, ok := errors.AsType[*config.CacheRecordRemovedError](err); ok {
+				// Printed whatever quiet says: the record has left its key.
+				// No later read reports it again.
+				p.Notice(removedRecordNotice(removed, shownCacheKey(anchor, removed)))
+			} else if !errors.Is(err, config.ErrNoToken) && !quiet {
+				p.Notice("cache read failed: " + err.Error())
+			}
+			return cacheAnswer{}, false, nil
 		}
-		return runtime.Result{}, false, nil
+		state := d.State(cacheRecheckInterval)
+		if state == config.CacheRecordRefused {
+			if d.ReplacementOwed && d.PausedEntry == "" {
+				return cacheAnswer{Replace: &d}, true, nil
+			}
+			return cacheAnswer{}, false, t.refusedRunError(anchor, key, entry, d)
+		}
+		proven := false
+		if state != config.CacheRecordCurrent {
+			outcome, ok, rerr := t.recheckRecord(ctx, key, p, direct, entry, anchor, &d, state)
+			if rerr != nil {
+				return cacheAnswer{}, false, rerr
+			}
+			if outcome == recheckReplace {
+				return cacheAnswer{Replace: &d}, true, nil
+			}
+			if outcome == recheckReread {
+				if rereads > 0 {
+					// A second change during the check: the run cannot tell
+					// which record to decide on, and a miss would create a
+					// token without the replacement lock.
+					return cacheAnswer{}, false, keyChangedWhileCheckedError(entry)
+				}
+				continue
+			}
+			proven = ok
+		}
+		r := runtime.Result{Raw: true, Kind: "ExecCredential", Data: newExecCredential(d.Token, d.Expiry)}
+		if direct == nil || proven || slices.Contains(d.ReadyEndpoints, direct.fingerprint) {
+			return cacheAnswer{Result: r}, true, nil
+		}
+		ready, _, werr := waitDirectReady(ctx, direct, d.Token, directRecheckBound, t.directClientFor())
+		switch {
+		case werr == nil && ready:
+			marked, merr := t.store.MarkCachedCredReady(key, d.Token, direct.fingerprint)
+			if merr != nil {
+				p.Notice("cache readiness write failed: " + merr.Error())
+			}
+			if merr == nil && !marked {
+				// Another process replaced or deleted the record while the
+				// endpoint was probed: the token just read is out of date and
+				// is never handed to kubectl; this is a miss.
+				return cacheAnswer{}, false, nil
+			}
+		case werr == nil:
+			r.Warnings = append(r.Warnings, directNotReadyWarning(direct.server, entry))
+		default:
+			if unavailable, ok := errors.AsType[*directProbeUnavailable](werr); ok {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("the direct endpoint %s cannot be probed (%v); the credential is returned without waiting for it", direct.server, unavailable.err))
+				break
+			}
+			return cacheAnswer{}, false, werr
+		}
+		return cacheAnswer{Result: r}, true, nil
 	}
-	r := runtime.Result{Raw: true, Kind: "ExecCredential", Data: newExecCredential(d.Token, d.Expiry)}
-	if direct == nil || slices.Contains(d.ReadyEndpoints, direct.fingerprint) {
-		return r, true, nil
+}
+
+// refusedRunError is the error of a run that finds the record of key
+// refused by the server.
+func (t tokenCmd) refusedRunError(anchor *config.CacheAnchor, key, entry string, d config.CachedCredDetail) error {
+	identity := ""
+	if t.recheck != nil {
+		identity = t.recheck.identity
 	}
-	ready, werr := waitDirectReady(ctx, direct, d.Token, directRecheckBound, t.directClientFor())
-	switch {
-	case werr == nil && ready:
-		marked, merr := t.store.MarkCachedCredReady(key, d.Token, direct.fingerprint)
-		if merr != nil {
-			p.Notice("cache readiness write failed: " + merr.Error())
-		}
-		if merr == nil && !marked {
-			// Another process replaced or deleted the record while the
-			// endpoint was probed: the token just read is stale and is
-			// never handed to kubectl; this is a miss.
-			return runtime.Result{}, false, nil
-		}
-	case werr == nil:
-		r.Warnings = append(r.Warnings, directNotReadyWarning(direct.server, entry))
-	default:
-		if unavailable, ok := errors.AsType[*directProbeUnavailable](werr); ok {
-			r.Warnings = append(r.Warnings, fmt.Sprintf("the direct endpoint %s cannot be probed (%v); the credential is returned without waiting for it", direct.server, unavailable.err))
-			break
-		}
-		return runtime.Result{}, false, werr
-	}
-	return r, true, nil
+	return refusedTokenError(anchor, identity, key, entry, d)
 }
 
 // shownCacheKey is the key auth list-tokens shows for the record the reader
@@ -949,73 +1101,73 @@ func directNotReadyWarning(server, entry string) string {
 
 // computeCacheProbeKey validates and normalizes name, server, cluster and
 // userID into the cache-key string that both probeFlagCache and
-// shimProbeFlagCache use. A call with --user-id and no --name has a key
+// shimProbeFlagCache use, and the canonical identity of the server it has.
+// A call with --user-id and no --name has a key
 // with an empty name, a form no --name can produce.
 // Keeping this logic here means future scheme, normalization, or CacheKey-shape
 // changes need only be applied once - the "fast-path probed key == slow-path
 // resolved key" invariant and the notice-once suppression both depend on the two
-// probes producing identical keys. Returns ("", false) when the probe is
+// probes producing identical keys. Returns ("", "", false) when the probe is
 // impossible: the server is empty, the name and userID are both empty, the URL
 // is not parseable, carries userinfo or holds an @ after the host (the run
 // then reaches connectionTarget, which refuses it), or the scheme is not
 // http/https.
-func computeCacheProbeKey(name, server, cluster, userID, authConfig string) (string, bool) {
+func computeCacheProbeKey(name, server, cluster, userID, authConfig string) (key, identity string, ok bool) {
 	if (name == "" && userID == "") || server == "" {
-		return "", false
+		return "", "", false
 	}
 	normalized := ApplyDefaultScheme(server)
 	cu, err := credhelper.CheckServerURL(normalized)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	if !config.IsSupportedScheme(cu) {
-		return "", false
+		return "", "", false
 	}
-	return config.CacheKeyFor(name, cu, cluster, userID, authConfig), true
+	return config.CacheKeyFor(name, cu, cluster, userID, authConfig), cu, true
 }
 
 // probeFlagCache attempts a flag-only cache probe when name and server are both
 // given - the same fast-path logic run uses, factored out so the legacy token
-// shim can call it before runWithParams. Returns (key, noticed, result, hit).
-// A miss or any condition that makes the probe impossible returns ("", false, {}, false).
-// The key is returned even on a miss so the caller can set ProbedKey; noticed
-// is true when the probe fired a "cache read failed" notice (a real, non-ErrNoToken
-// error). ProbedNoticed in runParams uses this flag to distinguish a clean miss
-// (do NOT suppress the resolved-key notice) from a noticed error (suppress).
+// shim can call it before runWithParams. Returns (key, noticed, result, hit,
+// due, err). A miss or any condition that makes the probe impossible returns
+// ("", false, {}, false, false, nil). The key is returned even on a miss so
+// the caller can set ProbedKey; noticed is true when the probe fired a "cache
+// read failed" notice (a real, non-ErrNoToken error). ProbedNoticed in
+// runParams uses this flag to distinguish a clean miss (do NOT suppress the
+// resolved-key notice) from a noticed error (suppress). due is true for a
+// record that needs a check with the server, which only the resolved path
+// makes; the err is the refusal of a record the server refused.
 //
 // The probe itself is probeCacheWith (shared with shimProbeFlagCache),
 // parameterized on the store-backed read. The store buffers its own
 // notices (drained elsewhere via its NoticeSource) rather than returning
 // one inline, so this read closure's own notice is always "" and the
-// discarded 5th return value is never meaningful here.
-func (t tokenCmd) probeFlagCache(name, server, cluster, userID, authConfig string, p runtime.Prompter) (key string, noticed bool, r runtime.Result, hit bool) {
-	key, noticed, r, hit, _ = probeCacheWith(name, server, cluster, userID, authConfig, func(k string) (string, time.Time, string, error) {
-		type read struct {
-			token  string
-			expiry time.Time
-		}
-		got, ok, err := config.CachedHit(t.anchor, func(a *config.CacheAnchor) (read, bool, error) {
-			tok, expiry, gerr := t.store.GetCachedCred(k, a)
+// discarded warn return is never meaningful here.
+func (t tokenCmd) probeFlagCache(name, server, cluster, userID, authConfig string, p runtime.Prompter) (key string, noticed bool, r runtime.Result, hit, due bool, err error) {
+	key, noticed, r, hit, due, _, err = probeCacheWith(t.anchor, name, server, cluster, userID, authConfig, func(k string) (config.CachedCredDetail, string, error) {
+		got, ok, err := config.CachedHit(t.anchor, func(a *config.CacheAnchor) (config.CachedCredDetail, bool, error) {
+			d, gerr := t.store.GetCachedCredDetail(k, a)
 			if gerr != nil {
 				if removed, ok := errors.AsType[*config.CacheRecordRemovedError](gerr); ok {
 					p.Notice(removedRecordNotice(removed, shownCacheKey(a, removed)))
 				}
 				if errors.Is(gerr, config.ErrNoToken) {
-					return read{}, false, nil
+					return config.CachedCredDetail{}, false, nil
 				}
-				return read{}, false, gerr
+				return config.CachedCredDetail{}, false, gerr
 			}
-			return read{token: tok, expiry: expiry}, true, nil
+			return d, true, nil
 		})
 		if err != nil {
-			return "", time.Time{}, "", err
+			return config.CachedCredDetail{}, "", err
 		}
 		if !ok {
-			return "", time.Time{}, "", config.ErrNoToken
+			return config.CachedCredDetail{}, "", config.ErrNoToken
 		}
-		return got.token, got.expiry, "", nil
+		return got, "", nil
 	}, p)
-	return key, noticed, r, hit
+	return key, noticed, r, hit, due, err
 }
 
 // probeCacheWith is the one flag-only cache probe: compute the key via
@@ -1024,27 +1176,45 @@ func (t tokenCmd) probeFlagCache(name, server, cluster, userID, authConfig strin
 // file probe) so hit construction and the notice-once/notice-zero
 // classification - noticed is true only for a real, non-ErrNoToken error -
 // cannot drift between the two paths. warn is a notice read returned
-// alongside the token (a loose-permission finding on the shim's direct file
+// alongside the record (a loose-permission finding on the shim's direct file
 // read, say) - fired independently of hit/miss, since read may notice
 // before it even knows whether the key is present.
-func probeCacheWith(name, server, cluster, userID, authConfig string, read func(string) (string, time.Time, string, error), p runtime.Prompter) (key string, noticed bool, r runtime.Result, hit bool, warn string) {
-	key, ok := computeCacheProbeKey(name, server, cluster, userID, authConfig)
+//
+// The outcomes: a current record is a hit; a record that needs a check with
+// the server (due, or refused with a pending replacement) is reported as due,
+// never as a miss, which would create a token; a record the server refused
+// with no pending replacement ends in the error, before any request or
+// write. The error carries warn.
+func probeCacheWith(anchor *config.CacheAnchor, name, server, cluster, userID, authConfig string, read func(string) (config.CachedCredDetail, string, error), p runtime.Prompter) (key string, noticed bool, r runtime.Result, hit, due bool, warn string, err error) {
+	key, identity, ok := computeCacheProbeKey(name, server, cluster, userID, authConfig)
 	if !ok {
-		return "", false, runtime.Result{}, false, ""
+		return "", false, runtime.Result{}, false, false, "", nil
 	}
-	tok, expiry, warn, err := read(key)
-	if err == nil {
-		r := runtime.Result{Raw: true, Kind: "ExecCredential", Data: newExecCredential(tok, expiry)}
+	d, warn, rerr := read(key)
+	if rerr != nil {
+		noticed = !errors.Is(rerr, config.ErrNoToken)
+		if noticed {
+			p.Notice("cache read failed: " + rerr.Error())
+		}
+		return key, noticed, runtime.Result{}, false, false, warn, nil
+	}
+	switch d.State(cacheRecheckInterval) {
+	case config.CacheRecordCurrent:
+		r := runtime.Result{Raw: true, Kind: "ExecCredential", Data: newExecCredential(d.Token, d.Expiry)}
 		if warn != "" {
 			r.Warnings = append(r.Warnings, warn)
 		}
-		return key, false, r, true, warn
+		return key, false, r, true, false, warn, nil
+	case config.CacheRecordRefused:
+		if !d.ReplacementOwed {
+			err := refusedTokenError(anchor, identity, key, name, d)
+			if warn != "" {
+				err = config.WithNotices(err, []string{warn})
+			}
+			return key, false, runtime.Result{}, false, false, warn, err
+		}
 	}
-	noticed = !errors.Is(err, config.ErrNoToken)
-	if noticed {
-		p.Notice("cache read failed: " + err.Error())
-	}
-	return key, noticed, runtime.Result{}, false, warn
+	return key, false, runtime.Result{}, false, true, warn, nil
 }
 
 type deleteTokenCmd struct {
@@ -2518,7 +2688,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 			} else {
 				p.Notice(fmt.Sprintf("this Rancher does not serve ext.cattle.io; caching the stored login token for %s", legacyTokenTTL))
 			}
-			return Token{Token: stored, ExpiresAt: expiry.UTC().Format(time.RFC3339), noDiskCache: noDiskCache, binding: binding, loginToken: stored, loginClient: client}, facts, binding, nil
+			return Token{Token: stored, ExpiresAt: expiry.UTC().Format(time.RFC3339), noDiskCache: noDiskCache, binding: binding, loginToken: stored, loginClient: client, storedName: sc.name, storedEntry: sc.entry}, facts, binding, nil
 		case errors.Is(err, errCredentialUnauthorized), errors.Is(err, errCredentialForbidden):
 			return Token{}, facts, binding, markRejection(t.classifyRejection(err, sc, resolvedCluster, created.Kind == TokenKindExt, p), verified)
 		default:
@@ -2556,7 +2726,7 @@ func (t tokenCmd) storedCredToken(ctx context.Context, clients *callClients, ser
 			}
 		}
 	}
-	return Token{Token: bearer, ExpiresAt: expiresAt, fresh: fresh, binding: binding, loginToken: stored, loginClient: client}, facts, binding, nil
+	return Token{Token: bearer, ExpiresAt: expiresAt, fresh: fresh, binding: binding, loginToken: stored, loginClient: client, storedName: sc.name, storedEntry: sc.entry}, facts, binding, nil
 }
 
 // unreadableConfig is what a load of config.yaml in storedCredToken that

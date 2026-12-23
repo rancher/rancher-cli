@@ -163,6 +163,7 @@ func TestConfigEditMentionScanFixtures(t *testing.T) {
 // kubectl login, through the real command tree.
 var removalRemedyRenderers = map[string]string{
 	"internal/token/owner.go":                        "internal/token TestEveryRemovalRemedyOfAKubectlLoginUsesAuthDeleteProfileAndRuns",
+	"internal/token/replace.go":                      "internal/token TestEveryRemovalRemedyOfAKubectlLoginUsesAuthDeleteProfileAndRuns",
 	"internal/token/callclients.go":                  "internal/token TestEveryRemovalRemedyOfAKubectlLoginUsesAuthDeleteProfileAndRuns",
 	"internal/token/revocationplan.go":               "internal/token TestTheNextLoginWarningOfAnExecLoginEntryNamesItsRemoval",
 	"internal/config/serverurl.go":                   "internal/config TestServerURLOriginTexts",

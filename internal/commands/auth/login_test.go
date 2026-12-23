@@ -1635,6 +1635,17 @@ func (unsupportedStore) GetCachedCredDetail(string, *config.CacheAnchor) (config
 	return config.CachedCredDetail{}, config.ErrNoToken
 }
 func (unsupportedStore) MarkCachedCredReady(string, string, string) (bool, error) { return false, nil }
+
+func (unsupportedStore) ClaimCachedCredCheck(string, string, time.Duration) (bool, error) {
+	return false, nil
+}
+func (unsupportedStore) MarkCachedCredRefused(string, string, config.RefusedAnswer, bool) (bool, error) {
+	return false, nil
+}
+func (unsupportedStore) ClearCachedCredRefused(string, string) (bool, error) { return false, nil }
+func (unsupportedStore) ReplaceRefusedCachedCred(string, config.ReplaceRequest) (config.ReplaceResult, error) {
+	return config.ReplaceKeyChanged, nil
+}
 func (unsupportedStore) SetCachedCred(string, string, time.Time, string, string, string, config.CacheBinding) error {
 	return nil
 }

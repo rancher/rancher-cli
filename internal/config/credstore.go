@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/rancher/rancher-cli/credhelper"
 	"github.com/rancher/rancher-cli/internal/yamlwrite"
 	"github.com/zalando/go-keyring"
@@ -110,6 +111,23 @@ type CredStore interface {
 	// record still holds token, under the cache lock, and reports whether
 	// it did; a record replaced or deleted by another process is left alone.
 	MarkCachedCredReady(key, token, fingerprint string) (bool, error)
+	// ClaimCachedCredCheck writes the check time of key's record when it
+	// still has token and is due or refused and due by interval, and
+	// reports whether it did. Only the process that wrote the time checks
+	// the token. It never waits: a busy token-cache lock is not claimed, and
+	// the write is made once.
+	ClaimCachedCredCheck(key, token string, interval time.Duration) (claimed bool, err error)
+	// MarkCachedCredRefused records the refusal on key's record when it
+	// still has token, under the cache lock, and reports whether it did.
+	// owed says that a replacement of the token is pending.
+	MarkCachedCredRefused(key, token string, answer RefusedAnswer, owed bool) (bool, error)
+	// ClearCachedCredRefused removes the refusal from key's record when it
+	// still has token, under the cache lock, and reports whether it
+	// has it.
+	ClearCachedCredRefused(key, token string) (bool, error)
+	// ReplaceRefusedCachedCred is the one write that ends the replacement
+	// of a refused token; it serves nothing.
+	ReplaceRefusedCachedCred(key string, req ReplaceRequest) (ReplaceResult, error)
 	// DeleteAllCachedCreds removes the named cache files (TokenCacheFile,
 	// TokensNotInUseFile) under the cache lock, both when none is named.
 	DeleteAllCachedCreds(files ...string) error
@@ -194,6 +212,15 @@ type cachedCred struct {
 	// there; a record in token-cache.yaml has neither.
 	NotInUseReason  NotInUseReason `json:"reason,omitempty"`
 	NotInUseMessage string         `json:"message,omitempty"`
+	// CheckedAt is when the last check of the token started, or when the
+	// CLI created it or saw it accepted. RefusedAt is when the server
+	// refused it, with RefusedAnswer; a record with RefusedAt is never
+	// served. ReplacementOwed says that the server had accepted the refused
+	// token earlier. A new token is then still to be requested for its key.
+	CheckedAt       time.Time     `json:"checkedAt,omitzero"`
+	RefusedAt       time.Time     `json:"refusedAt,omitzero"`
+	RefusedAnswer   RefusedAnswer `json:"refusedAnswer,omitempty"`
+	ReplacementOwed bool          `json:"replacementOwed,omitempty"`
 }
 
 // cachedEntry is one entry of a cache record's list: its name and the
@@ -212,6 +239,15 @@ type CachedCredDetail struct {
 	Token          string
 	Expiry         time.Time
 	ReadyEndpoints []string
+	// CheckedAt, RefusedAt, RefusedAnswer and ReplacementOwed are the
+	// record's own values; State decides what they say.
+	CheckedAt       time.Time
+	RefusedAt       time.Time
+	RefusedAnswer   RefusedAnswer
+	ReplacementOwed bool
+	// PausedEntry is the first entry the record is bound to whose cache
+	// writes are paused in the reader's config, or empty.
+	PausedEntry string
 }
 
 // CachedCredInfo describes one cached exec-credential entry for listing. Key is
@@ -407,6 +443,27 @@ func (f *fileStore) withCacheLock(fn func() error) error {
 	return fn()
 }
 
+// tryWithCacheLock is withCacheLock that never waits: f.mu and the flock of
+// token-cache.lock are each tried once, and fn runs only when both were
+// taken. A busy lock reports false and no error. Like withCacheLock it takes
+// the flock whatever RANCHER_CLI_CONFIG_NO_LOCK says.
+func (f *fileStore) tryWithCacheLock(fn func() error) (bool, error) {
+	if !f.mu.TryLock() {
+		return false, nil
+	}
+	defer f.mu.Unlock()
+	if err := EnsureDir(filepath.Dir(f.cacheLockPath)); err != nil {
+		return false, err
+	}
+	fl := flock.New(f.cacheLockPath)
+	locked, err := fl.TryLock()
+	if err != nil || !locked {
+		return false, err
+	}
+	defer func() { _ = fl.Unlock() }()
+	return true, fn()
+}
+
 // warnedLoosePerm dedupes the loose-permission warning: read paths run on every
 // credential access, so without this the same warning would repeat all run.
 var warnedLoosePerm sync.Map // path -> struct{}
@@ -561,6 +618,10 @@ func (f *fileStore) readCache() (map[string]cachedCred, error) {
 
 func (f *fileStore) GetCachedCred(key string, anchor *CacheAnchor) (string, time.Time, error) {
 	d, err := f.GetCachedCredDetail(key, anchor)
+	if err == nil && !d.RefusedAt.IsZero() {
+		// A refused record is never served.
+		return "", time.Time{}, ErrNoToken
+	}
 	return d.Token, d.Expiry, err
 }
 
@@ -579,7 +640,7 @@ func (f *fileStore) GetCachedCredDetail(key string, anchor *CacheAnchor) (Cached
 	}
 	live := cred.Expiry.IsZero() || !time.Now().After(cred.Expiry)
 	if live && anchor.validFor(key, cred) {
-		return CachedCredDetail{Token: cred.Token, Expiry: cred.Expiry, ReadyEndpoints: cred.ReadyEndpoints}, nil
+		return anchor.detailOf(cred), nil
 	}
 	if live && !anchor.staleRecord(key, cred) {
 		// A reader that cannot judge the record serves nothing and
@@ -659,7 +720,7 @@ func (f *fileStore) GetCachedCredDetail(key string, anchor *CacheAnchor) (Cached
 		return CachedCredDetail{}, werr
 	}
 	if refreshed != nil {
-		return CachedCredDetail{Token: refreshed.Token, Expiry: refreshed.Expiry, ReadyEndpoints: refreshed.ReadyEndpoints}, nil
+		return anchor.detailOf(*refreshed), nil
 	}
 	if removed != nil {
 		return CachedCredDetail{}, removed
@@ -765,7 +826,9 @@ func (f *fileStore) SetCachedCred(key, token string, expiry time.Time, name, ser
 			}
 			keepCachedRecord(m, old, notInUse)
 		}
-		m[key] = binding.record(token, expiry, name, serverHost, cluster)
+		rec := binding.record(token, expiry, name, serverHost, cluster)
+		rec.CheckedAt = CacheNow()
+		m[key] = rec
 		return f.writeCacheFiles(cacheWrite{inUse: m})
 	})
 }
@@ -1127,6 +1190,18 @@ func (k *keyringStore) SetCachedCred(key, token string, expiry time.Time, name, 
 }
 func (k *keyringStore) MarkCachedCredReady(key, token, fingerprint string) (bool, error) {
 	return k.cache.MarkCachedCredReady(key, token, fingerprint)
+}
+func (k *keyringStore) ClaimCachedCredCheck(key, token string, interval time.Duration) (bool, error) {
+	return k.cache.ClaimCachedCredCheck(key, token, interval)
+}
+func (k *keyringStore) MarkCachedCredRefused(key, token string, answer RefusedAnswer, owed bool) (bool, error) {
+	return k.cache.MarkCachedCredRefused(key, token, answer, owed)
+}
+func (k *keyringStore) ClearCachedCredRefused(key, token string) (bool, error) {
+	return k.cache.ClearCachedCredRefused(key, token)
+}
+func (k *keyringStore) ReplaceRefusedCachedCred(key string, req ReplaceRequest) (ReplaceResult, error) {
+	return k.cache.ReplaceRefusedCachedCred(key, req)
 }
 func (k *keyringStore) DeleteAllCachedCreds(files ...string) error {
 	return k.cache.DeleteAllCachedCreds(files...)

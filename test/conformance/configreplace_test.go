@@ -53,9 +53,12 @@ var configReplaceFuncs = map[string]map[string]bool{
 	"golang.org/x/sys/unix":    systemFileCalls,
 }
 
-// configRetryHelpers are the retrying helpers, defined once per platform.
+// configRetryHelpers are the retrying helpers, defined once per platform,
+// and the form that makes one rename attempt, which a caller on a hot path
+// uses to never wait for a handle another process holds.
 var configRetryHelpers = map[string]bool{
 	"renameFile": true, "readFile": true, "openFile": true, "removeFile": true, "removeAll": true,
+	"renameFileOnce": true,
 }
 
 // configReplaceAllowlist names, per file, the functions that may refer to

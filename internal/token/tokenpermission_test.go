@@ -323,7 +323,7 @@ func TestEveryTokenCreateRefusalCarriesThePermissionText(t *testing.T) {
 var forbiddenAllowlist = map[string]string{
 	"createRefusal":              "cluster access, not token permission",
 	"freshCredentialError":       "reached only after this login created its token",
-	"probeDirect":                "readiness probe, not a token create",
+	"probeReview":                "readiness probe, not a token create",
 	"revocationItem.judge":       "revoke answered 403, not a token create",
 	"loginError":                 "password login refused, not a token create",
 	"var errCredentialForbidden": "the declaration of the sentinel",

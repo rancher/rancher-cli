@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,25 @@ func TestListStateJudgesEachRecordAsTheReaderDoes(t *testing.T) {
 			x.write(map[string]cachedCred{"k": x.ownRecord("t1")})
 			x.edit(login)
 		}, reason: NotInUseLogin, msg: "the credential of prod changed since it was cached"},
+		{name: "a record the server refused that the config serves", setup: func(x *readerFixture) {
+			rec := x.ownRecord("t1")
+			rec.RefusedAt, rec.RefusedAnswer = time.Now(), AnswerUnauthorized
+			x.write(map[string]cachedCred{"k": rec})
+		}, reason: NotInUseRefusedByServer, msg: "the server refused it when the exec plugin checked it (HTTP 401)"},
+		{name: "a record the server refused, in a view that cannot be judged", setup: func(x *readerFixture) {
+			rec := x.ownRecord("t1")
+			rec.RefusedAt, rec.RefusedAnswer = time.Now(), AnswerNoCluster
+			x.write(map[string]cachedCred{"k": rec})
+		}, anchor: func(x *readerFixture) *CacheAnchor {
+			a := testAnchor(x.t, x.dir)
+			a.Stamp = "another stamp"
+			return a
+		}, reason: NotInUseRefusedByServer, msg: "the server refused it when the exec plugin checked it (HTTP 404, no cluster available)"},
+		{name: "a record the server refused with a response outside the fixed list", setup: func(x *readerFixture) {
+			rec := x.ownRecord("t1")
+			rec.RefusedAt, rec.RefusedAnswer = time.Now(), "\x1b[2Jtext from elsewhere"
+			x.write(map[string]cachedCred{"k": rec})
+		}, reason: NotInUseRefusedByServer, msg: "the server refused it when the exec plugin checked it"},
 		{name: "a record with no token reference the config no longer serves", setup: func(x *readerFixture) {
 			rec := x.ownRecord("t1")
 			rec.TokenRef = nil

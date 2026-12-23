@@ -245,7 +245,7 @@ func TestGetTokenBrokenConfigMakesEveryCacheHitAMiss(t *testing.T) {
 	require.Error(t, lerr, "the config is unreadable, so the root hook stores no snapshot")
 
 	cmd := tokenCmd{dir: dir, store: store, anchor: anchor}
-	_, _, _, hit := cmd.probeFlagCache("prod", "https://r.ex", "c-1", "", "", ui.Discard())
+	_, _, _, hit, _, _ := cmd.probeFlagCache("prod", "https://r.ex", "c-1", "", "", ui.Discard())
 	assert.False(t, hit, "a record whose binding cannot be checked is never served")
 
 	// And the record is left alone: a reader that cannot judge one must
@@ -292,7 +292,7 @@ func TestGetTokenSchemelessFlagSkipsLegacyHostOnlyKey(t *testing.T) {
 	// makes every cache hit a miss, which would pass this assertion for
 	// the wrong reason.
 	cmd := tokenCmd{dir: dir, store: store, anchor: anchorFor(dir)}
-	_, _, _, hit := cmd.probeFlagCache("prod", "host", "c-1", "", "", ui.Discard())
+	_, _, _, hit, _, _ := cmd.probeFlagCache("prod", "host", "c-1", "", "", ui.Discard())
 	assert.False(t, hit, "schemeless --server must not serve a legacy host-only cache record")
 }
 
@@ -850,6 +850,10 @@ type errCacheStore struct {
 
 func (s *errCacheStore) GetCachedCred(key string, _ *config.CacheAnchor) (string, time.Time, error) {
 	return "", time.Time{}, s.cacheErr
+}
+
+func (s *errCacheStore) GetCachedCredDetail(key string, _ *config.CacheAnchor) (config.CachedCredDetail, error) {
+	return config.CachedCredDetail{}, s.cacheErr
 }
 
 // TestCacheReadErrorNoticedOnce verifies that a single get-token invocation
@@ -2162,7 +2166,7 @@ func TestGetTokenMalformedServerNoFastPathCacheHit(t *testing.T) {
 	key := config.CacheKey("prod", fallbackID, "c-1")
 	require.NoError(t, seedCache(t, dir, store, key, "should-not-be-served", time.Now().Add(time.Hour), "prod", fallbackID, "c-1"))
 	cmd := tokenCmd{dir: dir, store: store, anchor: anchorFor(dir)}
-	_, _, _, hit := cmd.probeFlagCache("prod", malformed, "c-1", "", "", ui.Discard())
+	_, _, _, hit, _, _ := cmd.probeFlagCache("prod", malformed, "c-1", "", "", ui.Discard())
 	assert.False(t, hit, "malformed --server must not produce a fast-path cache hit")
 }
 
@@ -2178,7 +2182,7 @@ func TestGetTokenUnsupportedSchemeNoFastPathCacheHit(t *testing.T) {
 	require.NoError(t, seedCache(t, dir, store, key, "should-not-be-served", time.Now().Add(time.Hour), "prod", ftpID, "c-1"))
 
 	cmd := tokenCmd{dir: dir, store: store, anchor: anchorFor(dir)}
-	_, _, _, hit := cmd.probeFlagCache("prod", "ftp://host", "c-1", "", "", ui.Discard())
+	_, _, _, hit, _, _ := cmd.probeFlagCache("prod", "ftp://host", "c-1", "", "", ui.Discard())
 	assert.False(t, hit, "unsupported scheme --server must not produce a fast-path cache hit")
 }
 

@@ -1194,6 +1194,24 @@ against every record and **deletes all matches**, and is **idempotent** (zero ma
 directory that exists → success, never `NOT_FOUND`) so teardown scripts stay green. A config
 directory that does not exist is `NOT_FOUND` (next paragraph).
 
+**The exec plugin checks a cached token with the server.** Each record has a `checkedAt` time. A record
+checked less than two minutes ago is handed to kubectl with no request and no write; this is the only path a
+current record takes. A record that is due is checked once: the first process to write `checkedAt` (it
+tries the token-cache lock once without waiting, then makes one attempt to write) sends one
+SelfSubjectReview with the record's own token to the endpoint kubectl uses: the Rancher proxy, always over
+a connection that verifies the server, or an Authorized Cluster Endpoint, with the TLS settings of the
+kubeconfig. A process that does not write it hands the record
+to kubectl and does not wait. A 401, or Rancher's 404 for a missing cluster, records the refusal
+(`refusedAt`, a short text from a fixed list, and `replacementOwed`) under the token-cache lock, which this write waits for,
+and no run hands a record that has `refusedAt` to kubectl. The refusal of a token the server had accepted starts one
+replacement per key: the run takes the replacement lock (`replace-<16 hex>.lock`, one try, never waiting),
+reads the key again, creates a token as a run with no cached token does, checks it, and ends with one
+write (`ReplaceRefusedCachedCred`) that moves the refused record to `tokens-not-in-use.yaml` and writes the
+new record, or keeps a refused new token as a record that is never handed to kubectl. A run that cannot take the
+lock fails at once, and a run that ended before its write leaves the record marked as still to be replaced,
+so the next run makes the attempt. `token.cachedResultOnce` decides every cache hit; the fast paths of `auth get-token` and of the
+legacy `rancher token` hand a current record only to kubectl and send a due one to the resolved path.
+
 **A command that only removes or changes state needs its directory.** `auth logout`,
 `auth delete-profile`, `auth delete-token` and `auth set-default-profile` set `RequiresConfigDir`
 on their descriptors, next to `RemedyConfigDir`. The CLI layer checks it once, in
@@ -1264,7 +1282,7 @@ a quoted argument value in a command anywhere but the quoting code of internal/c
 OS keychain has no list API, and `auth list-tokens` needs enumeration, so the cache is
 file-backed regardless of policy. Accepted trade-off.
 
-**Config-directory lock inventory.** Five advisory cross-process locks guard their
+**Config-directory lock inventory.** Six advisory cross-process locks guard their
 respective files via `flock` (released by the OS on process exit):
 
 - `<dir>/config.lock` - guards `config.yaml` and `credentials.yaml` writes; taken at
@@ -1277,6 +1295,10 @@ respective files via `flock` (released by the OS on process exit):
   reads stay lock-free. The credstore pin file (`credstore-pin`) has no
   lock of its own: only a login writes it, under the login's config lock,
   and every read takes no lock (see `pin.go`).
+- `<dir>/replace-<16 hex>.lock` - one for each cache key that has had a replacement of a cached token the
+  server refused: one run at a time makes the attempt for the key. A run tries it once with
+  `config.TryAcquireReplaceLock` and never waits for it. It keeps the lock for the whole run, whatever
+  `RANCHER_CLI_CONFIG_NO_LOCK` says. The file is never removed.
 - `<dir>/credhelper-provenance.lock` - guards the helper-records file; taken by
   `withHelperRecordsLock`.
 - `<dir>/credstore-id.lock` - guards the keychain identity records (one for each profile and kubectl login); taken by
@@ -1301,7 +1323,10 @@ released, and `telemetry reset` takes no lock.
 
 One ordering rule holds across all six: the config lock is always outermost, then
 the transition lock, then exactly one of `credstore-id.lock` or the helper-records
-lock - never both at once. The telemetry upload lock is never held together with
+lock - never both at once. Two locks of the exec plugin come before the config lock: the replacement lock
+first, then the plugin-login lock (`exec-login-<16 hex>.lock`, taken for the whole of an interactive login). The
+token-cache lock is innermost: code that holds it takes no other lock. No code that holds a later
+lock takes an earlier one. The telemetry upload lock is never held together with
 another lock: no code takes it while holding one, and code holding it takes no other.
 Code holding any of the inner locks must never acquire an
 outer one. `RANCHER_CLI_CONFIG_NO_LOCK`
@@ -2445,6 +2470,28 @@ delete-token`, `auth logout`, `auth delete-profile`, `auth logout --all`)
 read both files. Only those commands revoke it; a config change or a login
 does not.
 
+
+**The exec plugin checks a cached token about once every two minutes, and creates one new token when the server refuses it.**
+A server can stop accepting a token before it expires. An administrator can
+delete the token, or Rancher can be restored from a backup made before the
+token was created. kubectl runs the plugin again after a 401, but it does
+not tell the plugin that the server refused the token. The plugin therefore
+asks the server itself, only when kubectl runs the plugin, and nothing runs
+in the background. A token that was checked or created less than two minutes
+ago, and was not refused, is handed to kubectl with no check and no write.
+While kubectl is in use, the plugin finds a refused token within about two
+minutes. Two minutes is fixed in the code; no flag or setting changes it.
+Only a 401 is a refusal, and at the Rancher proxy also Rancher's 404 for a
+missing cluster. After any other response, or none, kubectl gets the cached
+token, because a slow or restarting server says nothing about the token. A
+new token does not fix every cause. A proxy in front of Rancher can respond
+to every request with 401, and each kubectl command would then create
+another token on the server. The plugin therefore records the new token as
+refused when the server refuses it too. It creates no other for that cache
+key until the record is removed, a later check accepts the token, or the
+token expires. Several kubectl commands often run at the same time. No run
+waits for the check of another. A run that finds another run creating the
+new token fails at once and says to run the command again.
 
 **An envelope names the profile its run used, and only the pipeline puts it there.**
 A coding agent that runs many `rancher` processes against several servers

@@ -286,7 +286,7 @@ func leftoverRows(t *testing.T) []leftoverRow {
 	}
 	search := FateOf(clierr.CreateKnown, TokenKindV3, nil, false, "", "", RevokeOutcome{}, browser).Search
 
-	waitCovers := []string{"token.directWaitCancelled", "token.freshToken.leftover", "token.signInLeftover"}
+	waitCovers := []string{"token.cancelledWhile", "token.freshToken.leftover", "token.signInLeftover"}
 	v3Covers := []string{"token.v3AdminRemedy", "token.v3AdminDelete"}
 	rows := []leftoverRow{
 		{name: "a cancelled wait, an ext token whose owner the create named", text: wait(CreateResult{Outcome: CreateKnown, Kind: TokenKindExt, Ref: extRef, UserID: "u-abc12"}),
@@ -460,6 +460,7 @@ func TestEveryLeftoverTokenMessageOfEveryPackageThatBuildsOneNamesTheTokenTheCom
 // says, it builds no message about a token, or it names a person
 // another way. Keys are package.Function or package.Receiver.Method.
 var leftoverNotMessages = map[string]string{
+	"token.tokenCmd.revokeNewToken":      "a notice that follows its sentence that the revoke failed with the text of freshToken.leftover, covered by the wait rows; TestAFailedRevokeOfANewTokenIsReported asserts the notice",
 	"token.FailLogin":                    "calls the Revoke method of the login credential, which deletes the token the login made; the recovery text comes from ResidualRecovery, covered by its rows",
 	"auth.loginCmd.authenticateAndStore": "builds the warning of auth login through LoginTokenWarning and ResidualRecovery, covered by the rows of those two for an ext, a v3 and a SAML kubeconfig token; login_test.go asserts the warning's noun and command for a v3 session token and a SAML kubeconfig token, and that the warning of an ext session token says it could not be revoked",
 	"clierr.Revoke":                      "returns the delete command of a token, with its list command, for a message to name; it builds no message",

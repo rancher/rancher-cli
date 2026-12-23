@@ -2,6 +2,8 @@ package config
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -112,12 +114,15 @@ func SetWaitForFlockHookForTest(fn func()) (restore func()) {
 // the in-process semaphore and the cross-process flock - immediately; the
 // lockWaitTimeout deadline covers the two waits together, not each.
 //
-// Lock ordering: the config lock is outermost with ONE exception, the
+// Lock ordering: the config lock is outermost with TWO exceptions. The
+// replacement lock (TryAcquireReplaceLock), which the exec plugin holds
+// for the whole run that replaces a cached token the server refused, is
+// taken before every other lock and never while holding one. The
 // plugin-login flock (WithPluginLoginLock), which the exec plugin holds
-// across an interactive login and takes BEFORE this lock; code holding
-// this lock never acquires that one. Code holding the token-cache lock,
-// the helper-records lock or the credential-identity lock must never
-// acquire this lock. The exec plugin also takes this lock, through
+// across an interactive login, is taken after the replacement lock and
+// BEFORE this lock; code holding this lock never acquires either of them.
+// Code holding the token-cache lock, the helper-records lock or the
+// credential-identity lock must never acquire this lock. The exec plugin also takes this lock, through
 // tryWithLock, to resume paused cache writes: once, never waiting, and
 // under the same ordering.
 //
@@ -228,6 +233,37 @@ func tryDirLock(dir, name string, sem chan struct{}, held func(), fn func() erro
 		held()
 	}
 	return true, fn()
+}
+
+// replaceLockName is the file name of the replacement lock of the cache
+// key: replace- and the first 16 hex digits of the SHA-256 of the key. The
+// file sits flat in the directory, as the plugin-login lock's does:
+// lockFile makes no subdirectory.
+func replaceLockName(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "replace-" + hex.EncodeToString(sum[:8]) + ".lock"
+}
+
+// TryAcquireReplaceLock takes the replacement lock of key in dir once,
+// never waiting, and returns the function that releases it. ok is false
+// when another holder has it. One holder at a time makes the replacement
+// of a cached token the server refused. Parallel kubectl runs create one
+// new token between them. The lock file is never removed: a removal could
+// let two processes lock different files, and on Windows an open file
+// cannot be removed. Like the token-cache lock it takes the flock whatever
+// RANCHER_CLI_CONFIG_NO_LOCK says, since a free lock proves nothing without
+// it. Order: see WithLock.
+func TryAcquireReplaceLock(dir, key string) (release func(), ok bool, err error) {
+	path, err := lockFile(dir, replaceLockName(key))
+	if err != nil {
+		return nil, false, err
+	}
+	fl := flock.New(path)
+	locked, err := fl.TryLock()
+	if err != nil || !locked {
+		return nil, false, err
+	}
+	return func() { _ = fl.Unlock() }, true, nil
 }
 
 // lockFile is the flock file of the lock name in dir, with dir created

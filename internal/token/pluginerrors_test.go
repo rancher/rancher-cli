@@ -79,7 +79,7 @@ func stoppedUnknownCreate(err error) bool {
 }
 
 var pluginErrorRows = []pluginErrorRow{
-	{clierr.CodeAuth, "a sign-in or a login the server refused, an empty token, a wait for a browser that timed out, or an answer that names no owner or auth config",
+	{clierr.CodeAuth, "a sign-in or a login the server refused, an empty token, a wait for a browser that timed out, an answer that names no owner or auth config, a cached token the server refused, or a stored login the server refused when the plugin checked it as the new token",
 		"the server's answer decides; nothing in the exec block or kubectl changes it", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeGeneric, "a request or a response that failed, a server with no auth config this CLI can sign in with, a cluster that cannot be resolved, or a config.yaml that could not be read",
 		"the server, the network or the response failed; the exec block does not name the cause", hasMarker(errNoFixInKubeconfig)},
@@ -88,7 +88,7 @@ var pluginErrorRows = []pluginErrorRow{
 	{clierr.CodeRBAC, "the login cannot create tokens", "the permission is Rancher's to grant, not the exec block's", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeTLSTrust, "a certificate the CLI does not trust", "the message names the CA to pass to the server entry or the exec block; the choice of CA is not a kubectl change", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeNotFound, "the server answered not found", "the object is on the server; nothing in the exec block names another", hasMarker(errNoFixInKubeconfig)},
-	{clierr.CodeConflict, "the exec block names an entry whose URL cannot be used, the config file changed under the call, the binding stamp file does not match config.yaml, or the directory declares another credential store",
+	{clierr.CodeConflict, "the exec block names an entry whose URL cannot be used, the config file changed under the call, the binding stamp file does not match config.yaml, the directory declares another credential store, another run is requesting a new token for the entry, or the cached token changed while it was checked or while a new one was requested",
 		"no argument of the exec block answers it; the message says to repair the entry, to log in again or to run the call again", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeLockTimeout, "another process holds the credential store or the plugin login", "run the call again; no argument changes it", hasMarker(errNoFixInKubeconfig)},
 	{clierr.CodeCredentialReplaced, "another process replaced the credential this call was using", "run the call again; no argument changes it", hasMarker(errNoFixInKubeconfig)},

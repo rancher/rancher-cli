@@ -5735,8 +5735,9 @@ changed a profile or kubectl login it is bound to), `tokenReuse` (the token-reus
 `authConfigRecorded` (a profile or kubectl login it lists recorded an auth
 config since it was cached), `otherVersion` (another version of the CLI wrote it),
 `configChanged` (the profiles and kubectl logins changed in another way),
-`otherDirectory` (another config directory wrote it) or `entryURLUnusable`
-(it names a profile or kubectl login whose URL cannot be used).
+`otherDirectory` (another config directory wrote it), `entryURLUnusable`
+(it names a profile or kubectl login whose URL cannot be used) or
+`refusedByServer` (the server refused it when the exec plugin checked it).
 `rancher auth delete-token '<key>'`, `auth logout`, `auth delete-profile`
 and `auth logout --all` read both files and revoke such a token; a file that
 cannot be read is named in their warning. When `tokens-not-in-use.yaml`
@@ -5888,6 +5889,37 @@ therefore prints once per request: several times on
 a first call with no discovery cache, and once more under a kubectl wrapper
 that asks the server's version before it runs kubectl (Rancher Desktop's
 kuberlr does). kubectl then exits 1 and names the plugin's exit code.
+
+About once every two minutes while a cached token is used, the plugin asks the
+server whether the token still works: one SelfSubjectReview, sent with that
+token to the endpoint kubectl uses, which is the Rancher proxy or, when the
+kubeconfig has one, an Authorized Cluster Endpoint. A check at the
+Rancher proxy goes only over a connection that verifies the server, whatever
+`--skip-verify` says. A check at an Authorized Cluster Endpoint uses the TLS
+settings of the kubeconfig's cluster entry. A call within two minutes of the last
+check sends nothing and writes nothing. Parallel calls send one check between
+them, and the others do not wait for it. In a config directory the CLI cannot write
+(a read-only mount) the plugin sends no check and reads config.yaml and the CA
+on every call until the token expires. A token the server refuses (HTTP 401, or
+at the Rancher proxy Rancher's 404 for a missing cluster) is not handed to
+kubectl again unless a later check accepts it. The plugin
+prints `the server refused the cached token for '<name>' (<response>); requesting
+a new one` and gets a new token as a call with no cached token does: from the
+stored login, by a sign-in when there is a terminal, or with the error and
+remedies of that case. One call at a time requests the new token for a cache
+key; a parallel call fails with `another kubectl run is requesting a new token
+for '<name>'; run the command again`. The new token is checked before it is
+cached. When the server refuses it too, the plugin records it as refused, does
+not hand it to kubectl, and fails with `the server refused the cached token for
+'<name>' (<response>) at <time>; to remove it, run: rancher auth delete-token
+'<key>'`. It requests no other token for that key. About once every two minutes a call
+checks the kept token again, and a check that the server accepts clears the
+refusal. The token
+that was refused first is in `tokens-not-in-use.yaml` with the reason
+`refusedByServer`, or deleted when nothing proves the CLI created it. When the
+new token is the stored login credential itself and the server refuses it, the
+call fails with an error that says what to do next, and no record of that token
+is kept.
 
 The plugin opens the directory the `exec` block records (`RANCHER_CLI_CONFIG_DIR`
 in its `env`), and every command that reads a config directory it prints as a

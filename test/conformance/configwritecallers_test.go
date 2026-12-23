@@ -86,6 +86,7 @@ var configWriteCallRows = []configWriteCallRow{
 	{"internal/config/config.go", "newConfig", "built in memory", 1, "the empty config of a file that does not exist or does not load; the loader that returns it sets its path"},
 	{"internal/config/credstore.go", "OpenResolvedStore", "built in memory", 1, "an empty config the store open reads entries from; never written"},
 	{"internal/token/token.go", "shownCacheKey", "built in memory", 1, "an empty config that masks a server and a key for display; never written"},
+	{"internal/token/recheck.go", "refusedTokenError", "built in memory", 1, "an empty config that masks a server and a key for display; never written"},
 }
 
 // configLoaderCall reports whether obj is a function that reads a config from

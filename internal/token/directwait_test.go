@@ -272,7 +272,7 @@ func TestWaitDirectReadySettles(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := newInMemoryDirectEndpoint(t, 3, "review")
 			start := time.Now()
-			ready, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
+			ready, _, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
 			require.NoError(t, err)
 			assert.True(t, ready)
 			assert.Equal(t, 3*directProbeInterval+directSettle, time.Since(start), "three 401s one interval apart, then the settling interval from the first ready answer")
@@ -282,7 +282,7 @@ func TestWaitDirectReadySettles(t *testing.T) {
 	t.Run("forbidden status is ready", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := newInMemoryDirectEndpoint(t, 1, "forbidden-status")
-			ready, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
+			ready, _, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
 			require.NoError(t, err)
 			assert.True(t, ready)
 		})
@@ -292,18 +292,35 @@ func TestWaitDirectReadySettles(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d := newInMemoryDirectEndpoint(t, 0, mode)
 				start := time.Now()
-				ready, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
+				ready, _, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
 				require.NoError(t, err, mode)
 				assert.False(t, ready, mode)
 				assert.Equal(t, directWaitBound, time.Since(start), mode)
 			})
 		}
 	})
+	t.Run("a wait that ends after a 401 reports the refusal", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := newInMemoryDirectEndpoint(t, 1000, "review")
+			ready, refused, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
+			require.NoError(t, err)
+			assert.False(t, ready)
+			assert.True(t, refused, "the last response that proved anything was a 401")
+		})
+	})
+	t.Run("a wait that ends after responses that prove nothing reports no refusal", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := newInMemoryDirectEndpoint(t, 0, "unavailable")
+			_, refused, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
+			require.NoError(t, err)
+			assert.False(t, refused)
+		})
+	})
 	t.Run("hang ends at the bound", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			d := newInMemoryDirectEndpoint(t, 0, "hang")
 			start := time.Now()
-			ready, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
+			ready, _, err := waitDirectReady(t.Context(), d.cluster(t), "tok", directWaitBound, d.transport().directClient())
 			require.NoError(t, err)
 			assert.False(t, ready)
 			assert.Equal(t, directWaitBound, time.Since(start), "a stalled request cannot outlive the bound")
@@ -317,7 +334,7 @@ func TestWaitDirectReadySettles(t *testing.T) {
 			// does not depend on which of two timers due at the same instant
 			// fires first.
 			go func() { time.Sleep(5 * directProbeInterval / 2); cancel() }()
-			ready, err := waitDirectReady(ctx, d.cluster(t), "tok", directWaitBound, d.transport().directClient())
+			ready, _, err := waitDirectReady(ctx, d.cluster(t), "tok", directWaitBound, d.transport().directClient())
 			require.ErrorIs(t, err, context.Canceled)
 			assert.False(t, ready)
 			assert.Equal(t, int32(3), d.probes.Load(), "the probe at the start and one per interval until the cancellation")
@@ -325,7 +342,7 @@ func TestWaitDirectReadySettles(t *testing.T) {
 	})
 	t.Run("unparsable ca is unavailable", func(t *testing.T) {
 		ec := &execCluster{server: "https://ace.example.test", cfg: &rest.Config{Host: "https://ace.example.test", CAData: []byte("not a pem")}}
-		_, err := waitDirectReady(t.Context(), ec, "tok", directWaitBound, kube.HTTPClient)
+		_, _, err := waitDirectReady(t.Context(), ec, "tok", directWaitBound, kube.HTTPClient)
 		var unavailable *directProbeUnavailable
 		require.ErrorAs(t, err, &unavailable)
 	})
@@ -333,7 +350,7 @@ func TestWaitDirectReadySettles(t *testing.T) {
 		ec := &execCluster{server: "https://ace.example.test", cfg: &rest.Config{Host: "https://ace.example.test", CAData: []byte("not a pem")}}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := waitDirectReady(ctx, ec, "tok", directWaitBound, kube.HTTPClient)
+		_, _, err := waitDirectReady(ctx, ec, "tok", directWaitBound, kube.HTTPClient)
 		require.ErrorIs(t, err, context.Canceled)
 	})
 }
@@ -706,5 +723,37 @@ func TestDirectWaitCancelledReportsTheFate(t *testing.T) {
 		details, ok := ce.Details.(clierr.TextDetails)
 		require.True(t, ok)
 		assert.Equal(t, []string{tc.detail}, remedytest.DetailTexts(details.TextDetails()), tc.name)
+	}
+}
+
+// TestIsNoClusterAnswerAcceptsOnlyTheTwoFormsOfMissingCluster asserts that
+// the body of Rancher's 404 for a missing cluster counts in its two forms
+// and, in the second, only for the cluster id of the request.
+func TestIsNoClusterAnswerAcceptsOnlyTheTwoFormsOfMissingCluster(t *testing.T) {
+	rows := []struct {
+		name    string
+		body    string
+		cluster string
+		want    bool
+	}{
+		{"the first form", `{"type":"error","code":"NotFound","message":"No cluster available"}`, "c-1", true},
+		{"the first form for a request with no cluster id", `{"type":"error","code":"NotFound","message":"No cluster available"}`, "", true},
+		{"the second form for the requested cluster", routerNotFound("c-1"), "c-1", true},
+		{"the second form for another cluster", routerNotFound("c-2"), "c-1", false},
+		{"the second form for a request with no cluster id", routerNotFound("c-1"), "", false},
+		{"the second form with another code", `{"Code":{"Code":"Gone","Status":404},"Message":"clusters.management.cattle.io \"c-1\" not found"}`, "c-1", false},
+		{"the second form with another status", `{"Code":{"Code":"NotFound","Status":410},"Message":"clusters.management.cattle.io \"c-1\" not found"}`, "c-1", false},
+		{"the second form with the message of the first", `{"Code":{"Code":"NotFound","Status":404},"Message":"No cluster available"}`, "c-1", false},
+		{"the first form with another code", `{"code":"Gone","message":"No cluster available"}`, "c-1", false},
+		{"the first form with another message", `{"code":"NotFound","message":"the page is gone"}`, "c-1", false},
+		{"a code that is null", `{"code":null,"message":"No cluster available"}`, "c-1", false},
+		{"no code", `{"message":"No cluster available"}`, "c-1", false},
+		{"text", "404 page not found", "c-1", false},
+		{"an empty body", "", "c-1", false},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			assert.Equal(t, row.want, isNoClusterAnswer([]byte(row.body), row.cluster))
+		})
 	}
 }

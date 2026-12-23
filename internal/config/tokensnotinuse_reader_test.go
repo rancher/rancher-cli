@@ -35,7 +35,7 @@ func newReaderFixture(t *testing.T) *readerFixture {
 // ownRecord is a record of prod's own credential, written here, holding a
 // token the CLI created.
 func (x *readerFixture) ownRecord(token string) cachedCred {
-	return cachedCred{Token: token, Expiry: time.Now().Add(time.Hour), Name: "prod", Server: "https://r.ex", Cluster: "c-1",
+	return cachedCred{Token: token, Expiry: CacheNow().Add(time.Hour), Name: "prod", Server: "https://r.ex", Cluster: "c-1",
 		Version: cacheRecordVersion, Dir: x.canon, Kind: recordOwnCredential, Identified: "prod", Entry: "prod", BindingID: "b1",
 		TokenRef: &clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-" + token}, TokenUserID: "u-1"}
 }
@@ -310,7 +310,7 @@ func TestNoReaderServesAKeptTokenKey(t *testing.T) {
 			return err == nil
 		},
 		"ReadOnlyCachedCred": func() bool {
-			_, _, _, err := ReadOnlyCachedCred(x.dir, kept, a)
+			_, _, err := ReadOnlyCachedCred(x.dir, kept, a)
 			return err == nil
 		},
 		"ReadOnlyCachedCredsForClusterWithTokens": func() bool {

@@ -474,3 +474,22 @@ func TestRootReadsDuringRootReplace(t *testing.T) {
 
 	t.Logf("os.Root reads during %d Root.Rename replaces: read errors: %s; write errors: %s", writes, &readErrs, &writeErrs)
 }
+
+// TestAFailedOneAttemptWriteRemovesItsTemporaryFileOnWindows asserts that
+// atomicWriteFileOnce, whose rename is made once, still retries the removal
+// of its temporary file: a handle another process holds on that file for a
+// moment must not leave a copy of the data in the directory.
+func TestAFailedOneAttemptWriteRemovesItsTemporaryFileOnWindows(t *testing.T) {
+	setShareRetryBudget(t, 30*time.Second)
+	path := filepath.Join(t.TempDir(), "target.yaml")
+	onceRenameHook = func(oldpath, _ string) error {
+		if h, err := os.Open(oldpath); err == nil {
+			time.AfterFunc(300*time.Millisecond, func() { _ = h.Close() })
+		}
+		return errors.New("the rename is refused")
+	}
+	t.Cleanup(func() { onceRenameHook = nil })
+	err := atomicWriteFileOnce(path, []byte("data"), 0o600)
+	require.ErrorContains(t, err, "the rename is refused")
+	assert.Empty(t, tempSiblings(t, path), "no temporary file stays")
+}

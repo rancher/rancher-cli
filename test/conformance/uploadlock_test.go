@@ -194,6 +194,7 @@ const (
 
 var lockTakingNames = []string{
 	"TakeUploadLock", "WithLock", "WithPluginLoginLock", "withDirLock", "tryDirLock", "tryWithLock", "waitForFlock",
+	"tryWithCacheLock", "TryAcquireReplaceLock",
 }
 
 // lockFreeLeafDir is a package the walk of recordingLockFindings does not

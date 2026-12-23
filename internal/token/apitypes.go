@@ -45,6 +45,13 @@ type Token struct {
 	// loginToken: the install id is then asked for again whatever failure
 	// the server's facts file holds. Never serialized.
 	loginIsNew bool
+	// storedName and storedEntry are the login entry the token comes from,
+	// set where the stored login token itself is the credential (fresh is
+	// then nil) and where a token is created from the stored login: the
+	// sign-in command that replaces the stored login uses them. Never
+	// serialized.
+	storedName  string
+	storedEntry config.Server
 }
 
 // recordBinding is the binding the token's cache record is written under:

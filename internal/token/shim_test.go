@@ -259,16 +259,16 @@ func TestLegacyTokenBrokenConfigMakesTheWarmHitAMiss(t *testing.T) {
 	// before the file broke holds one whose config is nil. Neither can
 	// check a record's owner, so neither serves it.
 	require.Nil(t, config.ProcessCacheAnchor(), "no test in this package leaves one set")
-	_, _, _, hit, _ := shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", nil, ui.Discard())
+	_, _, _, hit, _, _, _ := shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", nil, ui.Discard())
 	assert.False(t, hit, "with no anchor at all there is nothing to judge against")
 
-	_, _, _, hit, _ = shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", anchor, ui.Discard())
+	_, _, _, hit, _, _, _ = shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", anchor, ui.Discard())
 	assert.False(t, hit, "a record whose binding cannot be checked is never served")
 
 	// With the file readable again the same record serves, so the miss
 	// above is the config error and nothing else.
 	require.NoError(t, os.Remove(config.FilePath(dir)))
-	_, _, r, hit, _ := shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", anchorFor(dir), ui.Discard())
+	_, _, r, hit, _, _, _ := shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", anchorFor(dir), ui.Discard())
 	require.True(t, hit)
 	cred := r.Data.(*execCredential)
 	assert.Equal(t, "cached-tok", cred.Status.Token)
@@ -754,4 +754,28 @@ func TestShimNonACEUnscopedCreateUnchangedUnderTheSetting(t *testing.T) {
 		assert.Equal(t, "session", creates[0].Role)
 		assert.Empty(t, creates[0].ClusterName)
 	}
+}
+
+// TestLegacyTokenFastPathNeverServesARefusedRecord asserts that the shim's
+// fast path reads a record that the server refused as a miss, and serves the
+// same record again once the refusal is cleared.
+func TestLegacyTokenFastPathNeverServesARefusedRecord(t *testing.T) {
+	dir := t.TempDir()
+	store := config.NewFileStore(dir)
+	serverID := config.CanonicalServerIdentity("https://r.ex")
+	key := config.CacheKey("legacy:alice", serverID, "c-1")
+	require.NoError(t, seedCache(t, dir, store, key, "cached-tok", time.Now().Add(time.Hour), "legacy:alice", serverID, "c-1"))
+
+	marked, err := store.MarkCachedCredRefused(key, "cached-tok", config.AnswerUnauthorized, true)
+	require.NoError(t, err)
+	require.True(t, marked)
+	_, _, _, hit, _, _, _ := shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", anchorFor(dir), ui.Discard())
+	assert.False(t, hit, "a refused record is never served")
+
+	cleared, err := store.ClearCachedCredRefused(key, "cached-tok")
+	require.NoError(t, err)
+	require.True(t, cleared)
+	_, _, r, hit, _, _, _ := shimProbeFlagCache(dir, "legacy:alice", "https://r.ex", "c-1", anchorFor(dir), ui.Discard())
+	require.True(t, hit)
+	assert.Equal(t, "cached-tok", r.Data.(*execCredential).Status.Token)
 }

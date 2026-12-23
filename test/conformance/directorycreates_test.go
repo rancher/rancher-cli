@@ -57,10 +57,12 @@ var directoryCreateAllowlist = map[string]requestAllowance{
 // config.EnsureDir instead.
 var configDirectoryFunctions = []string{
 	"internal/config/write.go:atomicWriteFile",
+	"internal/config/write.go:atomicWriteFileOnce",
 	"internal/config/lock.go:lockFile",
 	"internal/config/pluginlock.go:WithPluginLoginLock",
 	"internal/config/helper_records.go:withHelperRecordsLock",
 	"internal/config/credstore.go:withCacheLock",
+	"internal/config/credstore.go:tryWithCacheLock",
 	"internal/config/credtransition.go:writeTransition",
 	"internal/commands/configcmd/config_edit.go:newTempCopy",
 }

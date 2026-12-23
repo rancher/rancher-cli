@@ -57,6 +57,17 @@ func (c *countingStore) GetCachedCredDetail(string, *config.CacheAnchor) (config
 	return config.CachedCredDetail{}, config.ErrNoToken
 }
 func (c *countingStore) MarkCachedCredReady(string, string, string) (bool, error) { return false, nil }
+
+func (c *countingStore) ClaimCachedCredCheck(string, string, time.Duration) (bool, error) {
+	return false, nil
+}
+func (c *countingStore) MarkCachedCredRefused(string, string, config.RefusedAnswer, bool) (bool, error) {
+	return false, nil
+}
+func (c *countingStore) ClearCachedCredRefused(string, string) (bool, error) { return false, nil }
+func (c *countingStore) ReplaceRefusedCachedCred(string, config.ReplaceRequest) (config.ReplaceResult, error) {
+	return config.ReplaceKeyChanged, nil
+}
 func (c *countingStore) SetCachedCred(string, string, time.Time, string, string, string, config.CacheBinding) error {
 	return nil
 }

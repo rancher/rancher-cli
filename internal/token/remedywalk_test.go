@@ -217,6 +217,9 @@ func execPluginRemedyTexts(t *testing.T) map[string]string {
 	addMessage("a created token made through an auth config config.yaml cannot record, an entry that records one",
 		recorded.refuseOtherAuthConfig(t.Context(), cfg, unrecordable, unrecordableGone, storedCredential{name: "prod", entry: cfg.Entry("prod")}))
 
+	addMessage("a kubectl login's removal after its stored login was refused",
+		storedLoginRefusedError(Token{storedName: config.ExecLoginPrefix + "r.ex", storedEntry: config.Server{Provenance: clierr.ProvenanceLegacySession}}, config.AnswerUnauthorized))
+
 	rec := config.SupersededToken{Ref: clierr.TokenRef{Kind: clierr.TokenKindExt, Name: "token-abc", UID: "uid-token-abc"}}
 	texts["a superseded token that was kept"] = keptWarning(rec, "https://r.example.com", "the server refused")
 	text, hint := ResidualRecovery(clierr.TokenFate{Ref: &clierr.TokenRef{Kind: clierr.TokenKindV3, Name: "token-v3"}}, "prod", "m", true)

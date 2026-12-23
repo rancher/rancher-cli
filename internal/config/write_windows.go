@@ -79,6 +79,11 @@ func removeFile(name string) error {
 	})
 }
 
+// renameFileOnce is os.Rename with one attempt: a handle that another
+// process holds open fails it at once, where renameFile waits for up to
+// shareRetryBudget.
+func renameFileOnce(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
+
 // removeAll is os.RemoveAll, retrying like removeFile.
 func removeAll(path string) error {
 	return retryTransient(shareRetryBudget, isShareError, func() error {

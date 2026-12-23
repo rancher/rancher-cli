@@ -153,9 +153,28 @@ const (
 	probeReady
 )
 
-// probeDirect posts one SelfSubjectReview with bearer to server.
+// probeNoCluster is the response of Rancher's proxy for a cluster it does not
+// have: a 404 with the code NotFound and either the message No cluster
+// available, or the message clusters.management.cattle.io "<id>" not found
+// where <id> is the cluster id of the request. Only probeReview reports it;
+// no other 404 proves anything.
+const probeNoCluster probeAnswer = probeReady + 1
+
+// probeDirect posts one SelfSubjectReview with bearer to server, an
+// Authorized Cluster Endpoint, which has no 404 response of its own.
 func probeDirect(ctx context.Context, client *http.Client, server, bearer string) probeAnswer {
-	req, err := kube.NewWriteRequest(ctx, http.MethodPost, strings.TrimSuffix(server, "/")+"/apis/authentication.k8s.io/v1/selfsubjectreviews", strings.NewReader(selfSubjectReviewBody))
+	answer := probeReview(ctx, client, strings.TrimSuffix(server, "/")+selfSubjectReviewPath, "", bearer)
+	if answer == probeNoCluster {
+		return probeRetry
+	}
+	return answer
+}
+
+// probeReview posts one SelfSubjectReview with bearer to reviewURL and
+// classifies the response. cluster is the cluster id of the request, or empty
+// when the request has none.
+func probeReview(ctx context.Context, client *http.Client, reviewURL, cluster, bearer string) probeAnswer {
+	req, err := kube.NewWriteRequest(ctx, http.MethodPost, reviewURL, strings.NewReader(selfSubjectReviewBody))
 	if err != nil {
 		return probeRetry
 	}
@@ -171,6 +190,10 @@ func probeDirect(ctx context.Context, client *http.Client, server, bearer string
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		return probeUnauthorized
+	case resp.StatusCode == http.StatusNotFound:
+		if isNoClusterAnswer(body, cluster) {
+			return probeNoCluster
+		}
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		var review struct {
 			Status struct {
@@ -196,6 +219,35 @@ func probeDirect(ctx context.Context, client *http.Client, server, bearer string
 	return probeRetry
 }
 
+// isNoClusterAnswer reports whether body is one of the two 404 bodies of
+// Rancher's cluster router for a missing cluster. The first has the flat
+// fields code and message, and the message No cluster available. The second
+// has a code object with the fields Code and Status, and the message
+// clusters.management.cattle.io "<cluster>" not found; it counts only for the
+// cluster id of the request, never for another id or when cluster is empty.
+func isNoClusterAnswer(body []byte, cluster string) bool {
+	var answer struct {
+		Code    json.RawMessage `json:"code"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return false
+	}
+	var flat string
+	if json.Unmarshal(answer.Code, &flat) == nil {
+		return flat == "NotFound" && answer.Message == "No cluster available"
+	}
+	var nested struct {
+		Code   string `json:"code"`
+		Status int    `json:"status"`
+	}
+	if json.Unmarshal(answer.Code, &nested) != nil || cluster == "" {
+		return false
+	}
+	return nested.Code == "NotFound" && nested.Status == http.StatusNotFound &&
+		answer.Message == fmt.Sprintf("clusters.management.cattle.io %q not found", cluster)
+}
+
 // directProbeUnavailable reports an endpoint that cannot be probed at all:
 // its cluster entry does not yield a transport (an unparsable CA, say).
 // The caller returns the credential without waiting and says so.
@@ -211,11 +263,14 @@ type directClientFactory func(*rest.Config) (*http.Client, error)
 
 // waitDirectReady probes ec until it authenticates bearer, for up to
 // bound: every request derives from one deadline so a stalled dial cannot
-// outlive it. It returns (true, nil) once a ready answer is followed by a
-// settling interval without a 401, (false, nil) when the bound expires, and
-// (false, ctx.Err()) when the caller cancels; the caller tells the last two
-// apart by the error. newClient builds the probe's client from ec.cfg.
-func waitDirectReady(ctx context.Context, ec *execCluster, bearer string, bound time.Duration, newClient directClientFactory) (bool, error) {
+// outlive it. It returns (true, false, nil) once a ready response is followed
+// by a settling interval without a 401, (false, refused, nil) when the bound
+// expires, and (false, false, ctx.Err()) when the caller cancels; the caller
+// tells the last two apart by the error. refused is true when the last
+// response that was a 401 or ready was a 401: responses that prove nothing, such
+// as a probe still in flight at the deadline, are skipped. newClient builds
+// the probe's client from ec.cfg.
+func waitDirectReady(ctx context.Context, ec *execCluster, bearer string, bound time.Duration, newClient directClientFactory) (ready, refused bool, err error) {
 	if directWaitStarted != nil {
 		directWaitStarted()
 	}
@@ -223,38 +278,41 @@ func waitDirectReady(ctx context.Context, ec *execCluster, bearer string, bound 
 	// an endpoint that cannot be probed: a cancelled invocation revokes
 	// its token, it never returns one.
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, false, err
 	}
 	client, err := newClient(ec.cfg)
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
-			return false, cerr
+			return false, false, cerr
 		}
-		return false, &directProbeUnavailable{err}
+		return false, false, &directProbeUnavailable{err}
 	}
 	wctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	ticker := time.NewTicker(directProbeInterval)
 	defer ticker.Stop()
 	var settleStart time.Time
+	lastUnauthorized := false
 	for {
 		switch probeDirect(wctx, client, ec.server, bearer) {
 		case probeReady:
+			lastUnauthorized = false
 			if settleStart.IsZero() {
 				settleStart = time.Now()
 			} else if time.Since(settleStart) >= directSettle {
-				return true, nil
+				return true, false, nil
 			}
 		case probeUnauthorized:
+			lastUnauthorized = true
 			settleStart = time.Time{}
 		}
 		select {
 		case <-ticker.C:
 		case <-wctx.Done():
 			if ctx.Err() != nil {
-				return false, ctx.Err()
+				return false, false, ctx.Err()
 			}
-			return false, nil
+			return false, lastUnauthorized, nil
 		}
 	}
 }
@@ -322,7 +380,14 @@ func (d directWaitDetails) TextDetails() []clierr.DetailLine {
 // cause. A failed delete ends with the token's leftover text, which names
 // the token, who can delete it and the command.
 func directWaitCancelled(cause error, fresh *freshToken, cleanup RevokeOutcome) error {
-	msg := "cancelled while waiting for the direct endpoint to accept the new credential"
+	return cancelledWhile("waiting for the direct endpoint to accept the new credential", cause, fresh, cleanup)
+}
+
+// cancelledWhile is the error for a caller cancellation while the run waits
+// for or asks the server about the new token: what the run was doing, the
+// cause, and what became of the token it had created.
+func cancelledWhile(doing string, cause error, fresh *freshToken, cleanup RevokeOutcome) error {
+	msg := "cancelled while " + doing
 	switch cleanup.Result {
 	case ResultRevoked, ResultAlreadyGone:
 		msg += "; the token it created was revoked"

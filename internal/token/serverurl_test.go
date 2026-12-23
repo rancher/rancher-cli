@@ -22,11 +22,11 @@ func TestCacheProbeKeyGivesNoKeyForAnUnusableServer(t *testing.T) {
 		"https://u:pwzq7@r.ex", "u:pwzq7@r.ex", "https://u@r.ex", "https://:pwzq7@r.ex",
 		"https://u:pwzq7@r.ex:abc", "https://u:pwzq7@:443",
 	} {
-		key, ok := computeCacheProbeKey("prod", server, "c-1", "", "")
+		key, _, ok := computeCacheProbeKey("prod", server, "c-1", "", "")
 		assert.False(t, ok, server)
 		assert.Empty(t, key, server)
 	}
-	key, ok := computeCacheProbeKey("prod", "r.ex", "c-1", "", "")
+	key, _, ok := computeCacheProbeKey("prod", "r.ex", "c-1", "", "")
 	require.True(t, ok)
 	assert.Equal(t, config.CacheKeyFor("prod", "https://r.ex", "c-1", "", ""), key)
 }
@@ -46,14 +46,14 @@ func TestGetTokenProbeMissesForAServerWithUserinfo(t *testing.T) {
 	require.NoError(t, seedCache(t, dir, store, config.CacheKey(shim, identity, "c-1"), "cached-tok", exp, shim, identity, "c-1"))
 
 	cmd := tokenCmd{dir: dir, store: store, anchor: anchorFor(dir)}
-	_, _, _, hit := cmd.probeFlagCache("prod", "https://r.ex", "c-1", "", "", ui.Discard())
+	_, _, _, hit, _, _ := cmd.probeFlagCache("prod", "https://r.ex", "c-1", "", "", ui.Discard())
 	require.True(t, hit, "the same URL without userinfo is a hit")
-	_, _, _, hit = cmd.probeFlagCache("prod", "https://u:pwzq7@r.ex", "c-1", "", "", ui.Discard())
+	_, _, _, hit, _, _ = cmd.probeFlagCache("prod", "https://u:pwzq7@r.ex", "c-1", "", "", ui.Discard())
 	assert.False(t, hit, "a URL with userinfo is a miss")
 
-	_, _, _, hit, _ = shimProbeFlagCache(dir, shim, "https://r.ex", "c-1", anchorFor(dir), ui.Discard())
+	_, _, _, hit, _, _, _ = shimProbeFlagCache(dir, shim, "https://r.ex", "c-1", anchorFor(dir), ui.Discard())
 	require.True(t, hit, "the same URL without userinfo is a hit")
-	_, _, _, hit, _ = shimProbeFlagCache(dir, shim, "https://u:pwzq7@r.ex", "c-1", anchorFor(dir), ui.Discard())
+	_, _, _, hit, _, _, _ = shimProbeFlagCache(dir, shim, "https://u:pwzq7@r.ex", "c-1", anchorFor(dir), ui.Discard())
 	assert.False(t, hit, "a URL with userinfo is a miss")
 }
 

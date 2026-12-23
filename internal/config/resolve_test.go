@@ -53,6 +53,17 @@ func (s stubStore) GetCachedCredDetail(string, *CacheAnchor) (CachedCredDetail, 
 	return CachedCredDetail{}, ErrNoToken
 }
 func (s stubStore) MarkCachedCredReady(string, string, string) (bool, error) { return false, nil }
+
+func (s stubStore) ClaimCachedCredCheck(string, string, time.Duration) (bool, error) {
+	return false, nil
+}
+func (s stubStore) MarkCachedCredRefused(string, string, RefusedAnswer, bool) (bool, error) {
+	return false, nil
+}
+func (s stubStore) ClearCachedCredRefused(string, string) (bool, error) { return false, nil }
+func (s stubStore) ReplaceRefusedCachedCred(string, ReplaceRequest) (ReplaceResult, error) {
+	return ReplaceKeyChanged, nil
+}
 func (s stubStore) SetCachedCred(string, string, time.Time, string, string, string, CacheBinding) error {
 	return nil
 }

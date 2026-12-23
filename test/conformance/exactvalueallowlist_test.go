@@ -35,6 +35,9 @@ var evOriginCallees = map[string]string{
 	"internal/client/kube.BaseURL":                        "the server URL reduced to its scheme and host, the form a kubeconfig's cluster server names",
 	"internal/token.entryOfName":                          "returns the config entry identifyEntry finds, or the entry the exec entry's name was made from",
 	"credhelper.CheckServerURL":                           "the canonical identity of a server URL, the form the cache and the config are read by",
+	"internal/config.CacheKeyFor":                         "the key of the cache record the call reads, built from the name, the canonical server and the cluster; the command refers to the record by that key",
+	"internal/token.computeCacheProbeKey":                 "the key of the cache record the call reads, built from the name, the canonical server and the cluster; the command refers to the record by that key",
+	"internal/config.MaskedCacheKey":                      "the key of the cache record as output shows it, with its server in the masked form",
 }
 
 // evOriginThrough are calls that return one of their arguments unchanged:

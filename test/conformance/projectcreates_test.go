@@ -118,7 +118,7 @@ var createCallRows = []createCallRow{
 var writeRequestRows = []createCallRow{
 	{"internal/cli/engine.go", "actionClient.PostAction", 1, "a steve action"},
 	{"internal/client/provider/review.go", "dynamicClient.PostReview", 1, "an authorization or authentication review (the kinds engine.ReviewGVR accepts)"},
-	{"internal/token/directwait.go", "probeDirect", 1, "a SelfSubjectReview"},
+	{"internal/token/directwait.go", "probeReview", 1, "a SelfSubjectReview"},
 	{"internal/token/owner.go", "requestOwner", 1, "a SelfSubjectReview"},
 	{"internal/token/token.go", "postTokenCreate", 1, "a derived token, or a cluster token through ext.cattle.io"},
 }

@@ -81,6 +81,9 @@ type cacheWrite struct {
 	// unreadable file removed by auth delete-token --all. Empty for a
 	// write that removes no such record.
 	reason string
+	// oneAttempt writes token-cache.yaml with one attempt at the rename,
+	// never waiting for a file another process has open.
+	oneAttempt bool
 }
 
 // writeCacheFiles is the one writer of token-cache.yaml and
@@ -92,7 +95,7 @@ func (f *fileStore) writeCacheFiles(w cacheWrite) error {
 	if cacheWriteCheckOn() {
 		f.checkWrite(w)
 	}
-	if err := f.writeCacheFile(f.notInUsePath, w.notInUse, slices.Contains(w.remove, TokensNotInUseFile)); err != nil {
+	if err := f.writeCacheFile(f.notInUsePath, w.notInUse, slices.Contains(w.remove, TokensNotInUseFile), w.oneAttempt); err != nil {
 		return err
 	}
 	if secondCacheWriteHook != nil && (w.inUse != nil || slices.Contains(w.remove, TokenCacheFile)) {
@@ -100,7 +103,7 @@ func (f *fileStore) writeCacheFiles(w cacheWrite) error {
 			return err
 		}
 	}
-	return f.writeCacheFile(f.cachePath, w.inUse, slices.Contains(w.remove, TokenCacheFile))
+	return f.writeCacheFile(f.cachePath, w.inUse, slices.Contains(w.remove, TokenCacheFile), w.oneAttempt)
 }
 
 // secondCacheWriteHook, when set by a test, runs before token-cache.yaml is
@@ -108,7 +111,7 @@ func (f *fileStore) writeCacheFiles(w cacheWrite) error {
 // the two files of a move. Nil in production.
 var secondCacheWriteHook func() error
 
-func (f *fileStore) writeCacheFile(path string, m map[string]cachedCred, remove bool) error {
+func (f *fileStore) writeCacheFile(path string, m map[string]cachedCred, remove, once bool) error {
 	if remove {
 		if err := removeFile(path); err != nil && !os.IsNotExist(err) {
 			return err
@@ -121,6 +124,9 @@ func (f *fileStore) writeCacheFile(path string, m map[string]cachedCred, remove 
 	b, err := yamlwrite.Marshal(m)
 	if err != nil {
 		return err
+	}
+	if once {
+		return atomicWriteFileOnce(path, b, 0600)
 	}
 	return atomicWriteFile(path, b, 0600)
 }
@@ -192,6 +198,9 @@ const (
 	// whose URL cannot be used. Only auth list-tokens gives it: a reader
 	// leaves such a record, which only a revoke command reaches.
 	NotInUseEntryURLUnusable NotInUseReason = "entryURLUnusable"
+	// NotInUseRefusedByServer: the server refused the token when the exec
+	// plugin checked it.
+	NotInUseRefusedByServer NotInUseReason = "refusedByServer"
 )
 
 // NotInUseReasonMeaning is a value of NotInUseReason with what it means, as
@@ -211,6 +220,7 @@ var notInUseReasons = []NotInUseReasonMeaning{
 	{NotInUseConfigChanged, "the profiles and kubectl logins changed in another way"},
 	{NotInUseOtherDirectory, "another config directory wrote it"},
 	{NotInUseEntryURLUnusable, "it names a profile or kubectl login whose URL cannot be used"},
+	{NotInUseRefusedByServer, refusedByServerText},
 }
 
 // NotInUseReasons is every value of NotInUseReason with its meaning.
@@ -297,6 +307,11 @@ func (a *CacheAnchor) listState(info CachedCredInfo) (bool, NotInUseReason, stri
 	}
 	if strings.HasPrefix(info.Key, KeptTokenKeyPrefix) {
 		return false, NotInUseConfigChanged, configChangedMessage
+	}
+	// A refusal is a local fact: it holds whether or not the view can be
+	// judged.
+	if rec != nil && !rec.RefusedAt.IsZero() {
+		return false, NotInUseRefusedByServer, refusedByServerMessage(rec.RefusedAnswer)
 	}
 	if rec == nil || !a.judgeable() || a.Cfg.IgnoresFile() {
 		return true, "", ""

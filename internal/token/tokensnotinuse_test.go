@@ -326,7 +326,7 @@ func TestTheReaderNoticesArePrintedOnce(t *testing.T) {
 		},
 		"probeFlagCache": func(t *testing.T, dir string, store config.CredStore, _ string, p runtime.Prompter) {
 			t.Helper()
-			_, _, _, hit := tokenCmd{dir: dir, store: store, anchor: anchorFor(dir)}.probeFlagCache("prod", "https://r.ex", "c-1", "", "", p)
+			_, _, _, hit, _, _ := tokenCmd{dir: dir, store: store, anchor: anchorFor(dir)}.probeFlagCache("prod", "https://r.ex", "c-1", "", "", p)
 			assert.False(t, hit)
 		},
 	}

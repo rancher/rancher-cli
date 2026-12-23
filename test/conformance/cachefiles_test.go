@@ -25,7 +25,7 @@ var cacheWriteCheckAllowlist = map[string]string{
 // cacheTouch is what makes a test directory one whose tests can write a
 // cache file: a store method that writes, moves or prunes records, the
 // seeding helper, or a cache file's name.
-var cacheTouch = regexp.MustCompile(`\.(SetCachedCred|MarkCachedCredReady|DeleteCachedCredsIfUnchanged|DeleteAllCachedCreds|GetCachedCred|GetCachedCredDetail|ListCachedCreds|HoldCachedCreds)\(|SeedTokensNotInUseForTest\(|token-cache\.yaml|tokens-not-in-use\.yaml|TokenCacheFile|TokensNotInUseFile`)
+var cacheTouch = regexp.MustCompile(`\.(SetCachedCred|MarkCachedCredReady|ClaimCachedCredCheck|MarkCachedCredRefused|ClearCachedCredRefused|ReplaceRefusedCachedCred|DeleteCachedCredsIfUnchanged|DeleteAllCachedCreds|GetCachedCred|GetCachedCredDetail|ListCachedCreds|HoldCachedCreds)\(|SeedTokensNotInUseForTest\(|token-cache\.yaml|tokens-not-in-use\.yaml|TokenCacheFile|TokensNotInUseFile`)
 
 // notInUseReaders are the functions that may read tokens-not-in-use.yaml:
 // the cache hit, the readiness mark and the cache write read
@@ -33,13 +33,14 @@ var cacheTouch = regexp.MustCompile(`\.(SetCachedCred|MarkCachedCredReady|Delete
 // its rule that keeps a replaced record fires. TokensNotInUse is config
 // status's read, ReadOnlyCachedCreds auth delete-token completion's, and
 // readNotInUse the read itself.
-var notInUseReaders = []string{"GetCachedCredDetail", "SetCachedCred", "HoldCachedCreds", "DeleteCachedCredsIfUnchanged",
+var notInUseReaders = []string{"GetCachedCredDetail", "SetCachedCred", "ReplaceRefusedCachedCred", "HoldCachedCreds", "DeleteCachedCredsIfUnchanged",
 	"ListCachedCreds", "SeedTokensNotInUseForTest", "TokensNotInUse", "ReadOnlyCachedCreds", "readNotInUse"}
 
 // cacheNonServingReaders are the functions of internal/config that read
 // token-cache.yaml and never hand a record's token to a caller that
 // authenticates with it, so they need not judge records with validFor.
-var cacheNonServingReaders = []string{"MarkCachedCredReady", "SetCachedCred", "HoldCachedCreds", "DeleteCachedCredsIfUnchanged",
+var cacheNonServingReaders = []string{"MarkCachedCredReady", "ClaimCachedCredCheck", "MarkCachedCredRefused", "ClearCachedCredRefused",
+	"ReplaceRefusedCachedCred", "SetCachedCred", "HoldCachedCreds", "DeleteCachedCredsIfUnchanged",
 	"ListCachedCreds", "SeedTokensNotInUseForTest", "readCacheROFromFile", "readCacheROWithTokensFromFile", "collectCacheEntries",
 	"ReadOnlyCachedCreds", "readCache", "readNotInUse", "readCacheFileChecked", "checkWrite"}
 
@@ -81,6 +82,9 @@ func TestTheCacheFilesScanFindsEachBrokenRule(t *testing.T) {
 			head + "func TestMain(m *testing.M) {\n\tfinish := config.CheckCacheWritesForTest()\n\tcode := m.Run()\n\tcode = finish(code, os.Stderr)\n\tcode = 0\n\tos.Exit(code)\n}\n" + touch, hookProblem},
 		{"a TestMain that passes the code on", "internal/x/main_test.go",
 			head + "func TestMain(m *testing.M) {\n\tfinish := config.CheckCacheWritesForTest()\n\tcode := m.Run()\n\tcode = finish(code, os.Stderr)\n\tif code == 0 {\n\t\tcode = 1\n\t}\n\tos.Exit(code)\n}\n" + touch, ""},
+		{"a write of a cache file by the one-attempt write", "internal/config/x.go",
+			"package config\n\nfunc (f *fileStore) ClaimCachedCredCheck() { _ = atomicWriteFileOnce(f.cachePath, nil, 0600) }\n",
+			"internal/config/x.go: ClaimCachedCredCheck writes a cache file; only writeCacheFile does"},
 		{"a read of tokens-not-in-use.yaml by another call", "internal/config/x.go",
 			"package config\n\nfunc (f *fileStore) MarkCachedCredReady() { _, _ = readCacheFile(f.notInUsePath, nil) }\n",
 			"internal/config/x.go: MarkCachedCredReady reads tokens-not-in-use.yaml"},
@@ -132,7 +136,8 @@ func scanCacheFiles(dirs map[string][]goFile, allow map[string]string) []string 
 // cacheFileWords are what an argument naming a cache file holds.
 var cacheFileWords = []string{"cachePath", "notInUsePath", "TokenCacheFile", "TokensNotInUseFile", "token-cache.yaml", "tokens-not-in-use.yaml"}
 
-var fileWriteCalls = []string{"atomicWriteFile", "removeFile", "WriteFile", "Remove", "RemoveAll", "Rename", "renameFile", "Create", "OpenFile"}
+var fileWriteCalls = []string{"atomicWriteFile", "atomicWriteFileOnce", "removeFile", "WriteFile", "Remove", "RemoveAll", "Rename",
+	"renameFile", "renameFileOnce", "Create", "OpenFile"}
 
 var cacheReadCalls = []string{"readCache", "loadCacheMap", "readCacheFile", "readCacheFileChecked", "readCacheROFromFile",
 	"collectCacheEntries", "openFile", "ReadFile", "Open", "readFile"}

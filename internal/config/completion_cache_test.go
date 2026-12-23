@@ -28,12 +28,12 @@ func TestReadOnlyCachedCredNoticesLoosePermissions(t *testing.T) {
 	require.NoError(t, store.SetCachedCred("k", "tok", time.Now().Add(time.Hour), "", "", "", config.CacheBindingForTest(dir, "", "")))
 	require.NoError(t, os.Chmod(filepath.Join(dir, "token-cache.yaml"), 0o644))
 
-	tok, _, notice, err := config.ReadOnlyCachedCred(dir, "k", testAnchorExternal(t, dir))
+	d, notice, err := config.ReadOnlyCachedCred(dir, "k", testAnchorExternal(t, dir))
 	require.NoError(t, err)
-	assert.Equal(t, "tok", tok)
+	assert.Equal(t, "tok", d.Token)
 	assert.Contains(t, notice, "group/world-readable")
 
-	_, _, notice2, err := config.ReadOnlyCachedCred(dir, "k", testAnchorExternal(t, dir))
+	_, notice2, err := config.ReadOnlyCachedCred(dir, "k", testAnchorExternal(t, dir))
 	require.NoError(t, err)
 	assert.Empty(t, notice2, "notice must fire once per path per process")
 }

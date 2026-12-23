@@ -108,7 +108,7 @@ func TestWaitDirectReadyProbesThroughTheInjectedClient(t *testing.T) {
 		m := hostTransport{hostOf(directOrigin): direct.Client().Transport}
 		ec := &execCluster{server: directOrigin, cfg: &rest.Config{Host: directOrigin}}
 		start := time.Now()
-		ready, err := waitDirectReady(t.Context(), ec, "tok", directWaitBound, m.directClient())
+		ready, _, err := waitDirectReady(t.Context(), ec, "tok", directWaitBound, m.directClient())
 		require.NoError(t, err)
 		assert.True(t, ready)
 		assert.Equal(t, directSettle, time.Since(start), "the first ready answer starts the settling interval; readiness is declared at its end on the fake clock")
@@ -117,7 +117,7 @@ func TestWaitDirectReadyProbesThroughTheInjectedClient(t *testing.T) {
 		before := probes
 		unmapped := &execCluster{server: "https://elsewhere.example", cfg: &rest.Config{Host: "https://elsewhere.example"}}
 		start = time.Now()
-		ready, err = waitDirectReady(t.Context(), unmapped, "tok", directWaitBound, m.directClient())
+		ready, _, err = waitDirectReady(t.Context(), unmapped, "tok", directWaitBound, m.directClient())
 		require.NoError(t, err)
 		assert.False(t, ready, "a host no server answers for never becomes ready")
 		assert.Equal(t, directWaitBound, time.Since(start), "the bound expires on the fake clock")

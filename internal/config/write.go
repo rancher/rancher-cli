@@ -71,7 +71,35 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := EnsureDir(dir); err != nil {
 		return err
 	}
+	return writeFileAtomically(dir, path, data, perm, renameFile, removeFile)
+}
 
+// onceRenameHook, when set by a test, replaces the rename of
+// atomicWriteFileOnce. Nil in production.
+var onceRenameHook func(oldpath, newpath string) error
+
+// atomicWriteFileOnce is atomicWriteFile with one attempt at the rename: on
+// Windows a handle another process holds open fails it at once, where
+// atomicWriteFile retries for up to shareRetryBudget. The removal of the
+// temporary file still retries. A failed rename leaves no file with the
+// data behind. It serves a caller on a hot path that must never wait for
+// the file it replaces.
+func atomicWriteFileOnce(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := EnsureDir(dir); err != nil {
+		return err
+	}
+	rename := renameFileOnce
+	if onceRenameHook != nil {
+		rename = onceRenameHook
+	}
+	return writeFileAtomically(dir, path, data, perm, rename, removeFile)
+}
+
+// writeFileAtomically is the write both forms share: the temporary file in
+// dir, then rename onto path, with remove deleting the temporary file when
+// a step fails.
+func writeFileAtomically(dir, path string, data []byte, perm os.FileMode, rename func(oldpath, newpath string) error, remove func(name string) error) error {
 	info, err := os.Lstat(path)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("refusing to write through symlink: %s", path)
@@ -98,7 +126,7 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	// closes, which would leave the temp file behind.
 	closeAndRemove := func() {
 		_ = tmp.Close()
-		_ = removeFile(tmpPath)
+		_ = remove(tmpPath)
 	}
 
 	if err := tmp.Chmod(perm); err != nil {
@@ -117,12 +145,12 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	}
 
 	if err := tmp.Close(); err != nil {
-		_ = removeFile(tmpPath)
+		_ = remove(tmpPath)
 		return err
 	}
 
-	if err := renameFile(tmpPath, path); err != nil {
-		_ = removeFile(tmpPath)
+	if err := rename(tmpPath, path); err != nil {
+		_ = remove(tmpPath)
 		return err
 	}
 	afterWrite(filepath.Base(path))
