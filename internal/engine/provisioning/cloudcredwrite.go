@@ -35,12 +35,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// nodeDriverGVR is the Rancher kind that the command reads.
-var (
-	nodeDriverGVR = kindGVR("nodedriver")
-
-	managementClusterGVR = kindGVR("managementcluster")
-)
+var managementClusterGVR = kindGVR("managementcluster")
 
 func kindGVR(name string) schema.GroupVersionResource {
 	k, _ := kinds.Lookup(name)
@@ -401,7 +396,7 @@ func resolveCredentialDriver(ctx context.Context, client engine.ClusterClient, r
 		d, _ := cloudcredfields.Static("alibaba")
 		return d, nil
 	}
-	list, err := client.List(ctx, nodeDriverGVR, "", "")
+	list, refused, err := resources.ListNodeDrivers(ctx, client, roots)
 	if err != nil {
 		return cloudcredfields.Driver{}, err
 	}
@@ -424,6 +419,9 @@ func resolveCredentialDriver(ctx context.Context, client engine.ClusterClient, r
 				fmt.Sprintf("node driver %s has no annotations that name credential fields; Rancher has no cloud credential for it", strconv.Quote(driverName)))
 		}
 		return d, nil
+	}
+	if refused != nil {
+		return cloudcredfields.Driver{}, refused
 	}
 	alibabaActive, err := alibabaOperatorActive(ctx, client, roots)
 	if err != nil {

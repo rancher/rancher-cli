@@ -1139,13 +1139,25 @@ and, when that responds with 403, through the Steve API as the caller:
 `create virtual-cluster`, `get kubernetes-versions`, `create cluster`,
 `cluster upgrade`, `cluster set-upgrade-strategy`, `create resource` of a
 day-2 object of an imported cluster, and `create cloud-credential` and
-`patch cloud-credential` (the setting `kev2-operators`). Rancher's RBAC allows
-a standard user to get settings, but Rancher's proxy to the local cluster
+`patch cloud-credential` (the setting `kev2-operators`). Rancher's RBAC lets the
+User global role get settings. Rancher's proxy to the local cluster refuses them
+to a caller who cannot get the local cluster. When the Steve API also responds
+with 403 or 404, the command acts on the error of the Kubernetes API. Any other
+failure of the Steve API is the error that the command acts on. `get setting`
+and `support-bundle` read settings through the Kubernetes API only.
+
+For a driver other than s3 and alibaba, `create cloud-credential` and `patch
+cloud-credential` list the node drivers through the local cluster's Kubernetes
+API. When that responds with 403, they list them through the Steve API as the
+caller. Rancher's RBAC lets the User global role, and any global role with a
+rule for node drivers, get and list them. Rancher's proxy to the local cluster
 refuses them to a caller who cannot get the local cluster. When the Steve API
-also responds with 403 or 404, the command acts on the error of the Kubernetes
-API. Any other failure of the Steve API is the error that the command acts on.
-`get setting` and `support-bundle` read settings through the Kubernetes API
-only.
+also responds with 403 or 404, the command ends with the error of the Kubernetes
+API. The Steve API lists only the node drivers that the caller may get. A driver
+that is not in that list ends the command with the error of the Kubernetes API.
+Any other failure of the Steve API ends the command with that error. `get
+nodedrivers` and the completion of a driver name read node drivers through the
+Kubernetes API only.
 
 `get namespaces` also reads through the Steve API when the Kubernetes API
 responds with 403 to the list of every namespace, as it does to a project owner

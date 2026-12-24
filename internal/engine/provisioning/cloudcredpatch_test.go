@@ -358,6 +358,68 @@ func TestCloudCredentialPatchReadsTheOperatorSettingThroughSteveAfterA403(t *tes
 	})
 }
 
+// TestCloudCredentialPatchListsNodeDriversThroughSteveAfterA403 asserts that a
+// patch lists node drivers through the Steve API, as the caller, after the
+// Kubernetes API answers 403, and ends with the Kubernetes error when Steve
+// answers 404 or does not list the driver of the credential.
+func TestCloudCredentialPatchListsNodeDriversThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	patch := func(t *testing.T, drivers []*unstructured.Unstructured, status int, refused error) (*ccpRig, *nodeDriverSteve, error) {
+		t.Helper()
+		roots, steve := nodeDriverRoots(t, drivers, status)
+		base := newCCWRig(nil)
+		base.client.nodeDriversErr = refused
+		base.client.drivers = drivers
+		r := newCCPRig(base, "amazonec2")
+		r.patch = NewPatchCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*patchCloudCredentialCmd)
+		in := ccpInputOf()
+		in.description = new("x")
+		_, _, err := r.plan(t, in)
+		return r, steve, err
+	}
+	t.Run("Steve lists the driver", func(t *testing.T) {
+		t.Parallel()
+		_, steve, err := patch(t, defaultDrivers(), 0, statusError(http.StatusForbidden))
+		require.NoError(t, err)
+		assert.Equal(t, []string{nodeDriversSteveListPath}, steve.requested())
+	})
+	t.Run("the Kubernetes API lists the drivers", func(t *testing.T) {
+		t.Parallel()
+		_, steve, err := patch(t, defaultDrivers(), 0, nil)
+		require.NoError(t, err)
+		assert.Empty(t, steve.requested())
+	})
+	t.Run("Steve answers 404", func(t *testing.T) {
+		t.Parallel()
+		refused := statusError(http.StatusForbidden)
+		_, steve, err := patch(t, defaultDrivers(), http.StatusNotFound, refused)
+		assert.Same(t, refused, err)
+		assert.Equal(t, clierr.CodeRBAC, asCode(t, err).Code)
+		assert.Equal(t, []string{nodeDriversSteveListPath}, steve.requested())
+	})
+	t.Run("Steve does not list the driver", func(t *testing.T) {
+		t.Parallel()
+		refused := statusError(http.StatusForbidden)
+		r, steve, err := patch(t, []*unstructured.Unstructured{
+			nodeDriver("digitalocean", "digitalocean", true, false, "", "accessToken", "", "", ""),
+		}, 0, refused)
+		assert.Same(t, refused, err)
+		assert.Equal(t, clierr.CodeRBAC, asCode(t, err).Code)
+		assert.Equal(t, []string{nodeDriversSteveListPath}, steve.requested())
+		assert.Empty(t, r.norman.updates)
+	})
+	t.Run("the Kubernetes API does not list the driver", func(t *testing.T) {
+		t.Parallel()
+		_, steve, err := patch(t, []*unstructured.Unstructured{
+			nodeDriver("digitalocean", "digitalocean", true, false, "", "accessToken", "", "", ""),
+		}, 0, nil)
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
+		assert.Equal(t, "the node driver amazonec2 of cloud credential cc-abcde is not on this server; Rancher cannot change a credential of a driver it does not have", ce.Message)
+		assert.Empty(t, steve.requested())
+	})
+}
+
 // TestCloudCredentialPatchDisplayNameOfItself asserts a patch may give the
 // credential its own display name: it is not another credential.
 func TestCloudCredentialPatchDisplayNameOfItself(t *testing.T) {

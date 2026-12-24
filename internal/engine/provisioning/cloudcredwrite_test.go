@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -135,6 +136,8 @@ type ccwClient struct {
 	getSecret func(name string) (*unstructured.Unstructured, error)
 	gets      int
 	settings  int // reads of the kev2-operators setting
+	// nodeDriversErr is the error of the List of node drivers.
+	nodeDriversErr error
 	// clusterLists returns the List of the clusters of an API group; a group
 	// with no entry has none. clusterListGroups records every such List.
 	clusterLists      map[string]func() (*unstructured.UnstructuredList, error)
@@ -152,6 +155,9 @@ func (c *ccwClient) List(_ context.Context, gvr schema.GroupVersionResource, _ s
 		return &unstructured.UnstructuredList{}, nil
 	}
 	if gvr.Resource == "nodedrivers" {
+		if c.nodeDriversErr != nil {
+			return nil, c.nodeDriversErr
+		}
 		l := &unstructured.UnstructuredList{}
 		for _, d := range c.drivers {
 			l.Items = append(l.Items, *d)
@@ -989,6 +995,169 @@ func TestCloudCredentialReadsTheOperatorSettingThroughSteveAfterA403(t *testing.
 		_, _, err := r.plan(t, alibaba)
 		require.NoError(t, err)
 		assert.Empty(t, store.settingRequests())
+	})
+}
+
+// nodeDriverSteve serves the node drivers and the kev2-operators setting
+// through Steve, and records the path of every request.
+type nodeDriverSteve struct {
+	mu      sync.Mutex
+	paths   []string
+	drivers []*unstructured.Unstructured
+	// status is the HTTP status of the node driver list when it is not 0.
+	status int
+}
+
+func (s *nodeDriverSteve) requested() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.paths)
+}
+
+// nodeDriverRoots returns the root client factory of a test server that
+// serves drivers through Steve, and the server's record of its requests.
+func nodeDriverRoots(t *testing.T, drivers []*unstructured.Unstructured, status int) (engine.RootClientFactory, *nodeDriverSteve) {
+	t.Helper()
+	s := &nodeDriverSteve{drivers: drivers, status: status}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.paths = append(s.paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case nodeDriversSteveListPath:
+			if s.status != 0 {
+				w.WriteHeader(s.status)
+				return
+			}
+			data := []any{}
+			for _, d := range s.drivers {
+				item := d.DeepCopy().Object
+				item["id"] = d.GetName()
+				item["type"] = "management.cattle.io.nodedriver"
+				data = append(data, item)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "type": "collection", "revision": "1", "count": len(data)})
+		case "/v1/management.cattle.io.settings/" + kev2OperatorsSetting:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": kev2OperatorsSetting, "type": "management.cattle.io.setting",
+				"metadata": map[string]any{"name": kev2OperatorsSetting}, "value": `[{"name":"alibaba","active":false}]`,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return fakeRootFactory{rc: classifiedRoot{srv: srv}}, s
+}
+
+const nodeDriversSteveListPath = "/v1/management.cattle.io.nodedrivers"
+
+// TestCloudCredentialListsNodeDriversThroughSteveAfterA403 asserts that create
+// cloud-credential lists node drivers through the Steve API, as the caller,
+// only after the Kubernetes API answers 403, and ends with the Kubernetes error
+// when Steve answers 403 or 404 too or the command has no root client.
+func TestCloudCredentialListsNodeDriversThroughSteveAfterA403(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T, drivers []*unstructured.Unstructured, status int, k8sErr error) (*ccwRig, *nodeDriverSteve) {
+		t.Helper()
+		roots, steve := nodeDriverRoots(t, drivers, status)
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		r.client.nodeDriversErr = k8sErr
+		r.client.settingErr = k8sErr
+		r.cmd = NewCreateCloudCredential(fakeFactory{c: r.client}, roots, r.norman, r.files).(*createCloudCredentialCmd)
+		return r, steve
+	}
+
+	t.Run("Steve lists the driver", func(t *testing.T) {
+		t.Parallel()
+		want, _, err := newCCWRig(ccwFilesFor(ccwSecret)).plan(t, ccwAmazon())
+		require.NoError(t, err)
+		r, steve := setup(t, defaultDrivers(), 0, statusError(http.StatusForbidden))
+		got, _, err := r.plan(t, ccwAmazon())
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		assert.Equal(t, []string{nodeDriversSteveListPath}, steve.requested())
+	})
+	t.Run("Steve answers 403", func(t *testing.T) {
+		t.Parallel()
+		refused := statusError(http.StatusForbidden)
+		r, steve := setup(t, defaultDrivers(), http.StatusForbidden, refused)
+		_, _, err := r.plan(t, ccwAmazon())
+		assert.Same(t, refused, err)
+		assert.Equal(t, clierr.CodeRBAC, asCode(t, err).Code)
+		assert.Equal(t, []string{nodeDriversSteveListPath}, steve.requested())
+	})
+	t.Run("Steve answers 404", func(t *testing.T) {
+		t.Parallel()
+		refused := statusError(http.StatusForbidden)
+		r, steve := setup(t, defaultDrivers(), http.StatusNotFound, refused)
+		_, _, err := r.plan(t, ccwAmazon())
+		assert.Same(t, refused, err)
+		assert.Equal(t, clierr.CodeRBAC, asCode(t, err).Code)
+		assert.Equal(t, []string{nodeDriversSteveListPath}, steve.requested())
+	})
+	t.Run("a driver that the Steve list does not have", func(t *testing.T) {
+		t.Parallel()
+		refused := statusError(http.StatusForbidden)
+		r, steve := setup(t, []*unstructured.Unstructured{
+			nodeDriver("digitalocean", "digitalocean", true, false, "", "accessToken", "", "", ""),
+			nodeDriver("amazonec2", "amazonec2", true, false, "accessKey", "secretKey", "", "", ""),
+		}, 0, refused)
+		_, _, err := r.plan(t, ccwInput{args: []string{"nope", "n"}})
+		assert.Same(t, refused, err)
+		assert.Equal(t, clierr.CodeRBAC, asCode(t, err).Code)
+		assert.Equal(t, []string{nodeDriversSteveListPath}, steve.requested())
+		assert.Zero(t, r.norman.creates)
+	})
+	t.Run("the Kubernetes API lists the drivers and not the one asked for", func(t *testing.T) {
+		t.Parallel()
+		r, steve := setup(t, defaultDrivers(), 0, nil)
+		_, _, err := r.plan(t, ccwInput{args: []string{"nope", "n"}})
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
+		assert.Contains(t, ce.Message, `unknown cloud credential driver "nope"`)
+		assert.Empty(t, steve.requested())
+	})
+	t.Run("an inactive driver from Steve", func(t *testing.T) {
+		t.Parallel()
+		_, _, wantErr := newCCWRig(nil).plan(t, ccwInput{args: []string{"linode", "n"}})
+		want := asCode(t, wantErr)
+		require.Contains(t, want.Hint, "patch nodedriver 'linode' --patch")
+		r, _ := setup(t, defaultDrivers(), 0, statusError(http.StatusForbidden))
+		_, _, err := r.plan(t, ccwInput{args: []string{"linode", "n"}})
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
+		assert.Contains(t, ce.Message, `node driver "linode" is not active; an administrator activates it`)
+		assert.Equal(t, want.Message, ce.Message)
+		assert.Contains(t, ce.Hint, "patch nodedriver 'linode' --patch '{\"spec\":{\"active\":true}}' --dry-run")
+	})
+	t.Run("the Kubernetes API lists the drivers", func(t *testing.T) {
+		t.Parallel()
+		r, steve := setup(t, defaultDrivers(), 0, nil)
+		_, _, err := r.plan(t, ccwAmazon())
+		require.NoError(t, err)
+		assert.Empty(t, steve.requested())
+	})
+	t.Run("the command has no root client", func(t *testing.T) {
+		t.Parallel()
+		refused := statusError(http.StatusForbidden)
+		r := newCCWRig(ccwFilesFor(ccwSecret))
+		r.client.nodeDriversErr = refused
+		_, _, err := r.plan(t, ccwAmazon())
+		assert.Same(t, refused, err)
+	})
+	t.Run("alibaba and s3 list no node driver", func(t *testing.T) {
+		t.Parallel()
+		r, steve := setup(t, defaultDrivers(), 0, statusError(http.StatusForbidden))
+		r.client.nodeDriversErr = statusError(http.StatusForbidden)
+		r.client.settingErr = nil
+		r.client.setting = `[{"name":"alibaba","active":true}]`
+		_, _, err := r.plan(t, ccwInput{args: []string{"alibaba", "n"}, fromFile: []string{"accessKeySecret=secret.txt"}})
+		require.NoError(t, err)
+		_, _, err = r.plan(t, ccwInput{args: []string{"s3", "n"}, set: []string{"accessKey=a"}, fromFile: []string{"secretKey=secret.txt"}})
+		require.NoError(t, err)
+		assert.Empty(t, steve.requested())
 	})
 }
 

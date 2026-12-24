@@ -35,7 +35,9 @@ const (
 	ccSettings = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
 	// ccSteveSettings is the Steve route of the same setting.
 	ccSteveSettings = "/v1/management.cattle.io.settings/kev2-operators"
-	ccNormanURL     = "/v3/cloudcredentials"
+	// ccSteveNodeDrv is the Steve route of the node drivers.
+	ccSteveNodeDrv = "/v1/management.cattle.io.nodedrivers"
+	ccNormanURL    = "/v3/cloudcredentials"
 	// ccItemURL is the Norman route of the stored credential cc-abcde, which an
 	// update and a delete name.
 	ccItemURL = "/v3/cloudCredentials/cattle-global-data:cc-abcde"
@@ -117,6 +119,25 @@ func ccDriverList(withDormant bool) string {
 	return string(raw)
 }
 
+// ccSteveNodeDriverList is the node driver list of ccDriverList as Steve
+// serves it: a collection whose items have an id and a type.
+func ccSteveNodeDriverList(withDormant bool) string {
+	var list struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(ccDriverList(withDormant)), &list); err != nil {
+		panic(err)
+	}
+	data := make([]any, 0, len(list.Items))
+	for _, item := range list.Items {
+		name, _ := item["metadata"].(map[string]any)["name"].(string)
+		item["id"], item["type"] = name, "management.cattle.io.nodedriver"
+		data = append(data, item)
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "collection", "revision": "1", "count": len(data), "data": data})
+	return string(raw)
+}
+
 // ccNorman is how the stub responds to the create: the status and the body.
 type ccNorman struct {
 	status int
@@ -140,6 +161,10 @@ type ccOptions struct {
 	// the kev2-operators setting, as Rancher's proxy to the local cluster does
 	// for a caller who cannot get the local cluster, and Steve serve it.
 	settingsViaSteve bool
+	// nodeDriversViaSteve makes the Kubernetes API respond with 403 to the list
+	// of node drivers, as Rancher's proxy to the local cluster does for a
+	// caller who cannot get the local cluster, and Steve serve it.
+	nodeDriversViaSteve bool
 }
 
 func (o ccOptions) storedSecret(changed bool) string {
@@ -176,6 +201,10 @@ func ccStubWith(opts ccOptions, norman ccNorman, posts *[]string, listRefused bo
 			writeKubeJSON(w, http.StatusForbidden, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"clusters is forbidden: User cannot list"}`)
 		case slices.Contains(ccClusterPaths[:2], r.URL.Path):
 			writeKubeJSON(w, http.StatusOK, `{"apiVersion":"v1","kind":"ClusterList","items":[]}`)
+		case opts.nodeDriversViaSteve && r.URL.Path == ccNodeDrv:
+			w.WriteHeader(http.StatusForbidden)
+		case opts.nodeDriversViaSteve && r.URL.Path == ccSteveNodeDrv:
+			writeKubeJSON(w, http.StatusOK, ccSteveNodeDriverList(opts.dormant))
 		case r.URL.Path == ccNodeDrv && r.Method == http.MethodGet:
 			writeKubeJSON(w, http.StatusOK, ccDriverList(opts.dormant))
 		case opts.settingsViaSteve && r.URL.Path == ccSettings:
@@ -301,6 +330,33 @@ func TestCloudCredentialCommandsReadTheOperatorSettingThroughSteve(t *testing.T)
 	})
 	t.Run("patch with the operator inactive", func(t *testing.T) {
 		ccCheck(t, roots, ccCase{argv: patch, opts: patched(inactive), errCode: clierr.CodeValidation})
+	})
+}
+
+// TestCloudCredentialCommandsReadTheNodeDriversThroughSteve asserts that
+// create cloud-credential and patch cloud-credential of an amazonec2
+// credential, run through the command tree, list the node drivers through Steve
+// after the Kubernetes API responds with 403, and refuse an inactive driver as
+// before. Not parallel: it sets the environment.
+func TestCloudCredentialCommandsReadTheNodeDriversThroughSteve(t *testing.T) {
+	restoreRawArgv(t)
+	roots := wiredRoots(t)
+	create := []string{"create", "cloud-credential", "amazonec2", "a", "--set", "accessKey=AKIAFAKEEXAMPLE", "--from-file", "secretKey=-", "--dry-run"}
+	patch := []string{"patch", "cloud-credential", "cc-abcde", "--description", "new", "--dry-run"}
+	viaSteve := ccOptions{nodeDriversViaSteve: true}
+	t.Run("create", func(t *testing.T) {
+		ccCheck(t, roots, ccCase{argv: create, stdin: ccCanary + "\n", opts: viaSteve, kind: "Effect", secrets: []string{ccCanary}})
+	})
+	t.Run("create of an inactive driver", func(t *testing.T) {
+		inactive := []string{"create", "cloud-credential", ccDormant.name, "a", "--from-file", "token=-", "--dry-run"}
+		o := viaSteve
+		o.dormant = true
+		ccCheck(t, roots, ccCase{argv: inactive, stdin: ccCanary + "\n", opts: o, errCode: clierr.CodeValidation, secrets: []string{ccCanary}})
+	})
+	t.Run("patch", func(t *testing.T) {
+		o := viaSteve
+		o.stored = true
+		ccCheck(t, roots, ccCase{argv: patch, opts: o, kind: "Effect"})
 	})
 }
 

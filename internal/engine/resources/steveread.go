@@ -429,6 +429,75 @@ func settingRow() (kinds.Kind, error) {
 	return k, nil
 }
 
+// NodeDriversAfterForbidden lists the Rancher node drivers through the Steve
+// API, as the caller, after the Kubernetes List of them failed with k8sErr, and
+// returns them in the shape that the Kubernetes API returns them, in the order
+// of their names. Rancher's RBAC lets the User global role, and any global role
+// with a rule for node drivers, get and list them, but Rancher's proxy to the
+// local cluster refuses them to a caller who cannot get the local cluster. It
+// reads only when k8sErr has HTTP status 403 and roots is not nil; the body of
+// k8sErr can be a Kubernetes Status or not, because the proxy's refusal can
+// have none. A Steve 403 or 404 returns k8sErr; any other error is that of
+// steve.TypeObjects.
+func NodeDriversAfterForbidden(ctx context.Context, roots engine.RootClientFactory, k8sErr error) (*unstructured.UnstructuredList, error) {
+	k, err := nodeDriverRow()
+	if err != nil {
+		return nil, err
+	}
+	if st, ok := clierr.HTTPStatus(k8sErr); !ok || st != http.StatusForbidden || roots == nil {
+		return nil, k8sErr
+	}
+	items, err := steve.TypeObjects(ctx, steve.RootFactoryGetter(roots), k.SteveType(), "")
+	if err != nil {
+		if steveRefused(err) {
+			return nil, k8sErr
+		}
+		return nil, err
+	}
+	out := &unstructured.UnstructuredList{Items: make([]unstructured.Unstructured, 0, len(items))}
+	for _, item := range items {
+		out.Items = append(out.Items, unstructured.Unstructured{Object: steve.KubernetesObject(item.Object)})
+	}
+	slices.SortFunc(out.Items, func(a, b unstructured.Unstructured) int {
+		return strings.Compare(a.GetName(), b.GetName())
+	})
+	return out, nil
+}
+
+// ListNodeDrivers lists the Rancher node drivers through the Kubernetes API
+// with the client local and, after a 403, as NodeDriversAfterForbidden reads
+// them. refused is the Kubernetes error of that 403 when the list came from the
+// Steve API, and nil when the Kubernetes API listed the drivers. The Steve API
+// lists only the node drivers that the caller may get, so a driver that is not
+// in that list may exist, and a caller that needs a driver by name returns
+// refused when it is missing. err is the error of the Kubernetes List, or of
+// NodeDriversAfterForbidden after a 403.
+func ListNodeDrivers(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory) (list *unstructured.UnstructuredList, refused error, err error) {
+	k, err := nodeDriverRow()
+	if err != nil {
+		return nil, nil, err
+	}
+	list, err = local.List(ctx, k.GVR, "", "")
+	if err == nil {
+		return list, nil, nil
+	}
+	k8sErr := err
+	list, err = NodeDriversAfterForbidden(ctx, roots, k8sErr)
+	if err != nil {
+		return nil, nil, err
+	}
+	return list, k8sErr, nil
+}
+
+// nodeDriverRow is the row of the Rancher node driver.
+func nodeDriverRow() (kinds.Kind, error) {
+	k, ok := kinds.ByKey("nodedriver")
+	if !ok {
+		return kinds.Kind{}, clierr.New(clierr.CodeGeneric, "internal error: the node driver kind is missing; report this as a defect in rancher-cli")
+	}
+	return k, nil
+}
+
 // steveListAfterForbidden is the common part of the readers above for the row
 // k: it calls read with the Steve getter only after a Kubernetes 403 and while
 // the row sets SteveReadOnForbidden, and returns the objects in the Kubernetes
