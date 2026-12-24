@@ -16,7 +16,7 @@ func TestPoolHintsPutDoubleDashBeforeADashedClusterName(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, clierr.Rancher+" cluster pause-autoscaling 'c1' --dry-run", autoscaledPoolGuardError("c1", "pool1").Hint)
 	assert.Equal(t, clierr.Rancher+" cluster pause-autoscaling --dry-run -- '-c'", autoscaledPoolGuardError("-c", "pool1").Hint)
-	assert.Contains(t, autoscaledPoolGuardError("c1", "pool1").Message, "; the hint previews it: add --apply --yes after reading the preview")
+	assert.Contains(t, autoscaledPoolGuardError("c1", "pool1").Message, "; the command in the hint previews it: add --apply --yes after reading the preview")
 	assert.Equal(t, clierr.Rancher+" inspect cluster 'c1'", poolNotFoundError("c1", "pool1").Hint)
 	assert.Equal(t, clierr.Rancher+" inspect cluster -- '-c'", poolNotFoundError("-c", "pool1").Hint)
 }

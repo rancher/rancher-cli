@@ -164,7 +164,7 @@ func autoscaledPoolGuardError(clusterName, poolName string) *clierr.Error {
 		"machine pool %q on cluster %q is managed by the cluster autoscaler; the server accepts a change to the number of nodes, but the cluster autoscaler sets it back to its own value minutes later - pause autoscaling first to scale it yourself",
 		poolName, clusterName)
 	if hint.OK() {
-		msg += "; the hint previews it: add --apply --yes after reading the preview"
+		msg += "; the command in the hint previews it: add --apply --yes after reading the preview"
 	}
 	return clierr.New(clierr.CodeValidation, msg).WithHintCommand(hint)
 }

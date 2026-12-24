@@ -74,7 +74,7 @@ func (c addNamespaceCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 		hint := moveNamespaceHint(nsName, projectID, cluster)
 		msg := fmt.Sprintf("namespace %q belongs to project %q; move it to project %q in one write instead of adding it", nsName, current, projectID)
 		if hint.OK() {
-			msg += "; the hint previews the move: add --apply after reading the preview"
+			msg += "; the command in the hint previews the move: add --apply after reading the preview"
 		}
 		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, msg).WithHintCommand(hint)
 	}

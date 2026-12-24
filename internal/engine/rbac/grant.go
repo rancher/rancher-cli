@@ -166,7 +166,7 @@ func (c grantCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, ru
 				msg += fmt.Sprintf("; that binding uses another principal of the same user, %q", upn)
 				hint, hinted = aliasRevokeHint(upn, role, scope), true
 				if hint.OK() {
-					msg += "; the hint previews the revoke that removes it: add --apply --yes after reading the preview"
+					msg += "; the command in the hint previews the revoke that removes it: add --apply --yes after reading the preview"
 				}
 			}
 		}

@@ -72,7 +72,7 @@ func TestGrantAliasConflictLeavesOutTheRevokePreviewForAnUnprintablePrincipal(t 
 	}
 	ce := conflict(t, "okta_user://alice")
 	assert.Equal(t, clierr.Rancher+" revoke 'okta_user://alice' --role 'project-member' --project 'p-x' --cluster 'c-x' --dry-run", ce.Hint)
-	assert.Contains(t, ce.Message, "the hint previews the revoke")
+	assert.Contains(t, ce.Message, "the command in the hint previews the revoke")
 	assert.NotContains(t, ce.Message, clierr.LeftOutNote)
 	for name, v := range unprintableValues {
 		t.Run(name, func(t *testing.T) {

@@ -70,7 +70,7 @@ func TestAddNamespaceInAnotherProjectLeavesOutThePreviewOfAnUnprintableName(t *t
 	}
 	ce := plan(t, "team-a")
 	assert.Equal(t, clierr.Rancher+" project move-namespace 'team-a' --project 'p-1' --cluster 'c-x' --dry-run", ce.Hint)
-	assert.Contains(t, ce.Message, "the hint previews the move")
+	assert.Contains(t, ce.Message, "the command in the hint previews the move")
 	assert.NotContains(t, ce.Message, clierr.LeftOutNote)
 	for name, ns := range unprintableNames {
 		t.Run(name, func(t *testing.T) {

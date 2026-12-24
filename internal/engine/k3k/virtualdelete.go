@@ -163,7 +163,7 @@ func (c *deleteVirtualCmd) read(ctx context.Context, in runtime.Input) (virtualC
 	instead := clierr.NewCommand("delete provisioning-cluster").Arg(name).Flag("--dry-run")
 	vc, ok := provisioning.ReadVirtualCluster(obj)
 	if !ok {
-		return virtualClusterRead{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s is not a virtual cluster: it has no annotation %s: %s; the hint previews its delete",
+		return virtualClusterRead{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s is not a virtual cluster: it has no annotation %s: %s; the command in the hint previews its delete",
 			provisioning.ClusterNamespace, name, provisioning.AnnotationProvider, provisioning.ProviderK3k)).WithHintCommand(instead)
 	}
 	for _, missing := range []struct{ annotation, value string }{
@@ -171,7 +171,7 @@ func (c *deleteVirtualCmd) read(ctx context.Context, in runtime.Input) (virtualC
 		{provisioning.AnnotationK3kNamespace, vc.Namespace},
 	} {
 		if missing.value == "" {
-			return virtualClusterRead{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s has no annotation %s: the command cannot find the k3k Cluster and the import Job, ConfigMap and Secret on the host cluster; the hint previews the delete of the Rancher cluster",
+			return virtualClusterRead{}, clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s has no annotation %s: the command cannot find the k3k Cluster and the import Job, ConfigMap and Secret on the host cluster; the command in the hint previews the delete of the Rancher cluster",
 				provisioning.ClusterNamespace, name, missing.annotation)).WithHintCommand(instead)
 		}
 	}
@@ -208,7 +208,7 @@ func (c *deleteVirtualCmd) planRead(ctx context.Context, in runtime.Input) (virt
 func checkDeleteHost(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory, name, host string) error {
 	instead := clierr.NewCommand("delete provisioning-cluster").Arg(name).Flag("--dry-run")
 	if host == engine.LocalCluster {
-		return clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s has the annotation %s local, and a virtual cluster never runs on the local cluster; the hint previews the delete of the Rancher cluster",
+		return clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s has the annotation %s local, and a virtual cluster never runs on the local cluster; the command in the hint previews the delete of the Rancher cluster",
 			provisioning.ClusterNamespace, name, provisioning.AnnotationParentCluster)).WithHintCommand(instead)
 	}
 	items, refused, err := listProvisioningClusters(ctx, local, roots)
@@ -220,7 +220,7 @@ func checkDeleteHost(ctx context.Context, local engine.ClusterClient, roots engi
 		return err
 	}
 	if virtual != nil {
-		return clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s has the annotation %s %s, which is a virtual cluster, and a virtual cluster cannot host another; the hint previews the delete of the Rancher cluster",
+		return clierr.New(clierr.CodeValidation, fmt.Sprintf("provisioning cluster %s/%s has the annotation %s %s, which is a virtual cluster, and a virtual cluster cannot host another; the command in the hint previews the delete of the Rancher cluster",
 			provisioning.ClusterNamespace, name, provisioning.AnnotationParentCluster, host)).WithHintCommand(instead)
 	}
 	return nil

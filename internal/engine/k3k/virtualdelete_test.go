@@ -257,7 +257,7 @@ func TestDeleteVirtualClusterRefusesAProvisioningClusterThatIsNotVirtual(t *test
 	w.local.put("clusters", object("provisioning.cattle.io/v1", "Cluster", "fleet-default", "vc1", "7", map[string]string{provisioning.AnnotationProvider: "other"}))
 
 	_, exec, err := planVirtual(t, w.factory, virtualInput())
-	require.ErrorContains(t, err, "provisioning cluster fleet-default/vc1 is not a virtual cluster: it has no annotation ui.rancher/provider: k3k; the hint previews its delete")
+	require.ErrorContains(t, err, "provisioning cluster fleet-default/vc1 is not a virtual cluster: it has no annotation ui.rancher/provider: k3k; the command in the hint previews its delete")
 	assert.Nil(t, exec)
 	ce, _ := errors.AsType[*clierr.Error](err)
 	require.NotNil(t, ce)
