@@ -295,7 +295,7 @@ func (c *createCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (
 		return safety.Effect{}, nil, err
 	}
 
-	nameWarning, err := checkDisplayName(ctx, client, displayName, "")
+	nameWarning, err := checkDisplayName(ctx, client, clierr.CodeConflict, displayName, "")
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -697,10 +697,10 @@ func CredentialNames(ctx context.Context, client engine.ClusterClient) (names []
 	return names, false, nil
 }
 
-// checkDisplayName refuses a display name another credential has, and returns
-// the warning for a List that was refused. exceptID is the Secret name of a
-// credential that may keep the name, or "".
-func checkDisplayName(ctx context.Context, client engine.ClusterClient, displayName, exceptID string) ([]string, error) {
+// checkDisplayName refuses a display name another credential has, with an error
+// of the given code, and returns the warning for a List that was refused.
+// exceptID is the Secret name of a credential that may keep the name, or "".
+func checkDisplayName(ctx context.Context, client engine.ClusterClient, code, displayName, exceptID string) ([]string, error) {
 	names, listRefused, err := CredentialNames(ctx, client)
 	if err != nil {
 		return nil, err
@@ -710,7 +710,7 @@ func checkDisplayName(ctx context.Context, client engine.ClusterClient, displayN
 	}
 	names = slices.DeleteFunc(names, func(n CredentialName) bool { return exceptID != "" && n.ID == exceptID })
 	if other, ok := nameInUse(names, displayName); ok {
-		return nil, clierr.New(clierr.CodeValidation,
+		return nil, clierr.New(code,
 			fmt.Sprintf("a cloud credential with the display name %s exists (%s); choose another display name, because two credentials with one display name are hard to tell apart",
 				strconv.Quote(displayName), other)).WithHintCommand(clierr.NewCommand("get cloud-credential"))
 	}
@@ -995,7 +995,9 @@ func (c *patchCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (s
 		return safety.Effect{}, nil, err
 	}
 	if displayGiven {
-		nameWarning, err := checkDisplayName(ctx, client, displayName, stored.ref.SecretName)
+		// A patch to a display name in use ends with VALIDATION: the rule that an
+		// existing name ends with CONFLICT covers creates only.
+		nameWarning, err := checkDisplayName(ctx, client, clierr.CodeValidation, displayName, stored.ref.SecretName)
 		if err != nil {
 			return safety.Effect{}, nil, err
 		}

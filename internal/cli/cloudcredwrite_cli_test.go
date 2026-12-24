@@ -680,7 +680,7 @@ func TestCloudCredentialCommandsNeverShowASecretValue(t *testing.T) {
 		{"a harvester file that is not a kubeconfig", ccCase{argv: []string{"create", "cloud-credential", "harvester", "h", "--from-file", "kubeconfigContent=-", "--dry-run"}, stdin: base + "\n", errCode: clierr.CodeValidation, secrets: []string{base}}},
 		{"stdin given twice", ccCase{argv: []string{"create", "cloud-credential", "amazonec2", "prod", "--from-file", "secretKey=-", "--from-file", "accessKey=-", "--dry-run"}, stdin: base + "\n", errCode: clierr.CodeValidation, secrets: []string{base}}},
 		{"a file that cannot be read", ccCase{argv: []string{"create", "cloud-credential", "amazonec2", "prod", "--set", "accessKey=AKIAFAKE", "--from-file", "secretKey=missing.txt", "--dry-run"}, errCode: clierr.CodeValidation, secrets: []string{base}}},
-		{"a display name in use", ccCase{argv: ccAmazon("--dry-run"), stdin: base + "\n", opts: ccOptions{existing: true}, errCode: clierr.CodeValidation, secrets: []string{base}}},
+		{"a display name in use", ccCase{argv: ccAmazon("--dry-run"), stdin: base + "\n", opts: ccOptions{existing: true}, errCode: clierr.CodeConflict, secrets: []string{base}}},
 	}
 	stored := ccOptions{stored: true}
 	patch := func(extra ...string) []string {

@@ -658,15 +658,16 @@ func TestCloudCredentialPlanRefusals(t *testing.T) {
 }
 
 // TestCloudCredentialDisplayNameInUse asserts a display name another
-// credential has is refused with its id, and that a refused List skips the
-// check with a warning.
+// credential has is refused with CONFLICT and its id, and that a refused List
+// skips the check with a warning.
 func TestCloudCredentialDisplayNameInUse(t *testing.T) {
 	t.Parallel()
 	r := newCCWRig(ccwFilesFor(ccwSecret))
 	r.client.secrets = listOf(secretObj("cc-other", map[string]string{"field.cattle.io/name": "prod"}, map[string]any{"amazonec2credentialConfig-accessKey": "x"}))
 	_, _, err := r.plan(t, ccwAmazon())
 	ce := clierr.From(err)
-	assert.Equal(t, clierr.CodeValidation, ce.Code)
+	assert.Equal(t, clierr.CodeConflict, ce.Code)
+	assert.False(t, ce.Retryable)
 	assert.Contains(t, ce.Message, "cc-other")
 	assert.Zero(t, r.norman.creates)
 

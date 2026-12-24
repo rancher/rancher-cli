@@ -46,7 +46,6 @@ var createsWithoutAnExistingName = map[string]allowlistRow{
 	"create kubeconfig":              {endingSuccess, 0, "Rancher generates the name of the Kubeconfig: no Kubeconfig of that name can exist before the create."},
 	"create password-change-request": {endingSuccess, 0, "the PasswordChangeRequest is created without a name: no object of that name can exist before the create."},
 	"create user":                    {endingSuccess, 0, "Rancher generates the name of the User: no User of that name can exist before the create. How the command ends for a `username` that is in use is not checked here."},
-	"create cloud-credential":        {clierr.CodeValidation, 2, "Norman generates the id of the credential; the command refuses a display name that another credential has, with VALIDATION, exit 2."},
 }
 
 // createsThatContinueAnInterruptedRun are the create commands that write

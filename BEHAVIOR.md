@@ -69,12 +69,12 @@ object after the one that was refused. It ends with `CONFLICT` whether a read th
 server-side dry-run create refuses the name. The test makes the server refuse every create of the object's kind that
 has a name, dry-run creates included, with the 409 AlreadyExists of a Kubernetes API server. For `app install`,
 `extension install` and `grant`, which read before they create, it sets up what the command reads: a deployed release,
-a deployed App and a GlobalRoleBinding of the subject to the role. `extension add-repository` reads the ClusterRepos
+a deployed App and a GlobalRoleBinding of the subject to the role. For `create cloud-credential`, which also reads
+before it creates, it sets up a credential that has the display name. `extension add-repository` reads the ClusterRepos
 before it creates and is tested with the refused create only. `grant` is tested only with a global role; its cluster
 and project scopes are not run. `create user` is not run with a `username` that is in use. The commands in
-`createsWithoutAnExistingName` do not follow the rule today: the server generates the name of the object, the object
-has no name, or, for `create cloud-credential`, the command refuses a display name that is in use, with `VALIDATION`
-(exit 2). Each row has the ending that the command has today and its reason, and the test asserts that ending.
+`createsWithoutAnExistingName` do not follow the rule today: the server generates the name of the object, or the object
+has no name. Each row has the ending that the command has today and its reason, and the test asserts that ending.
 
 The one exception to the rule: a create that writes several objects and that stopped part way continues, when it
 is run again, with the objects of the names that it writes, once it has checked each: the creator and the uid of

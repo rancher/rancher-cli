@@ -386,7 +386,7 @@ func TestCloudCredentialRefusalsNeverShowASecretValue(t *testing.T) {
 		{name: "a harvester file that is not a kubeconfig", in: ccwInput{args: []string{"harvester", "h"}, fromFile: []string{"kubeconfigContent=secret.txt"}}, code: clierr.CodeValidation},
 		{name: "stdin given twice", in: amazon(nil, "secretKey=-", "accessKey=-"), code: clierr.CodeValidation},
 		{name: "an unreadable file", in: amazon([]string{"accessKey=AKIAFAKE"}, "secretKey=missing.txt"), code: clierr.CodeValidation},
-		{name: "a display name in use", in: amazon([]string{"accessKey=AKIAFAKE"}, "secretKey=secret.txt"), code: clierr.CodeValidation,
+		{name: "a display name in use", in: amazon([]string{"accessKey=AKIAFAKE"}, "secretKey=secret.txt"), code: clierr.CodeConflict,
 			prep: func(r *ccwRig) {
 				r.client.secrets = listOf(secretObj("cc-other", map[string]string{"field.cattle.io/name": "prod"}, map[string]any{"amazonec2credentialConfig-accessKey": "x"}))
 			}},
