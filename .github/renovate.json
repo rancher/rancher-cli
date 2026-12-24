@@ -1,6 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>rancher/renovate-config//default#release"],
+  "extends": [
+    "github>rancher/renovate-config//default#release",
+    "github>rancher/renovate-config:rancher-main#release"
+  ],
   "baseBranchPatterns": ["main"],
   "prHourlyLimit": 2
 }
