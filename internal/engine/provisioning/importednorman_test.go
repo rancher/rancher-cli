@@ -13,6 +13,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
+	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
 	"github.com/stretchr/testify/assert"
@@ -831,6 +832,49 @@ func TestNormanStrategyResult(t *testing.T) {
 			}
 			data := dataOf(t, res)
 			assert.Equal(t, tc.version, (&unstructured.Unstructured{Object: data}).GetResourceVersion())
+		})
+	}
+}
+
+// TestNormanStrategyResultHidesWhatTheRowRedactionHides asserts that the
+// result of set-upgrade-strategy on the Norman path is scrubbed with the
+// redaction of its kind row, after a request and when nothing was sent. The
+// management Cluster row hides no field, so the test gives the path the
+// management node row, which hides spec.customConfig.sshKey.
+func TestNormanStrategyResultHidesWhatTheRowRedactionHides(t *testing.T) {
+	t.Parallel()
+	yes := "true"
+	row, ok := kinds.ByKey("managementnode")
+	require.True(t, ok)
+	require.True(t, row.Redaction().Covers([]string{"spec", "customConfig", "sshKey"}))
+	concurrency := engine.PointerFor([]string{"spec", "rke2Config", "rke2upgradeStrategy", "workerConcurrency"})
+	for _, tc := range []struct {
+		name string
+		diff []safety.DiffEntry
+		puts int
+	}{
+		{"after a request", []safety.DiffEntry{{Path: concurrency, From: int64(1), To: int64(3)}}, 1},
+		{"when nothing was sent", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newNormanFixture(t)
+			m := f.importedNorman("rke2", &yes, normanStrategy())
+			planted := setField(t, m, "hidden-key", "spec", "customConfig", "sshKey")
+			f.steve.set(planted)
+			n := &normanCluster{
+				client: f.norman, roots: f.roots, row: row,
+				id: normanClusterID, name: "edge", distro: "rke2",
+				resourceVersion: planted.GetResourceVersion(), diff: tc.diff,
+			}
+			res, err := n.strategyExec()(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.puts, f.norman.puts())
+			data := dataOf(t, res)
+			_, found, _ := unstructured.NestedFieldNoCopy(data, "spec", "customConfig", "sshKey")
+			assert.False(t, found, "the result has no field that the row's redaction hides")
+			name, _, _ := unstructured.NestedString(data, "spec", "displayName")
+			assert.NotEmpty(t, name, "the result is the cluster")
 		})
 	}
 }
