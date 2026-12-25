@@ -29,8 +29,6 @@ var (
 	fleetKind   = mustKind("fleetcluster")
 	nodeKind    = mustKind("node")
 	eventKind   = mustKind("event")
-	settingKind = mustKind("setting")
-	featureKind = mustKind("feature")
 )
 
 func mustKind(name string) kinds.Kind {

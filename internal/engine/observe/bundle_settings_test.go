@@ -221,7 +221,7 @@ func TestCollectSettingsReturnsTheReadsTheFileAndTheError(t *testing.T) {
 		for _, name := range settingsAllowlist {
 			local.withObject(settingKind.GVR, "", name, settingObject(name, "v"))
 		}
-		values, data, err := collectSettings(t.Context(), local)
+		values, data, err := collectSettings(t.Context(), local, nil)
 		require.NoError(t, err)
 		assert.Len(t, values, len(settingsAllowlist))
 		assert.NotNil(t, data)
@@ -229,7 +229,7 @@ func TestCollectSettingsReturnsTheReadsTheFileAndTheError(t *testing.T) {
 
 	t.Run("every setting not found", func(t *testing.T) {
 		t.Parallel()
-		values, data, err := collectSettings(t.Context(), newFakeClient())
+		values, data, err := collectSettings(t.Context(), newFakeClient(), nil)
 		require.NoError(t, err)
 		assert.Empty(t, values)
 		require.NotNil(t, data)
@@ -245,7 +245,7 @@ func TestCollectSettingsReturnsTheReadsTheFileAndTheError(t *testing.T) {
 			withGetErr(settingKind.GVR, "", settingsAllowlist[1], boom).
 			withGetErr(settingKind.GVR, "", settingsAllowlist[2], statusFailure(404)).
 			withGetErr(settingKind.GVR, "", settingsAllowlist[3], other)
-		values, data, err := collectSettings(t.Context(), local)
+		values, data, err := collectSettings(t.Context(), local, nil)
 		assert.Equal(t, map[string]string{settingsAllowlist[0]: "v"}, values)
 		assert.NotNil(t, data)
 		require.EqualError(t, err, settingsNotRead([]string{settingsAllowlist[1], settingsAllowlist[3]})+"; first failure: boom")
@@ -259,7 +259,7 @@ func TestCollectSettingsReturnsTheReadsTheFileAndTheError(t *testing.T) {
 		for _, name := range settingsAllowlist {
 			local.withGetErr(settingKind.GVR, "", name, boom)
 		}
-		values, data, err := collectSettings(t.Context(), local)
+		values, data, err := collectSettings(t.Context(), local, nil)
 		assert.Empty(t, values)
 		assert.Nil(t, data)
 		require.EqualError(t, err, settingsNotRead(settingsAllowlist)+"; first failure: boom")

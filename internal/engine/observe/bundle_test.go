@@ -262,7 +262,7 @@ func TestCollectFeaturesSerializesFalseValues(t *testing.T) {
 		}},
 	}})
 
-	data, err := collectFeatures(t.Context(), local)
+	data, err := collectFeatures(t.Context(), local, nil)
 	require.NoError(t, err)
 
 	// A dropped key here would be indistinguishable from "collector never

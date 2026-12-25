@@ -1177,6 +1177,8 @@ func TestSteveNotFoundHintNamesTheListOfTheKind(t *testing.T) {
 		"provisioningcluster": clierr.Rancher + " get provisioning-clusters --namespace 'ns'",
 		"etcdsnapshot":        clierr.Rancher + " get etcd-snapshots --namespace 'ns'",
 		"managementnode":      clierr.Rancher + " get management-nodes --cluster 'ns'",
+		"setting":             clierr.Rancher + " get settings",
+		"feature":             clierr.Rancher + " get features",
 		"namespace":           clierr.Rancher + " get namespaces --cluster 'c-x'",
 	} {
 		err := getCmd{k: mustKind(t, key)}.steveNotFound("c-x", "ns", "x", nil)

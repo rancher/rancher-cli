@@ -1134,17 +1134,30 @@ proxy to the local cluster refuses them to a caller who cannot get the local
 cluster. Name completion of a provisioning cluster, an etcd snapshot or a
 management node lists the objects through the Steve API.
 
-These commands read Rancher settings through the local cluster's Kubernetes API
-and, when that responds with 403, through the Steve API as the caller:
-`create virtual-cluster`, `get kubernetes-versions`, `create cluster`,
-`cluster upgrade`, `cluster set-upgrade-strategy`, `create resource` of a
-day-2 object of an imported cluster, and `create cloud-credential` and
-`patch cloud-credential` (the setting `kev2-operators`). Rancher's RBAC lets the
-User global role get settings. Rancher's proxy to the local cluster refuses them
-to a caller who cannot get the local cluster. When the Steve API also responds
-with 403 or 404, the command acts on the error of the Kubernetes API. Any other
-failure of the Steve API is the error that the command acts on. `get setting`
-and `support-bundle` read settings through the Kubernetes API only.
+Rancher settings are read through the local cluster's Kubernetes API and, when
+that responds with 403, through the Steve API as the caller. These commands read
+them this way:
+
+- `get setting` and `get settings`
+- `support-bundle`
+- `create virtual-cluster` and `get kubernetes-versions`
+- `create cluster`
+- `cluster upgrade` and `cluster set-upgrade-strategy`
+- `create resource` of a day-2 object of an imported cluster
+- `create cloud-credential` and `patch cloud-credential` (the setting
+  `kev2-operators`)
+
+Rancher's RBAC lets the User global role get and list settings. Rancher's proxy
+to the local cluster refuses settings to a caller who cannot get the local
+cluster. When the Steve API also responds with 403 or 404, the command acts on
+the error of the Kubernetes API. Any other failure of the Steve API is the error
+that the command acts on.
+
+`get feature`, `get features` and `support-bundle` read Rancher features the
+same way. Rancher's RBAC lets the User global role get and list features.
+Rancher's proxy to the local cluster refuses them to a caller who cannot get the
+local cluster. The Steve API lists only the features that the caller may get.
+Other commands that read a feature use the Kubernetes API only.
 
 For a driver other than s3 and alibaba, `create cloud-credential` and `patch
 cloud-credential` list the node drivers through the local cluster's Kubernetes
@@ -4807,10 +4820,13 @@ A failed settings read still counts in `errors`, though the settings file is
 not counted by that rule. A setting the server refuses or fails to answer
 (anything but not found) makes the `rancher/settings.json` item an `error:`
 status that names the settings not read and the first failure; a setting the
-Rancher version does not have (not found) stays silent. The file holds the
-settings that were read and is left out when every read failed. `errors: 0`
-therefore also means every settings read got an answer (not found counts as
-one).
+Rancher version does not have (not found) stays silent. When the local
+cluster's Kubernetes API responds with 403, the settings and the features are
+read through the Steve API as the caller. When the Steve API does the read, a
+missing setting is a failed item. The Steve API responds with 404 for a missing
+setting and for a refused one. The file holds the settings that were read and is
+left out when every read failed. `errors: 0` therefore also means every settings
+read got an answer (not found counts as one).
 A run ended by an interrupt closes the archive, keeps it and ends with
 `INTERRUPTED` (exit code 130), the message naming its path. The default
 name is `rancher-support-<unix seconds>.tar.gz`: a rerun in the same second

@@ -42,12 +42,12 @@ func steveRefused(err error) bool {
 // cluster is the id of the cluster the Kubernetes API list was sent to; only
 // the namespaces of that cluster are read. ns is the namespace of the list:
 // the id of the cluster for projects and management nodes ("" for the
-// projects or management nodes of every cluster), and the namespace of the
-// objects for provisioning clusters and etcd snapshots. sel, nil for none, is
-// applied here because Steve ignores a label selector, except for namespaces,
-// whose items with a few fields only have labels the selector cannot judge:
-// steveListAnswer applies it. In every other case, and when Steve
-// responds with 403 or 404, the result is k8sErr.
+// projects or management nodes of every cluster), "" for settings and
+// features, and the namespace of the objects for provisioning clusters and
+// etcd snapshots. sel, nil for none, is applied here because Steve ignores a
+// label selector, except for namespaces, whose items with a few fields only
+// have labels the selector cannot judge: steveListAnswer applies it. In every
+// other case, and when Steve responds with 403 or 404, the result is k8sErr.
 func (c getCmd) steveList(ctx context.Context, cluster, ns string, sel labels.Selector, k8sErr error) ([]unstructured.Unstructured, error) {
 	if !c.k.SteveReadOnForbidden {
 		return nil, k8sErr
@@ -63,7 +63,7 @@ func (c getCmd) steveList(ctx context.Context, cluster, ns string, sel labels.Se
 		items, err = steve.ClusterObjects(ctx, get)
 	case "project":
 		items, err = steve.ProjectObjects(ctx, get, ns)
-	case "provisioningcluster", "etcdsnapshot", "managementnode":
+	case "provisioningcluster", "etcdsnapshot", "managementnode", "setting", "feature":
 		items, err = steve.TypeObjects(ctx, get, c.k.SteveType(), ns)
 	case "namespace":
 		items, err = steve.NamespaceObjects(ctx, get, cluster)
@@ -97,10 +97,11 @@ func (c getCmd) steveList(ctx context.Context, cluster, ns string, sel labels.Se
 // Steve, as the caller, under the same conditions as steveList. cluster is the
 // id of the cluster the Kubernetes API request was sent to. ns is the
 // namespace of the object: the id of its cluster for a project or a
-// management node, "" for a cluster or a namespace, and the namespace of the
-// object for a provisioning cluster or an etcd snapshot. When Steve responds
-// with 403 or 404 the result is k8sErr, except while waiting: a Steve 404
-// there is NOT_FOUND, the object is gone, and the wait ends.
+// management node, "" for a cluster, a namespace, a setting or a feature, and
+// the namespace of the object for a provisioning cluster or an etcd snapshot.
+// When Steve responds with 403 or 404 the result is k8sErr, except while
+// waiting: a Steve 404 there is NOT_FOUND, the object is gone, and the wait
+// ends.
 func (c getCmd) steveGet(ctx context.Context, cluster, ns, name string, waiting bool, k8sErr error) (*unstructured.Unstructured, error) {
 	if !c.k.SteveReadOnForbidden {
 		return nil, k8sErr
@@ -116,7 +117,7 @@ func (c getCmd) steveGet(ctx context.Context, cluster, ns, name string, waiting 
 		obj, err = steve.GetClusterObject(ctx, get, name)
 	case "project":
 		obj, err = steve.GetProject(ctx, get, ns, name)
-	case "provisioningcluster", "etcdsnapshot", "managementnode":
+	case "provisioningcluster", "etcdsnapshot", "managementnode", "setting", "feature":
 		obj, err = steve.GetTypeObject(ctx, get, c.k.SteveType(), ns, name)
 	case "namespace":
 		obj, err = steve.GetNamespaceObject(ctx, get, cluster, name)
@@ -201,6 +202,10 @@ func (c getCmd) steveNotFound(cluster, ns, name string, cause error) error {
 		hint = clierr.NewCommand("get etcd-snapshots").FlagValue("--namespace", ns)
 	case "managementnode":
 		hint = clierr.NewCommand("get management-nodes").FlagValue("--cluster", ns)
+	case "setting":
+		hint = clierr.NewCommand("get settings")
+	case "feature":
+		hint = clierr.NewCommand("get features")
 	case "namespace":
 		hint = clierr.NewCommand("get namespaces").FlagValue("--cluster", cluster)
 	}
@@ -487,6 +492,59 @@ func ListNodeDrivers(ctx context.Context, local engine.ClusterClient, roots engi
 		return nil, nil, err
 	}
 	return list, k8sErr, nil
+}
+
+// ListFeatures lists the Rancher features through the Kubernetes API with the
+// client local and, after a 403, through the Steve API as the caller, in the
+// shape that the Kubernetes API returns them and in the order of their names.
+// Rancher's RBAC lets every standard user get and list features, but Rancher's
+// proxy to the local cluster refuses them to a caller who cannot get the local
+// cluster. It reads Steve only when the Kubernetes error has HTTP status 403
+// and roots is not nil; the body of that error can be a Kubernetes Status or
+// not, because the proxy's refusal can have none. A Steve 403 or 404 returns the
+// Kubernetes error; any other error is that of steve.TypeObjects.
+func ListFeatures(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory) (*unstructured.UnstructuredList, error) {
+	k, err := featureRow()
+	if err != nil {
+		return nil, err
+	}
+	list, err := local.List(ctx, k.GVR, "", "")
+	if err == nil {
+		return list, nil
+	}
+	return FeaturesAfterForbidden(ctx, roots, err)
+}
+
+// FeaturesAfterForbidden lists the Rancher features through the Steve API, as
+// the caller, after the Kubernetes List of them failed with k8sErr, as
+// ListFeatures describes.
+func FeaturesAfterForbidden(ctx context.Context, roots engine.RootClientFactory, k8sErr error) (*unstructured.UnstructuredList, error) {
+	k, err := featureRow()
+	if err != nil {
+		return nil, err
+	}
+	if roots == nil {
+		return nil, k8sErr
+	}
+	items, err := steveListAfterForbidden(k, roots, k8sErr, func(get steve.Getter) ([]unstructured.Unstructured, error) {
+		return steve.TypeObjects(ctx, get, k.SteveType(), "")
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(items, func(a, b unstructured.Unstructured) int {
+		return strings.Compare(a.GetName(), b.GetName())
+	})
+	return &unstructured.UnstructuredList{Items: items}, nil
+}
+
+// featureRow is the row of the Rancher feature.
+func featureRow() (kinds.Kind, error) {
+	k, ok := kinds.ByKey("feature")
+	if !ok {
+		return kinds.Kind{}, clierr.New(clierr.CodeGeneric, "internal error: the feature kind is missing; report this as a defect in rancher-cli")
+	}
+	return k, nil
 }
 
 // nodeDriverRow is the row of the Rancher node driver.

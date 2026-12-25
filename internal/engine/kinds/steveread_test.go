@@ -35,6 +35,8 @@ var clusterIndexedGroups = []string{
 // grantedByNameReadThroughKubernetes.
 var refusedByTheLocalProxy = map[string]string{
 	"managementnode": "Rancher's proxy to the local cluster refuses the kind to a caller who cannot get the local cluster, while Rancher's RBAC allows list and get",
+	"setting":        "Rancher's proxy to the local cluster refuses the kind to a caller who cannot get the local cluster, while Rancher's RBAC lets every standard user list and get it",
+	"feature":        "Rancher's proxy to the local cluster refuses the kind to a caller who cannot get the local cluster, while Rancher's RBAC lets every standard user list and get it",
 }
 
 // grantedByNameReadThroughKubernetes lists every granted row that does not set
@@ -106,7 +108,7 @@ func TestSteveReadRowsAreTheRowsRancherGrantsByName(t *testing.T) {
 		}
 	}
 	slices.Sort(readThroughSteve)
-	require.Equal(t, []string{"etcdsnapshot", "managementcluster", "managementnode", "namespace", "project", "provisioningcluster"}, readThroughSteve)
+	require.Equal(t, []string{"etcdsnapshot", "feature", "managementcluster", "managementnode", "namespace", "project", "provisioningcluster", "setting"}, readThroughSteve)
 }
 
 // TestSteveTypeSpellsTheTypeAsSteveDoesInAPath asserts the type of a row with

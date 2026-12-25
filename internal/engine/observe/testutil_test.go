@@ -20,6 +20,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
+// settingKind and featureKind are the rows whose objects the support-bundle
+// tests serve.
+var (
+	settingKind = mustKind("setting")
+	featureKind = mustKind("feature")
+)
+
 // input is the runtime.Input fake for this package's tests.
 type input struct {
 	args []string

@@ -22,9 +22,8 @@ const settingReaderFile = "internal/engine/resources/steveread.go"
 // the reader, that have a string literal for the Rancher setting resource,
 // each with the reason it may read or name settings on its own.
 var settingsReadFiles = map[string]string{
-	"internal/engine/kinds/kinds.go":                           "the setting row; get and patch of the setting kind read settings through the Kubernetes API only",
+	"internal/engine/kinds/kinds.go":                           "the setting row; get of the setting kind reads settings through the Kubernetes API and, after a 403, through the Steve API as the caller; patch reads the Kubernetes API only",
 	"internal/engine/catalog/clustervalues.go":                 "readSetting reads server-url and system-default-registry through the Steve API only, for app install, app upgrade, extension install and extension upgrade",
-	"internal/engine/observe/targets.go":                       "settingKind, which support-bundle reads through the Kubernetes API only",
 	"internal/engine/provisioning/complete/cloudcredential.go": "the completion of create cloud-credential reads kev2-operators through the Kubernetes API only",
 	"internal/engine/provisioning/complete/upgrade.go":         "the completion of cluster upgrade reads imported-cluster-version-management through the Kubernetes API only",
 }
@@ -33,7 +32,6 @@ var settingsReadFiles = map[string]string{
 // in a string literal or in a call that has one as an argument, each with the
 // files that may use it.
 var settingNameFiles = map[string][]string{
-	"settingKind":     {"internal/engine/observe/targets.go", "internal/engine/observe/bundle.go"},
 	"settingType":     {"internal/engine/catalog/clustervalues.go"},
 	"settingResource": {"internal/engine/provisioning/complete/cloudcredential.go"},
 }
@@ -45,6 +43,7 @@ var settingGetCallers = []string{
 	"internal/engine/provisioning/upgrade.go",
 	"internal/engine/provisioning/importedday2.go",
 	"internal/engine/provisioning/cloudcredwrite.go",
+	"internal/engine/observe/bundle.go",
 }
 
 // settingFuncFiles are the package-level functions and methods of the files
@@ -57,7 +56,6 @@ var settingFuncFiles = map[string][]string{
 		"internal/engine/catalog/chartplan.go",
 		"internal/engine/catalog/extensionplan.go",
 	},
-	"internal/engine/observe:collectSettings":             {"internal/engine/observe/bundle.go"},
 	"internal/engine/provisioning/complete:alibabaActive": {"internal/engine/provisioning/complete/cloudcredential.go"},
 	"internal/engine/provisioning/complete:settingFor":    {"internal/engine/provisioning/complete/upgrade.go"},
 }

@@ -330,9 +330,9 @@ type Kind struct {
 	// project), and the Steve API lists what the caller has permission to
 	// get. A row may also set it when Rancher's proxy to the local cluster
 	// refuses the kind to a caller who cannot get the local cluster, while
-	// Rancher's RBAC allows list and get (the management nodes). Any other
-	// error is returned unchanged, and a refusal from Steve returns the
-	// Kubernetes API's error.
+	// Rancher's RBAC allows list and get (the management nodes, settings and
+	// features). Any other error is returned unchanged, and a refusal from
+	// Steve returns the Kubernetes API's error.
 	//
 	// A Management row reads the Steve API of the local cluster, and its name
 	// completion lists the objects through the Steve API for every caller. The
@@ -1024,6 +1024,10 @@ var table = []Kind{
 		NoDeleteReason: "a Rancher setting or feature flag is changed with patch, not deleted",
 		CreatedBy:      "Rancher creates each of its settings when it starts; to change one, use patch",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
+		// Rancher's proxy to the local cluster refuses the list and the get
+		// of settings to a caller who cannot get the local cluster, while
+		// Rancher's RBAC lets every standard user get and list them.
+		SteveReadOnForbidden: true,
 		Columns: []Column{
 			{Header: "CUSTOMIZED", Path: []string{"customized"}},
 			{Header: "SOURCE", Path: []string{"source"}},
@@ -1044,6 +1048,10 @@ var table = []Kind{
 		NoDeleteReason: "a Rancher setting or feature flag is changed with patch, not deleted",
 		CreatedBy:      "Rancher creates most of its feature flags when it starts; to change one, use patch",
 		Binding:        safety.Binding{Contract: safety.ContractInternal, Stability: safety.Beta},
+		// Rancher's proxy to the local cluster refuses the list and the get
+		// of features to a caller who cannot get the local cluster, while
+		// Rancher's RBAC lets every standard user get and list them.
+		SteveReadOnForbidden: true,
 		Columns: []Column{
 			// VALUE is the merged effective value: spec.value (*bool,
 			// omitempty - absent means "follow default") falling through to

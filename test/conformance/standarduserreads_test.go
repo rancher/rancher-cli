@@ -84,14 +84,13 @@ var standardUserKinds = map[string]userRoleKind{
 		names: []string{"internal/engine/provisioning/complete:nodeDriverResource"},
 	},
 	"feature": {
+		reader:  "ListFeatures",
+		callers: []string{"internal/engine/observe/bundle.go"},
 		files: map[string]string{
 			"internal/engine/provisioning/importedday2.go": "a refused read of the feature is a warning; the command goes on",
 			"internal/engine/kubeconfig/direct.go":         "a refused read of the feature is a note that the direct entry is left out",
 			"internal/engine/catalog/extensioncheck.go":    "a refused read of the feature ends the extension command with the Kubernetes error",
-			"internal/engine/observe/targets.go":           "support-bundle reads features through the Kubernetes API only; a refusal is an error item",
-			"internal/engine/observe/bundle.go":            "support-bundle reads features through the Kubernetes API only; a refusal is an error item",
 		},
-		names: []string{"internal/engine/observe:featureKind"},
 	},
 	"roletemplate": {
 		files: map[string]string{

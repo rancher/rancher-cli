@@ -12,6 +12,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -202,13 +203,13 @@ func (c *supportBundleCmd) Execute(ctx context.Context, in runtime.Input, _ runt
 		items = append(items, serverItem("cluster-discovery", "", discoveryErr))
 	}
 
-	settingsValues, settingsData, settingsErr := collectSettings(ctx, local)
+	settingsValues, settingsData, settingsErr := collectSettings(ctx, local, c.roots)
 	if settingsData != nil {
 		_ = bw.Add(ArchiveEntry{Path: staticEntryPath("rancher/settings.json"), Data: settingsData})
 	}
 	items = append(items, outsideItem("rancher/settings.json", settingsErr))
 
-	featuresData, ferr := collectFeatures(ctx, local)
+	featuresData, ferr := collectFeatures(ctx, local, c.roots)
 	items = append(items, serverItem("rancher/features.json", "", ferr))
 	if ferr == nil {
 		_ = bw.Add(ArchiveEntry{Path: staticEntryPath("rancher/features.json"), Data: featuresData})
@@ -430,19 +431,23 @@ func resolveBundleClusters(ctx context.Context, clients engine.ClusterClientFact
 	return out, nil, nil
 }
 
-// collectSettings fetches every allowlisted setting - never a full dump. A
-// setting the server answers not found is skipped silently (not every Rancher
-// version ships every allowlisted setting). Any other failure is returned in
-// the error, which names the settings not read and wraps the first failure;
-// the reads continue after it, so the settings that were read stay in values.
-// data is the settings file; it is nil when every read failed, because an
-// empty file would read as a server that reports none of these settings.
-func collectSettings(ctx context.Context, local engine.ClusterClient) (values map[string]string, data []byte, err error) {
+// collectSettings fetches every allowlisted setting - never a full dump. Each
+// is read through the Kubernetes API and, after a 403, through the Steve API
+// as the caller. A setting the server answers not found is skipped silently
+// (not every Rancher version ships every allowlisted setting); after a 403 the
+// Steve API responds with 404 for a missing setting and a refused one alike,
+// so a caller that the local cluster refuses gets a failure for a missing
+// setting. Any other failure is returned in the error, which names the settings not
+// read and wraps the first failure; the reads continue after it, so the
+// settings that were read stay in values. data is the settings file; it is nil
+// when every read failed, because an empty file would read as a server that
+// reports none of these settings.
+func collectSettings(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory) (values map[string]string, data []byte, err error) {
 	values = map[string]string{}
 	var failed []string
 	var first error
 	for _, name := range settingsAllowlist {
-		obj, getErr := local.Get(ctx, settingKind.GVR, "", name)
+		obj, getErr := resources.GetSetting(ctx, local, roots, name)
 		if getErr != nil {
 			if !clierr.IsNotFound(getErr) {
 				failed = append(failed, name)
@@ -481,8 +486,8 @@ type featureRow struct {
 	Description string `json:"description,omitempty"`
 }
 
-func collectFeatures(ctx context.Context, local engine.ClusterClient) ([]byte, error) {
-	list, err := local.List(ctx, featureKind.GVR, "", "")
+func collectFeatures(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory) ([]byte, error) {
+	list, err := resources.ListFeatures(ctx, local, roots)
 	if err != nil {
 		return nil, err
 	}
