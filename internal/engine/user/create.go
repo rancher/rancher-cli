@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
@@ -146,6 +147,10 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
+	nameWarnings, err := refuseUsernameInUse(ctx, client, k, username)
+	if err != nil {
+		return safety.Effect{}, nil, err
+	}
 	// PlanCreateObserved's own executor is discarded, same rationale as
 	// oidc-client-create: this command's executor runs the Secret step too,
 	// which the generic shape does not express. previewUser's dry-run
@@ -155,6 +160,8 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
+
+	eff.Warnings = append(eff.Warnings, nameWarnings...)
 
 	// The enforcing net: prove THIS server accepts the Secret create before
 	// anything commits - on a server without the workflow, the namespace
@@ -210,6 +217,31 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 		return c.execute(ctx, client, k, username, displayName, userObj, password, roles.ids)
 	}
 	return eff, exec, nil
+}
+
+// refuseUsernameInUse ends with CONFLICT when a User already has the username:
+// Rancher refuses it with a 400 that has no distinct status, so the command
+// reads the users first. A list that fails, such as one the caller may not
+// make, skips the check and returns a warning for the preview: the create goes
+// on and the server's answer stands. Cancellation always propagates.
+func refuseUsernameInUse(ctx context.Context, client engine.ClusterClient, k kinds.Kind, username string) ([]string, error) {
+	list, err := client.List(ctx, k.GVR, "", "")
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return []string{"the username was not checked against the existing users because they could not be listed; Rancher refuses a username in use"}, nil
+	}
+	for i := range list.Items {
+		if has, _, _ := unstructured.NestedString(list.Items[i].Object, "username"); has != username {
+			continue
+		}
+		id := list.Items[i].GetName()
+		return nil, clierr.New(clierr.CodeConflict,
+			fmt.Sprintf("a user with the username %s exists (id %s); choose another username", strconv.Quote(username), clierr.IDText(id))).
+			WithHintCommand(clierr.NewCommand("get user").Arg(id))
+	}
+	return nil, nil
 }
 
 // execute runs strictly in this order: User create -> Secret create ->

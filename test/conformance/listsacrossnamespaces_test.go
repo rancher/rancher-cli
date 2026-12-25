@@ -55,6 +55,7 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/resources/steveread.go:ListNodeDrivers":             reasonAcrossTheCluster,
 	"internal/engine/resources/steveread.go:NamespacesAfterForbidden":    "lists the namespaces of the cluster for usage --by project and access list --all-namespaces; after a 403 it reads the namespaces the Steve API lists for the caller",
 	"internal/engine/steve/projects.go:ProjectNamespaceObjects":          "lists the namespaces through the Kubernetes API, narrowed by the project label, and reads the Steve API after the Kubernetes API refuses",
+	"internal/engine/user/create.go:refuseUsernameInUse":                 reasonAcrossTheCluster,
 	"internal/engine/user/globalroles.go:checkGlobalRole":                reasonAcrossTheCluster,
 	"internal/engine/user/globalroles.go:listRoleTemplateObjects":        reasonAcrossTheCluster,
 	"internal/engine/user/globalroles.go:resolveRoles":                   reasonAcrossTheCluster,

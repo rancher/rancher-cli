@@ -60,6 +60,12 @@ type fakeUserClient struct {
 	writes []string
 	// onRoleList, when set, runs at the start of every GlobalRole list.
 	onRoleList func()
+
+	// users are the Users the server holds, served by List.
+	users []*unstructured.Unstructured
+	// userListErr, when set, fails every User list.
+	userListErr   error
+	userListCalls int
 }
 
 // sentBinding is one GlobalRoleBinding the fake received.
@@ -169,6 +175,17 @@ func (f *fakeUserClient) List(_ context.Context, gvr schema.GroupVersionResource
 		list := &unstructured.UnstructuredList{}
 		for _, r := range f.roleTemplates {
 			list.Items = append(list.Items, *r.DeepCopy())
+		}
+		return list, nil
+	}
+	if gvr.Resource == "users" {
+		f.userListCalls++
+		if f.userListErr != nil {
+			return nil, f.userListErr
+		}
+		list := &unstructured.UnstructuredList{}
+		for _, u := range f.users {
+			list.Items = append(list.Items, *u.DeepCopy())
 		}
 		return list, nil
 	}

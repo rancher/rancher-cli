@@ -45,7 +45,6 @@ var createsWithoutAnExistingName = map[string]allowlistRow{
 	"create token":                   {endingSuccess, 0, "Rancher generates the name of the Token: no Token of that name can exist before the create."},
 	"create kubeconfig":              {endingSuccess, 0, "Rancher generates the name of the Kubeconfig: no Kubeconfig of that name can exist before the create."},
 	"create password-change-request": {endingSuccess, 0, "the PasswordChangeRequest is created without a name: no object of that name can exist before the create."},
-	"create user":                    {endingSuccess, 0, "Rancher generates the name of the User: no User of that name can exist before the create. How the command ends for a `username` that is in use is not checked here."},
 }
 
 // createsThatContinueAnInterruptedRun are the create commands that write
@@ -89,6 +88,32 @@ var existingNameSetups = map[string]objectStateSetup{
 			}
 		})
 		return row, creates
+	},
+	// Rancher generates the name of the User: the command lists the users
+	// and finds one that has the username that the row creates.
+	"create user": func(row scrubRow) (scrubRow, func(scrubRun) int) {
+		row.setup = withSetup(row.setup, func(f *scrubFake, _ *plantSet) {
+			f.list = func(gvr schema.GroupVersionResource) []unstructured.Unstructured {
+				if gvr.Resource != "users" {
+					return nil
+				}
+				u := f.base(gvr, "", "u-abc")
+				u.Object["username"] = "alice"
+				return []unstructured.Unstructured{*u}
+			}
+		})
+		return row, func(run scrubRun) int {
+			f := run.fake
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			n := 0
+			for _, w := range f.writes {
+				if w.verb == "create" && f.isKind(w.gvr) {
+					n++
+				}
+			}
+			return n
+		}
 	},
 	// The release is already deployed on the Rancher test server.
 	"app install": func(row scrubRow) (scrubRow, func(scrubRun) int) {

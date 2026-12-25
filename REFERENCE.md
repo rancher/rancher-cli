@@ -4378,6 +4378,15 @@ tokens gets the server's response: for `get tokens`, an empty list, because
 Rancher lists only the caller's own tokens there; for `get management-tokens`,
 the tokens Kubernetes access control lets the caller list, or a refusal.
 
+`create user` lists the users before it creates one. When a user already has the
+username, the command ends with `CONFLICT` (exit 5, not retryable) at the preview,
+before any create. The message gives the id of that user and the hint is
+`get user <id>`. Rancher refuses such a create too, with a 400. The CLI cannot
+tell that 400 from Rancher's other 400 refusals. A caller who cannot list users,
+or whose list fails, gets no check and a warning in the preview that says so.
+The create goes on, and Rancher answers a username in use with `VALIDATION`
+(exit 2).
+
 ## Access management
 
 `grant` and `revoke` manage

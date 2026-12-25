@@ -27,8 +27,12 @@
   role cannot create a token and cannot log in, so pass `--global-role <id>`
   (repeatable, replaces the defaults) when the defaults are not the roles you
   want; the preview warns when none of the typed roles allows creating
-  tokens. If a binding fails after the user was created, the error names each
-  role not bound with the `rancher grant ... --global --role <id> --dry-run`
+  tokens. A username that a user already has ends with `CONFLICT` (exit `5`) at
+  the preview, and the message gives that user's id. A caller who cannot list
+  users gets no check and a warning in the preview. Rancher then refuses the
+  username with `VALIDATION` (exit `2`). If a binding fails after the user was
+  created, the error names each role not bound with the
+  `rancher grant ... --global --role <id> --dry-run`
   command that grants it. `rancher create password-change-request <user id>
   --password-stdin` changes an existing local user's password the same way
   (completes synchronously - no wait needed). Both require a server that
