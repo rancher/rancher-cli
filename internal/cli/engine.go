@@ -93,6 +93,12 @@ type clientFactory struct {
 	cloudCredential     engine.CloudCredentialClient
 	cloudCredentialErr  error
 
+	// normanClusterOnce builds the Norman cluster client at most once per
+	// invocation, with its own http.Client for its own timeout.
+	normanClusterOnce sync.Once
+	normanCluster     engine.NormanClusterClient
+	normanClusterErr  error
+
 	// selection is the profile the run named with --profile or
 	// RANCHER_CLI_PROFILE; zero for none.
 	selection config.Selection
@@ -617,10 +623,13 @@ type runDeps struct {
 	actions     engine.ActionClientFactory
 	nodeActions engine.NodeActionClientFactory
 	cloudCreds  engine.CloudCredentialClientFactory
-	serverBase  engine.ServerBaseURLProvider
-	src         engine.FileSource
-	dir         string
-	store       config.CredStore
+	// normanClusters hands out the client of the imported cluster updates
+	// through Rancher's Norman API.
+	normanClusters engine.NormanClusterClientFactory
+	serverBase     engine.ServerBaseURLProvider
+	src            engine.FileSource
+	dir            string
+	store          config.CredStore
 	// anchor pairs the binding stamp read before this invocation's config
 	// load with that load's Config, for the commands that read the
 	// exec-credential cache.
@@ -758,7 +767,7 @@ func adaptEntry(reg *runtime.Registry, version string, bare bool, make func(runD
 			io.Capability = newCapabilityChecker(f)
 			io.Projects = projectResolver{f}
 			view := experimentView()
-			cmd = make(runDeps{clients: f, roots: f, actions: f, nodeActions: f, cloudCreds: f, serverBase: f, src: newFileSource(io.In), dir: dir, store: store, anchor: anchor, version: version, sessionNamer: f, experiments: view, upload: commandUpload(c, dir, version, view), selection: run.sel, cfg: cfg, resolved: object.resolvedFunc()})
+			cmd = make(runDeps{clients: f, roots: f, actions: f, nodeActions: f, cloudCreds: f, normanClusters: f, serverBase: f, src: newFileSource(io.In), dir: dir, store: store, anchor: anchor, version: version, sessionNamer: f, experiments: view, upload: commandUpload(c, dir, version, view), selection: run.sel, cfg: cfg, resolved: object.resolvedFunc()})
 		}
 		addExperimentNotices(&io, d.Name)
 		status, ce := runtime.Run(ctx, cmd, in, io, b)

@@ -313,10 +313,12 @@ type Error struct {
 	// it applied the change. Such an error is never retryable: running the
 	// command again can apply the change a second time, and WithRetryable
 	// leaves Retryable false.
-	OutcomeUnknown bool     `json:"outcomeUnknown,omitempty"`
-	class          Class    // not serialized; the exec plugin's class of the refusal
-	cause          error    // not serialized; enables errors.Is/As chaining
-	warnings       []string // not serialized directly; rides the envelope's top-level "warnings", never data.error
+	OutcomeUnknown bool  `json:"outcomeUnknown,omitempty"`
+	class          Class // not serialized; the exec plugin's class of the refusal
+	// localProxyRefused is not serialized; LocalProxyRefused reads it.
+	localProxyRefused bool
+	cause             error    // not serialized; enables errors.Is/As chaining
+	warnings          []string // not serialized directly; rides the envelope's top-level "warnings", never data.error
 }
 
 func New(code, message string) *Error { return &Error{Code: code, Message: message} }

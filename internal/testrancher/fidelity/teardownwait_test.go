@@ -525,6 +525,8 @@ var teardownAllowlist = map[stepKey]string{
 	{"access-downstream/owner-management-gate", "cluster owner user"}:                                         "owneruid is stored by the cluster owner setup step; the step deletes that user",
 	{"access-downstream/owner-steve", "cluster owner login token"}:                                            "clusterownerlogin is stored by the cluster owner setup step; the step deletes that login token",
 	{"access-downstream/owner-steve", "cluster owner user"}:                                                   "owneruid is stored by the cluster owner setup step; the step deletes that user",
+	{"access-downstream/owner-cluster-update-dry-run", "cluster owner login token"}:                           "clusterownerlogin is stored by the cluster owner setup step; the step deletes that login token",
+	{"access-downstream/owner-cluster-update-dry-run", "cluster owner user"}:                                  "owneruid is stored by the cluster owner setup step; the step deletes that user",
 	{"access/standard-cloud-credential-by-name", "standard user's cloud credential"}:                          "ccid is stored by the setup step that creates the cloud credential; the step deletes that credential",
 	{"owner-downstream/cluster-login-and-review", "owner user"}:                                               "owneruid is stored by the owner user setup step; the step deletes that user",
 	{"owner/login-body-names-no-owner", "owner user"}:                                                         "owneruid is stored by the owner user setup step; the step deletes that user",

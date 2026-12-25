@@ -37,6 +37,7 @@ var probesWithoutTeardownRequests = map[string]string{
 	"access-downstream/member-cluster-token":               "the token name is captured by the setup step and not seeded",
 	"access-downstream/owner-steve":                        "the owner's login token and user id are captured by the setup step and not seeded",
 	"access-downstream/owner-management-gate":              "the owner's login token and user id are captured by the setup step and not seeded",
+	"access-downstream/owner-cluster-update-dry-run":       "the owner's login token and user id are captured by the setup step and not seeded",
 	"serverfacts/install-uuid-no-global-role":              "the login token and user id are captured by the setup step and not seeded",
 	"authproviders/external-providers-enabled":             "a restore sends nothing for an auth config its enable step never wrote; TestAuthProvidersProbeRestoresWhenTheCallerContextIsCancelled covers the sends",
 	"delete/configmap-dry-run-and-uid-mismatch":            "the namespace name is chosen by the setup step and not seeded",

@@ -76,7 +76,8 @@
     ],
     "writeVia": [
       "kubernetesAPI",
-      "rancherAction"
+      "rancherAction",
+      "normanAPI"
     ]
   },
   "generatedCommandCount": 192,

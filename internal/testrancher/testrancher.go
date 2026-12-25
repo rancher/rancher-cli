@@ -539,6 +539,7 @@ type Facade struct {
 	dropped           bool
 
 	cloudCredentialRequests []NormanCloudCredentialRecord
+	normanClusterRequests   []NormanClusterRecord
 }
 
 // LoginRecord is what a login request named: its provider type, and the
@@ -812,6 +813,8 @@ func (f *Facade) dispatch(w http.ResponseWriter, r *http.Request) {
 		f.handleNormanTokensPOST(w, r)
 	case isNormanCloudCredentialRoute(r.URL.Path):
 		f.handleNormanCloudCredentials(w, r)
+	case isNormanClusterRoute(r.URL.Path):
+		f.handleNormanClusters(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == authProvidersPath:
 		f.handleAuthProviders(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == loginPath:

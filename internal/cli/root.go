@@ -130,12 +130,14 @@ func buildEntries() []entry {
 		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewClearAutoscaling(d.clients) }},
 		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewPauseAutoscaling(d.clients) }},
 		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewResumeAutoscaling(d.clients) }},
-		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewUpgrade(d.clients, d.roots) }},
+		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewUpgrade(d.clients, d.roots, d.normanClusters) }},
 		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewSaveEtcdSnapshot(d.clients, d.roots) }},
 		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewRestoreEtcdSnapshot(d.clients, d.roots) }},
 		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewRotateCertificates(d.clients, d.roots) }},
 		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewRotateEncryptionKeys(d.clients, d.roots) }},
-		{group: "cluster", make: func(d runDeps) runtime.Command { return provisioning.NewUpgradeStrategy(d.clients, d.roots) }},
+		{group: "cluster", make: func(d runDeps) runtime.Command {
+			return provisioning.NewUpgradeStrategy(d.clients, d.roots, d.normanClusters)
+		}},
 		{group: "node", make: func(d runDeps) runtime.Command { return nodes.NewDrain(d.clients, d.roots, d.nodeActions) }},
 		{group: "node", make: func(d runDeps) runtime.Command { return nodes.NewStopDrain(d.clients, d.roots, d.nodeActions) }},
 		{group: "inspect", make: func(d runDeps) runtime.Command { return inspect.NewInspectCluster(d.clients, d.roots) }},

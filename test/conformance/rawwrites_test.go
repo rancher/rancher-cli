@@ -52,6 +52,7 @@ var rawRequestBuilders = []rawRequestBuilder{
 	{dir: "internal/client/kube", importPath: "github.com/rancher/rancher-cli/internal/client/kube", name: "NewWriteRequest", decl: "NewWriteRequest", method: 1, ctx: 0},
 	{dir: "internal/cli", name: "newNodeActionRequest", decl: "nodeActionClient.newNodeActionRequest", method: 1, ctx: 0},
 	{dir: "internal/cli", name: "newCloudCredentialRequest", decl: "newCloudCredentialRequest", method: 1, ctx: 0},
+	{dir: "internal/cli", name: "newNormanClusterRequest", decl: "normanClusterClient.newNormanClusterRequest", method: 1, ctx: 0},
 	{dir: "cmd/rancher-credential-vault", name: "do", decl: "vaultHandler.do", method: 0, ctx: -1},
 }
 
@@ -63,7 +64,7 @@ var rawRequestBuilders = []rawRequestBuilder{
 var rawWriteExceptions = []struct {
 	file, function, reason string
 }{
-	{"internal/client/provider/review.go", "dynamicClient.PostReview", "posts a SubjectAccessReview, SelfSubjectAccessReview or SelfSubjectRulesReview for the access and inspect commands, the plans of app install, upgrade and uninstall, node drain and node stop-drain through Rancher's node action, delete project and create cloud-credential: the server stores no object for a review, and a lost response changed nothing"},
+	{"internal/client/provider/review.go", "dynamicClient.PostReview", "posts a SubjectAccessReview, SelfSubjectAccessReview or SelfSubjectRulesReview for the access and inspect commands, the plans of app install, upgrade and uninstall, node drain and node stop-drain through Rancher's node action, cluster upgrade and cluster set-upgrade-strategy of an imported cluster through Norman, delete project and create cloud-credential: the server stores no object for a review, and a lost response changed nothing"},
 	{"internal/token/directwait.go", "probeReview", "posts a SelfSubjectReview for auth get-token, while it waits for a new token to work on the cluster and when it checks a cached token: the server stores no object for it, and a lost response changed nothing"},
 	{"internal/token/owner.go", "requestOwner", "posts a SelfSubjectReview for auth get-token to read whose token a new sign-in made: the server stores no object for it, and a lost response changed nothing"},
 	{"internal/token/token.go", "samlAuth", "deletes the auth token a SAML sign-in of auth login or auth get-token polls on Rancher's /v1-public/authtokens, after the CLI read it: a failed or lost delete is a notice, the sign-in goes on, and the auth token is never read again"},

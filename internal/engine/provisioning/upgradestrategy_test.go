@@ -24,7 +24,7 @@ import (
 )
 
 func (f *upgradeFixture) strategyCommand() runtime.MutatingCommand {
-	return NewUpgradeStrategy(f.factory, fakeRootFactory{rc: classifiedRoot{srv: f.srv}}).(runtime.MutatingCommand)
+	return NewUpgradeStrategy(f.factory, fakeRootFactory{rc: classifiedRoot{srv: f.srv}}, nil).(runtime.MutatingCommand)
 }
 
 func (f *upgradeFixture) planStrategy(t *testing.T, in mcInput) (safety.Effect, runtime.ExecuteFunc, error) {

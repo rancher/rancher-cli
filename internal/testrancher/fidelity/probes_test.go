@@ -62,6 +62,7 @@ func TestExpectedProbeSet(t *testing.T) {
 		"login/user-base-user-creates-an-ext-token", "login/clusters-create-user-cannot-create-an-ext-token",
 		"owner-downstream/scoped-creates-and-reviews", "owner-downstream/cluster-login-and-review",
 		"access-downstream/owner-management-gate", "access-downstream/owner-steve",
+		"access-downstream/owner-cluster-update-dry-run",
 		"access-downstream/member-steve-by-id", "access-downstream/member-cluster-token",
 		"access-downstream/admin-steve-cluster-shape", "access-downstream/standard-steve-empty",
 		"access/standard-cloud-credential-by-name",
@@ -166,7 +167,9 @@ func TestEveryProbeHasItsRecordedGoldens(t *testing.T) {
 // downstreamProbesAwaitingRecord lists the downstream probes that have no
 // recorded golden, each with the reason. A row whose probe has a golden fails
 // the test.
-var downstreamProbesAwaitingRecord = map[string]string{}
+var downstreamProbesAwaitingRecord = map[string]string{
+	"access-downstream/owner-cluster-update-dry-run": "no golden yet: the probe needs a recording against a Rancher with an imported downstream",
+}
 
 // TestEveryDownstreamProbeHasItsRecordedGolden asserts that every downstream
 // probe has a recorded golden, except the probes of
@@ -338,11 +341,15 @@ func TestTokenProbesUseTheProductionPathConstant(t *testing.T) {
 // TestFixtureNamesCarryTheFidelityPrefix asserts every fixture a probe
 // creates (a body with object metadata) is named with the fidelity prefix.
 // A review body names the object it asks about under resourceAttributes,
-// creates nothing, and is out of scope.
+// creates nothing, and is out of scope. So is a request whose query has
+// dryRun=All: the server stores nothing for it.
 func TestFixtureNamesCarryTheFidelityPrefix(t *testing.T) {
 	t.Parallel()
 	for _, p := range All() {
 		for _, o := range p.Observations {
+			if slices.Equal(o.Request.Query["dryRun"], []string{"All"}) {
+				continue
+			}
 			// The extension probes add the Rancher extension repository under its own name
 			// and delete only that name, after a check that no such ClusterRepo exists.
 			if strings.Contains(o.Request.Body, `"metadata"`) && strings.Contains(o.Request.Body, `"name"`) &&

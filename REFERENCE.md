@@ -2945,7 +2945,19 @@ update, and the two together are refused.
 
 ### Access and completion
 
-The Cluster Owner role grants `update` on the cluster. Completion offers the
+The Cluster Owner role grants `update` on the cluster. Rancher's proxy to the
+local cluster refuses that update to a caller who cannot get the local cluster.
+For such a caller the command writes through Rancher's Norman API, the API that
+the Rancher UI uses. That preview comes from server reads (`previewSource:
+serverReads`, `writeVia: normanAPI`). Rancher checks the request only when it
+is sent. `--apply` reads the cluster again and stops with a retryable
+`CONFLICT` if it changed. The request has the display name and the changed
+fields. A rename made after that read is reverted. It has every annotation only
+when the command adds the version management annotation. A lost response gives
+`outcomeUnknown`: run `rancher get cluster <id>` before you run the command
+again.
+
+Completion offers the
 clusters the command accepts and, after the cluster, the versions it accepts
 except the version the cluster runs. It offers nothing to a Cluster Owner with
 no other role, who types the name. An imported cluster that is not on the first
@@ -2963,7 +2975,9 @@ upgrades at a time and whether it drains them first. It writes the strategy of
 a provisioned cluster (`spec.rkeConfig.upgradeStrategy` of its provisioning
 cluster) or of an imported cluster (`spec.rke2Config.rke2upgradeStrategy` or
 `spec.k3sConfig.k3supgradeStrategy` of its management cluster). It previews
-with a server-side dry-run. A provisioned cluster needs `--apply --yes`; an
+with a server-side dry-run. For a caller who cannot get the local cluster, an
+imported cluster is written through Norman, as for `cluster upgrade` (see
+"Access and completion"). A provisioned cluster needs `--apply --yes`; an
 imported cluster needs `--apply` only. The command does not wait for an
 upgrade: the strategy applies to the next upgrade, for a provisioned cluster
 also to machine rollouts, and to an upgrade that is running.
@@ -3426,7 +3440,9 @@ Effect says so: `previewSource` is `serverReads` (every other mutation says
 `serverDryRun`, except `extension install`, `extension upgrade` and
 `extension uninstall`, and `node drain` and `node stop-drain` for a caller
 without access to Rancher's local cluster, and except the cloud credential
-writes through Norman), `resourceVersion` is empty and `conflictDetection` is false.
+writes through Norman, and `cluster upgrade` and `cluster set-upgrade-strategy`
+of an imported cluster for a caller that the local cluster's proxy refuses),
+`resourceVersion` is empty and `conflictDetection` is false.
 Every preview warns that it comes from server reads and names who Helm runs as.
 For an install that is the ClusterRepo's `spec.serviceAccount` in its
 `spec.serviceAccountNamespace` (both set, the namespace holding no `:`). For an
@@ -4127,8 +4143,9 @@ through the local cluster's Kubernetes API. The response chooses the path, and
 A 403 on the dry-run or on the write of the Kubernetes API path stays `RBAC` and sends
 nothing through the node action: the path never changes after the first list.
 Any other error of the first list is that error. A command that does not choose
-between paths has no `writeVia`; the field appears in the Effect of these two
-commands only.
+between paths has no `writeVia`. The field appears in the Effect of these two
+commands, and of `cluster upgrade` and `cluster set-upgrade-strategy` for an
+imported cluster (`kubernetesAPI` or `normanAPI`).
 
 On the node action path the command lists the management nodes of the cluster through
 the Steve API (`GET /v1/management.cattle.io.nodes/<cluster id>`), asks the local

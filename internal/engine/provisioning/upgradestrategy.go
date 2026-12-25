@@ -95,15 +95,16 @@ func (f groupFlags) detail(field string) (any, bool) {
 }
 
 type upgradeStrategyCmd struct {
-	clients engine.ClusterClientFactory
-	roots   engine.RootClientFactory
+	clients        engine.ClusterClientFactory
+	roots          engine.RootClientFactory
+	normanClusters engine.NormanClusterClientFactory
 }
 
 // NewUpgradeStrategy builds `cluster set-upgrade-strategy <cluster>`
 // (mutating): sets the concurrency and drain options Rancher upgrades the
 // nodes of a provisioned or imported RKE2 or K3s cluster with.
-func NewUpgradeStrategy(clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
-	return &upgradeStrategyCmd{clients: clients, roots: roots}
+func NewUpgradeStrategy(clients engine.ClusterClientFactory, roots engine.RootClientFactory, normanClusters engine.NormanClusterClientFactory) runtime.Command {
+	return &upgradeStrategyCmd{clients: clients, roots: roots, normanClusters: normanClusters}
 }
 
 func (upgradeStrategyCmd) Describe() runtime.Descriptor {
@@ -133,7 +134,8 @@ func (upgradeStrategyCmd) Describe() runtime.Descriptor {
 			"as in the Rancher UI; the preview warns when the command turns drain on and the cluster has gracePeriod 0 or deleteEmptyDirData false. " +
 			"The command does not wait for an upgrade: the strategy applies to the next upgrade, for a provisioned cluster also to machine rollouts, " +
 			"and to an upgrade that is running. A provisioned cluster needs " +
-			"--yes with --apply; an imported cluster needs --apply only. The local cluster and hosted clusters are refused.",
+			"--yes with --apply; an imported cluster needs --apply only. The local cluster and hosted clusters are refused. " +
+			"A caller whose dry-run the local cluster's proxy refuses writes an imported cluster through Rancher's Norman API, with a preview from server reads.",
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{{Name: "cluster", Type: "string", Required: true, Desc: "provisioning cluster `name`"}},
 		Flags:       flags,
@@ -301,14 +303,31 @@ func (c *upgradeStrategyCmd) Plan(ctx context.Context, in runtime.Input) (safety
 	}
 
 	diff := engine.DiffObjects(before.Object, after.Object)
+	unchanged := len(diff) == 0
 	eff, exec, err := engine.PlanUpdate(ctx, client, gvr, objNS, after, row.Redaction(), engine.LocalCluster, row.Name, "Cluster", diff, row.Sensitive)
-	if err != nil {
+	switch {
+	case err != nil && facts.Provisioned:
 		return eff, exec, err
+	case err != nil:
+		var norman *normanCluster
+		eff, norman, err = planNorman(ctx, normanClusterInput{
+			local: client, clients: c.normanClusters, roots: c.roots, dryRunErr: err,
+			read: mgmt, name: name, distro: facts.Distro, row: row, diff: diff, destructive: row.Sensitive,
+		})
+		if err != nil {
+			return safety.Effect{}, nil, err
+		}
+		exec = norman.strategyExec()
+	default:
+		if !facts.Provisioned {
+			eff.WriteVia = safety.WriteViaKubernetesAPI
+		}
+		exec = strategyResult(exec, name)
 	}
 	eff.Reversible = reversible
 	eff.Warnings = append(eff.Warnings, warnings...)
-	eff.Warnings = append(eff.Warnings, strategyWarnings(before, after, facts, flags, name, mgmt, setting, len(diff) == 0)...)
-	return eff, strategyResult(exec, name), nil
+	eff.Warnings = append(eff.Warnings, strategyWarnings(before, after, facts, flags, name, mgmt, setting, unchanged)...)
+	return eff, exec, nil
 }
 
 // checkRestoreRunning refuses while Rancher runs an etcd snapshot restore that

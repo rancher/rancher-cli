@@ -20,7 +20,9 @@ import (
 // serverReadsRows are the rows of one command whose preview comes from
 // server reads while its other rows preview through a server-side dry-run:
 // node drain and node stop-drain for a caller without access to Rancher's
-// local cluster. Every other mutating command previews through a server-side
+// local cluster; cluster upgrade and cluster set-upgrade-strategy of an
+// imported cluster, for a caller whose dry-run the local cluster's proxy
+// refuses. Every other mutating command previews through a server-side
 // dry-run. A command or row added to either list is a reviewed exception to
 // the safety pipeline.
 var (
@@ -29,26 +31,33 @@ var (
 		"node drain (no wait, through Rancher's node action)",
 		"node drain (waited, through Rancher's node action)",
 		"node stop-drain (through Rancher's node action)",
+		"cluster upgrade (imported, through Rancher's Norman API)",
+		"cluster set-upgrade-strategy (imported, through Rancher's Norman API)",
 	}
 )
 
 // writeViaRows maps the rows that reach an Effect with a write path to the path
-// they take: only the two node commands set one.
+// that they take. The node commands set one, as do cluster upgrade and cluster
+// set-upgrade-strategy of an imported cluster.
 var writeViaRows = map[string]safety.WriteVia{
-	"node drain (no wait)": safety.WriteViaKubernetesAPI,
-	"node drain (waited)":  safety.WriteViaKubernetesAPI,
-	"node stop-drain":      safety.WriteViaKubernetesAPI,
-	serverReadsRows[0]:     safety.WriteViaRancherAction,
-	serverReadsRows[1]:     safety.WriteViaRancherAction,
-	serverReadsRows[2]:     safety.WriteViaRancherAction,
+	"node drain (no wait)":                    safety.WriteViaKubernetesAPI,
+	"node drain (waited)":                     safety.WriteViaKubernetesAPI,
+	"node stop-drain":                         safety.WriteViaKubernetesAPI,
+	serverReadsRows[0]:                        safety.WriteViaRancherAction,
+	serverReadsRows[1]:                        safety.WriteViaRancherAction,
+	serverReadsRows[2]:                        safety.WriteViaRancherAction,
+	"cluster upgrade (imported)":              safety.WriteViaKubernetesAPI,
+	"cluster set-upgrade-strategy (imported)": safety.WriteViaKubernetesAPI,
+	serverReadsRows[3]:                        safety.WriteViaNormanAPI,
+	serverReadsRows[4]:                        safety.WriteViaNormanAPI,
 }
 
 // TestEveryMutatingCommandNamesItsPreviewSource runs every result-scrub row
 // (one or more per mutating command) with --dry-run, decodes its Effect and
 // asserts its previewSource: serverReads for exactly the commands of
 // serverReadsCommands and the rows of serverReadsRows, serverDryRun for every
-// other, and its writeVia: set for the node rows to the path they take and
-// absent for every other row. An update or delete Effect that says
+// other, and its writeVia: set for the rows of writeViaRows to the path that they
+// take and absent for every other row. An update or delete Effect that says
 // conflictDetection true carries a resourceVersion, and one with a uid says
 // conflictDetection false; a create has no object to bind to and is not
 // checked. A row that ends in a
@@ -114,7 +123,7 @@ func TestEveryMutatingCommandNamesItsPreviewSource(t *testing.T) {
 				assert.Equal(t, string(want), data["previewSource"], "%s: the rendered Effect", row.name())
 				via, has := data["writeVia"]
 				if wantVia == "" {
-					assert.False(t, has, "%s: only the node rows carry a writeVia", row.name())
+					assert.False(t, has, "%s: only the rows of writeViaRows carry a writeVia", row.name())
 				} else {
 					assert.Equal(t, string(wantVia), via, "%s: the rendered Effect's write path", row.name())
 				}

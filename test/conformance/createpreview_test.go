@@ -69,6 +69,7 @@ var createEffectAllowlist = map[string]string{
 	"internal/engine/nodes/normanpath.go":                   "the drain and stop-drain path for a caller without access to Rancher's local cluster: the Effect is built from server reads (previewSource serverReads) and its diff lists desiredNodeUnschedulable and nodeDrainInput from the Steve read to what Rancher's action writes",
 	"internal/engine/k3k/virtualcreate.go":                  "create virtual-cluster previews five objects on two clusters: each object's diff comes from engine.PlanCreate through planObjectCreate and the Effect joins them with the kind of the object before each path; it is the one entry of joinedCreatePreviewFiles",
 	"internal/engine/provisioning/cloudcredwrite.go":        "the cloud credential write through Norman, previewed from server reads (previewSource serverReads): the Effect is built from the checked fields and its diff lists each field the request sends, with the value of a secret field hidden",
+	"internal/engine/provisioning/importednorman.go":        "the imported cluster update through Norman for a caller whose dry-run the local cluster's proxy refuses: the Effect is built from the Steve read (previewSource serverReads) and its diff is the diff of the Kubernetes path, redacted with the managementcluster row",
 }
 
 // joinedCreatePreviewFiles are the files that join the previews of several

@@ -103,6 +103,24 @@ func (l lostCloudCredentialClient) Delete(context.Context, string) error {
 	return l.lost.err(http.MethodDelete)
 }
 
+// lostNormanClusters is the Norman cluster client factory whose every update
+// returns the error of a lost response, and counts the updates.
+type lostNormanClusters struct {
+	lost  lostWrite
+	count *atomic.Int32
+}
+
+func (l lostNormanClusters) NormanClusters() (engine.NormanClusterClient, error) {
+	return lostNormanClusterClient(l), nil
+}
+
+type lostNormanClusterClient lostNormanClusters
+
+func (l lostNormanClusterClient) UpdateCluster(context.Context, string, engine.NormanClusterBody) error {
+	l.count.Add(1)
+	return l.lost.err(http.MethodPut)
+}
+
 // TestEveryWriteThroughARancherActionOrNormanSetsOutcomeUnknown asserts that a
 // lost response to a write through a Rancher action or Norman gives an error
 // with OutcomeUnknown set. It runs every result-scrub row of a command whose
@@ -143,6 +161,9 @@ func TestEveryWriteThroughARancherActionOrNormanSetsOutcomeUnknown(t *testing.T)
 					}
 					if d.cloudCreds != nil {
 						d.cloudCreds = lostCloudCredentials{lost: lost, count: &count}
+					}
+					if d.normanClusters != nil {
+						d.normanClusters = lostNormanClusters{lost: lost, count: &count}
 					}
 					return d
 				}

@@ -102,10 +102,27 @@ func forbiddenText(q *Request) string {
 		name = " " + ShellQuote(q.Name)
 	}
 	msg := "the server refused " + q.what() + name + " (403) and gave no reason"
-	if q.Cluster == "local" && q.Group == "management.cattle.io" {
+	if localManagementRequest(q) {
 		msg += localManagementRefusal
 	}
 	return msg
+}
+
+// localManagementRequest reports whether q names a request through the local
+// cluster's proxy in group management.cattle.io: the requests whose 403 with no
+// reason forbiddenText words with localManagementRefusal.
+func localManagementRequest(q *Request) bool {
+	return q != nil && q.Cluster == "local" && q.Group == "management.cattle.io"
+}
+
+// LocalProxyRefused reports whether err holds the RBAC error of a 403 that gave
+// no reason, for a request through the local cluster's proxy in group
+// management.cattle.io: Rancher's proxy answers so to a caller who cannot get
+// cluster local. A 403 with a reason, an admission refusal and a 403 from
+// another cluster or group are not.
+func LocalProxyRefused(err error) bool {
+	ce, ok := errors.AsType[*Error](err)
+	return ok && ce.localProxyRefused
 }
 
 // unauthorizedText words a 401 by its status alone.
@@ -462,7 +479,9 @@ func classifyStatus(err error, se *apierrors.StatusError, req *Request) *Error {
 		if req != nil && req.Unresolved && req.Cluster != "" && req.Cluster != "local" {
 			msg += "; Rancher answers 403 for a cluster the user cannot read and, to a user who cannot read every cluster, for one it does not know: check the --cluster value " + ShellQuote(req.Cluster)
 		}
-		return New(CodeRBAC, msg)
+		ce := New(CodeRBAC, msg)
+		ce.localProxyRefused = noReason && localManagementRequest(req)
+		return ce
 	case apierrors.IsUnauthorized(se):
 		if noReason || (wrapped && (reason == unauthorizedDefault || strings.EqualFold(reason, http.StatusText(http.StatusUnauthorized)))) {
 			ce := New(CodeAuth, prefix+unauthorizedText(req))

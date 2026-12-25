@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -107,6 +108,13 @@ var scriptOptions = map[string]func(*testrancher.Options){
 	"access-projects": func(o *testrancher.Options) { o.ClustersPageSize = 1 },
 	// The scenario creates the management Clusters it inspects.
 	"inspect-cluster": func(o *testrancher.Options) { o.ClusterVisibility = withStoredClusters(o.ClusterVisibility) },
+	// The scenario seeds the imported clusters its Cluster Owner updates
+	// through Norman, and one of them changes between the preview and the
+	// request of one run.
+	"cluster-imported-owner-norman": func(o *testrancher.Options) {
+		o.ClusterVisibility = withStoredClusters(o.ClusterVisibility)
+		o.RequestHook = changeClusterOnSecondRead(o.RequestHook, "c-m-race1")
+	},
 	// The direct-endpoint clusters the scenario asks kubeconfig for by name.
 	"kubeconfig": func(o *testrancher.Options) { o.ClusterVisibility = withDirectEndpointClusters(o.ClusterVisibility) },
 	// The server's version and install id, answered before the router and
@@ -1328,12 +1336,62 @@ func storedCluster(id string) (map[string]any, bool) {
 // scriptChecks run after their script, with the facade it ran against, for
 // the assertions a script cannot make about what the server recorded.
 var scriptChecks = map[string]func(t testscript.T, f *testrancher.Facade){
-	"login-recovery":             checkLoginRecovery,
-	"exec-token-reuse":           checkExecTokenReuse,
-	"orphan-helper-erase":        checkOrphanHelperErase,
-	"exec-plugin-facts":          checkExecPluginFacts,
-	"get-token-two-logins":       checkStoredLoginBearers,
-	"get-token-saml-no-terminal": checkNoSignInTokenRequest,
+	"login-recovery":                checkLoginRecovery,
+	"exec-token-reuse":              checkExecTokenReuse,
+	"orphan-helper-erase":           checkOrphanHelperErase,
+	"exec-plugin-facts":             checkExecPluginFacts,
+	"get-token-two-logins":          checkStoredLoginBearers,
+	"get-token-saml-no-terminal":    checkNoSignInTokenRequest,
+	"cluster-imported-owner-norman": checkNormanClusterUpdates,
+}
+
+// changeClusterOnSecondRead returns a request hook that runs next, then, on
+// the second steve read of management Cluster id, changes the Cluster in
+// envtest: the read that a command makes before its request then serves
+// another resourceVersion than the preview read.
+func changeClusterOnSecondRead(next func(*http.Request), id string) func(*http.Request) {
+	var reads atomic.Int32
+	return func(r *http.Request) {
+		if next != nil {
+			next(r)
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/management.cattle.io.clusters/"+id || reads.Add(1) != 2 {
+			return
+		}
+		obj, err := dynCli.Resource(mgmtClustersGVR).Get(r.Context(), id, metav1.GetOptions{})
+		if err != nil {
+			return
+		}
+		_ = unstructured.SetNestedField(obj.Object, "changed", "metadata", "annotations", "example.io/changed")
+		_, _ = dynCli.Resource(mgmtClustersGVR).Update(r.Context(), obj, metav1.UpdateOptions{})
+	}
+}
+
+// checkNormanClusterUpdates asserts the Norman cluster updates of the
+// cluster-imported-owner-norman scenario: one for the strategy and one for the
+// version of cluster c-m-own1, none for the cluster that changed before its
+// request, each sent with the Cluster Owner's bearer and no query, with the
+// display name and no annotations.
+func checkNormanClusterUpdates(t testscript.T, f *testrancher.Facade) {
+	records := f.NormanClusterRequests()
+	if len(records) != 2 {
+		t.Fatal(fmt.Sprintf("the facade saw %d Norman cluster updates, want 2: %+v", len(records), records))
+	}
+	for _, rec := range records {
+		_, annotations := rec.Body["annotations"]
+		switch {
+		case rec.Path != "/v3/clusters/c-m-own1":
+			t.Fatal(fmt.Sprintf("a Norman cluster update of %s, want /v3/clusters/c-m-own1", rec.Path))
+		case rec.Query != "":
+			t.Fatal(fmt.Sprintf("a Norman cluster update with the query %q", rec.Query))
+		case rec.Bearer != "e2e-owner:secret":
+			t.Fatal("a Norman cluster update with another bearer than the Cluster Owner's")
+		case rec.Body["name"] != "Own One":
+			t.Fatal(fmt.Sprintf("a Norman cluster update with the name %v, want Own One", rec.Body["name"]))
+		case annotations:
+			t.Fatal("a Norman cluster update with annotations, from a command that sets none")
+		}
+	}
 }
 
 // scriptSkipped reports whether the script ended in a skip (a `[!unix]
@@ -1481,6 +1539,10 @@ var shimIdentities = map[string]shimIdentity{
 	// A project member: steve shows it its one project and that project's
 	// namespaces, and the management bindings are refused to it.
 	"e2e-member:secret": {user: "e2e-member", groups: []string{"system:authenticated", "system:cattle:authenticated"}, projects: []string{"c-test/p-explain"}},
+	// A Cluster Owner of the imported clusters its scenario seeds: the local
+	// cluster's proxy refuses it the management.cattle.io resources outside
+	// Rancher's allow list.
+	"e2e-owner:secret": {user: "e2e-owner", groups: []string{"system:authenticated", "system:cattle:authenticated"}},
 	// An administrator whose steve view carries a second cluster named
 	// testcluster, for the ambiguous --cluster scenario.
 	"e2e-twin:secret": {user: "e2e-admin", groups: []string{"system:authenticated", "system:cattle:authenticated"}, canImpersonate: true, twinCluster: true},

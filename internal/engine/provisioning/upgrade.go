@@ -30,16 +30,17 @@ const (
 )
 
 type upgradeCmd struct {
-	clients engine.ClusterClientFactory
-	roots   engine.RootClientFactory
+	clients        engine.ClusterClientFactory
+	roots          engine.RootClientFactory
+	normanClusters engine.NormanClusterClientFactory
 }
 
 // NewUpgrade builds `cluster upgrade <cluster> --k8s-version <version>`
 // (mutating): sets the Kubernetes version of a provisioned or imported RKE2
 // or K3s cluster after the checks of the Rancher UI, and waits until Rancher
 // reports the upgrade done.
-func NewUpgrade(clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
-	return &upgradeCmd{clients: clients, roots: roots}
+func NewUpgrade(clients engine.ClusterClientFactory, roots engine.RootClientFactory, normanClusters engine.NormanClusterClientFactory) runtime.Command {
+	return &upgradeCmd{clients: clients, roots: roots, normanClusters: normanClusters}
 }
 
 func (upgradeCmd) Describe() runtime.Descriptor {
@@ -58,7 +59,8 @@ func (upgradeCmd) Describe() runtime.Descriptor {
 			"because the upgrade cannot be reversed with this command: to return to an earlier version, restore an etcd snapshot of type Kubernetes " +
 			"version and etcd. Rancher runs the upgrade with its own controllers. Running the command again with the same version " +
 			"while the upgrade is not finished changes nothing and waits. --wait=false returns once the server accepts the request. " +
-			"The local cluster, hosted clusters and imported clusters with version management off are refused.",
+			"The local cluster, hosted clusters and imported clusters with version management off are refused. " +
+			"A caller whose dry-run the local cluster's proxy refuses writes an imported cluster through Rancher's Norman API, with a preview from server reads.",
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{{Name: "cluster", Type: "string", Required: true, Desc: "provisioning cluster `name`"}},
 		Flags:       flags,
@@ -168,8 +170,24 @@ func (c *upgradeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect,
 	}
 	diff := engine.DiffObjects(upgradeObject(read).Object, after.Object)
 	eff, exec, err := engine.PlanUpdate(ctx, client, gvr, objNS, after, row.Redaction(), engine.LocalCluster, row.Name, "Cluster", diff, true)
-	if err != nil {
+	waitClient := client
+	switch {
+	case err != nil && facts.Provisioned:
 		return eff, exec, err
+	case err != nil:
+		var norman *normanCluster
+		eff, norman, err = planNorman(ctx, normanClusterInput{
+			local: client, clients: c.normanClusters, roots: c.roots, dryRunErr: err,
+			read: read.mgmt, name: name, distro: facts.Distro, row: row, diff: diff, destructive: true,
+		})
+		if err != nil {
+			return safety.Effect{}, nil, err
+		}
+		exec, waitClient = norman.upgradeExec(), norman.waitClient(client)
+	default:
+		if !facts.Provisioned {
+			eff.WriteVia = safety.WriteViaKubernetesAPI
+		}
 	}
 	eff.Reversible = false
 	eff.Warnings = append(eff.Warnings, warnings...)
@@ -180,7 +198,7 @@ func (c *upgradeCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect,
 	eff.Warnings = append(eff.Warnings, returnWarning(facts))
 	eff.Warnings = append(eff.Warnings, snap.warning(name, again))
 
-	p := upgradePlan{read: read, target: target, wait: wait, gvr: gvr, objNS: objNS, row: row, client: client, clients: c.clients}
+	p := upgradePlan{read: read, target: target, wait: wait, gvr: gvr, objNS: objNS, row: row, waitClient: waitClient, clients: c.clients}
 	return eff, p.wrap(exec), nil
 }
 

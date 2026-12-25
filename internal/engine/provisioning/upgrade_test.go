@@ -461,7 +461,7 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 }
 
 func (f *upgradeFixture) command() runtime.MutatingCommand {
-	return NewUpgrade(f.factory, fakeRootFactory{rc: classifiedRoot{srv: f.srv}}).(runtime.MutatingCommand)
+	return NewUpgrade(f.factory, fakeRootFactory{rc: classifiedRoot{srv: f.srv}}, nil).(runtime.MutatingCommand)
 }
 
 // classifiedRoot is a RootClient over a test server that classifies a non-2xx

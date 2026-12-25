@@ -271,8 +271,8 @@ func (n NormanNode) Offers(a NodeAction) bool {
 // NodeActionClient is the port that reads a node from Rancher's Norman API
 // and sends a node action to it, for a caller with no access to Rancher's
 // local cluster. Nothing else here sends a Norman request except
-// CloudCredentialClient. The reads and the writes go through the caller's
-// credential.
+// CloudCredentialClient and NormanClusterClient. The reads and the writes go
+// through the caller's credential.
 type NodeActionClient interface {
 	// GetNode reads node nodeID of cluster clusterID. A non-2xx response is
 	// classified by clierr's status table, and clierr.HTTPStatus reads its
@@ -293,6 +293,55 @@ type NodeActionClient interface {
 // NodeActionClientFactory hands out the node action client at call time.
 type NodeActionClientFactory interface {
 	NodeActions() (NodeActionClient, error)
+}
+
+// NormanClusterClient is the port that sends the update of a management
+// Cluster through Rancher's Norman API, for a caller whose dry-run update
+// through the local cluster's proxy was refused. The request goes through the
+// caller's credential.
+type NormanClusterClient interface {
+	// UpdateCluster sends one PUT of cluster id with body, never retried, with
+	// no query. A 500, a 502 and a 504 are an *ActionOutcomeUnknown, as is any
+	// error once the server may have the whole request (httpx.TraceWrite).
+	// Every other non-2xx response is an *ActionRefused. An error before the
+	// server may have the whole request sent nothing.
+	UpdateCluster(ctx context.Context, id string, body NormanClusterBody) error
+}
+
+// NormanClusterClientFactory hands out the Norman cluster client at call time.
+type NormanClusterClientFactory interface {
+	NormanClusters() (NormanClusterClient, error)
+}
+
+// NormanClusterBody is the request body of a management Cluster update through
+// Rancher's Norman API. Its JSON has the key name, the key ConfigKey (k3sConfig
+// or rke2Config) with Changes when Changes has a key, and annotations when
+// Annotations is not nil; nothing else.
+type NormanClusterBody struct {
+	// Name is the display name of the cluster, which Norman requires.
+	Name string
+	// ConfigKey is the key of the distribution's config: k3sConfig or
+	// rke2Config.
+	ConfigKey string
+	// Changes are the fields the update sets under ConfigKey, nested as in
+	// the object; Norman merges nested maps into the stored object.
+	Changes map[string]any
+	// Annotations, when not nil, are every annotation the cluster is to have:
+	// Norman removes each annotation that is not in it, except keys that
+	// contain cattle.io/.
+	Annotations map[string]string
+}
+
+// MarshalJSON writes the body as the Norman API reads it.
+func (b NormanClusterBody) MarshalJSON() ([]byte, error) {
+	doc := map[string]any{"name": b.Name}
+	if len(b.Changes) > 0 {
+		doc[b.ConfigKey] = b.Changes
+	}
+	if b.Annotations != nil {
+		doc["annotations"] = b.Annotations
+	}
+	return json.Marshal(doc)
 }
 
 // ActionOutcomeUnknown is the error of a Rancher write sent once, a steve

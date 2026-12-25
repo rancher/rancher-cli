@@ -2,6 +2,7 @@ package fidelity
 
 import (
 	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -87,4 +88,22 @@ func TestAdminProjectsGoldenIgnoresAProbeProject(t *testing.T) {
 
 	assert.JSONEq(t, string(want), normalizedFor(t, name, string(want)), "the golden normalizes to itself")
 	assert.JSONEq(t, string(want), normalizedFor(t, name, string(fixtureBody)), "a probe's project is not recorded")
+}
+
+// TestOwnerClusterUpdateProbeSendsNoWrite asserts that every request of
+// access-downstream/owner-cluster-update-dry-run that is not a GET carries the
+// query dryRun=All, and that the probe has one such request.
+func TestOwnerClusterUpdateProbeSendsNoWrite(t *testing.T) {
+	t.Parallel()
+	idx := slices.IndexFunc(All(), func(p Probe) bool { return p.Name == "access-downstream/owner-cluster-update-dry-run" })
+	require.GreaterOrEqual(t, idx, 0, "the probe exists")
+	writes := 0
+	for _, o := range All()[idx].Observations {
+		if o.Request.Method == http.MethodGet {
+			continue
+		}
+		writes++
+		assert.Equal(t, []string{"All"}, o.Request.Query["dryRun"], "%s is sent with dryRun=All only", o.Name)
+	}
+	assert.Equal(t, 1, writes)
 }

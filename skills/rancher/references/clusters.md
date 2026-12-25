@@ -34,6 +34,12 @@ and a warning says so.
   cluster, it writes the Rancher UI's values for the drain options the cluster
   does not have yet.
 
+  For a Cluster Owner without access to Rancher's local cluster, both commands
+  write an imported cluster with `writeVia: normanAPI` and
+  `previewSource: serverReads`. Relay the warnings before applying. On a
+  retryable `CONFLICT`, run the command again. On `outcomeUnknown`, run
+  `rancher get cluster <id>` first.
+
 - `node drain <node> --cluster <c>` asks Rancher to drain a node: run it with
   `--dry-run` first, then `--apply --yes`. The dry-run preview lists the pods on
   the node in `data.objects` (`kind` pod, `outcome` `will be evicted`, `skipped` or

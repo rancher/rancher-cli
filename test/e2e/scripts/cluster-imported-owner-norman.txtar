@@ -1,0 +1,137 @@
+# A Cluster Owner who cannot get the local cluster updates an imported K3s
+# cluster. The local cluster's proxy refuses the owner's dry-run update of the
+# management Cluster, the local cluster's access review allows the update, and
+# the commands write the cluster through Rancher's Norman API.
+env RANCHER_CLI_URL=$TEST_RANCHER_URL
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+
+# The administrator seeds two imported clusters and the owner's roles: get on
+# the provisioning clusters, get and update on the two management Clusters.
+seedobj management.cattle.io/v3/clusters . own-mgmt.yaml
+flipstatus local management.cattle.io/v3/clusters . c-m-own1 {"driver":"k3s","version":{"gitVersion":"v1.30.5+k3s1"},"conditions":[{"type":"Upgraded","status":"True"}]}
+seedobj provisioning.cattle.io/v1/clusters fleet-default own-prov.yaml
+flipstatus local provisioning.cattle.io/v1/clusters fleet-default own1 {"clusterName":"c-m-own1"}
+seedobj management.cattle.io/v3/clusters . race-mgmt.yaml
+flipstatus local management.cattle.io/v3/clusters . c-m-race1 {"driver":"k3s","version":{"gitVersion":"v1.30.5+k3s1"},"conditions":[{"type":"Upgraded","status":"True"}]}
+seedobj provisioning.cattle.io/v1/clusters fleet-default race-prov.yaml
+flipstatus local provisioning.cattle.io/v1/clusters fleet-default race1 {"clusterName":"c-m-race1"}
+seedobj rbac.authorization.k8s.io/v1/clusterroles . owner-role.yaml
+seedobj rbac.authorization.k8s.io/v1/clusterrolebindings . owner-binding.yaml
+
+env RANCHER_CLI_TOKEN=e2e-owner:secret
+
+# The preview comes from server reads, carries the resourceVersion of the steve
+# read and sends nothing to Norman.
+exec rancher cluster set-upgrade-strategy own1 --worker-concurrency 2 --dry-run -o json
+jsonquery stdout data.previewSource serverReads
+jsonquery stdout data.writeVia normanAPI
+jsonquery stdout data.conflictDetection false
+jsonquery stdout 'warnings.#(%"you have no access to Rancher*")#|#' 1
+jsonquery stdout 'warnings.#(%"Rancher''s Norman API has no dry-run*")#|#' 1
+
+# The apply writes the strategy through Norman: the other strategy field, the
+# version and every annotation stay as they were.
+exec rancher cluster set-upgrade-strategy own1 --worker-concurrency 2 --apply -o json
+rawget management.cattle.io/v3/clusters '' c-m-own1 strategy.json
+jsonquery strategy.json spec.k3sConfig.k3supgradeStrategy.workerConcurrency 2
+jsonquery strategy.json spec.k3sConfig.k3supgradeStrategy.serverConcurrency 1
+jsonquery strategy.json spec.k3sConfig.kubernetesVersion v1.30.5+k3s1
+jsonquery strategy.json spec.displayName 'Own One'
+jsonquery strategy.json 'metadata.annotations.example\.io/team' edge
+jsonquery strategy.json 'metadata.annotations.rancher\.io/imported-cluster-version-management' true
+
+# The upgrade previews and applies through Norman too.
+exec rancher cluster upgrade own1 --k8s-version v1.30.6+k3s1 --dry-run -o json
+jsonquery stdout data.previewSource serverReads
+jsonquery stdout data.writeVia normanAPI
+exec rancher cluster upgrade own1 --k8s-version v1.30.6+k3s1 --apply --yes --wait=false
+stdout 'cluster/own1 upgrade requested'
+rawget management.cattle.io/v3/clusters '' c-m-own1 upgrade.json
+jsonquery upgrade.json spec.k3sConfig.kubernetesVersion v1.30.6+k3s1
+jsonquery upgrade.json spec.k3sConfig.k3supgradeStrategy.workerConcurrency 2
+jsonquery upgrade.json 'metadata.annotations.example\.io/team' edge
+
+# A cluster that changed between the preview and the request stops the run
+# with a retryable CONFLICT, and nothing is sent.
+! exec rancher cluster set-upgrade-strategy race1 --worker-concurrency 2 --apply -o json
+cp stderr race.json
+jsonquery race.json data.error.code CONFLICT
+jsonquery race.json data.error.retryable true
+rawget management.cattle.io/v3/clusters '' c-m-race1 race-stored.json
+jsonquery race-stored.json spec.k3sConfig.k3supgradeStrategy.workerConcurrency 1
+
+# The administrator's preview stays on the Kubernetes API.
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+exec rancher cluster set-upgrade-strategy own1 --worker-concurrency 3 --dry-run -o json
+jsonquery stdout data.previewSource serverDryRun
+jsonquery stdout data.writeVia kubernetesAPI
+
+-- own-mgmt.yaml --
+apiVersion: management.cattle.io/v3
+kind: Cluster
+metadata:
+  name: c-m-own1
+  annotations:
+    example.io/team: edge
+    rancher.io/imported-cluster-version-management: "true"
+spec:
+  displayName: Own One
+  k3sConfig:
+    kubernetesVersion: v1.30.5+k3s1
+    k3supgradeStrategy:
+      serverConcurrency: 1
+      workerConcurrency: 1
+-- own-prov.yaml --
+apiVersion: provisioning.cattle.io/v1
+kind: Cluster
+metadata:
+  name: own1
+  namespace: fleet-default
+spec: {}
+-- race-mgmt.yaml --
+apiVersion: management.cattle.io/v3
+kind: Cluster
+metadata:
+  name: c-m-race1
+  annotations:
+    rancher.io/imported-cluster-version-management: "true"
+spec:
+  displayName: Race One
+  k3sConfig:
+    kubernetesVersion: v1.30.5+k3s1
+    k3supgradeStrategy:
+      serverConcurrency: 1
+      workerConcurrency: 1
+-- race-prov.yaml --
+apiVersion: provisioning.cattle.io/v1
+kind: Cluster
+metadata:
+  name: race1
+  namespace: fleet-default
+spec: {}
+-- owner-role.yaml --
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: e2e-owner-imported-clusters
+rules:
+- apiGroups: ["provisioning.cattle.io"]
+  resources: ["clusters"]
+  verbs: ["get"]
+- apiGroups: ["management.cattle.io"]
+  resources: ["clusters"]
+  resourceNames: ["c-m-own1", "c-m-race1"]
+  verbs: ["get", "update"]
+-- owner-binding.yaml --
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: e2e-owner-imported-clusters
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: e2e-owner-imported-clusters
+subjects:
+- apiGroup: rbac.authorization.k8s.io
+  kind: User
+  name: e2e-owner
