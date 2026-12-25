@@ -107,7 +107,7 @@ func noClusterError(name, ns string) *clierr.Error {
 		list = list.FlagValue("--namespace", ns)
 	}
 	return clierr.New(clierr.CodeNotFound,
-		fmt.Sprintf("cluster %s has no provisioning cluster in namespace %s; an admin or a user with the Create Clusters role can list them", name, ns)).
+		fmt.Sprintf("cluster %s has no provisioning cluster in namespace %s; the command in the hint lists the provisioning clusters that you can get", name, ns)).
 		WithHintCommand(list)
 }
 

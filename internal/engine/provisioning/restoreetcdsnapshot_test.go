@@ -184,7 +184,7 @@ func TestRestoreNoProvisioningCluster(t *testing.T) {
 	_, _, err := f.restorePlan(t, restoreInput("s1"))
 	ce := asCode(t, err)
 	assert.Equal(t, clierr.CodeNotFound, ce.Code)
-	assert.Equal(t, "cluster prod has no provisioning cluster in namespace fleet-default; an admin or a user with the Create Clusters role can list them", ce.Message)
+	assert.Equal(t, "cluster prod has no provisioning cluster in namespace fleet-default; the command in the hint lists the provisioning clusters that you can get", ce.Message)
 	assert.Equal(t, clierr.NewCommand("get provisioning-clusters").Field(), ce.Hint)
 	assert.Empty(t, f.local.updates)
 }
