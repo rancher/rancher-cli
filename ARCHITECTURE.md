@@ -2361,6 +2361,25 @@ the node removed, or a drain Rancher reports as failed) is not retryable: the
 request is already in place. The error says what was requested and gives the
 command that reads the management node, as `delete --wait` does.
 
+**An imported cluster's version and upgrade strategy are written through Norman
+for a caller that the local cluster's proxy refuses.** Rancher's proxy refuses
+management.cattle.io clusters to a caller who cannot get the local cluster.
+Steve refuses PUT and PATCH on them to every caller. A Cluster Owner can update
+the cluster only through Norman `/v3/clusters/<id>`, as the Rancher UI does. The
+commands choose that path only when the proxy refuses the dry-run update with no
+reason. An access review must then allow `update` on the cluster. The preview
+comes from the Steve read and carries its `resourceVersion`. `--apply` reads the
+cluster again and stops with a retryable CONFLICT if it changed. It then sends
+one PUT, never retried. The body has the display name and the changed fields of
+`k3sConfig` or `rke2Config`. It has annotations only when the command sets one,
+and then all of them. Norman removes the annotations that a body with that key
+leaves out. A change made after the second read is merged over, not refused. The
+display name is sent every time, so a rename made after the second read is
+reverted. The wait reads the cluster through Steve. When Rancher lets the
+dry-run through, the commands take the Kubernetes path again with no change. The
+Norman path is removed once every supported Rancher does that
+(rancher/rancher#59655).
+
 **`cluster upgrade` applies the Rancher UI's version rules, and on a provisioned cluster refuses while Rancher runs another operation.** No Rancher server component refuses a lower Kubernetes version or a change of distribution; the Rancher UI offers only releases of the cluster's own distribution that are not lower than the current one. The command applies the same rules before its server-side dry-run. For an imported cluster it also applies the rule that Rancher's Norman API enforces on an update and the Kubernetes API does not: until the cluster has reported its version, the command refuses with a retryable error. The rules are pure functions in `internal/engine/provisioning/clusterops`, which the command and its completion both call, and completion offers only versions the command accepts. The same package works out, from the cluster's objects, whether Rancher is running an etcd snapshot, an etcd snapshot restore, a certificate rotation or an encryption key rotation on a provisioned cluster, with Rancher's own rules for when each starts and ends; while one runs, the command refuses with a retryable error, except for a restore: that error is not retryable. The upgrade's Effect is not reversible: to return to an earlier version, restore an etcd snapshot of type Kubernetes version and etcd, which sets the Kubernetes version recorded in the snapshot and restores etcd to its state when the snapshot was taken (for an imported cluster, on Rancher v2.16 and later). The preview names the newest successful etcd snapshot; the command lists the snapshots through the Kubernetes API and, only when that responds with 403, through the Steve API.
 
 **`cluster set-upgrade-strategy` writes the drain options the way the Rancher UI does, and on a provisioned cluster refuses only while an etcd snapshot restore that would replace the upgrade strategy is in progress.** When the command turns drain on for the control plane or worker nodes of a provisioned cluster, it sets each drain option the cluster does not have yet to the Rancher UI's value and keeps each option the cluster already has unless a flag gives it, as the UI does; a drain that is already enabled gets no defaults. A cluster Rancher has written has gracePeriod 0 and deleteEmptyDirData false for options it was not given; the command keeps them, and the preview warns when it turns drain on and the cluster has either. An imported cluster takes only the concurrency and whether to drain: the upgrade plan of an imported cluster (Rancher's system-upgrade-controller) drains with force and has no other drain option. Turning drain on adds the drain to that plan; turning it off later does not remove it. Unlike `cluster upgrade`, the command lets every other operation run on a provisioned cluster, because a new strategy applies to the next upgrade and to an upgrade in progress. Only an etcd snapshot restore with `restoreRKEConfig` set to `all` would replace the upgrade strategy; the command refuses a provisioned cluster while one is in progress, and warns without refusing when it cannot read the RKEControlPlane. An imported cluster is not refused.
