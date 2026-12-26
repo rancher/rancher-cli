@@ -1157,7 +1157,10 @@ that the command acts on.
 same way. Rancher's RBAC lets the User global role get and list features.
 Rancher's proxy to the local cluster refuses them to a caller who cannot get the
 local cluster. The Steve API lists only the features that the caller may get.
-Other commands that read a feature use the Kubernetes API only.
+The check before the create of a day-2 object of an imported cluster reads its
+features the same way. The check before a command that requires a Rancher Prime
+feature does too. `patch feature`, `rancher kubeconfig` and the extension
+commands read features through the Kubernetes API only.
 
 For a driver other than s3 and alibaba, `create cloud-credential` and `patch
 cloud-credential` list the node drivers through the local cluster's Kubernetes
@@ -3197,8 +3200,10 @@ off, a v2.15 server lacks the group as well, and that error says to upgrade the
 server, which does not help: turn the feature `imported-day-2-ops` on.
 
 The Cluster Owner role grants every verb on these kinds in the cluster's
-namespace. A standard user's read of the features and Settings may be refused;
-the check then warns and goes on.
+namespace. Rancher's proxy to the local cluster can refuse the features and the
+settings to a caller who cannot get the local cluster. The check then reads them
+through the Steve API as the caller. When that fails too, the check warns and
+goes on.
 
 ## k3k clusters
 

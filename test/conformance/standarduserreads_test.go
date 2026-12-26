@@ -50,15 +50,14 @@ var userRoleReadable = map[string]string{
 // userRoleKind is the entry of a kind with a Management row that the User
 // global role may get and list.
 type userRoleKind struct {
-	// reader is the function of package resources that reads the kind with
-	// the local client first and, after a 403, through Steve as the caller.
-	// It is empty when the kind has none.
-	reader string
-	// callers are the files that call the reader.
-	callers []string
-	// files are the files of internal/engine, other than the file of the
-	// reader and the kinds table, that refer to the kind, each with the reason
-	// it reads the kind on its own.
+	// readers are the functions of package resources that read the kind with
+	// the local client first and, after a 403, through Steve as the caller,
+	// each with the files that call it. It is empty when the kind has none.
+	readers map[string][]string
+	// files are the files of internal/engine, internal/cli and
+	// internal/commands, other than the file of the readers and the kinds
+	// table, that refer to the kind, each with the reason it refers to it on
+	// its own.
 	files map[string]string
 	// names are the package-level names that carry the kind, each as the
 	// directory of its package and the name.
@@ -72,24 +71,27 @@ type userRoleKind struct {
 // empty reason in userRoleReadable, by key.
 var standardUserKinds = map[string]userRoleKind{
 	"setting": {
-		reader:  "GetSetting",
 		rowOnly: "the guard of the settings reads asserts them",
 	},
 	"nodedriver": {
-		reader:  "ListNodeDrivers",
-		callers: []string{"internal/engine/provisioning/cloudcredwrite.go"},
+		readers: map[string][]string{
+			"ListNodeDrivers": {"internal/engine/provisioning/cloudcredwrite.go"},
+		},
 		files: map[string]string{
 			"internal/engine/provisioning/complete/cloudcredential.go": "the completion of create cloud-credential lists node drivers through the Kubernetes API only",
+			"internal/cli/capability_coverage.go":                      "the table of the kinds that each create or patch command of a cloud credential uses; it reads no node driver",
 		},
 		names: []string{"internal/engine/provisioning/complete:nodeDriverResource"},
 	},
 	"feature": {
-		reader:  "ListFeatures",
-		callers: []string{"internal/engine/observe/bundle.go"},
+		readers: map[string][]string{
+			"ListFeatures": {"internal/engine/observe/bundle.go"},
+			"GetFeature":   {"internal/engine/provisioning/importedday2.go", "internal/cli/capability.go"},
+		},
 		files: map[string]string{
-			"internal/engine/provisioning/importedday2.go": "a refused read of the feature is a warning; the command goes on",
-			"internal/engine/kubeconfig/direct.go":         "a refused read of the feature is a note that the direct entry is left out",
-			"internal/engine/catalog/extensioncheck.go":    "a refused read of the feature ends the extension command with the Kubernetes error",
+			"internal/engine/kubeconfig/direct.go":      "a refused read of the feature is a note that the direct entry is left out",
+			"internal/engine/catalog/extensioncheck.go": "a refused read of the feature ends the extension command with the Kubernetes error; the next read, of the namespace cattle-ui-plugin-system, is refused to a user with the User global role too",
+			"internal/cli/root.go":                      "the key of the feature row in the table of per-kind command overrides; it reads no feature",
 		},
 	},
 	"roletemplate": {
@@ -172,10 +174,12 @@ func TestEveryManagementKindAStandardUserMayReadHasAnEntry(t *testing.T) {
 		if entry.rowOnly != "" {
 			assert.Empty(t, entry.files, key)
 			assert.Empty(t, entry.names, key)
-			assert.Empty(t, entry.callers, key)
+			assert.Empty(t, entry.readers, key)
 			continue
 		}
-		assert.Equal(t, entry.reader != "", len(entry.callers) > 0, "%s has callers if and only if it has a reader", key)
+		for reader, callers := range entry.readers {
+			assert.NotEmpty(t, callers, "%s has no file that calls its reader %s", key, reader)
+		}
 	}
 }
 
@@ -283,15 +287,39 @@ func userRoleCalledName(call *ast.CallExpr) string {
 	return ""
 }
 
+// userRoleScanned reports whether the file at path is one the scan reads: a
+// file under internal/engine, internal/cli or internal/commands. The prefixes
+// are these three directories and not internal/ as a whole, because
+// internal/testrancher has strings for the resources that are not reads.
+func userRoleScanned(path string) bool {
+	return slices.ContainsFunc([]string{"internal/engine/", "internal/cli/", "internal/commands/"}, func(prefix string) bool {
+		return strings.HasPrefix(path, prefix)
+	})
+}
+
+// TestStandardUserKindScanReadsTheThreeDirectories asserts that the scan reads
+// a file of internal/engine, of internal/cli and of internal/commands, and no
+// other file.
+func TestStandardUserKindScanReadsTheThreeDirectories(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"internal/engine/resources/steveread.go", "internal/cli/capability.go", "internal/commands/auth/login.go"} {
+		assert.True(t, userRoleScanned(path), path)
+	}
+	for _, path := range []string{"internal/testrancher/fidelity/probes.go", "internal/clierr/error.go", "internal/clix/x.go", "cmd/rancher/main.go", "test/conformance/x.go"} {
+		assert.False(t, userRoleScanned(path), path)
+	}
+}
+
 // TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders asserts, for each
 // kind of standardUserKinds that has no rowOnly reason, that every non-test Go
-// file under internal/engine that looks the kind up, has a string literal for
-// it, calls a function that returns its key or uses a package-level name that
-// carries it is the kinds table or a file of the entry's files, or the file of
-// the reader when the entry has one; that each of the entry's files has a
-// reason and a use; that the package-level names that carry a kind are the
-// names of the entries and are used only in the files of their entry; and that
-// the reader is called from each file of its callers and from no other file.
+// file under internal/engine, internal/cli or internal/commands that looks the
+// kind up, has a string literal for it, calls a function that returns its key
+// or uses a package-level name that carries it is the kinds table or a file of
+// the entry's files, or the file of the readers when the entry has any; that
+// each of the entry's files has a reason and a use; that the package-level
+// names that carry a kind are the names of the entries and are used only in
+// the files of their entry; and that each reader is called from each file of
+// its callers and from no other file.
 func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 	t.Parallel()
 	tree := parseSourceTree()
@@ -320,8 +348,11 @@ func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 		if _, listed := entry.files[path]; listed || path == kindTableFile {
 			return true
 		}
-		return path == settingReaderFile && entry.reader != ""
+		return path == settingReaderFile && len(entry.readers) > 0
 	}
+	// The functions that return a key are all declared under internal/engine,
+	// so only its files are searched for them; a call of one is found in every
+	// scanned file below.
 	keyFuncs := map[string]string{}
 	for i, file := range tree.files {
 		if !strings.HasPrefix(tree.paths[i], "internal/engine/") {
@@ -348,7 +379,7 @@ func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 	foundNames := map[string]bool{}
 	for i, file := range tree.files {
 		path := tree.paths[i]
-		if !strings.HasPrefix(path, "internal/engine/") {
+		if !userRoleScanned(path) {
 			continue
 		}
 		dir := path[:strings.LastIndex(path, "/")]
@@ -419,16 +450,15 @@ func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 			assert.NotEmpty(t, reason, "%s of %s", path, key)
 			assert.True(t, uses[key][path], "the files of %s list %s, which does not refer to the kind", key, path)
 		}
-		if entry.reader == "" {
-			continue
-		}
-		for _, path := range entry.callers {
-			assert.True(t, calledFrom(tree, entry.reader, path), "the callers of %s list %s, which does not call it", entry.reader, path)
-		}
-		for i := range tree.files {
-			path := tree.paths[i]
-			if calledFrom(tree, entry.reader, path) && !slices.Contains(entry.callers, path) {
-				t.Errorf("%s calls %s, which only the files %v call", path, entry.reader, entry.callers)
+		for reader, callers := range entry.readers {
+			for _, path := range callers {
+				assert.True(t, calledFrom(tree, reader, path), "the callers of %s list %s, which does not call it", reader, path)
+			}
+			for i := range tree.files {
+				path := tree.paths[i]
+				if calledFrom(tree, reader, path) && !slices.Contains(callers, path) {
+					t.Errorf("%s calls %s, which only the files %v call", path, reader, callers)
+				}
 			}
 		}
 	}

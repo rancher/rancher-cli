@@ -96,11 +96,29 @@ func featureObj(prime, defaultVal bool) string {
 		"status":{"prime":%t,"default":%t}}`, prime, defaultVal)
 }
 
+// steveFeatureList is the body that Steve returns for the list of features:
+// the feature widget-feature as Steve returns it, with the prime
+// classification and the default that featureObj has.
+func steveFeatureList(prime, defaultVal bool) string {
+	return fmt.Sprintf(`{"type":"collection","count":1,"revision":"1","data":[{"id":"widget-feature",
+		"type":"management.cattle.io.feature","apiVersion":"management.cattle.io/v3","kind":"Feature",
+		"metadata":{"name":"widget-feature"},
+		"status":{"prime":%t,"default":%t}}]}`, prime, defaultVal)
+}
+
 // featureFake stands in for a management-scope Rancher server serving both
 // /rancherversion and a named Feature GET under the management proxy
-// path the completion fixtures use (managementClusterServer). The counter
-// is the number of requests it has received.
+// path the completion fixtures use (managementClusterServer). The Steve list
+// of features responds with 404. The counter is the number of requests it has
+// received.
 func featureFake(t *testing.T, rancherVersionBody, featureBody string, featureStatus int) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	return featureFakeWithSteve(t, rancherVersionBody, featureBody, featureStatus, http.StatusNotFound, "")
+}
+
+// featureFakeWithSteve is featureFake with an explicit response to the Steve
+// list of features: its status and, for a 200, its body.
+func featureFakeWithSteve(t *testing.T, rancherVersionBody, featureBody string, featureStatus, steveStatus int, steveBody string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,6 +131,12 @@ func featureFake(t *testing.T, rancherVersionBody, featureBody string, featureSt
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(featureStatus)
 			_, _ = w.Write([]byte(featureBody))
+		case "/v1/management.cattle.io.features":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(steveStatus)
+			if steveStatus == http.StatusOK {
+				_, _ = w.Write([]byte(steveBody))
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -179,16 +203,57 @@ func TestCapabilityCheckerDisabledOnCommunityServerEndToEnd(t *testing.T) {
 }
 
 // TestCapabilityCheckerForbiddenFeatureGetIsUnknown proves the detector
-// suppresses its own failure (a forbidden Feature GET) rather than blocking
+// suppresses its own failure (a forbidden Feature GET, and a Steve list that
+// responds with 403 too) rather than blocking
 // or surfacing a detector-side error - the unknown outcome lets the real
 // target request speak.
 func TestCapabilityCheckerForbiddenFeatureGetIsUnknown(t *testing.T) {
 	t.Parallel()
-	srv, hits := featureFake(t, `{"Version":"v2.15.0","RancherPrime":"false"}`, `{}`, http.StatusForbidden)
+	srv, hits := featureFakeWithSteve(t, `{"Version":"v2.15.0","RancherPrime":"false"}`, `{}`, http.StatusForbidden, http.StatusForbidden, "")
 	c := checkerFor(t, srv)
 	dec := c.Check(t.Context(), runtime.CapabilityRequirement{Tier: runtime.CapabilityPrime, Feature: "widget-feature"})
 	assert.Equal(t, runtime.CapabilityUnknown, dec.Outcome)
 	assert.Positive(t, hits.Load(), "the fake received a request: unknown came from its answer, not from a failed connection")
+}
+
+// TestCapabilityCheckerRefusedCallerReadsTheFeatureThroughSteve asserts that a
+// caller whom Rancher's proxy to the local cluster refuses with 403 gets the
+// outcome of the feature that the Steve list returns: PRIME_REQUIRED for a
+// feature that is Prime-only on a community server, disabled for a disabled
+// feature on a Prime server, and unknown when the Steve API refuses too, when
+// the feature is not in the list and when the list is empty.
+// Mutation: read the feature through the Kubernetes API only.
+func TestCapabilityCheckerRefusedCallerReadsTheFeatureThroughSteve(t *testing.T) {
+	t.Parallel()
+	const community = `{"Version":"v2.16.0","RancherPrime":"false"}`
+	const prime = `{"Version":"v2.16.0","RancherPrime":"true"}`
+	for _, tc := range []struct {
+		name        string
+		version     string
+		steveStatus int
+		steveBody   string
+		want        runtime.CapabilityOutcome
+		wantPrime   bool
+	}{
+		{name: "a Prime feature on a community server", version: community, steveStatus: http.StatusOK, steveBody: steveFeatureList(true, false), want: runtime.CapabilityPrimeRequired},
+		{name: "a disabled feature on a Prime server", version: prime, steveStatus: http.StatusOK, steveBody: steveFeatureList(true, false), want: runtime.CapabilityDisabled, wantPrime: true},
+		{name: "an enabled feature", version: community, steveStatus: http.StatusOK, steveBody: steveFeatureList(false, true), want: runtime.CapabilityProceed},
+		{name: "Steve refuses too", version: community, steveStatus: http.StatusForbidden, want: runtime.CapabilityUnknown},
+		{name: "Steve has no such type", version: community, steveStatus: http.StatusNotFound, want: runtime.CapabilityUnknown},
+		{name: "Steve fails", version: community, steveStatus: http.StatusInternalServerError, want: runtime.CapabilityUnknown},
+		{name: "the feature is not in the list", version: community, steveStatus: http.StatusOK,
+			steveBody: `{"type":"collection","count":1,"data":[{"id":"other","kind":"Feature","metadata":{"name":"other"}}]}`, want: runtime.CapabilityUnknown},
+		{name: "an empty list", version: community, steveStatus: http.StatusOK, steveBody: `{"type":"collection","count":0,"data":[]}`, want: runtime.CapabilityUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			srv, _ := featureFakeWithSteve(t, tc.version, `{}`, http.StatusForbidden, tc.steveStatus, tc.steveBody)
+			c := checkerFor(t, srv)
+			dec := c.Check(t.Context(), runtime.CapabilityRequirement{Tier: runtime.CapabilityPrime, Feature: "widget-feature"})
+			assert.Equal(t, tc.want, dec.Outcome)
+			assert.Equal(t, tc.wantPrime, dec.EditionPrime)
+		})
+	}
 }
 
 // TestCapabilityCheckerOneEditionFetchSharedWithFeatureCheck proves the

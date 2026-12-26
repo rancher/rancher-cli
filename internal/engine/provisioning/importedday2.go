@@ -47,8 +47,10 @@ var turtlesLabels = []string{"cluster-api.cattle.io/capi-cluster-owner", "cluste
 // ImportedDay2Check returns the create check of the kind row with the key: the
 // reads of Rancher's preconditions before the dry-run and the comparison of the
 // dry-run answer with the manifest after it. roots reads the management
-// Cluster through Steve and the group version document; server returns the
-// URL of the connected server, "" when it cannot be resolved.
+// Cluster through Steve, the group version document and, for a caller that
+// Rancher's proxy to the local cluster refuses, the features and the
+// settings; server returns the URL of the connected server, "" when it
+// cannot be resolved.
 func ImportedDay2Check(key string, roots engine.RootClientFactory, server func() string) resources.CreateCheck {
 	return resources.CreateCheck{Key: key, Roots: roots, Server: server, Before: checkImportedDay2Create, After: checkImportedDay2Observed}
 }
@@ -83,7 +85,7 @@ func checkImportedDay2Create(ctx context.Context, in resources.CreateCheckInput)
 		}
 	}
 
-	featureWarnings, err := checkDay2Features(ctx, in.Local)
+	featureWarnings, err := checkDay2Features(ctx, in.Local, in.Roots)
 	warnings = append(warnings, featureWarnings...)
 	if err != nil {
 		return nil, err
@@ -195,14 +197,16 @@ func checkDay2ClusterKind(id string, mgmt map[string]any) error {
 }
 
 // checkDay2Features refuses a server where the feature imported-day-2-ops or
-// provisioningv2 is off, and warns for a feature it cannot read.
-func checkDay2Features(ctx context.Context, local engine.ClusterClient) ([]string, error) {
+// provisioningv2 is off, and warns for a feature it cannot read. It reads a
+// feature through the Steve API when Rancher's proxy to the local cluster
+// refuses the caller, as resources.GetFeature does.
+func checkDay2Features(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory) ([]string, error) {
 	var warnings []string
 	for _, f := range []struct{ name, consequence string }{
 		{importedDay2OpsFeature, "Rancher runs no day-2 operations on imported clusters while it is off"},
 		{provisioningV2Feature, "no Rancher controller acts on day-2 operation objects while it is off"},
 	} {
-		obj, err := local.Get(ctx, kindRow("feature").GVR, "", f.name)
+		obj, err := resources.GetFeature(ctx, local, roots, f.name)
 		// Rancher never creates the provisioningv2 Feature object, so a 404 is the
 		// answer of every version, and the feature is on by default: a missing
 		// object says nothing against it.

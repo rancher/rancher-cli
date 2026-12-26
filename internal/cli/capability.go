@@ -7,7 +7,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/client/provider"
 	"github.com/rancher/rancher-cli/internal/engine"
-	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -16,10 +16,12 @@ import (
 // with the management-scope feature client behind runtime.CapabilityChecker -
 // a deliberate composition: provider owns version/edition
 // (config.Effective's unauthenticated HTTP path, never RootClientFactory);
-// the feature GET reuses the same engine.ClusterClientFactory every
-// Management-scope generated verb uses. Both are the SAME per-invocation
-// clientFactory f, so the edition fetch is memoized exactly once regardless
-// of how many capability checks (or the version-skew consumer) share it.
+// the feature read reuses the same engine.ClusterClientFactory every
+// Management-scope generated verb uses, and, after a 403 from Rancher's proxy
+// to the local cluster, reads the Steve API through the same factory as
+// engine.RootClientFactory. All are the SAME per-invocation clientFactory f,
+// so the edition fetch is memoized exactly once regardless of how many
+// capability checks (or the version-skew consumer) share it.
 type capabilityChecker struct {
 	f *clientFactory
 }
@@ -31,10 +33,10 @@ func newCapabilityChecker(f *clientFactory) *capabilityChecker {
 }
 
 // Check implements runtime.CapabilityChecker. It never returns an error:
-// every failure mode (unresolved server, unreachable /rancherversion,
-// forbidden or absent Feature GET, malformed field) folds into
-// CapabilityUnknown - unknown never blocks, and detector errors are
-// never returned.
+// every failure mode (unresolved server, unreachable /rancherversion, a
+// feature that neither the Kubernetes API nor the Steve API returns, malformed
+// field) folds into CapabilityUnknown - unknown never blocks, and detector
+// errors are never returned.
 func (c *capabilityChecker) Check(ctx context.Context, req runtime.CapabilityRequirement) runtime.CapabilityDecision {
 	server := ""
 	if eff, err := c.f.resolve(); err == nil {
@@ -68,10 +70,8 @@ func (c *capabilityChecker) Check(ctx context.Context, req runtime.CapabilityReq
 
 	var enabled, prime *bool
 	if cl, err := c.f.Cluster(ctx, engine.LocalCluster); err == nil {
-		if k, ok := kinds.Lookup("feature"); ok {
-			if obj, err := cl.Get(ctx, k.GVR, "", req.Feature); err == nil {
-				enabled, prime = featureState(obj)
-			}
+		if obj, err := resources.GetFeature(ctx, cl, c.f, req.Feature); err == nil {
+			enabled, prime = featureState(obj)
 		}
 	}
 	// The edition is fetched when EITHER decideCapability needs it (the
@@ -232,7 +232,7 @@ func featureState(obj *unstructured.Unstructured) (enabled, prime *bool) {
 }
 
 // decideCapability is the four-outcome capability truth table. enabled/prime
-// nil means the signal was unavailable, malformed, forbidden, or absent -
+// nil means the signal was unavailable, malformed, refused, or absent -
 // never guessed. A feature confirmed prime-classified on a confirmed
 // community edition always resolves PRIME_REQUIRED (outcome 3) BEFORE
 // enabled is even consulted: Rancher's own Feature.Enabled() checks

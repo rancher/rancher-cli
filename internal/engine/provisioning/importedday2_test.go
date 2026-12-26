@@ -600,10 +600,18 @@ func TestImportedDay2CreateReadFailuresWarn(t *testing.T) {
 				t.Parallel()
 				f := newDay2Fixture(t)
 				f.local.errs["GET features//"+feature] = statusError(status)
+				if status == http.StatusForbidden {
+					f.steve.failFeatures(http.StatusForbidden)
+				}
 				warnings, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
 				require.NoError(t, err)
 				require.Len(t, warnings, 1)
 				assert.True(t, strings.HasPrefix(warnings[0], "could not read the feature "+feature+" to check that it is on: "), warnings[0])
+				wantLists := 0
+				if status == http.StatusForbidden {
+					wantLists = 1
+				}
+				assert.Equal(t, wantLists, f.steve.featureListRequests(), "the Steve API is read after a 403 only")
 			})
 		}
 		t.Run("etcd snapshot "+code, func(t *testing.T) {
@@ -791,4 +799,68 @@ func TestImportedDay2CreateRefusesRemovedFields(t *testing.T) {
 		})
 	}
 	assert.NoError(t, check(day2Manifest("ETCDSnapshotSave"), nil), "no dry-run answer to compare with")
+}
+
+// TestImportedDay2CreateReadsFeaturesThroughSteveForARefusedCaller asserts
+// that a caller whose Kubernetes read of a feature responds with 403 gets the
+// refusal for a feature that is off in the Steve list, no warning when both
+// features are on or provisioningv2 is absent from the list, at most two Steve
+// lists, and no Steve list for a caller that the Kubernetes API serves.
+func TestImportedDay2CreateReadsFeaturesThroughSteveForARefusedCaller(t *testing.T) {
+	t.Parallel()
+	refuse := func(f *day2Fixture) {
+		f.local.errs["GET features//imported-day-2-ops"] = statusError(http.StatusForbidden)
+		f.local.errs["GET features//provisioningv2"] = statusError(http.StatusForbidden)
+	}
+	t.Run("imported-day-2-ops off", func(t *testing.T) {
+		t.Parallel()
+		f := newDay2Fixture(t)
+		refuse(f)
+		f.steve.setFeatures(featureObject("imported-day-2-ops", false), featureObject("provisioningv2", true))
+		_, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+		require.Error(t, err)
+		ce := asCode(t, err)
+		assert.Equal(t, clierr.CodeValidation, ce.Code)
+		assert.Equal(t, "the imported-day-2-ops feature is off on the connected server; Rancher runs no day-2 operations on imported clusters while it is off", ce.Message)
+		assert.Equal(t, 1, f.steve.featureListRequests())
+	})
+	t.Run("provisioningv2 off", func(t *testing.T) {
+		t.Parallel()
+		f := newDay2Fixture(t)
+		refuse(f)
+		f.steve.setFeatures(featureObject("imported-day-2-ops", true), featureObject("provisioningv2", false))
+		_, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+		require.Error(t, err)
+		assert.Contains(t, asCode(t, err).Message, "the provisioningv2 feature is off on the connected server")
+		assert.Equal(t, 2, f.steve.featureListRequests())
+	})
+	t.Run("both on", func(t *testing.T) {
+		t.Parallel()
+		f := newDay2Fixture(t)
+		refuse(f)
+		f.steve.setFeatures(featureObject("imported-day-2-ops", true), featureObject("provisioningv2", true))
+		warnings, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.Equal(t, 2, f.steve.featureListRequests())
+	})
+	t.Run("provisioningv2 is no feature of the server", func(t *testing.T) {
+		t.Parallel()
+		f := newDay2Fixture(t)
+		refuse(f)
+		f.steve.setFeatures(featureObject("imported-day-2-ops", true), featureObject("fleet", true))
+		warnings, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.LessOrEqual(t, f.steve.featureListRequests(), 2)
+	})
+	t.Run("the Kubernetes API serves the features", func(t *testing.T) {
+		t.Parallel()
+		f := newDay2Fixture(t)
+		f.steve.setFeatures(featureObject("imported-day-2-ops", false))
+		warnings, err := f.create(t, day2Manifest("ETCDSnapshotSave"))
+		require.NoError(t, err)
+		assert.Empty(t, warnings)
+		assert.Zero(t, f.steve.featureListRequests())
+	})
 }

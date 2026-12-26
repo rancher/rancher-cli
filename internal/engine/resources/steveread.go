@@ -538,6 +538,40 @@ func FeaturesAfterForbidden(ctx context.Context, roots engine.RootClientFactory,
 	return &unstructured.UnstructuredList{Items: items}, nil
 }
 
+// GetFeature gets the Rancher feature name through the Kubernetes API with the
+// client local. After a 403 it reads the Steve API as the caller and returns
+// the feature in the Kubernetes shape. Any other Kubernetes error, a nil roots,
+// a Steve 403 or 404 and an empty Steve list return the Kubernetes error. Any
+// other Steve error is returned. A get through Steve can respond with 404 for a
+// feature that does not exist and for one that the caller may not get. A list
+// tells the two apart. The User and User Base global roles may get every
+// feature. A name that is not in a list with items is NOT_FOUND.
+func GetFeature(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory, name string) (*unstructured.Unstructured, error) {
+	k, err := featureRow()
+	if err != nil {
+		return nil, err
+	}
+	obj, err := local.Get(ctx, k.GVR, "", name)
+	if err == nil {
+		return obj, nil
+	}
+	k8sErr := err
+	list, err := FeaturesAfterForbidden(ctx, roots, k8sErr)
+	if err != nil {
+		return nil, err
+	}
+	if len(list.Items) == 0 {
+		return nil, k8sErr
+	}
+	for i := range list.Items {
+		if list.Items[i].GetName() == name {
+			return &list.Items[i], nil
+		}
+	}
+	return nil, clierr.New(clierr.CodeNotFound, "feature not found: "+clierr.ShellQuote(name)).
+		WithHintCommand(clierr.NewCommand("get features"))
+}
+
 // featureRow is the row of the Rancher feature.
 func featureRow() (kinds.Kind, error) {
 	k, ok := kinds.ByKey("feature")

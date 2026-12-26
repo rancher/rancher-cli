@@ -219,6 +219,10 @@ func releaseServer(t *testing.T, rke2, k3s []string, store *steveStore) *httptes
 				_, _ = w.Write([]byte(body))
 				return
 			}
+			if r.URL.Path == "/v1/management.cattle.io.features" {
+				store.serveFeatures(w)
+				return
+			}
 			if name, ok := strings.CutPrefix(r.URL.Path, "/v1/management.cattle.io.settings/"); ok {
 				store.serveSetting(w, name)
 				return
@@ -272,6 +276,59 @@ type steveStore struct {
 	settings      map[string]*unstructured.Unstructured
 	settingStatus map[string]int
 	settingReads  []string
+	// features are the features that the test server lists through Steve;
+	// featuresStatus makes that list respond with the HTTP status;
+	// featureLists is the number of lists the server responded to.
+	features       []unstructured.Unstructured
+	featuresStatus int
+	featureLists   int
+}
+
+// setFeatures stores the features that Steve lists, each as Steve returns it:
+// the object with an id and a type added.
+func (s *steveStore) setFeatures(features ...*unstructured.Unstructured) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.features = nil
+	for _, f := range features {
+		obj := f.DeepCopy()
+		obj.Object["id"] = obj.GetName()
+		obj.Object["type"] = "management.cattle.io.feature"
+		s.features = append(s.features, *obj)
+	}
+}
+
+// failFeatures makes the Steve list of the features respond with the HTTP
+// status.
+func (s *steveStore) failFeatures(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.featuresStatus = status
+}
+
+// featureListRequests is the number of Steve lists of features the test server
+// responded to.
+func (s *steveStore) featureListRequests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.featureLists
+}
+
+// serveFeatures responds to the Steve list of the features.
+func (s *steveStore) serveFeatures(w http.ResponseWriter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.featureLists++
+	if s.featuresStatus != 0 {
+		w.WriteHeader(s.featuresStatus)
+		return
+	}
+	data := s.features
+	if data == nil {
+		data = []unstructured.Unstructured{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"revision": "1", "count": len(data), "data": data})
 }
 
 // setSetting stores a setting as Steve returns it: the object with an id and a
