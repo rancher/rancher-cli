@@ -146,7 +146,7 @@ func reviewClusterUpdate(ctx context.Context, local engine.ClusterClient, id str
 		if resp.Mapped != nil {
 			return false, resp.Mapped
 		}
-		return false, clierr.New(clierr.CodeGeneric, fmt.Sprintf("the access review of the local cluster was refused with HTTP %d", resp.Status))
+		return false, clierr.New(clierr.CodeGeneric, fmt.Sprintf("the local cluster responded to the access review with HTTP %d", resp.Status))
 	}
 	if resp.Object == nil {
 		return false, nil
@@ -181,15 +181,16 @@ func (n *normanCluster) setsAnnotation() bool {
 	return slices.ContainsFunc(n.diff, func(e safety.DiffEntry) bool { return e.Path == versionManagementPointer })
 }
 
-// normanClusterBody builds the Norman request body from diff, the diff of the
-// update before any redaction, and read, the management Cluster as read just
-// before the request: its display name, the fields the diff sets under the
-// distribution's config, nested as in the object, with the kubernetesVersion
-// of read there when the diff sets fields there but not that one, and, only
-// when the diff sets the version management annotation, every annotation of
-// read with that one set. A diff entry on any other path, or one that removes
-// a field, a cluster with no display name and a config change of a cluster
-// with no kubernetesVersion are refused before any request.
+// normanClusterBody builds the Norman request body from diff (the update's
+// diff, before any redaction) and read (the management Cluster, read just
+// before the request). The body has the display name of read. It has the
+// fields that the diff sets under the distribution's config, nested as in the
+// object. When the diff sets fields there but not kubernetesVersion, it has
+// the kubernetesVersion of read too. Only when the diff sets the version
+// management annotation, it has every annotation of read, with that one set.
+// A diff entry on any other path, or one that removes a field, is refused
+// before any request. So are a cluster with no display name and a config
+// change of a cluster with no kubernetesVersion.
 func normanClusterBody(diff []safety.DiffEntry, distro string, read *unstructured.Unstructured) (engine.NormanClusterBody, error) {
 	id := read.GetName()
 	name, _, _ := unstructured.NestedString(read.Object, "spec", "displayName")
@@ -230,7 +231,7 @@ func normanClusterBody(diff []safety.DiffEntry, distro string, read *unstructure
 		}
 	}
 	if _, set := body.Changes["kubernetesVersion"]; len(body.Changes) > 0 && !set {
-		// Rancher answers 409 to a config without a kubernetesVersion: it
+		// Rancher responds with 409 to a config without a kubernetesVersion: it
 		// checks the request, not the object that the request is merged into.
 		version, _, _ := unstructured.NestedString(read.Object, "spec", configKey, "kubernetesVersion")
 		if version == "" {
@@ -300,13 +301,13 @@ func (n *normanCluster) putError(err error) error {
 	if r, ok := errors.AsType[*engine.ActionRefused](err); ok {
 		switch status, _ := clierr.HTTPStatus(r.Err); status {
 		case http.StatusConflict:
-			msg := "Rancher reported a conflict (HTTP 409) on cluster " + n.name
+			msg := "Rancher reported a conflict (HTTP 409) on cluster " + n.name + ". Nothing was written. Run the command again."
 			if said := engine.ServerText(r.Body); said != "" {
-				msg += ": " + said
+				msg += " Rancher's message: " + said
 			}
-			return clierr.Retryable(clierr.CodeConflict, msg+"; nothing was written; run the command again").WithCause(r.Err)
+			return clierr.Retryable(clierr.CodeConflict, msg).WithCause(r.Err)
 		case http.StatusNotFound:
-			return clierr.New(clierr.CodeNotFound, "Rancher's Norman API answered 404 for cluster "+n.name+", which the Steve API served just before; nothing was written").WithCause(r.Err)
+			return clierr.New(clierr.CodeNotFound, "Rancher's Norman API responded with 404 for cluster "+n.name+", which the Steve API served just before; nothing was written").WithCause(r.Err)
 		}
 		return r.Err
 	}

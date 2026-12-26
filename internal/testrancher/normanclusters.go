@@ -15,11 +15,12 @@ import (
 // spec.displayName; a k3sConfig or rke2Config needs a kubernetesVersion and a
 // cluster that has reported its version (validateNormanClusterUpdate); a
 // <distro>Config object is merged into the stored one, nested maps included,
-// and is refused with 422 when the stored cluster has none; annotations, when
-// the body has the key, follow Norman's protected merge. The facade reads and writes the management Cluster through the store
-// it falls through to, with the caller's credentials and past the local
-// cluster's proxy rule, as Norman's impersonated requests reach the API
-// server. The store bumps the resourceVersion on every write. A dryRun or
+// and a k3sConfig is refused with 422 when the stored cluster has none, while
+// an rke2Config is merged in; annotations, when the body has the key, follow
+// Norman's protected merge. The facade reads and writes the management Cluster
+// through the store it falls through to, with the caller's credentials and past
+// the local cluster's proxy rule, as Norman's impersonated requests reach the
+// API server. The store bumps the resourceVersion on every write. A dryRun or
 // _replace query is recorded and ignored, as Norman ignores the first.
 const (
 	normanClusterItemPath  = "/v3/clusters/"
@@ -49,7 +50,7 @@ func isNormanClusterRoute(path string) bool {
 }
 
 // handleNormanClusters serves the update (PUT) of one management Cluster. The
-// store it falls through to authenticates the caller, so a bearer of any
+// store it falls through to authenticates the caller. A bearer of any
 // identity the store knows is served, as Rancher serves any user.
 func (f *Facade) handleNormanClusters(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, normanClusterItemPath)
@@ -104,7 +105,7 @@ func (f *Facade) handleNormanClusters(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "type": "cluster", "baseType": "cluster", "name": name})
 }
 
-// writeNormanClusterStoreRefusal answers a read or a write the store refused:
+// writeNormanClusterStoreRefusal responds to a read or a write the store refused:
 // a 401 for a bearer the store does not know, Norman's 404 for a cluster that
 // is gone, its 403 for a caller the API server refuses, its 409 for a
 // conflict, and the store refusal for any other status.
@@ -197,8 +198,12 @@ func mergeNormanCluster(obj, body map[string]any) *normanError {
 		case strings.HasSuffix(key, "Config"):
 			given, ok := value.(map[string]any)
 			stored, has := spec[key].(map[string]any)
-			if !ok || !has {
+			if !ok || (!has && key == "k3sConfig") {
 				return &normanError{http.StatusUnprocessableEntity, "InvalidBodyContent", key + " cannot be set on a cluster that has none"}
+			}
+			if !has {
+				stored = map[string]any{}
+				spec[key] = stored
 			}
 			mergeNested(stored, given)
 		}
@@ -230,7 +235,7 @@ func protectedAnnotation(key string) bool {
 // mergeProtectedAnnotations is Norman's merge of a body's annotations into the
 // stored ones: a protected key keeps its stored value; any other
 // field.cattle.io/ key takes the body's value and is never removed; every
-// other key is the body's, so one missing from the body is removed.
+// other key is the body's, and one missing from the body is removed.
 func mergeProtectedAnnotations(stored, given map[string]any) map[string]any {
 	out := map[string]any{}
 	for key, value := range stored {

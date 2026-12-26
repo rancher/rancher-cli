@@ -2949,21 +2949,21 @@ The Cluster Owner role grants `update` on the cluster. Rancher's proxy to the
 local cluster refuses that update to a caller who cannot get the local cluster.
 For such a caller the command writes through Rancher's Norman API, the API that
 the Rancher UI uses. That preview comes from server reads (`previewSource:
-serverReads`, `writeVia: normanAPI`). Rancher checks the request only when it
-is sent. `--apply` reads the cluster again and stops with a retryable
-`CONFLICT` if it changed. The request has the display name and the changed
-fields, with the Kubernetes version. A change made after that read, or missing
-from it because Steve's cache was behind, is not detected. The request can then
-overwrite it, a rename or a Kubernetes version change included. It has every
-annotation only when the command adds the version management annotation. A lost response gives
-`outcomeUnknown`: run `rancher get cluster <id>` before you run the command
-again.
+serverReads`, `writeVia: normanAPI`). Rancher checks the request only when it is
+sent. `--apply` reads the cluster again and stops with a retryable `CONFLICT` if
+it changed. The request has the display name and the changed fields, with the
+Kubernetes version. It has every annotation only when the command adds the
+version management annotation. A change made after that read, or missing from it
+because Steve's cache was behind, is not detected. The request can then
+overwrite it, a rename or a Kubernetes version change included. A lost response
+gives `outcomeUnknown`: run `rancher get cluster <id>` before you run the
+command again.
 
-Completion offers the
-clusters the command accepts and, after the cluster, the versions it accepts
-except the version the cluster runs. It offers nothing to a Cluster Owner with
-no other role, who types the name. An imported cluster that is not on the first
-page of the list the Steve API returns is not offered; type its name.
+Completion offers the clusters the command accepts and, after the cluster, the
+versions it accepts except the version the cluster runs. It offers nothing to a
+Cluster Owner with no other role, who types the name. An imported cluster that
+is not on the first page of the list the Steve API returns is not offered; type
+its name.
 
 For an imported cluster with an upgrade pending, the command accepts the version
 the cluster runs: it sets the version in the cluster's config back to that

@@ -764,20 +764,20 @@ func TestNormanRequestErrors(t *testing.T) {
 				ce := asCode(t, err)
 				assert.Equal(t, clierr.CodeConflict, ce.Code)
 				assert.True(t, ce.Retryable)
-				assert.Equal(t, "Rancher reported a conflict (HTTP 409) on cluster edge: k3s version upgrade is not ready, try again later; nothing was written; run the command again", ce.Message)
+				assert.Equal(t, "Rancher reported a conflict (HTTP 409) on cluster edge. Nothing was written. Run the command again. Rancher's message: k3s version upgrade is not ready, try again later", ce.Message)
 			}},
 			{"a 409 with no message", putAnswer(http.StatusConflict, ""), func(t *testing.T, err error, _ error) {
 				t.Helper()
 				ce := asCode(t, err)
 				assert.Equal(t, clierr.CodeConflict, ce.Code)
 				assert.True(t, ce.Retryable)
-				assert.Equal(t, "Rancher reported a conflict (HTTP 409) on cluster edge; nothing was written; run the command again", ce.Message)
+				assert.Equal(t, "Rancher reported a conflict (HTTP 409) on cluster edge. Nothing was written. Run the command again.", ce.Message)
 			}},
 			{"a 404", putAnswer(http.StatusNotFound, ""), func(t *testing.T, err error, _ error) {
 				t.Helper()
 				ce := asCode(t, err)
 				assert.Equal(t, clierr.CodeNotFound, ce.Code)
-				assert.Equal(t, "Rancher's Norman API answered 404 for cluster edge, which the Steve API served just before; nothing was written", ce.Message)
+				assert.Equal(t, "Rancher's Norman API responded with 404 for cluster edge, which the Steve API served just before; nothing was written", ce.Message)
 			}},
 			{"a 401", putAnswer(http.StatusUnauthorized, ""), func(t *testing.T, err error, answer error) {
 				t.Helper()
@@ -917,7 +917,7 @@ func TestNormanStrategyResult(t *testing.T) {
 // TestNormanStrategyResultHidesWhatTheRowRedactionHides asserts that the
 // result of set-upgrade-strategy on the Norman path is scrubbed with the
 // redaction of its kind row, after a request and when nothing was sent. The
-// management Cluster row hides no field, so the test gives the path the
+// management Cluster row hides no field; the test gives the path the
 // management node row, which hides spec.customConfig.sshKey.
 func TestNormanStrategyResultHidesWhatTheRowRedactionHides(t *testing.T) {
 	t.Parallel()

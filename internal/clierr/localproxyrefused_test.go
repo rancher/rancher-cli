@@ -13,14 +13,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// TestLocalProxyRefusedOnlyForAReasonless403OfTheLocalManagementGroup asserts
+// TestLocalProxyRefusedOnlyFor403WithNoReasonOfTheLocalManagementGroup asserts
 // that LocalProxyRefused is true only for a 403 that gave no reason, for a
 // request through the local cluster's proxy in group management.cattle.io:
 // an empty body, a JSON body that is not a Status, a Status with an empty
 // message, a text body that is only whitespace and client-go's "unknown". A
 // request with no verb is one of them. A text body, a Status with a message,
 // an admission text, another cluster, another group, a 401 and a 404 are not.
-func TestLocalProxyRefusedOnlyForAReasonless403OfTheLocalManagementGroup(t *testing.T) {
+func TestLocalProxyRefusedOnlyFor403WithNoReasonOfTheLocalManagementGroup(t *testing.T) {
 	t.Parallel()
 	local := &Request{Verb: "update", Group: "management.cattle.io", Resource: "clusters", Name: "c-m-x", Cluster: "local"}
 	other := func(change func(*Request)) *Request {

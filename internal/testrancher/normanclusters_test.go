@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// clusterStore is a fallthrough that holds management Clusters by id, answers
-// a bearer other than the seed token with 401, a GET with the stored object or
-// its status, and stores a PUT with the resourceVersion bumped. It records the
-// Authorization of each request.
+// clusterStore is a fallthrough that holds management Clusters by id. It
+// responds to a bearer other than the seed token with 401 and to a GET with
+// the stored object or its status, and it stores a PUT with the resourceVersion
+// bumped. It records the Authorization of each request.
 type clusterStore struct {
 	mu      sync.Mutex
 	objects map[string]map[string]any
@@ -84,7 +84,8 @@ func newClusterStore() *clusterStore {
 // name becomes spec.displayName, a config with no kubernetesVersion or on a
 // cluster with no status.version is refused with Rancher's 409 and a k3sConfig
 // on a cluster with none with its 422, each storing nothing, the config is
-// merged nested map by nested map,
+// merged nested map by nested map, an rke2Config on a cluster with none is
+// merged in,
 // a body without annotations keeps them all, a body with annotations removes
 // each key it leaves out except the protected keys and the field.cattle.io/
 // keys and never sets a protected key, the store bumps the resourceVersion,
@@ -120,6 +121,19 @@ func TestFacadeNormanClusterUpdate(t *testing.T) {
 		for _, auth := range store.auth {
 			assert.Equal(t, "Bearer "+cloudCredentialToken, auth)
 		}
+	})
+	t.Run("an rke2Config on a cluster that has none", func(t *testing.T) {
+		t.Parallel()
+		store := newClusterStore()
+		srv := httptest.NewServer(New(Options{SeedToken: cloudCredentialToken, Fallthrough: store}))
+		t.Cleanup(srv.Close)
+		status, _ := normanRequest(t, srv, http.MethodPut, "/v3/clusters/c-m-1", cloudCredentialToken, map[string]any{
+			"name": "Edge", "rke2Config": map[string]any{"kubernetesVersion": "v1.31.4+rke2r1"},
+		})
+		require.Equal(t, http.StatusOK, status)
+		spec := store.object("c-m-1")["spec"].(map[string]any)
+		assert.Equal(t, map[string]any{"kubernetesVersion": "v1.31.4+rke2r1"}, spec["rke2Config"])
+		assert.Contains(t, spec, "k3sConfig")
 	})
 	t.Run("a body with annotations", func(t *testing.T) {
 		t.Parallel()
@@ -167,7 +181,6 @@ func TestFacadeNormanClusterUpdate(t *testing.T) {
 			message string
 		}{
 			{"no name", map[string]any{"k3sConfig": map[string]any{}}, 0, cloudCredentialToken, nil, http.StatusUnprocessableEntity, "", ""},
-			{"a config the cluster does not have", map[string]any{"name": "Edge", "rke2Config": map[string]any{"kubernetesVersion": "x"}}, 0, cloudCredentialToken, nil, http.StatusUnprocessableEntity, "", ""},
 			{"a k3sConfig with no kubernetesVersion", map[string]any{"name": "Edge", "k3sConfig": strategy}, 0, cloudCredentialToken, nil, http.StatusConflict, "Conflict", notReady},
 			{"a k3sConfig with an empty kubernetesVersion", map[string]any{"name": "Edge", "k3sConfig": withVersion("")}, 0, cloudCredentialToken, nil, http.StatusConflict, "Conflict", notReady},
 			{"an rke2Config with no kubernetesVersion", map[string]any{"name": "Edge", "rke2Config": strategy}, 0, cloudCredentialToken, noK3sConfig, http.StatusConflict, "Conflict", notReady},

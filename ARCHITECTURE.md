@@ -2373,7 +2373,7 @@ cluster again and stops with a retryable CONFLICT if it changed. It then sends
 one PUT, never retried. The body has the display name and the changed fields of
 `k3sConfig` or `rke2Config`, with its `kubernetesVersion`. It has annotations
 only when the command sets one, and then all of them. Norman removes the
-annotations that a body with that key leaves out. A change made after the second
+annotations that a body with that key leaves out. A change made after that
 read, or missing from it because Steve's cache was behind, is not detected. The
 request can then overwrite it, a rename or a Kubernetes version change included.
 The wait reads the cluster through Steve. When Rancher lets the

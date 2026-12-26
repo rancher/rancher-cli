@@ -52,7 +52,7 @@ var steveFirstReaders = map[string]steveFirstReader{
 			"internal/engine/provisioning/importedday2.go",
 			"internal/engine/provisioning/importednorman.go",
 		},
-		reason: "cluster upgrade and cluster set-upgrade-strategy of an imported cluster, and cluster save-etcd-snapshot, cluster restore-etcd-snapshot, cluster rotate-certificates and cluster rotate-encryption-keys to refuse an imported cluster and to check that the cluster is ready, and create resource of an etcd snapshot, restore, encryption key rotation or certificate rotation object of an imported cluster to check the cluster before the dry-run: a Cluster Owner can read the management Cluster by name only through Steve, and the update of cluster upgrade and of cluster set-upgrade-strategy sends the Kubernetes shape of it, and, on the Norman path, read the cluster again before the PUT, after it, and during the wait",
+		reason: "cluster upgrade and cluster set-upgrade-strategy of an imported cluster, and cluster save-etcd-snapshot, cluster restore-etcd-snapshot, cluster rotate-certificates and cluster rotate-encryption-keys to refuse an imported cluster and to check that the cluster is ready, and create resource of an etcd snapshot, restore, encryption key rotation or certificate rotation object of an imported cluster to check the cluster before the dry-run: a Cluster Owner can read the management Cluster by name only through Steve, and the update of cluster upgrade and of cluster set-upgrade-strategy sends the Kubernetes shape of it on the Kubernetes path; on the Norman path the two commands read the cluster again before the PUT, after it and during the wait",
 	},
 }
 

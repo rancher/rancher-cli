@@ -117,8 +117,8 @@ func localManagementRequest(q *Request) bool {
 
 // LocalProxyRefused reports whether err holds the RBAC error of a 403 that gave
 // no reason, for a request through the local cluster's proxy in group
-// management.cattle.io: Rancher's proxy answers so to a caller who cannot get
-// cluster local. A 403 with a reason, an admission refusal and a 403 from
+// management.cattle.io: Rancher's proxy responds that way to a caller who
+// cannot get cluster local. A 403 with a reason, an admission refusal and a 403 from
 // another cluster or group are not.
 func LocalProxyRefused(err error) bool {
 	ce, ok := errors.AsType[*Error](err)
