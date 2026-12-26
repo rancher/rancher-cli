@@ -2952,8 +2952,10 @@ the Rancher UI uses. That preview comes from server reads (`previewSource:
 serverReads`, `writeVia: normanAPI`). Rancher checks the request only when it
 is sent. `--apply` reads the cluster again and stops with a retryable
 `CONFLICT` if it changed. The request has the display name and the changed
-fields. A rename made after that read is reverted. It has every annotation only
-when the command adds the version management annotation. A lost response gives
+fields, with the Kubernetes version. A change made after that read, or missing
+from it because Steve's cache was behind, is not detected. The request can then
+overwrite it, a rename or a Kubernetes version change included. It has every
+annotation only when the command adds the version management annotation. A lost response gives
 `outcomeUnknown`: run `rancher get cluster <id>` before you run the command
 again.
 

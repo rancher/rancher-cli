@@ -1371,7 +1371,8 @@ func changeClusterOnSecondRead(next func(*http.Request), id string) func(*http.R
 // cluster-imported-owner-norman scenario: one for the strategy and one for the
 // version of cluster c-m-own1, none for the cluster that changed before its
 // request, each sent with the Cluster Owner's bearer and no query, with the
-// display name and no annotations.
+// display name and no annotations. The strategy update carries the stored
+// kubernetesVersion, which Rancher requires in every config of a request.
 func checkNormanClusterUpdates(t testscript.T, f *testrancher.Facade) {
 	records := f.NormanClusterRequests()
 	if len(records) != 2 {
@@ -1391,6 +1392,10 @@ func checkNormanClusterUpdates(t testscript.T, f *testrancher.Facade) {
 		case annotations:
 			t.Fatal("a Norman cluster update with annotations, from a command that sets none")
 		}
+	}
+	config, _ := records[0].Body["k3sConfig"].(map[string]any)
+	if version := config["kubernetesVersion"]; version != "v1.30.5+k3s1" {
+		t.Fatal(fmt.Sprintf("the strategy update has the kubernetesVersion %v, want the stored v1.30.5+k3s1", version))
 	}
 }
 

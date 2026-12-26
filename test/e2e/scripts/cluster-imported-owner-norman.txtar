@@ -30,7 +30,8 @@ jsonquery stdout 'warnings.#(%"you have no access to Rancher*")#|#' 1
 jsonquery stdout 'warnings.#(%"Rancher''s Norman API has no dry-run*")#|#' 1
 
 # The apply writes the strategy through Norman: the other strategy field, the
-# version and every annotation stay as they were.
+# version and every annotation stay as they were. The request carries the
+# stored version (checkNormanClusterUpdates asserts it).
 exec rancher cluster set-upgrade-strategy own1 --worker-concurrency 2 --apply -o json
 rawget management.cattle.io/v3/clusters '' c-m-own1 strategy.json
 jsonquery strategy.json spec.k3sConfig.k3supgradeStrategy.workerConcurrency 2

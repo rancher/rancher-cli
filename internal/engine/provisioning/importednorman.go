@@ -1,7 +1,9 @@
 package provisioning
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -21,7 +23,7 @@ import (
 // The warnings of the Norman path that come before the command's own.
 const (
 	normanClusterNoDryRun  = "Rancher's Norman API has no dry-run and takes no resourceVersion. The preview is built from reads; Rancher checks the request only when it is sent."
-	normanClusterReadAgain = "--apply reads the cluster again and stops if it changed. A change made after that read is not detected and can be overwritten, a rename included."
+	normanClusterReadAgain = "--apply reads the cluster again and stops if it changed. A change made after that read, or missing from it because Steve's cache was behind, is not detected. The request can then overwrite it, a rename or a Kubernetes version change included."
 )
 
 // normanClusterInput is what the Norman path of an imported cluster update
@@ -182,10 +184,12 @@ func (n *normanCluster) setsAnnotation() bool {
 // normanClusterBody builds the Norman request body from diff, the diff of the
 // update before any redaction, and read, the management Cluster as read just
 // before the request: its display name, the fields the diff sets under the
-// distribution's config, nested as in the object, and, only when the diff sets
-// the version management annotation, every annotation of read with that one
-// set. A diff entry on any other path, or one that removes a field, and a
-// cluster with no display name are refused before any request.
+// distribution's config, nested as in the object, with the kubernetesVersion
+// of read there when the diff sets fields there but not that one, and, only
+// when the diff sets the version management annotation, every annotation of
+// read with that one set. A diff entry on any other path, or one that removes
+// a field, a cluster with no display name and a config change of a cluster
+// with no kubernetesVersion are refused before any request.
 func normanClusterBody(diff []safety.DiffEntry, distro string, read *unstructured.Unstructured) (engine.NormanClusterBody, error) {
 	id := read.GetName()
 	name, _, _ := unstructured.NestedString(read.Object, "spec", "displayName")
@@ -224,6 +228,16 @@ func normanClusterBody(diff []safety.DiffEntry, distro string, read *unstructure
 		default:
 			return engine.NormanClusterBody{}, refuse(e.Path)
 		}
+	}
+	if _, set := body.Changes["kubernetesVersion"]; len(body.Changes) > 0 && !set {
+		// Rancher answers 409 to a config without a kubernetesVersion: it
+		// checks the request, not the object that the request is merged into.
+		version, _, _ := unstructured.NestedString(read.Object, "spec", configKey, "kubernetesVersion")
+		if version == "" {
+			return engine.NormanClusterBody{}, clierr.New(clierr.CodeGeneric,
+				fmt.Sprintf("internal error: cluster %s has no spec.%s.kubernetesVersion, which the update through Rancher's Norman API needs", id, configKey)).WithRetryable(false)
+		}
+		body.Changes["kubernetesVersion"] = version
 	}
 	return body, nil
 }
@@ -276,9 +290,9 @@ func (n *normanCluster) send(ctx context.Context) (*unstructured.Unstructured, b
 
 // putError is the error of the PUT. A response that does not say whether
 // Rancher stored the update is clierr.UnknownOutcome, with the command that
-// reads the cluster to check with. A 409 is a retryable CONFLICT and a 404 is
-// NOT_FOUND: Norman stored nothing. Every other refusal keeps the code of the
-// status table.
+// reads the cluster to check with. A 409 is a retryable CONFLICT, with
+// Rancher's message when it sent one, and a 404 is NOT_FOUND: Norman stored
+// nothing. Every other refusal keeps the code of the status table.
 func (n *normanCluster) putError(err error) error {
 	if u, ok := errors.AsType[*engine.ActionOutcomeUnknown](err); ok {
 		return clierr.UnknownOutcome("the update of cluster "+n.name+" through Rancher's Norman API", clierr.OutcomeCause(u.Err), u.Err, clierr.NewCommand("get cluster").Arg(n.id))
@@ -286,7 +300,11 @@ func (n *normanCluster) putError(err error) error {
 	if r, ok := errors.AsType[*engine.ActionRefused](err); ok {
 		switch status, _ := clierr.HTTPStatus(r.Err); status {
 		case http.StatusConflict:
-			return clierr.Retryable(clierr.CodeConflict, "Rancher reported a conflict (HTTP 409) on cluster "+n.name+"; nothing was written; run the command again").WithCause(r.Err)
+			msg := "Rancher reported a conflict (HTTP 409) on cluster " + n.name
+			if said := engine.ServerText(r.Body); said != "" {
+				msg += ": " + said
+			}
+			return clierr.Retryable(clierr.CodeConflict, msg+"; nothing was written; run the command again").WithCause(r.Err)
 		case http.StatusNotFound:
 			return clierr.New(clierr.CodeNotFound, "Rancher's Norman API answered 404 for cluster "+n.name+", which the Steve API served just before; nothing was written").WithCause(r.Err)
 		}
@@ -309,9 +327,9 @@ func (n *normanCluster) upgradeExec() runtime.ExecuteFunc {
 // strategyExec is the executor of cluster set-upgrade-strategy on the Norman
 // path. After the request it reads the cluster through Steve once and returns
 // it as the result data; Steve serves from a cache, which a warning says when
-// the read shows the resourceVersion read before the request. A failed read
-// after an accepted request is a warning. When nothing was sent, the data is
-// the cluster as read before.
+// the read does not have the new value of each diff entry at its path. A
+// failed read after an accepted request is a warning. When nothing was sent,
+// the data is the cluster as read before.
 func (n *normanCluster) strategyExec() runtime.ExecuteFunc {
 	return func(ctx context.Context) (runtime.Result, error) {
 		before, sent, err := n.send(ctx)
@@ -329,12 +347,32 @@ func (n *normanCluster) strategyExec() runtime.ExecuteFunc {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("the change was accepted; reading cluster %s after it failed (%s)", n.name, clierr.From(err).Code))
 			return out, nil
 		}
-		if after.GetResourceVersion() == before.GetResourceVersion() {
+		if !n.showsDiff(after) {
 			out.Warnings = append(out.Warnings, "the cluster as Steve served it after the request may not show the change yet")
 		}
 		out.Data = engine.ScrubObject(after.Object, n.row.Redaction())
 		return out, nil
 	}
+}
+
+// showsDiff reports whether obj has, at the path of each diff entry, that
+// entry's To value. Values are compared as JSON, since a number read from a
+// server and one the command set can differ in Go type.
+func (n *normanCluster) showsDiff(obj *unstructured.Unstructured) bool {
+	for _, e := range n.diff {
+		got, found, err := unstructured.NestedFieldNoCopy(obj.Object, engine.SplitPointer(e.Path)...)
+		if err != nil || !found || !sameJSON(got, e.To) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameJSON reports whether a and b encode to the same JSON.
+func sameJSON(a, b any) bool {
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ja, jb)
 }
 
 // waitClient is the client of cluster upgrade --wait on the Norman path.

@@ -63,8 +63,8 @@ func (s *clusterStore) object(id string) map[string]any {
 }
 
 // newClusterStore holds the k3s management Cluster c-m-1 with a display name,
-// an upgrade strategy and four annotations: one of its own, a protected one,
-// the creator and another field.cattle.io/ key.
+// an upgrade strategy, four annotations (one of its own, a protected one, the
+// creator and another field.cattle.io/ key) and the version it reported.
 func newClusterStore() *clusterStore {
 	return &clusterStore{objects: map[string]map[string]any{"c-m-1": {
 		"apiVersion": "management.cattle.io/v3", "kind": "Cluster",
@@ -76,11 +76,15 @@ func newClusterStore() *clusterStore {
 			"kubernetesVersion":  "v1.31.4+k3s1",
 			"k3supgradeStrategy": map[string]any{"serverConcurrency": float64(1), "workerConcurrency": float64(1)},
 		}},
+		"status": map[string]any{"version": map[string]any{"gitVersion": "v1.31.4+k3s1"}},
 	}}}
 }
 
 // TestFacadeNormanClusterUpdate asserts the facade's Norman cluster update:
-// name becomes spec.displayName, the config is merged nested map by nested map,
+// name becomes spec.displayName, a config with no kubernetesVersion or on a
+// cluster with no status.version is refused with Rancher's 409 and a k3sConfig
+// on a cluster with none with its 422, each storing nothing, the config is
+// merged nested map by nested map,
 // a body without annotations keeps them all, a body with annotations removes
 // each key it leaves out except the protected keys and the field.cattle.io/
 // keys and never sets a protected key, the store bumps the resourceVersion,
@@ -95,7 +99,7 @@ func TestFacadeNormanClusterUpdate(t *testing.T) {
 		srv := httptest.NewServer(f)
 		t.Cleanup(srv.Close)
 		status, answer := normanRequest(t, srv, http.MethodPut, "/v3/clusters/c-m-1?dryRun=All&_replace=true", cloudCredentialToken, map[string]any{
-			"name": "Edge Sites", "k3sConfig": map[string]any{"k3supgradeStrategy": map[string]any{"workerConcurrency": 2}},
+			"name": "Edge Sites", "k3sConfig": map[string]any{"kubernetesVersion": "v1.31.4+k3s1", "k3supgradeStrategy": map[string]any{"workerConcurrency": 2}},
 		})
 		require.Equal(t, http.StatusOK, status)
 		assert.Equal(t, "c-m-1", answer["id"])
@@ -141,27 +145,54 @@ func TestFacadeNormanClusterUpdate(t *testing.T) {
 	})
 	t.Run("refusals", func(t *testing.T) {
 		t.Parallel()
+		notReady := "k3s version upgrade is not ready, try again later"
+		strategy := map[string]any{"k3supgradeStrategy": map[string]any{"workerConcurrency": 2}}
+		withVersion := func(version any) map[string]any {
+			return map[string]any{"kubernetesVersion": version, "k3supgradeStrategy": map[string]any{"workerConcurrency": 2}}
+		}
+		noStatusVersion := func(obj map[string]any) { delete(obj["status"].(map[string]any), "version") }
+		noK3sConfig := func(obj map[string]any) {
+			spec := obj["spec"].(map[string]any)
+			spec["rke2Config"] = spec["k3sConfig"]
+			delete(spec, "k3sConfig")
+		}
 		for _, tc := range []struct {
-			name   string
-			body   map[string]any
-			store  int
-			bearer string
-			want   int
+			name    string
+			body    map[string]any
+			store   int
+			bearer  string
+			change  func(obj map[string]any)
+			want    int
+			code    string
+			message string
 		}{
-			{"no name", map[string]any{"k3sConfig": map[string]any{}}, 0, cloudCredentialToken, http.StatusUnprocessableEntity},
-			{"a config the cluster does not have", map[string]any{"name": "Edge", "rke2Config": map[string]any{"kubernetesVersion": "x"}}, 0, cloudCredentialToken, http.StatusUnprocessableEntity},
-			{"a cluster that is gone", map[string]any{"name": "Edge"}, http.StatusNotFound, cloudCredentialToken, http.StatusNotFound},
-			{"a caller the store refuses", map[string]any{"name": "Edge"}, http.StatusForbidden, cloudCredentialToken, http.StatusForbidden},
-			{"a bearer the store does not know", map[string]any{"name": "Edge"}, 0, "nope", http.StatusUnauthorized},
+			{"no name", map[string]any{"k3sConfig": map[string]any{}}, 0, cloudCredentialToken, nil, http.StatusUnprocessableEntity, "", ""},
+			{"a config the cluster does not have", map[string]any{"name": "Edge", "rke2Config": map[string]any{"kubernetesVersion": "x"}}, 0, cloudCredentialToken, nil, http.StatusUnprocessableEntity, "", ""},
+			{"a k3sConfig with no kubernetesVersion", map[string]any{"name": "Edge", "k3sConfig": strategy}, 0, cloudCredentialToken, nil, http.StatusConflict, "Conflict", notReady},
+			{"a k3sConfig with an empty kubernetesVersion", map[string]any{"name": "Edge", "k3sConfig": withVersion("")}, 0, cloudCredentialToken, nil, http.StatusConflict, "Conflict", notReady},
+			{"an rke2Config with no kubernetesVersion", map[string]any{"name": "Edge", "rke2Config": strategy}, 0, cloudCredentialToken, noK3sConfig, http.StatusConflict, "Conflict", notReady},
+			{"a config on a cluster with no status.version", map[string]any{"name": "Edge", "k3sConfig": withVersion("v1.31.4+k3s1")}, 0, cloudCredentialToken, noStatusVersion, http.StatusConflict, "Conflict", notReady},
+			{"a k3sConfig on a cluster that has none", map[string]any{"name": "Edge", "k3sConfig": withVersion("v1.31.4+k3s1")}, 0, cloudCredentialToken, noK3sConfig, http.StatusUnprocessableEntity, "InvalidBodyContent", "k3sConfig cannot be changed from nil"},
+			{"a cluster that is gone", map[string]any{"name": "Edge"}, http.StatusNotFound, cloudCredentialToken, nil, http.StatusNotFound, "", ""},
+			{"a caller the store refuses", map[string]any{"name": "Edge"}, http.StatusForbidden, cloudCredentialToken, nil, http.StatusForbidden, "", ""},
+			{"a bearer the store does not know", map[string]any{"name": "Edge"}, 0, "nope", nil, http.StatusUnauthorized, "", ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				store := newClusterStore()
 				store.status = tc.store
+				if tc.change != nil {
+					tc.change(store.object("c-m-1"))
+				}
 				srv := httptest.NewServer(New(Options{SeedToken: cloudCredentialToken, Fallthrough: store}))
 				t.Cleanup(srv.Close)
-				status, _ := normanRequest(t, srv, http.MethodPut, "/v3/clusters/c-m-1", tc.bearer, tc.body)
+				status, answer := normanRequest(t, srv, http.MethodPut, "/v3/clusters/c-m-1", tc.bearer, tc.body)
 				assert.Equal(t, tc.want, status)
+				if tc.code != "" {
+					assert.Equal(t, "error", answer["type"])
+					assert.Equal(t, tc.code, answer["code"])
+					assert.Equal(t, tc.message, answer["message"])
+				}
 				store.status = 0
 				metadata := store.object("c-m-1")["metadata"].(map[string]any)
 				assert.Equal(t, "9", metadata["resourceVersion"], "nothing stored")

@@ -60,7 +60,7 @@ func (upgradeCmd) Describe() runtime.Descriptor {
 			"version and etcd. Rancher runs the upgrade with its own controllers. Running the command again with the same version " +
 			"while the upgrade is not finished changes nothing and waits. --wait=false returns once the server accepts the request. " +
 			"The local cluster, hosted clusters and imported clusters with version management off are refused. " +
-			"A caller whose dry-run the local cluster's proxy refuses writes an imported cluster through Rancher's Norman API, with a preview from server reads.",
+			"When the local cluster's proxy refuses the dry-run of a caller who may update the imported cluster, the command writes through Rancher's Norman API. The preview then comes from server reads.",
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{{Name: "cluster", Type: "string", Required: true, Desc: "provisioning cluster `name`"}},
 		Flags:       flags,

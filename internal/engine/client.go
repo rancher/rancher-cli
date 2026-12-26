@@ -324,7 +324,9 @@ type NormanClusterBody struct {
 	// rke2Config.
 	ConfigKey string
 	// Changes are the fields the update sets under ConfigKey, nested as in
-	// the object; Norman merges nested maps into the stored object.
+	// the object, with kubernetesVersion, which Rancher requires in every
+	// config that a request carries; Norman merges nested maps into the
+	// stored object.
 	Changes map[string]any
 	// Annotations, when not nil, are every annotation the cluster is to have:
 	// Norman removes each annotation that is not in it, except keys that

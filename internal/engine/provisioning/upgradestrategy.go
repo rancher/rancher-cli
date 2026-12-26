@@ -135,7 +135,7 @@ func (upgradeStrategyCmd) Describe() runtime.Descriptor {
 			"The command does not wait for an upgrade: the strategy applies to the next upgrade, for a provisioned cluster also to machine rollouts, " +
 			"and to an upgrade that is running. A provisioned cluster needs " +
 			"--yes with --apply; an imported cluster needs --apply only. The local cluster and hosted clusters are refused. " +
-			"A caller whose dry-run the local cluster's proxy refuses writes an imported cluster through Rancher's Norman API, with a preview from server reads.",
+			"When the local cluster's proxy refuses the dry-run of a caller who may update the imported cluster, the command writes through Rancher's Norman API. The preview then comes from server reads.",
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{{Name: "cluster", Type: "string", Required: true, Desc: "provisioning cluster `name`"}},
 		Flags:       flags,

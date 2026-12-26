@@ -12,10 +12,11 @@ import (
 
 // The Norman cluster update route, PUT /v3/clusters/<id>, as Rancher v2.16's
 // Norman cluster store answers it: the body needs name, which becomes
-// spec.displayName; a <distro>Config object is merged into the stored one,
-// nested maps included, and is refused with 422 when the stored cluster has
-// none; annotations, when the body has the key, follow Norman's protected
-// merge. The facade reads and writes the management Cluster through the store
+// spec.displayName; a k3sConfig or rke2Config needs a kubernetesVersion and a
+// cluster that has reported its version (validateNormanClusterUpdate); a
+// <distro>Config object is merged into the stored one, nested maps included,
+// and is refused with 422 when the stored cluster has none; annotations, when
+// the body has the key, follow Norman's protected merge. The facade reads and writes the management Cluster through the store
 // it falls through to, with the caller's credentials and past the local
 // cluster's proxy rule, as Norman's impersonated requests reach the API
 // server. The store bumps the resourceVersion on every write. A dryRun or
@@ -83,6 +84,10 @@ func (f *Facade) handleNormanClusters(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, normanStoreRefusal().body())
 		return
 	}
+	if refusal := validateNormanClusterUpdate(obj, body); refusal != nil {
+		writeJSON(w, refusal.status, refusal.body())
+		return
+	}
 	if refusal := mergeNormanCluster(obj, body); refusal != nil {
 		writeJSON(w, refusal.status, refusal.body())
 		return
@@ -134,6 +139,42 @@ func (f *Facade) sendClusterRequest(r *http.Request, method, target string, body
 	rec := httptest.NewRecorder()
 	f.fallthroughTo(rec, req)
 	return rec.Code, rec.Body.Bytes()
+}
+
+// validateNormanClusterUpdate is Rancher's check of the k3sConfig and
+// rke2Config of an update body, which reads the request and not the stored
+// object merged with it: a config with no kubernetesVersion, or an empty one,
+// is 409; a k3sConfig on a cluster that has none is 422, a check that Rancher
+// makes for k3s only; a config on a cluster with no status.version is 409. A
+// body with neither config is not checked.
+func validateNormanClusterUpdate(obj, body map[string]any) *normanError {
+	notReady := &normanError{http.StatusConflict, "Conflict", "k3s version upgrade is not ready, try again later"}
+	sent := false
+	for _, key := range []string{"k3sConfig", "rke2Config"} {
+		value, has := body[key]
+		if !has || value == nil {
+			continue
+		}
+		config, _ := value.(map[string]any)
+		if version, _ := config["kubernetesVersion"].(string); version == "" {
+			return notReady
+		}
+		sent = true
+	}
+	if !sent {
+		return nil
+	}
+	spec, _ := obj["spec"].(map[string]any)
+	if k3s, has := body["k3sConfig"]; has && k3s != nil {
+		if _, stored := spec["k3sConfig"].(map[string]any); !stored {
+			return &normanError{http.StatusUnprocessableEntity, "InvalidBodyContent", "k3sConfig cannot be changed from nil"}
+		}
+	}
+	status, _ := obj["status"].(map[string]any)
+	if version, _ := status["version"].(map[string]any); version == nil {
+		return notReady
+	}
+	return nil
 }
 
 // mergeNormanCluster merges a Norman update body into the stored management

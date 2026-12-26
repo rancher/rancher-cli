@@ -275,9 +275,10 @@ func prune(m map[string]any, keys []string) {
 // only; annotations is there exactly when the diff sets an annotation, and
 // then equals the annotations of the read before the request plus the one
 // key; name is the display name of that read, which differs from the first
-// read; each leaf under the config is one diff entry and each diff entry under
-// the config has its leaf. A strategy map absent from the read is sent as the
-// one map the diff holds.
+// read; each leaf under the config is one diff entry or, when the diff does
+// not set it, the kubernetesVersion of the read before the request, and each
+// diff entry under the config has its leaf. A strategy map absent from the
+// read is sent as the one map the diff holds.
 func TestNormanBodyCarriesTheDiffTheNameAndTheAnnotationsOnlyWhenTheCommandSetsOne(t *testing.T) {
 	t.Parallel()
 	yes := "true"
@@ -331,7 +332,7 @@ func TestNormanBodyCarriesTheDiffTheNameAndTheAnnotationsOnlyWhenTheCommandSetsO
 					assert.Contains(t, []string{"name", configKey, "annotations"}, key, "a key of the body")
 				}
 				assert.Equal(t, "Edge Sites", body["name"], "the display name of the read before the request")
-				setsAnnotation := false
+				setsAnnotation, setsVersion := false, false
 				config, _ := body[configKey].(map[string]any)
 				config = jsonValue(t, config).(map[string]any)
 				for _, e := range eff.Diff {
@@ -350,8 +351,14 @@ func TestNormanBodyCarriesTheDiffTheNameAndTheAnnotationsOnlyWhenTheCommandSetsO
 					}
 					assert.Equal(t, jsonValue(t, e.To), got, "the leaf of %s", e.Path)
 					prune(config, keys[2:])
+					setsVersion = setsVersion || e.Path == "/spec/"+configKey+"/kubernetesVersion"
 				}
-				assert.Empty(t, config, "every leaf under %s is a diff entry", configKey)
+				if !setsVersion {
+					version, _, _ := unstructured.NestedString(second.Object, "spec", configKey, "kubernetesVersion")
+					assert.Equal(t, version, config["kubernetesVersion"], "the kubernetesVersion of the read before the request")
+					delete(config, "kubernetesVersion")
+				}
+				assert.Empty(t, config, "every leaf under %s is a diff entry or the kubernetesVersion", configKey)
 				annotations, has := body["annotations"]
 				assert.Equal(t, setsAnnotation, has, "annotations only when the diff sets one")
 				if setsAnnotation {
@@ -365,6 +372,60 @@ func TestNormanBodyCarriesTheDiffTheNameAndTheAnnotationsOnlyWhenTheCommandSetsO
 			})
 		}
 	}
+}
+
+// TestNormanBodyCarriesTheKubernetesVersion asserts that set-upgrade-strategy
+// sends the kubernetesVersion of the read before the request, not that of the
+// read of Plan with the same resourceVersion, that a body with no change under
+// the distribution's config has no config, and that a cluster with no
+// kubernetesVersion is refused with nothing sent.
+func TestNormanBodyCarriesTheKubernetesVersion(t *testing.T) {
+	t.Parallel()
+	yes := "true"
+	for _, distro := range []string{"k3s", "rke2"} {
+		configKey := distro + "Config"
+		t.Run(distro+" the version of the read before the request", func(t *testing.T) {
+			t.Parallel()
+			f := newNormanFixture(t)
+			m := f.importedNorman(distro, &yes, normanStrategy())
+			_, exec, err := f.planNormanStrategy(t, "worker-concurrency", "3")
+			require.NoError(t, err)
+			f.steve.set(setField(t, m, normanVersion(distro, "6"), "spec", configKey, "kubernetesVersion"))
+			_, err = exec(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, 1, f.norman.puts())
+			config, _ := f.norman.bodies[0][configKey].(map[string]any)
+			assert.Equal(t, normanVersion(distro, "6"), config["kubernetesVersion"])
+		})
+		t.Run(distro+" a cluster with no kubernetesVersion", func(t *testing.T) {
+			t.Parallel()
+			f := newNormanFixture(t)
+			m := f.importedNorman(distro, &yes, normanStrategy())
+			_, exec, err := f.planNormanStrategy(t, "worker-concurrency", "3")
+			require.NoError(t, err)
+			unversioned := m.DeepCopy()
+			unstructured.RemoveNestedField(unversioned.Object, "spec", configKey, "kubernetesVersion")
+			f.steve.set(unversioned)
+			_, err = exec(t.Context())
+			ce := asCode(t, err)
+			assert.Equal(t, clierr.CodeGeneric, ce.Code)
+			assert.False(t, ce.Retryable)
+			assert.Equal(t, "internal error: cluster c-m-edge1 has no spec."+configKey+".kubernetesVersion, which the update through Rancher's Norman API needs", ce.Message)
+			assert.Zero(t, f.norman.puts(), "nothing sent")
+		})
+	}
+	t.Run("a body with no change under the config", func(t *testing.T) {
+		t.Parallel()
+		read := normanManagement("k3s", "Edge", "9", nil, normanStrategy())
+		body, err := normanClusterBody([]safety.DiffEntry{{Path: versionManagementPointer, To: "system-default"}}, "k3s", read)
+		require.NoError(t, err)
+		assert.Empty(t, body.Changes)
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		assert.NotContains(t, doc, "k3sConfig")
+	})
 }
 
 // TestNormanBodyRefusals asserts the body builder refuses, before any request,
@@ -657,8 +718,9 @@ func putAnswer(status int, body string) error {
 // TestNormanRequestErrors asserts how each answer to the request ends the
 // command, for both commands, with the request sent once: a lost response and
 // a 500, 502 or 504 are an unknown outcome with the get command of the
-// cluster; a 409 is a retryable CONFLICT and a 404 NOT_FOUND, each saying
-// nothing was written; every other refusal is the error of the status table.
+// cluster; a 409 is a retryable CONFLICT, with Rancher's message when it sent
+// one, and a 404 NOT_FOUND, each saying nothing was written; every other
+// refusal is the error of the status table.
 func TestNormanRequestErrors(t *testing.T) {
 	t.Parallel()
 	yes := "true"
@@ -697,7 +759,14 @@ func TestNormanRequestErrors(t *testing.T) {
 				assert.True(t, ce.Retryable)
 				assert.False(t, ce.OutcomeUnknown)
 			}},
-			{"a 409", putAnswer(http.StatusConflict, `{"message":"the object has been modified"}`), func(t *testing.T, err error, _ error) {
+			{"a 409", putAnswer(http.StatusConflict, `{"type":"error","status":409,"code":"Conflict","message":"k3s version upgrade is not ready, try again later"}`), func(t *testing.T, err error, _ error) {
+				t.Helper()
+				ce := asCode(t, err)
+				assert.Equal(t, clierr.CodeConflict, ce.Code)
+				assert.True(t, ce.Retryable)
+				assert.Equal(t, "Rancher reported a conflict (HTTP 409) on cluster edge: k3s version upgrade is not ready, try again later; nothing was written; run the command again", ce.Message)
+			}},
+			{"a 409 with no message", putAnswer(http.StatusConflict, ""), func(t *testing.T, err error, _ error) {
 				t.Helper()
 				ce := asCode(t, err)
 				assert.Equal(t, clierr.CodeConflict, ce.Code)
@@ -792,8 +861,9 @@ func TestNormanSendsNothingForAnEmptyDiff(t *testing.T) {
 
 // TestNormanStrategyResult asserts the result of set-upgrade-strategy on the
 // Norman path: the cluster as Steve serves it after the request, with a
-// warning when its resourceVersion is the one read before the request, and,
-// when that read fails, exit 0 with a warning and no object.
+// warning when it does not have the new value at the path of the diff entry,
+// whatever its resourceVersion, and, when that read fails, exit 0 with a
+// warning and no object.
 func TestNormanStrategyResult(t *testing.T) {
 	t.Parallel()
 	yes := "true"
@@ -810,6 +880,14 @@ func TestNormanStrategyResult(t *testing.T) {
 			f.steve.set(changed)
 		}, nil, "10"},
 		{"Steve serves the cluster as read before", func(*normanFixture, *unstructured.Unstructured) {}, []string{stale}, "9"},
+		{"Steve serves the change with the resourceVersion read before", func(f *normanFixture, m *unstructured.Unstructured) {
+			f.steve.set(setField(t, m, int64(3), "spec", "rke2Config", "rke2upgradeStrategy", "workerConcurrency"))
+		}, nil, "9"},
+		{"Steve serves another change and not this one", func(f *normanFixture, m *unstructured.Unstructured) {
+			other := setField(t, m, "other", "metadata", "annotations", "example.io/other")
+			other.SetResourceVersion("10")
+			f.steve.set(other)
+		}, []string{stale}, "10"},
 		{"the read fails", func(f *normanFixture, _ *unstructured.Unstructured) {
 			f.steve.failCluster(normanClusterID, http.StatusServiceUnavailable)
 		}, []string{"the change was accepted; reading cluster edge after it failed (GENERIC)"}, ""},
@@ -877,6 +955,37 @@ func TestNormanStrategyResultHidesWhatTheRowRedactionHides(t *testing.T) {
 			assert.NotEmpty(t, name, "the result is the cluster")
 		})
 	}
+}
+
+// TestPlanNormanKeepsTheRowOfItsInput asserts that planNorman gives the
+// planned update the kind row of its input, whose redaction the result of
+// set-upgrade-strategy is scrubbed with: given the management node row, which
+// hides spec.customConfig.sshKey, the planned update has that row and its
+// result has no such field.
+func TestPlanNormanKeepsTheRowOfItsInput(t *testing.T) {
+	t.Parallel()
+	yes := "true"
+	row, ok := kinds.ByKey("managementnode")
+	require.True(t, ok)
+	f := newNormanFixture(t)
+	m := f.importedNorman("rke2", &yes, normanStrategy())
+	planted := setField(t, m, "hidden-key", "spec", "customConfig", "sshKey")
+	f.steve.set(planted)
+	concurrency := engine.PointerFor([]string{"spec", "rke2Config", "rke2upgradeStrategy", "workerConcurrency"})
+	_, n, err := planNorman(t.Context(), normanClusterInput{
+		local: f.proxy, clients: f.norman, roots: f.roots, dryRunErr: localProxyRefusal(),
+		read: planted, name: "edge", distro: "rke2", row: row,
+		diff: []safety.DiffEntry{{Path: concurrency, From: int64(1), To: int64(3)}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, n)
+	assert.Equal(t, row.Name, n.row.Name)
+	assert.Equal(t, row.GVR, n.row.GVR)
+	res, err := n.strategyExec()(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.norman.puts())
+	_, found, _ := unstructured.NestedFieldNoCopy(dataOf(t, res), "spec", "customConfig", "sshKey")
+	assert.False(t, found, "the result has no field that the row's redaction hides")
 }
 
 // sequenceRoot serves the Steve reads of management Cluster c-m-edge1 from
