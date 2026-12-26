@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	nodeDriverGroup      = "management.cattle.io"
-	nodeDriverVersion    = "v3"
-	nodeDriverResource   = "nodedrivers"
-	settingResource      = "settings"
+	// steveNodeDrivers is the type of the node drivers in Steve. Rancher's
+	// RBAC lets the User global role get and list them, but Rancher's proxy to
+	// the local cluster refuses them to a caller who cannot get the local
+	// cluster.
+	steveNodeDrivers     = "management.cattle.io.nodedrivers"
 	kev2OperatorsSetting = "kev2-operators"
 	alibabaOperator      = "alibaba"
 	flagSet              = "set"
@@ -251,12 +252,17 @@ func credentialDriver(ctx context.Context, conn *completion.Connection, name str
 	return cloudcredfields.Driver{}, false
 }
 
+// listNodeDrivers lists the node drivers through the Steve API, in one request
+// for every caller, in the order of their names: when two have the same display
+// name, the command takes the first in that order.
 func listNodeDrivers(ctx context.Context, conn *completion.Connection) ([]cloudcredfields.NodeDriver, bool) {
-	p, err := completion.ManagementPath(nodeDriverGroup, nodeDriverVersion, nodeDriverResource)
+	p, err := completion.SteveCollectionPath(steveNodeDrivers)
 	if err != nil {
 		return nil, false
 	}
-	var list completion.ItemList
+	var list struct {
+		Items []map[string]any `json:"data"`
+	}
 	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
 		return nil, false
 	}
@@ -264,21 +270,15 @@ func listNodeDrivers(ctx context.Context, conn *completion.Connection) ([]cloudc
 	for _, item := range list.Items {
 		out = append(out, cloudcredfields.NodeDriverOf(item))
 	}
+	slices.SortFunc(out, func(a, b cloudcredfields.NodeDriver) int { return strings.Compare(a.ID, b.ID) })
 	return out, true
 }
 
 // alibabaActive reads the kev2-operators setting; a setting that cannot be read
 // means the operator is not active.
 func alibabaActive(ctx context.Context, conn *completion.Connection) bool {
-	p, err := completion.ManagementNamedResourcePath(nodeDriverGroup, nodeDriverVersion, "", settingResource, kev2OperatorsSetting)
-	if err != nil {
-		return false
-	}
-	var setting map[string]any
-	if err := conn.GetJSON(ctx, p, "", &setting); err != nil {
-		return false
-	}
-	return cloudcredfields.OperatorActive(setting, alibabaOperator)
+	setting, ok := readSetting(ctx, conn, kev2OperatorsSetting)
+	return ok && cloudcredfields.OperatorActive(setting, alibabaOperator)
 }
 
 // typedFields returns the field names already typed after the flag, in the

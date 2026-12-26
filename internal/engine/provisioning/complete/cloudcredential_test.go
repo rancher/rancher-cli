@@ -12,24 +12,25 @@ import (
 )
 
 const (
-	nodeDriversPath = "/k8s/clusters/local/apis/management.cattle.io/v3/nodedrivers"
-	operatorsPath   = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
+	nodeDriversPath = "/v1/management.cattle.io.nodedrivers"
+	operatorsPath   = "/v1/management.cattle.io.settings/kev2-operators"
 )
 
-const driversBody = `{"items":[
+const driversBody = `{"data":[
+		{"metadata":{"name":"amazonec2-dup","annotations":{"publicCredentialFields":"other"}},"spec":{"displayName":"amazonec2","active":true}},
 		{"metadata":{"name":"amazonec2","annotations":{"publicCredentialFields":"accessKey,defaultRegion","privateCredentialFields":"secretKey","optionalCredentialFields":"defaultRegion"}},"spec":{"displayName":"amazonec2","active":true}},
 		{"metadata":{"name":"digitalocean","annotations":{"privateCredentialFields":"accessToken"}},"spec":{"displayName":"digitalocean","active":false,"addCloudCredential":true}},
 		{"metadata":{"name":"linode","annotations":{"privateCredentialFields":"token"}},"spec":{"displayName":"linode","active":false}},
 		{"metadata":{"name":"custom","annotations":{"publicCredentialFields":"project,zone","passwordFields":"zone"}},"spec":{"displayName":"custom","active":true}},
 		{"metadata":{"name":"harvester","annotations":{"privateCredentialFields":"kubeconfigContent"}},"spec":{"displayName":"harvester","active":true}},
-		{"metadata":{"name":"nofields"},"spec":{"displayName":"nofields","active":true}},
-		{"metadata":{"name":"amazonec2-dup","annotations":{"publicCredentialFields":"other"}},"spec":{"displayName":"amazonec2","active":true}}
+		{"metadata":{"name":"nofields"},"spec":{"displayName":"nofields","active":true}}
 	]}`
 
 // credentialServer serves two node drivers with a credential (one active, one
 // with spec.addCloudCredential only), one inactive driver, one driver with no
-// credential field, a second node driver that repeats a display name, and the
-// kev2-operators setting.
+// credential field, a second node driver that repeats a display name and comes
+// first in the response although its name sorts second, and the
+// kev2-operators setting, all through the Steve API only.
 func credentialServer(t *testing.T, alibabaActive bool) *completiontest.Server {
 	t.Helper()
 	setting := `{"value":"[{\"name\":\"alibaba\",\"active\":false}]"}`

@@ -1151,7 +1151,9 @@ Rancher's RBAC lets the User global role get and list settings. Rancher's proxy
 to the local cluster refuses settings to a caller who cannot get the local
 cluster. When the Steve API also responds with 403 or 404, the command acts on
 the error of the Kubernetes API. Any other failure of the Steve API is the error
-that the command acts on.
+that the command acts on. The completion of `create cloud-credential`, `patch
+cloud-credential` and `cluster upgrade` reads the settings it needs through the
+Steve API only.
 
 `get feature`, `get features` and `support-bundle` read Rancher features the
 same way. Rancher's RBAC lets the User global role get and list features.
@@ -1171,9 +1173,10 @@ refuses them to a caller who cannot get the local cluster. When the Steve API
 also responds with 403 or 404, the command ends with the error of the Kubernetes
 API. The Steve API lists only the node drivers that the caller may get. A driver
 that is not in that list ends the command with the error of the Kubernetes API.
-Any other failure of the Steve API ends the command with that error. `get
-nodedrivers` and the completion of a driver name read node drivers through the
-Kubernetes API only.
+Any other failure of the Steve API ends the command with that error. The
+completion of these two commands reads the node drivers through the Steve API
+only. `get nodedrivers`, `get nodedriver` and the completion of its argument
+read them through the Kubernetes API only.
 
 `get namespaces` also reads through the Steve API when the Kubernetes API
 responds with 403 to the list of every namespace, as it does to a project owner

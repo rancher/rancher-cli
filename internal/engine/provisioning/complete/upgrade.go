@@ -13,9 +13,6 @@ const (
 	// or off for an imported cluster whose annotation leaves it to the Setting.
 	versionManagementSetting = "imported-cluster-version-management"
 
-	managementGroup   = "management.cattle.io"
-	managementVersion = "v3"
-
 	// steveClusters is the type of the management Clusters in Steve. A caller
 	// whose role lets it read a cluster only through Steve (Cluster Owner)
 	// reads them there, as the command does.
@@ -93,22 +90,14 @@ func (c *settingCache) settingFor(ctx context.Context, conn *completion.Connecti
 		return c.setting
 	}
 	c.asked = true
-	p, err := completion.ManagementNamedResourcePath(managementGroup, managementVersion, "", "settings", versionManagementSetting)
-	if err != nil {
+	setting, ok := readSetting(ctx, conn, versionManagementSetting)
+	if !ok {
 		c.setting = clusterops.SettingRead{Code: "GENERIC"}
 		return c.setting
 	}
-	var obj struct {
-		Value   string `json:"value"`
-		Default string `json:"default"`
-	}
-	if err := conn.GetJSON(ctx, p, "", &obj); err != nil {
-		c.setting = clusterops.SettingRead{Code: "GENERIC"}
-		return c.setting
-	}
-	value := obj.Value
+	value, _ := setting["value"].(string)
 	if value == "" {
-		value = obj.Default
+		value, _ = setting["default"].(string)
 	}
 	c.setting = clusterops.SettingRead{Value: value, Read: true}
 	return c.setting

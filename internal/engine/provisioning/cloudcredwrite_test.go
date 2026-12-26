@@ -1176,8 +1176,8 @@ func TestCloudCredentialCompletionOffersOnlyWhatPlanAccepts(t *testing.T) {
 		items = append(items, string(raw))
 	}
 	server := completiontest.New(t, map[string]string{
-		"/k8s/clusters/local/apis/management.cattle.io/v3/nodedrivers":             `{"items":[` + strings.Join(items, ",") + `]}`,
-		"/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators": `{"value":"[{\"name\":\"alibaba\",\"active\":false}]"}`,
+		nodeDriversSteveListPath:                           `{"data":[` + strings.Join(items, ",") + `]}`,
+		"/v1/management.cattle.io.settings/kev2-operators": `{"value":"[{\"name\":\"alibaba\",\"active\":false}]"}`,
 	})
 	src := complete.CreateCloudCredentialSource()
 	refusedWords := []string{"unknown cloud credential driver", "is not active", "has no annotations that name credential fields", "is not a field of", "cannot be given with --set", "is a public field of"}

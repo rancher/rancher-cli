@@ -112,19 +112,26 @@ func steveReadSites(t *testing.T) []steveReadSite {
 
 // steveReadKubernetesListPath returns the pattern of a Kubernetes collection
 // path of k on any cluster: the group and version, the resource, and either no
-// namespace or one namespace segment, with no name segment after the resource.
+// namespace or one namespace segment. A name segment after the resource matches
+// only for a management kind with no namespace, because Rancher's proxy refuses
+// a caller who cannot get the local cluster the get of its objects too.
 func steveReadKubernetesListPath(k kinds.Kind) *regexp.Regexp {
 	prefix := `^/k8s/clusters/[^/]+/api`
 	if k.GVR.Group != "" {
 		prefix += `s/` + regexp.QuoteMeta(k.GVR.Group)
 	}
-	return regexp.MustCompile(prefix + `/` + regexp.QuoteMeta(k.GVR.Version) + `/(namespaces/[^/]+/)?` + regexp.QuoteMeta(k.GVR.Resource) + `$`)
+	name := ""
+	if k.Scope == kinds.Management && k.Policy == kinds.NSNone {
+		name = `(/[^/]+)?`
+	}
+	return regexp.MustCompile(prefix + `/` + regexp.QuoteMeta(k.GVR.Version) + `/(namespaces/[^/]+/)?` + regexp.QuoteMeta(k.GVR.Resource) + name + `$`)
 }
 
 // TestNoCompletionSiteListsAKindThatSetsSteveReadOnForbiddenThroughKubernetes asserts that no
 // completion site of any command lists a management kind that sets
 // SteveReadOnForbidden through the Kubernetes API (a member or owner is refused
-// that list, and the site would offer nothing), except a site of
+// that list, and the site would offer nothing) or gets an object of one that has
+// no namespace that way, except a site of
 // steveReadKubernetesListSites, and that every such kind that completes
 // through the generic source has a site that lists it through the Steve API, in
 // the row's default namespace and in a typed one. A downstream kind that sets
@@ -198,7 +205,7 @@ func TestNoCompletionSiteListsAKindThatSetsSteveReadOnForbiddenThroughKubernetes
 					reachedAllowance[s.wiring] = true
 					continue
 				}
-				violations = append(violations, s.name+": lists "+k.Key+" through the Kubernetes API with "+uri+" (wiring "+strconv.Quote(s.wiring)+")")
+				violations = append(violations, s.name+": reads "+k.Key+" through the Kubernetes API with "+uri+" (wiring "+strconv.Quote(s.wiring)+")")
 			}
 		}
 	}

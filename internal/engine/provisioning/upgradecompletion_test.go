@@ -229,7 +229,7 @@ func TestUpgradeCompletionAndPlanAgree(t *testing.T) {
 
 const upgradeProvPath = "/k8s/clusters/local/apis/provisioning.cattle.io/v1/namespaces/fleet-default/clusters"
 const upgradeProvListPath = "/v1/provisioning.cattle.io.clusters/fleet-default"
-const upgradeSettingPath = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/imported-cluster-version-management"
+const upgradeSettingPath = "/v1/management.cattle.io.settings/imported-cluster-version-management"
 
 // listedVersions are the versions of both fixture lists, plus the ones no
 // list has.
