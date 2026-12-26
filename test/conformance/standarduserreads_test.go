@@ -78,10 +78,10 @@ var standardUserKinds = map[string]userRoleKind{
 			"ListNodeDrivers": {"internal/engine/provisioning/cloudcredwrite.go"},
 		},
 		files: map[string]string{
-			"internal/engine/provisioning/complete/cloudcredential.go": "the completion of create cloud-credential lists node drivers through the Kubernetes API only",
+			"internal/engine/provisioning/complete/cloudcredential.go": "the completion of create cloud-credential and patch cloud-credential lists node drivers through the Steve API only",
 			"internal/cli/capability_coverage.go":                      "the table of the kinds that each create or patch command of a cloud credential uses; it reads no node driver",
 		},
-		names: []string{"internal/engine/provisioning/complete:nodeDriverResource"},
+		names: []string{"internal/engine/provisioning/complete:steveNodeDrivers"},
 	},
 	"feature": {
 		readers: map[string][]string{

@@ -32,7 +32,7 @@ func newCommandSitesServer(t *testing.T) *pathCountingServer {
 		oidcClientPath:     `{"metadata":{"name":"my-client"},"status":{"clientSecrets":{"secret-2":{},"secret-1":{}}}}`,
 		localRepos:         reposBody,
 		downRepos:          reposBody,
-		nodeDriversPath:    credentialDriversBody,
+		steveNodeDrivers:   credentialDriversBody,
 		kev2OperatorsPath:  `{"value":"[{\"name\":\"alibaba\",\"active\":false}]"}`,
 		k3kStorageClasses:  items(plain("local-path"), plain("fast")),
 		k3kIngressClasses:  items(plain("nginx")),
@@ -48,7 +48,9 @@ func newCommandSitesServer(t *testing.T) *pathCountingServer {
 }
 
 const (
-	kev2OperatorsPath = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
+	// The reads of create cloud-credential's live source, both through Steve.
+	steveNodeDrivers  = "/v1/management.cattle.io.nodedrivers"
+	kev2OperatorsPath = "/v1/management.cattle.io.settings/kev2-operators"
 
 	// The reads of create k3k-cluster's live source: the StorageClasses and
 	// IngressClasses of the downstream cluster, and the K3s releases of the
@@ -64,7 +66,7 @@ const (
 
 	// credentialDriversBody has an active node driver with public and secret
 	// credential fields, one that is inactive, and one with no credential field.
-	credentialDriversBody = `{"items":[
+	credentialDriversBody = `{"data":[
 		{"metadata":{"name":"amazonec2","annotations":{"publicCredentialFields":"accessKey,defaultRegion","privateCredentialFields":"secretKey","optionalCredentialFields":"defaultRegion"}},"spec":{"displayName":"amazonec2","active":true}},
 		{"metadata":{"name":"linode","annotations":{"privateCredentialFields":"token"}},"spec":{"displayName":"linode","active":false}},
 		{"metadata":{"name":"nofields"},"spec":{"displayName":"nofields","active":true}}]}`
@@ -156,13 +158,13 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "--cloud-credential= equals form", words: []string{"create", "cluster", "node-1"}, cur: "--cloud-credential=", want: []string{"--cloud-credential=cc-collide:cc-abc12", "--cloud-credential=cc-dup1:dup", "--cloud-credential=cc-dup2:dup", "--cloud-credential=cc-hostile:bad name!", "--cloud-credential=cc-noannotation", "--cloud-credential=marker-only"}, hits: map[string]int{cloudCredsPath: 1}},
 		{name: "--cloud-credential with the network off", words: []string{"create", "cluster", "node-1", "--cloud-credential"}, noNet: true, hits: map[string]int{}},
 		// create cloud-credential and get cloud-credential
-		{name: "create cloud-credential <driver>", words: []string{"create", "cloud-credential"}, want: []string{"amazonec2", "s3"}, hits: map[string]int{nodeDriversPath: 1, kev2OperatorsPath: 1}},
+		{name: "create cloud-credential <driver>", words: []string{"create", "cloud-credential"}, want: []string{"amazonec2", "s3"}, hits: map[string]int{steveNodeDrivers: 1, kev2OperatorsPath: 1}},
 		{name: "create cloud-credential <driver> with the network off", words: []string{"create", "cloud-credential"}, noNet: true, hits: map[string]int{}},
-		{name: "create cloud-credential --set", words: []string{"create", "cloud-credential", "amazonec2", "--set"}, want: []string{"accessKey=", "defaultRegion="}, hits: map[string]int{nodeDriversPath: 1}},
-		{name: "create cloud-credential --set= equals form", words: []string{"create", "cloud-credential", "amazonec2"}, cur: "--set=", want: []string{"--set=accessKey=", "--set=defaultRegion="}, hits: map[string]int{nodeDriversPath: 1}},
-		{name: "create cloud-credential --set after a typed field", words: []string{"create", "cloud-credential", "amazonec2", "--set", "accessKey=AKIAEXAMPLE", "--set"}, want: []string{"defaultRegion="}, hits: map[string]int{nodeDriversPath: 1}},
+		{name: "create cloud-credential --set", words: []string{"create", "cloud-credential", "amazonec2", "--set"}, want: []string{"accessKey=", "defaultRegion="}, hits: map[string]int{steveNodeDrivers: 1}},
+		{name: "create cloud-credential --set= equals form", words: []string{"create", "cloud-credential", "amazonec2"}, cur: "--set=", want: []string{"--set=accessKey=", "--set=defaultRegion="}, hits: map[string]int{steveNodeDrivers: 1}},
+		{name: "create cloud-credential --set after a typed field", words: []string{"create", "cloud-credential", "amazonec2", "--set", "accessKey=AKIAEXAMPLE", "--set"}, want: []string{"defaultRegion="}, hits: map[string]int{steveNodeDrivers: 1}},
 		{name: "create cloud-credential --set offers nothing for a value", words: []string{"create", "cloud-credential", "amazonec2", "--set"}, cur: "accessKey=", hits: map[string]int{}},
-		{name: "create cloud-credential --from-file", words: []string{"create", "cloud-credential", "amazonec2", "--from-file"}, want: []string{"secretKey="}, hits: map[string]int{nodeDriversPath: 1}},
+		{name: "create cloud-credential --from-file", words: []string{"create", "cloud-credential", "amazonec2", "--from-file"}, want: []string{"secretKey="}, hits: map[string]int{steveNodeDrivers: 1}},
 		{name: "create cloud-credential --from-file offers nothing for a value", words: []string{"create", "cloud-credential", "amazonec2", "--from-file"}, cur: "secretKey=", hits: map[string]int{}},
 		{name: "create cloud-credential --from-file of s3 makes no request", words: []string{"create", "cloud-credential", "s3", "--from-file"}, want: []string{"defaultEndpointCA=", "secretKey="}, hits: map[string]int{}},
 		{name: "create secret --from-file offers nothing for an empty value", words: []string{"create", "secret", "s", "--from-file"}, hits: map[string]int{}},
@@ -170,7 +172,7 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		{name: "create secret --from-file offers nothing for a key and a path", words: []string{"create", "secret", "s", "--from-file"}, cur: "k=./a", hits: map[string]int{}},
 		{name: "create secret --from-env-file offers nothing for an empty value", words: []string{"create", "secret", "s", "--from-env-file"}, hits: map[string]int{}},
 		{name: "create secret --from-env-file offers nothing for a path", words: []string{"create", "secret", "s", "--from-env-file"}, cur: "./a", hits: map[string]int{}},
-		{name: "create cloud-credential --set of an inactive driver", words: []string{"create", "cloud-credential", "linode", "--set"}, hits: map[string]int{nodeDriversPath: 1}},
+		{name: "create cloud-credential --set of an inactive driver", words: []string{"create", "cloud-credential", "linode", "--set"}, hits: map[string]int{steveNodeDrivers: 1}},
 		{name: "create cloud-credential --set before a driver", words: []string{"create", "cloud-credential", "--set"}, hits: map[string]int{}},
 		{name: "create cloud-credential --set with the network off", words: []string{"create", "cloud-credential", "amazonec2", "--set"}, noNet: true, hits: map[string]int{}},
 		{name: "create cloud-credential offers nothing for the display name", words: []string{"create", "cloud-credential", "amazonec2"}, hits: map[string]int{}},
@@ -183,15 +185,15 @@ func TestCommandSitesFullCallback(t *testing.T) {
 		// patch cloud-credential and delete cloud-credential
 		{name: "patch cloud-credential <credential>", words: []string{"patch", "cloud-credential"}, want: credentialIDs, hits: map[string]int{cloudCredsPath: 1}},
 		{name: "patch cloud-credential <credential> with the network off", words: []string{"patch", "cloud-credential"}, noNet: true, hits: map[string]int{}},
-		{name: "patch cloud-credential --set by the prefixed id", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--set"}, want: []string{"accessKey=", "defaultRegion="}, hits: map[string]int{cloudCredsPath: 1, nodeDriversPath: 1}},
+		{name: "patch cloud-credential --set by the prefixed id", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--set"}, want: []string{"accessKey=", "defaultRegion="}, hits: map[string]int{cloudCredsPath: 1, steveNodeDrivers: 1}},
 		{name: "patch cloud-credential --set by display name offers none", words: []string{"patch", "cloud-credential", "aws-prod", "--set"}, hits: map[string]int{cloudCredsPath: 1}},
 		{name: "patch cloud-credential --set by an id that is another credential's display name offers none", words: []string{"patch", "cloud-credential", "cc-abc12", "--set"}, hits: map[string]int{cloudCredsPath: 1}},
-		{name: "patch cloud-credential --set= equals form", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12"}, cur: "--set=", want: []string{"--set=accessKey=", "--set=defaultRegion="}, hits: map[string]int{cloudCredsPath: 1, nodeDriversPath: 1}},
-		{name: "patch cloud-credential --set after a typed field", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--set", "accessKey=AKIAEXAMPLE", "--set"}, want: []string{"defaultRegion="}, hits: map[string]int{cloudCredsPath: 1, nodeDriversPath: 1}},
+		{name: "patch cloud-credential --set= equals form", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12"}, cur: "--set=", want: []string{"--set=accessKey=", "--set=defaultRegion="}, hits: map[string]int{cloudCredsPath: 1, steveNodeDrivers: 1}},
+		{name: "patch cloud-credential --set after a typed field", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--set", "accessKey=AKIAEXAMPLE", "--set"}, want: []string{"defaultRegion="}, hits: map[string]int{cloudCredsPath: 1, steveNodeDrivers: 1}},
 		{name: "patch cloud-credential --set offers nothing for a value", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--set"}, cur: "accessKey=", hits: map[string]int{}},
-		{name: "patch cloud-credential --from-file", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--from-file"}, want: []string{"secretKey="}, hits: map[string]int{cloudCredsPath: 1, nodeDriversPath: 1}},
+		{name: "patch cloud-credential --from-file", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--from-file"}, want: []string{"secretKey="}, hits: map[string]int{cloudCredsPath: 1, steveNodeDrivers: 1}},
 		{name: "patch cloud-credential --from-file offers nothing for a value", words: []string{"patch", "cloud-credential", "cattle-global-data:cc-abc12", "--from-file"}, cur: "secretKey=", hits: map[string]int{}},
-		{name: "patch cloud-credential --set of a driver the server does not offer", words: []string{"patch", "cloud-credential", "marker-only", "--set"}, hits: map[string]int{cloudCredsPath: 1, nodeDriversPath: 1}},
+		{name: "patch cloud-credential --set of a driver the server does not offer", words: []string{"patch", "cloud-credential", "marker-only", "--set"}, hits: map[string]int{cloudCredsPath: 1, steveNodeDrivers: 1}},
 		{name: "patch cloud-credential --set of a name that is no credential", words: []string{"patch", "cloud-credential", "nonesuch", "--set"}, hits: map[string]int{cloudCredsPath: 1}},
 		{name: "patch cloud-credential --set of a display name on two credentials", words: []string{"patch", "cloud-credential", "dup", "--set"}, hits: map[string]int{cloudCredsPath: 1}},
 		{name: "patch cloud-credential --set before a credential", words: []string{"patch", "cloud-credential", "--set"}, hits: map[string]int{}},

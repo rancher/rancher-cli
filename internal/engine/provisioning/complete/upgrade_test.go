@@ -13,7 +13,7 @@ const (
 	upgradeProvListPath = "/v1/provisioning.cattle.io.clusters/fleet-default"
 	upgradeProvBase     = "/k8s/clusters/local/apis/provisioning.cattle.io/v1/namespaces/fleet-default/clusters"
 	upgradeMgmtListPath = "/v1/management.cattle.io.clusters"
-	upgradeSettingPath  = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/imported-cluster-version-management"
+	upgradeSettingPath  = "/v1/management.cattle.io.settings/imported-cluster-version-management"
 	upgradeRKE2Path     = "/v1-rke2-release/release"
 )
 
@@ -102,6 +102,13 @@ func TestUpgradeSourceClusters(t *testing.T) {
 		upgradeSettingPath:  `{"value":"false"}`,
 	})
 	assert.Empty(t, UpgradeSource().Complete(t.Context(), off.Conn(3), completion.Request{Index: 0}).Names, "the Setting is off")
+
+	byDefault := completiontest.New(t, map[string]string{
+		upgradeProvListPath: `{"data":` + list(items[2]) + `}`,
+		upgradeMgmtListPath: `{"data":` + list(mgmtItem("c-m-edge2", "rke2", "system-default")) + `}`,
+		upgradeSettingPath:  `{"value":"","default":"true"}`,
+	})
+	assert.Equal(t, []string{"edge-default"}, UpgradeSource().Complete(t.Context(), byDefault.Conn(3), completion.Request{Index: 0}).Names, "the Setting has no value and its default is true")
 }
 
 // TestUpgradeSourceClustersOnAFailedRead asserts a failed list offers no

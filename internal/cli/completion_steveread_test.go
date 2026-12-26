@@ -112,25 +112,35 @@ func steveReadSites(t *testing.T) []steveReadSite {
 
 // steveReadKubernetesListPath returns the pattern of a Kubernetes collection
 // path of k on any cluster: the group and version, the resource, and either no
-// namespace or one namespace segment, with no name segment after the resource.
+// namespace or one namespace segment. A name segment after the resource matches
+// only for a management kind with no namespace. Rancher's proxy to the local
+// cluster refuses the get of such an object too, to a caller who cannot get that
+// cluster.
 func steveReadKubernetesListPath(k kinds.Kind) *regexp.Regexp {
 	prefix := `^/k8s/clusters/[^/]+/api`
 	if k.GVR.Group != "" {
 		prefix += `s/` + regexp.QuoteMeta(k.GVR.Group)
 	}
-	return regexp.MustCompile(prefix + `/` + regexp.QuoteMeta(k.GVR.Version) + `/(namespaces/[^/]+/)?` + regexp.QuoteMeta(k.GVR.Resource) + `$`)
+	name := ""
+	if k.Scope == kinds.Management && k.Policy == kinds.NSNone {
+		name = `(/[^/]+)?`
+	}
+	return regexp.MustCompile(prefix + `/` + regexp.QuoteMeta(k.GVR.Version) + `/(namespaces/[^/]+/)?` + regexp.QuoteMeta(k.GVR.Resource) + name + `$`)
 }
 
 // TestNoCompletionSiteListsAKindThatSetsSteveReadOnForbiddenThroughKubernetes asserts that no
-// completion site of any command lists a management kind that sets
-// SteveReadOnForbidden through the Kubernetes API (a member or owner is refused
-// that list, and the site would offer nothing), except a site of
-// steveReadKubernetesListSites, and that every such kind that completes
-// through the generic source has a site that lists it through the Steve API, in
-// the row's default namespace and in a typed one. A downstream kind that sets
-// the flag is listed through the Kubernetes API, and each site that lists it
-// that way, run again with a fixture that responds to that list with 403, then
-// requests the Steve collection of the same cluster.
+// completion site of any command reads a management kind that sets
+// SteveReadOnForbidden through the Kubernetes API, except a site of
+// steveReadKubernetesListSites. A read is a list or, for a kind with no
+// namespace, the get of an object. A caller is refused both, and the site would
+// offer nothing. The get of one object of a kind with a namespace, such as a
+// provisioning cluster, is not checked: Rancher gives a member or owner
+// permission to get it by name. It also asserts that every such kind that
+// completes through the generic source has a site that lists it through the
+// Steve API, in the row's default namespace and in a typed one. A downstream
+// kind that sets the flag is listed through the Kubernetes API, and each site
+// that lists it that way, run again with a fixture that responds to that list
+// with 403, then requests the Steve collection of the same cluster.
 //
 // The fake server responds to every list but the clusters collection with no
 // items: a source that lists a kind only after it reads an item is not
@@ -198,7 +208,7 @@ func TestNoCompletionSiteListsAKindThatSetsSteveReadOnForbiddenThroughKubernetes
 					reachedAllowance[s.wiring] = true
 					continue
 				}
-				violations = append(violations, s.name+": lists "+k.Key+" through the Kubernetes API with "+uri+" (wiring "+strconv.Quote(s.wiring)+")")
+				violations = append(violations, s.name+": reads "+k.Key+" through the Kubernetes API with "+uri+" (wiring "+strconv.Quote(s.wiring)+")")
 			}
 		}
 	}
