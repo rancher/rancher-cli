@@ -11,7 +11,8 @@ import (
 
 const (
 	machineConfigsPath = "/k8s/clusters/local/apis/rke-machine-config.cattle.io/v1/namespaces/fleet-default/amazonec2configs"
-	cloudCredsPath     = "/k8s/clusters/local/api/v1/namespaces/cattle-global-data/secrets"
+	cloudCredsPath     = "/v1/secrets/cattle-global-data"
+	cloudCredsRequest  = cloudCredsPath + "?excludeValues=data"
 	prodClusterPath    = "/k8s/clusters/local/apis/provisioning.cattle.io/v1/namespaces/fleet-default/clusters/prod"
 	teamClusterPath    = "/k8s/clusters/local/apis/provisioning.cattle.io/v1/namespaces/team-a/clusters/prod"
 )
@@ -81,12 +82,12 @@ func TestCompleteMachineConfigs(t *testing.T) {
 // left out; names are answered raw for the surface to sanitize.
 func TestCompleteCloudCredentials(t *testing.T) {
 	t.Parallel()
-	s := completiontest.New(t, map[string]string{cloudCredsPath: completiontest.CloudCredentialsBody})
+	s := completiontest.New(t, map[string]string{cloudCredsPath: completiontest.CloudCredentialsSteveBody})
 	got := CreateClusterSource().Complete(t.Context(), s.Conn(1), completion.Request{Flag: "cloud-credential"})
 	assert.Equal(t, []string{"cc-dup1", "cc-dup2", "cc-collide", "cc-hostile", "cc-noannotation", "marker-only"}, got.Names)
 	assert.Equal(t, map[string]string{"cc-dup1": "dup", "cc-dup2": "dup", "cc-collide": "cc-abc12", "cc-hostile": "bad name!"}, got.Descriptions)
 	assert.Empty(t, got.Prefix)
-	assert.Equal(t, []string{cloudCredsPath}, s.Requested())
+	assert.Equal(t, []string{cloudCredsRequest}, s.Requested())
 }
 
 // TestCompleteCreateClusterFailsEmpty asserts a failed listing answers

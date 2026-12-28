@@ -3,6 +3,7 @@ package provisioning
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -27,7 +28,7 @@ func TestCloudCredentialCompletionOffersWhatTheCommandResolves(t *testing.T) {
 	t.Parallel()
 	body := completiontest.CloudCredentialsBody
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(completiontest.CloudCredentialsSteveBody))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -110,10 +111,9 @@ func TestCompletionAndTheResolverKeepTheSameSecrets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			list := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*tc.secret}}
-			body, err := json.Marshal(map[string]any{"items": []any{tc.secret.Object}})
-			require.NoError(t, err)
+			body := steveSecretList(t, tc.secret.Object)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write(body)
+				_, _ = w.Write([]byte(body))
 			}))
 			t.Cleanup(srv.Close)
 			factory := fakeFactory{c: &fakeClient{objects: map[string]*unstructured.Unstructured{tc.secret.GetName(): tc.secret}, list: list}}
@@ -131,5 +131,69 @@ func TestCompletionAndTheResolverKeepTheSameSecrets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// steveSecretList returns the list of objects as the Steve API lists Secrets
+// with excludeValues=data: each object is copied, gets the namespace
+// cattle-global-data and has every value of data left out as "".
+func steveSecretList(t *testing.T, objects ...map[string]any) string {
+	t.Helper()
+	items := make([]map[string]any, 0, len(objects))
+	for _, object := range objects {
+		raw, err := json.Marshal(object)
+		require.NoError(t, err)
+		var item map[string]any
+		require.NoError(t, json.Unmarshal(raw, &item))
+		meta, _ := item["metadata"].(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+			item["metadata"] = meta
+		}
+		meta["namespace"] = "cattle-global-data"
+		if data, _ := item["data"].(map[string]any); data != nil {
+			for key := range data {
+				data[key] = ""
+			}
+		}
+		items = append(items, item)
+	}
+	body, err := json.Marshal(map[string]any{"data": items})
+	require.NoError(t, err)
+	return string(body)
+}
+
+// TestTheTwoCloudCredentialFixturesListTheSameSecrets asserts that the
+// Kubernetes form and the Steve form of the cloud credentials fixture have the
+// same names in the same order, the same annotations and the same data key
+// names, and that every value of the Steve form is "".
+func TestTheTwoCloudCredentialFixturesListTheSameSecrets(t *testing.T) {
+	t.Parallel()
+	type secret struct {
+		Metadata struct {
+			Name        string            `json:"name"`
+			Namespace   string            `json:"namespace"`
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	var kubernetes struct {
+		Items []secret `json:"items"`
+	}
+	var steve struct {
+		Items []secret `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(completiontest.CloudCredentialsBody), &kubernetes))
+	require.NoError(t, json.Unmarshal([]byte(completiontest.CloudCredentialsSteveBody), &steve))
+	require.Len(t, steve.Items, len(kubernetes.Items))
+	for i, k := range kubernetes.Items {
+		s := steve.Items[i]
+		assert.Equal(t, k.Metadata.Name, s.Metadata.Name)
+		assert.Equal(t, "cattle-global-data", s.Metadata.Namespace, s.Metadata.Name)
+		assert.Equal(t, k.Metadata.Annotations, s.Metadata.Annotations, s.Metadata.Name)
+		assert.ElementsMatch(t, slices.Collect(maps.Keys(k.Data)), slices.Collect(maps.Keys(s.Data)), s.Metadata.Name)
+		for key, value := range s.Data {
+			assert.Equal(t, `""`, string(value), "%s %s", s.Metadata.Name, key)
+		}
 	}
 }

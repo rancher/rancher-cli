@@ -6,17 +6,16 @@ import (
 	"strings"
 
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/provisioning/cloudcredfields"
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
 )
 
 // The conventions Rancher stores cloud credentials under, the ones create
 // cluster resolves --cloud-credential by: the fixed namespace, the secret
-// name prefix, the display name annotation, and the marker every driver's
-// data key carries.
+// name prefix and the marker every driver's data key carries.
 const (
 	cloudCredentialNamespace = "cattle-global-data"
 	cloudCredentialPrefix    = "cc-"
-	cloudCredentialDisplay   = "field.cattle.io/name"
 	credentialConfigMarker   = "credentialConfig-"
 )
 
@@ -89,33 +88,25 @@ func completeMachineConfigs(ctx context.Context, conn *completion.Connection, re
 	return completion.Result{Names: list.Names(), Prefix: k.Name + "/"}
 }
 
-// completeCloudCredentials lists the Secrets of cattle-global-data and
-// answers the cloud credential values create cluster accepts.
+// completeCloudCredentials lists the credentials with steveCredentials and
+// offers the ids and display names that get cloud-credential accepts.
 func completeCloudCredentials(ctx context.Context, conn *completion.Connection) completion.Result {
-	p, err := completion.ManagementNamespacedPath("", "v1", cloudCredentialNamespace, "secrets")
-	if err != nil {
+	items, ok := steveCredentials(ctx, conn)
+	if !ok {
 		return completion.Result{}
 	}
-	var list completion.ItemList
-	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
-		return completion.Result{}
-	}
-	return cloudCredentialNames(list.Items)
+	return cloudCredentialNames(items)
 }
 
-// completeCredentialIDs lists the Secrets of cattle-global-data and gives the
-// cloud credential values that create cluster, patch cloud-credential and
-// delete cloud-credential accept: the credential id only (see credentialIDs).
+// completeCredentialIDs lists the credentials with steveCredentials and
+// offers the credential ids that create cluster, patch cloud-credential and
+// delete cloud-credential accept: the id only (see credentialIDs).
 func completeCredentialIDs(ctx context.Context, conn *completion.Connection) completion.Result {
-	p, err := completion.ManagementNamespacedPath("", "v1", cloudCredentialNamespace, "secrets")
-	if err != nil {
+	items, ok := steveCredentials(ctx, conn)
+	if !ok {
 		return completion.Result{}
 	}
-	var list completion.ItemList
-	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
-		return completion.Result{}
-	}
-	return credentialIDs(list.Items)
+	return credentialIDs(items)
 }
 
 // credentialIDs projects the Secrets of cattle-global-data into the values
@@ -126,19 +117,19 @@ func completeCredentialIDs(ctx context.Context, conn *completion.Connection) com
 // candidate, so the "cattle-global-data:" form is not offered. A Secret name
 // that is another credential's display name is left out: the command refuses
 // it as ambiguous, and a suggestion must be valid verbatim. A display name
-// is never offered. List order, each value once. Only metadata and data KEY
-// names are read; a data value never reaches a candidate.
-func credentialIDs(items []map[string]any) completion.Result {
+// is never offered. List order, each value once. The Steve item has no field
+// for a value of data.
+func credentialIDs(items []cloudcredfields.SteveSecret) completion.Result {
 	type entry struct{ id, display string }
 	var entries []entry
 	seen := map[string]bool{}
-	for _, item := range items {
-		id := completion.ItemName(item)
-		if id == "" || seen[id] || !credentialShaped(item, id) {
+	for _, s := range items {
+		id := s.Metadata.Name
+		if id == "" || seen[id] || !credentialShaped(id, s.KeyNames()) {
 			continue
 		}
 		seen[id] = true
-		entries = append(entries, entry{id: id, display: storedDisplayName(item)})
+		entries = append(entries, entry{id: id, display: storedDisplayName(s)})
 	}
 	var res completion.Result
 	for _, e := range entries {
@@ -167,25 +158,20 @@ func credentialIDs(items []map[string]any) completion.Result {
 // offered for one credential describes the other. Spellings has, whole, the
 // other values that name the same credential: its id and its display name,
 // each with and without the cattle-global-data: prefix. A command line that
-// has one of them leaves out the others. Only metadata and data KEY names are
-// read; a data value never reaches a candidate.
-func cloudCredentialNames(items []map[string]any) completion.Result {
+// has one of them leaves out the others. The Steve item has no field for a
+// value of data.
+func cloudCredentialNames(items []cloudcredfields.SteveSecret) completion.Result {
 	type entry struct{ id, display string }
 	var entries []entry
 	ids := map[string]bool{}
 	displays := map[string]int{}
-	for _, item := range items {
-		id := completion.ItemName(item)
-		if id == "" || ids[id] || !credentialShaped(item, id) {
+	for _, s := range items {
+		id := s.Metadata.Name
+		if id == "" || ids[id] || !credentialShaped(id, s.KeyNames()) {
 			continue
 		}
 		ids[id] = true
-		display := ""
-		if meta, _ := item["metadata"].(map[string]any); meta != nil {
-			if anns, _ := meta["annotations"].(map[string]any); anns != nil {
-				display, _ = anns[cloudCredentialDisplay].(string)
-			}
-		}
+		display := s.Metadata.Annotations.DisplayName
 		entries = append(entries, entry{id: id, display: display})
 		if display != "" {
 			displays[display]++
@@ -215,18 +201,12 @@ func cloudCredentialNames(items []map[string]any) completion.Result {
 // credentialShaped reports whether a Secret of cattle-global-data is a
 // cloud credential, by the rule the resolver applies: named with the
 // credential prefix, or the first data KEY in sorted order that contains the
-// credentialConfig- marker has a driver name in front of it. Keys only;
-// values are never read.
-func credentialShaped(item map[string]any, id string) bool {
+// credentialConfig- marker has a driver name in front of it. It reads key
+// names; the Steve item has no value.
+func credentialShaped(id string, keys []string) bool {
 	if strings.HasPrefix(id, cloudCredentialPrefix) {
 		return true
 	}
-	data, _ := item["data"].(map[string]any)
-	keys := make([]string, 0, len(data))
-	for key := range data {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
 	for _, key := range keys {
 		if before, _, ok := strings.Cut(key, credentialConfigMarker); ok {
 			return before != ""

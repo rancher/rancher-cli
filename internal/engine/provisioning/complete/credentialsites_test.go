@@ -22,8 +22,8 @@ import (
 // names. The scan does not see two things; TestMutationsOfferOnlyCredentialIDs
 // covers them: a display name offered as a value from inside credentialIDs or
 // storedDriverPrefix (the two users of storedDisplayName), and a direct read of
-// the field.cattle.io/name annotation (cloudCredentialDisplay) in
-// cloudCredentialNames and storedDisplayName.
+// the display name field of the Steve item in cloudCredentialNames and
+// storedDisplayName.
 var displayNameProjections = []string{"completeCloudCredentials", "cloudCredentialNames", "completeGetCloudCredential", "GetCloudCredentialSource", "storedDisplayName"}
 
 // displayNameProjectionUsers are the functions that may use the projections

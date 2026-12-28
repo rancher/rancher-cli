@@ -2377,8 +2377,10 @@ through the Steve API with your permissions. Steve returns only the credentials
 you have permission to get. Without a name, the command says so in a warning.
 The Steve request asks Rancher to leave the values of the credential's fields
 out of the response. A display name then matches only among the credentials you
-have permission to get. A credential created a moment ago can be missing from
-that list for a short time.
+have permission to get. Completion lists the credentials through the Steve API
+for every user, in one request. That request also asks Rancher to leave the
+values of the credential's fields out of the response. A credential created a
+moment ago can be missing from the Steve API list for a short time.
 
 `<driver>` is the node driver's display name as `rancher get nodedrivers` shows it
 (`amazonec2`, never `aws`), `s3` for the credential of etcd snapshot backups, or `alibaba`

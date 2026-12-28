@@ -1229,10 +1229,8 @@ func TestPatchCloudCredentialCompletionOffersOnlyWhatPlanAccepts(t *testing.T) {
 	refusedWords := []string{"is not a field of", "cannot be given with --set", "is a public field of", "has no fields of a node driver"}
 	offered := 0
 	for _, driver := range []string{"amazonec2", "digitalocean", "harvester", "pnap", "publicpassword", "twosecrets", "s3"} {
-		stored, err := json.Marshal(ccpStored(driver, "7").Object)
-		require.NoError(t, err)
 		server := completiontest.New(t, map[string]string{
-			"/k8s/clusters/local/api/v1/namespaces/cattle-global-data/secrets":         `{"items":[` + string(stored) + `]}`,
+			"/v1/secrets/cattle-global-data":                                           steveSecretList(t, ccpStored(driver, "7").Object),
 			"/k8s/clusters/local/apis/management.cattle.io/v3/nodedrivers":             `{"items":[` + strings.Join(items, ",") + `]}`,
 			"/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators": `{"value":"[{\"name\":\"alibaba\",\"active\":false}]"}`,
 		})

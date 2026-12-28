@@ -32,8 +32,9 @@ func newGrantRevokeServer(t *testing.T) *pathCountingServer {
 
 // completionFixture points a hermetic config directory at srvURL with the
 // network switch as given and a management token in the environment, the
-// way the full-callback completion tests set up a TAB.
-func completionFixture(t *testing.T, srvURL string, networkOn bool) {
+// way the full-callback completion tests set up a TAB. It returns the config
+// directory.
+func completionFixture(t *testing.T, srvURL string, networkOn bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
@@ -47,6 +48,7 @@ func completionFixture(t *testing.T, srvURL string, networkOn bool) {
 	t.Setenv(config.EnvConfigDir, dir)
 	t.Setenv(config.EnvToken, "mgmt-token")
 	t.Setenv("RANCHER_CLI_CREDENTIAL_STORE", "file")
+	return dir
 }
 
 // runCompletion runs one TAB for words with the current word

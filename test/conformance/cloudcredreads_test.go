@@ -25,16 +25,14 @@ var cloudCredentialSecretReadsAllowed = map[string]string{
 	"internal/engine/provisioning/cloudcredwrite.go:readAgain":                             "the read again before a patch or a delete is sent",
 	"internal/engine/provisioning/cloudcredwrite.go:createCloudCredentialCmd.waitReadable": "the wait after a create reads the new Secret only to see that it exists",
 	"internal/engine/resources/deletewait.go:WaitCloudCredentialDeleted":                   "the wait after a delete reads the Secret only to see that it is gone",
-	"internal/engine/provisioning/complete/provisioning.go:completeCloudCredentials":       "the completion list of the credentials",
-	"internal/engine/provisioning/complete/provisioning.go:completeCredentialIDs":          "the completion list of the credential ids",
-	"internal/engine/provisioning/complete/cloudcredential.go:storedDriverPrefix":          "the completion list that finds the driver of a stored credential",
+	"internal/engine/provisioning/complete/cloudcredential.go:steveCredentials":            "the one list of the credentials for completion, through the Steve API with excludeValues=data",
 }
 
 // cloudCredentialSecretReadCalls are the names of the calls that read objects
 // from the Kubernetes API or the Steve API.
 var cloudCredentialSecretReadCalls = []string{
 	"List", "Get", "ListObject", "WaitObject", "waitDeleted", "GetJSON", "ReadCollection",
-	"TypeObjects", "GetTypeObject", "ListTable", "GetTable", "ListFieldSelector",
+	"TypeObjects", "GetTypeObject", "ListTable", "GetTable", "ListFieldSelector", "GetBody",
 }
 
 // cloudCredentialNamespaceNames are the names of the constants that hold the
@@ -112,9 +110,11 @@ func cloudCredentialReadScanned(path string) bool {
 // constant of another package whose value contains cattle-global-data, or a
 // string literal that contains it. A read is a call of a function or method
 // named in cloudCredentialSecretReadCalls, a steve.Request literal or a call of
-// completion.ManagementNamespacedPath. A file that cloudCredentialReadScanned
-// leaves out has none. The scan matches names: it does not see a namespace
-// that reaches a function through a parameter or a variable.
+// a function of package completion whose name ends in "Path", which builds the
+// path of a request. A file that cloudCredentialReadScanned leaves out has
+// none. The scan matches names: it does not see a namespace that reaches a
+// function through a parameter or a variable, or a path builder with another
+// ending.
 func cloudCredentialSecretReads(path string, file *ast.File, constants namespaceConstants) []string {
 	if !cloudCredentialReadScanned(path) {
 		return nil
@@ -149,7 +149,7 @@ func cloudCredentialSecretReads(path string, file *ast.File, constants namespace
 				case *ast.Ident:
 					reads = reads || slices.Contains(cloudCredentialSecretReadCalls, f.Name)
 				case *ast.SelectorExpr:
-					reads = reads || slices.Contains(cloudCredentialSecretReadCalls, f.Sel.Name) || isSelector(f, "completion", "ManagementNamespacedPath")
+					reads = reads || slices.Contains(cloudCredentialSecretReadCalls, f.Sel.Name) || isCompletionPathBuilder(f)
 				}
 			}
 			return true
@@ -161,6 +161,13 @@ func cloudCredentialSecretReads(path string, file *ast.File, constants namespace
 	return out
 }
 
+// isCompletionPathBuilder reports whether x is a selector of a function of
+// package completion whose name ends in "Path".
+func isCompletionPathBuilder(x *ast.SelectorExpr) bool {
+	id, ok := x.X.(*ast.Ident)
+	return ok && id.Name == "completion" && strings.HasSuffix(x.Sel.Name, "Path")
+}
+
 // pathDir is the directory of a slash-separated path.
 func pathDir(p string) string { return path.Dir(p) }
 
@@ -168,9 +175,9 @@ func pathDir(p string) string { return path.Dir(p) }
 // non-test Go file under internal/, outside internal/testrancher/, only the
 // reader in cloudcredread.go and the functions of
 // cloudCredentialSecretReadsAllowed list or get the Secrets of
-// cattle-global-data, through the Kubernetes API, the Steve API or a
-// completion request. A key of the allowlist that the scan does not find fails
-// as stale.
+// cattle-global-data, through the Kubernetes API or the Steve API, by a command
+// or by a completion request. A key of the allowlist that the scan does not
+// find fails as stale.
 func TestCloudCredentialSecretsAreReadOnlyByTheReader(t *testing.T) {
 	t.Parallel()
 	tree := parseSourceTree()
@@ -187,7 +194,11 @@ func TestCloudCredentialSecretsAreReadOnlyByTheReader(t *testing.T) {
 		for _, r := range cloudCredentialSecretReads(path, tree.files[i], constants) {
 			found[r] = true
 			if _, ok := cloudCredentialSecretReadsAllowed[r]; !ok {
-				offenders = append(offenders, r+": reads the Secrets of cattle-global-data outside "+cloudCredentialReaderFile+"; read them through listCredentials, or add a row with its reason to cloudCredentialSecretReadsAllowed")
+				remedy := "listCredentials"
+				if strings.HasPrefix(path, "internal/engine/provisioning/complete/") {
+					remedy = "steveCredentials"
+				}
+				offenders = append(offenders, r+": reads the Secrets of cattle-global-data outside "+cloudCredentialReaderFile+"; read them through "+remedy+", or add a row with its reason to cloudCredentialSecretReadsAllowed")
 			}
 		}
 	}
@@ -199,14 +210,22 @@ func TestCloudCredentialSecretsAreReadOnlyByTheReader(t *testing.T) {
 }
 
 // TestCloudCredentialReadScanFixtures asserts the rule of
-// cloudCredentialSecretReads on small sources: a List with the namespace
-// constant, a WaitObject with the namespace literal, a steve.Request literal
-// with the namespace, a completion request, each Steve and table read with the
-// namespace, a read with a constant of another name that holds the namespace,
-// in the package or exported by another, are found; the reader file, the test
-// server, a function that refers to the namespace and reads nothing, a read
-// without the namespace and a read with a constant that holds another value
-// are not.
+// cloudCredentialSecretReads on small sources. The scan finds:
+//   - a List with the namespace constant and a WaitObject with the literal
+//   - a steve.Request literal with the namespace
+//   - each Steve and table read with the namespace
+//   - a completion request and a completion read of a body
+//   - a path builder of package completion that has the namespace and no read
+//     in the function, one with a name that no builder has today included
+//   - a Steve collection path with the namespace in a query filter
+//   - a read with a constant of another name that holds the namespace, in the
+//     package or exported by another
+//
+// It does not find:
+//   - the reader file and the test server
+//   - a function that refers to the namespace and reads nothing
+//   - a read or a completion path builder without the namespace
+//   - a read with a constant that holds another value
 func TestCloudCredentialReadScanFixtures(t *testing.T) {
 	t.Parallel()
 	const other = "internal/engine/provisioning/other.go"
@@ -219,6 +238,14 @@ func TestCloudCredentialReadScanFixtures(t *testing.T) {
 		{"a steve.Request with the namespace", other, "package p\n\nfunc f() { _ = steve.Request{Type: \"secrets\", Namespace: cloudCredNamespace} }\n", []string{other + ":f"}},
 		{"a generic Steve read", other, "package p\n\nfunc f() { steve.ReadCollection[row](ctx, get, r, decode); _ = cloudCredNamespace }\n", []string{other + ":f"}},
 		{"a completion request", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f() { completion.ManagementNamespacedPath(\"\", \"v1\", cloudCredentialNamespace, \"secrets\") }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a GetBody read", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f() { conn.GetBody(ctx, p); _ = cloudCredentialNamespace }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a Steve completion path", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f() { completion.SteveNamespacedCollectionPath(\"secrets\", cloudCredentialNamespace) }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a ManagementNamedResourcePath without a read", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f(id string) { completion.ManagementNamedResourcePath(\"\", \"v1\", cloudCredentialNamespace, \"secrets\", id) }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a NamespacedPath without a read", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f() { completion.NamespacedPath(\"local\", \"\", \"v1\", cloudCredentialNamespace, \"secrets\") }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a NamedResourcePath without a read", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f(id string) { completion.NamedResourcePath(\"local\", \"\", \"v1\", cloudCredentialNamespace, \"secrets\", id) }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a SteveCollectionPath with the namespace in a filter", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f() { p, _ := completion.SteveCollectionPath(\"secrets\"); p.WithQuery(\"filter\", \"metadata.namespace=\"+cloudCredentialNamespace) }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a path builder with a new name", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f() { completion.LaterPath(\"secrets\", cloudCredentialNamespace) }\n", []string{"internal/engine/provisioning/complete/x.go:f"}},
+		{"a completion path builder without the namespace", "internal/engine/provisioning/complete/x.go", "package p\n\nfunc f() { completion.ManagementPath(\"management.cattle.io\", \"v3\", \"users\") }\n", nil},
 		{"the reader file", cloudCredentialReaderFile, "package p\n\nfunc f() { client.List(ctx, secretsGVR, cloudCredNamespace, \"\") }\n", nil},
 		{"the test server", "internal/testrancher/x.go", "package p\n\nfunc f() { client.List(ctx, secretsGVR, \"cattle-global-data\", \"\") }\n", nil},
 		{"a function that refers to the namespace and reads nothing", other, "package p\n\nfunc f() string { return cloudCredNamespace + \":\" + name }\n", nil},

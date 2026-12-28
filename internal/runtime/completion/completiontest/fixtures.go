@@ -17,6 +17,20 @@ const CloudCredentialsBody = `{"items":[
 	{"metadata":{"name":"other-secret"},"data":{"password":"UkVEQUNURUQ="}}
 ]}`
 
+// CloudCredentialsSteveBody holds the Secrets of CloudCredentialsBody as the
+// Steve API lists them with excludeValues=data: every key of data with the
+// value "".
+const CloudCredentialsSteveBody = `{"type":"collection","revision":"1","count":8,"data":[
+	{"id":"cattle-global-data/cc-abc12","type":"secret","metadata":{"name":"cc-abc12","namespace":"cattle-global-data","annotations":{"field.cattle.io/name":"aws-prod"}},"data":{"amazonec2credentialConfig-accessKey":""}},
+	{"id":"cattle-global-data/cc-dup1","type":"secret","metadata":{"name":"cc-dup1","namespace":"cattle-global-data","annotations":{"field.cattle.io/name":"dup"}}},
+	{"id":"cattle-global-data/cc-dup2","type":"secret","metadata":{"name":"cc-dup2","namespace":"cattle-global-data","annotations":{"field.cattle.io/name":"dup"}}},
+	{"id":"cattle-global-data/cc-collide","type":"secret","metadata":{"name":"cc-collide","namespace":"cattle-global-data","annotations":{"field.cattle.io/name":"cc-abc12"}}},
+	{"id":"cattle-global-data/cc-hostile","type":"secret","metadata":{"name":"cc-hostile","namespace":"cattle-global-data","annotations":{"field.cattle.io/name":"bad name!"}}},
+	{"id":"cattle-global-data/cc-noannotation","type":"secret","metadata":{"name":"cc-noannotation","namespace":"cattle-global-data"}},
+	{"id":"cattle-global-data/marker-only","type":"secret","metadata":{"name":"marker-only","namespace":"cattle-global-data"},"data":{"azurecredentialConfig-clientId":""}},
+	{"id":"cattle-global-data/other-secret","type":"secret","metadata":{"name":"other-secret","namespace":"cattle-global-data"},"data":{"password":""}}
+]}`
+
 // DiscoveryCoreBody is the aggregated discovery document of a cluster's
 // core group: pods (a short name, three subresources), nodes
 // (cluster-scoped, two) and services (one).

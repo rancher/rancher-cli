@@ -313,7 +313,7 @@ Not checked yet: a test is added with help pages built from the schema manifest.
 
 Completion offers candidates for every value flag and argument (from an enum, a list of suggested values or a request
 to the server), or the flag or argument has an allowlist row with a reason. Every candidate is accepted by the command
-exactly as offered. Completion never offers the names of Secrets or cloud credentials.
+exactly as offered. Completion never offers the name of a Secret, except the id of a cloud credential.
 
 Not checked yet: a test is added with the completion allowlist for every value flag and argument.
 

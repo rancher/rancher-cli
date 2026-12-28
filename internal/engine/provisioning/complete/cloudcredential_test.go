@@ -158,7 +158,7 @@ func TestGetCloudCredentialSource(t *testing.T) {
 		assert.False(t, ok, name)
 	}
 
-	s := completiontest.New(t, map[string]string{cloudCredsPath: `{"items":[
+	s := completiontest.New(t, map[string]string{cloudCredsPath: `{"data":[
 		{"metadata":{"name":"cc-abc12","annotations":{"field.cattle.io/name":"aws-prod"}}},
 		{"metadata":{"name":"unrelated"}}]}`})
 	got := src.Complete(t.Context(), s.Conn(1), completion.Request{Index: 0})
@@ -169,7 +169,7 @@ func TestGetCloudCredentialSource(t *testing.T) {
 		"cc-abc12": {"cattle-global-data:cc-abc12", "aws-prod", "cattle-global-data:aws-prod"},
 		"aws-prod": {"cc-abc12", "cattle-global-data:cc-abc12", "cattle-global-data:aws-prod"},
 	}, got.Spellings, "each name gives the other values that name the credential, whole")
-	assert.Equal(t, []string{cloudCredsPath}, s.Requested())
+	assert.Equal(t, []string{cloudCredsRequest}, s.Requested())
 }
 
 // TestGetCloudCredentialSourceGivesALongDisplayNameWhole asserts that the
@@ -179,7 +179,7 @@ func TestGetCloudCredentialSource(t *testing.T) {
 func TestGetCloudCredentialSourceGivesALongDisplayNameWhole(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("a", 60)
-	s := completiontest.New(t, map[string]string{cloudCredsPath: `{"items":[
+	s := completiontest.New(t, map[string]string{cloudCredsPath: `{"data":[
 		{"metadata":{"name":"cc-1","annotations":{"field.cattle.io/name":"` + long + `"}}},
 		{"metadata":{"name":"cc-2","annotations":{"field.cattle.io/name":"twin"}}},
 		{"metadata":{"name":"cc-3","annotations":{"field.cattle.io/name":"twin"}}}]}`})
@@ -193,15 +193,15 @@ func TestGetCloudCredentialSourceGivesALongDisplayNameWhole(t *testing.T) {
 // storedCredentialsBody lists the Secrets of cattle-global-data the patch source
 // resolves its credential from: one per driver, two that share a display name,
 // one whose display name is another's id, and some that name no driver.
-const storedCredentialsBody = `{"items":[
-	{"metadata":{"name":"cc-aws1","annotations":{"field.cattle.io/name":"aws-prod"}},"data":{"amazonec2credentialConfig-secretKey":"ZmFrZQ=="}},
-	{"metadata":{"name":"cc-s3","annotations":{"field.cattle.io/name":"backup"}},"data":{"s3credentialConfig-secretKey":"ZmFrZQ=="}},
-	{"metadata":{"name":"cc-hv","annotations":{"field.cattle.io/name":"hv"}},"data":{"harvestercredentialConfig-kubeconfigContent":"ZmFrZQ=="}},
-	{"metadata":{"name":"cc-twin1","annotations":{"field.cattle.io/name":"twin"}},"data":{"amazonec2credentialConfig-secretKey":"ZmFrZQ=="}},
-	{"metadata":{"name":"cc-twin2","annotations":{"field.cattle.io/name":"twin"}},"data":{"amazonec2credentialConfig-secretKey":"ZmFrZQ=="}},
-	{"metadata":{"name":"cc-shadow","annotations":{"field.cattle.io/name":"cc-aws1"}},"data":{"harvestercredentialConfig-kubeconfigContent":"ZmFrZQ=="}},
+const storedCredentialsBody = `{"data":[
+	{"metadata":{"name":"cc-aws1","annotations":{"field.cattle.io/name":"aws-prod"}},"data":{"amazonec2credentialConfig-secretKey":""}},
+	{"metadata":{"name":"cc-s3","annotations":{"field.cattle.io/name":"backup"}},"data":{"s3credentialConfig-secretKey":""}},
+	{"metadata":{"name":"cc-hv","annotations":{"field.cattle.io/name":"hv"}},"data":{"harvestercredentialConfig-kubeconfigContent":""}},
+	{"metadata":{"name":"cc-twin1","annotations":{"field.cattle.io/name":"twin"}},"data":{"amazonec2credentialConfig-secretKey":""}},
+	{"metadata":{"name":"cc-twin2","annotations":{"field.cattle.io/name":"twin"}},"data":{"amazonec2credentialConfig-secretKey":""}},
+	{"metadata":{"name":"cc-shadow","annotations":{"field.cattle.io/name":"cc-aws1"}},"data":{"harvestercredentialConfig-kubeconfigContent":""}},
 	{"metadata":{"name":"cc-nokeys","annotations":{"field.cattle.io/name":"empty"}}},
-	{"metadata":{"name":"unrelated"},"data":{"password":"ZmFrZQ=="}}
+	{"metadata":{"name":"unrelated"},"data":{"password":""}}
 ]}`
 
 // TestPatchCloudCredentialSourceClaims asserts the sites the patch source owns:
@@ -350,21 +350,21 @@ func TestDeleteCloudCredentialSource(t *testing.T) {
 		assert.False(t, ok, name)
 	}
 
-	s := completiontest.New(t, map[string]string{cloudCredsPath: `{"items":[
+	s := completiontest.New(t, map[string]string{cloudCredsPath: `{"data":[
 		{"metadata":{"name":"cc-abc12","annotations":{"field.cattle.io/name":"aws-prod"}}},
 		{"metadata":{"name":"unrelated"}}]}`})
 	got := src.Complete(t.Context(), s.Conn(1), completion.Request{Index: 0})
 	assert.Equal(t, []string{"cc-abc12"}, got.Names)
 	assert.Equal(t, map[string]string{"cc-abc12": "aws-prod"}, got.Descriptions)
-	assert.Equal(t, []string{cloudCredsPath}, s.Requested())
+	assert.Equal(t, []string{cloudCredsRequest}, s.Requested())
 }
 
 // changingCredentialsBody lists the credentials of the table below: cc-x, whose
 // id is also the display name of cc-y, and cc-z, whose display name is no id.
-const changingCredentialsBody = `{"items":[
-	{"metadata":{"name":"cc-x","annotations":{"field.cattle.io/name":"x-display"}},"data":{"amazonec2credentialConfig-secretKey":"ZmFrZQ=="}},
-	{"metadata":{"name":"cc-y","annotations":{"field.cattle.io/name":"cc-x"}},"data":{"amazonec2credentialConfig-secretKey":"ZmFrZQ=="}},
-	{"metadata":{"name":"cc-z","annotations":{"field.cattle.io/name":"z-display"}},"data":{"amazonec2credentialConfig-secretKey":"ZmFrZQ=="}}
+const changingCredentialsBody = `{"data":[
+	{"metadata":{"name":"cc-x","annotations":{"field.cattle.io/name":"x-display"}},"data":{"amazonec2credentialConfig-secretKey":""}},
+	{"metadata":{"name":"cc-y","annotations":{"field.cattle.io/name":"cc-x"}},"data":{"amazonec2credentialConfig-secretKey":""}},
+	{"metadata":{"name":"cc-z","annotations":{"field.cattle.io/name":"z-display"}},"data":{"amazonec2credentialConfig-secretKey":""}}
 ]}`
 
 // TestMutationsOfferOnlyCredentialIDs asserts, for create cluster

@@ -2,7 +2,6 @@ package complete
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"strings"
 
@@ -152,57 +151,72 @@ func fieldNames(driver cloudcredfields.Driver, req completion.Request) completio
 	return completion.Result{Names: driver.Names(keep)}
 }
 
-// storedDriverPrefix lists the Secrets of cattle-global-data and returns the
-// driver prefix of the one credential value names, by id (with or without
+// steveCredentials lists the Secrets of cattle-global-data through the Steve
+// API in one request, as the caller, for every credential site and every
+// caller. With excludeValues=data Steve returns each key of data with the value
+// "". The items decode into cloudcredfields.SteveSecret, whose decoder refuses
+// any other value, null included. A continue token is not followed: one page of
+// Steve holds 100000 items. It reports false for a path it cannot build, a
+// response that is not 2xx, a transport error and a body that does not decode,
+// a refused value included; the source then offers nothing.
+func steveCredentials(ctx context.Context, conn *completion.Connection) ([]cloudcredfields.SteveSecret, bool) {
+	p, err := completion.SteveNamespacedCollectionPath("secrets", cloudCredentialNamespace)
+	if err != nil {
+		return nil, false
+	}
+	var list struct {
+		Items []cloudcredfields.SteveSecret `json:"data"`
+	}
+	if err := conn.GetJSON(ctx, p.WithQuery("excludeValues", "data"), "", &list); err != nil {
+		return nil, false
+	}
+	return list.Items, true
+}
+
+// storedDriverPrefix lists the credentials with steveCredentials and returns
+// the driver prefix of the one credential value names, by id (with or without
 // "cattle-global-data:"), as patch cloud-credential selects it: a value that
 // is only a display name selects nothing, and a bare value that is also another
 // credential's display name is ambiguous (the prefixed form is not). It reads
-// metadata and data key names only. In each of these cases, and when a listing
-// fails, a value selects no credential, or a credential's keys name no driver,
-// it returns false.
+// the names, the display names and the data key names of that list. In each of
+// these cases, and when a listing fails, a value selects no credential, or a
+// credential's keys name no driver, it returns false.
 func storedDriverPrefix(ctx context.Context, conn *completion.Connection, value string) (string, bool) {
-	p, err := completion.ManagementNamespacedPath("", "v1", cloudCredentialNamespace, "secrets")
-	if err != nil {
-		return "", false
-	}
-	var list completion.ItemList
-	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
+	items, ok := steveCredentials(ctx, conn)
+	if !ok {
 		return "", false
 	}
 	name := strings.TrimPrefix(value, cloudCredentialNamespace+":")
-	var byID map[string]any
+	var found cloudcredfields.SteveSecret
+	byID := false
 	ambiguous := false
-	for _, item := range list.Items {
-		id := completion.ItemName(item)
-		if id == "" || !credentialShaped(item, id) {
+	for _, s := range items {
+		id := s.Metadata.Name
+		if id == "" || !credentialShaped(id, s.KeyNames()) {
 			continue
 		}
 		switch {
 		case id == name:
-			byID = item
-		case storedDisplayName(item) == name:
+			found, byID = s, true
+		case storedDisplayName(s) == name:
 			ambiguous = true
 		}
 	}
-	if byID == nil || (ambiguous && name == value) {
+	if !byID || (ambiguous && name == value) {
 		return "", false
 	}
-	return keyDriverPrefix(byID)
+	return keyDriverPrefix(found.KeyNames())
 }
 
 // storedDisplayName reads the field.cattle.io/name annotation of a Secret.
-func storedDisplayName(item map[string]any) string {
-	meta, _ := item["metadata"].(map[string]any)
-	anns, _ := meta["annotations"].(map[string]any)
-	display, _ := anns[cloudCredentialDisplay].(string)
-	return display
+func storedDisplayName(s cloudcredfields.SteveSecret) string {
+	return s.Metadata.Annotations.DisplayName
 }
 
 // keyDriverPrefix returns the prefix before "credentialConfig-" of the first
-// data key, in sorted order, that has it. Key names only.
-func keyDriverPrefix(item map[string]any) (string, bool) {
-	data, _ := item["data"].(map[string]any)
-	for _, key := range slices.Sorted(maps.Keys(data)) {
+// key, in sorted order, that has it. Key names only.
+func keyDriverPrefix(keys []string) (string, bool) {
+	for _, key := range keys {
 		if before, _, ok := strings.Cut(key, credentialConfigMarker); ok && before != "" {
 			return before, true
 		}

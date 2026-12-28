@@ -5,13 +5,18 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
+	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
@@ -70,6 +75,112 @@ var cloudCredentialReaderCallerRows = map[string][]string{
 var cloudCredentialListsWithoutSteve = map[string]string{
 	"cloudcred.go:ResolveCloudCredential": "the lookup of a write reads the Kubernetes list only",
 	"cloudcred.go:readStoredCredential":   "the lookup of a write reads the Kubernetes list only",
+}
+
+// ccCompletionRow is one Tab completion line of
+// TestNoCloudCredentialCommandShowsAValue: the words before the current word,
+// the candidates, and whether the site then reads the node drivers.
+type ccCompletionRow struct {
+	name        string
+	words       []string
+	want        []string
+	nodeDrivers bool
+}
+
+// ccCompletionRows are the six sites that complete a cloud credential. Each
+// runs for the administrator and for a caller whose Kubernetes list is refused.
+var ccCompletionRows = []ccCompletionRow{
+	{name: "get cloud-credential", words: []string{"get", "cloud-credential"}, want: []string{"cc-abcde:prod", "prod:cc-abcde"}},
+	{name: "patch cloud-credential", words: []string{"patch", "cloud-credential"}, want: []string{"cc-abcde:prod"}},
+	{name: "delete cloud-credential", words: []string{"delete", "cloud-credential"}, want: []string{"cc-abcde:prod"}},
+	{name: "create cluster --cloud-credential", words: []string{"create", "cluster", "node-1", "--cloud-credential"}, want: []string{"cc-abcde:prod"}},
+	{name: "patch cloud-credential --set", words: []string{"patch", "cloud-credential", "cc-abcde", "--set"}, want: []string{"accessKey=", "defaultRegion="}, nodeDrivers: true},
+	{name: "patch cloud-credential --from-file", words: []string{"patch", "cloud-credential", "cc-abcde", "--from-file"}, want: []string{"secretKey="}, nodeDrivers: true},
+}
+
+// ccCompletionServer serves what the completion of a cloud credential reads
+// and records "GET " and the request URI of every request. The Steve list has
+// the stored credential, with every value of data "" when the query is
+// excludeValues=data and steveIgnoresQuery is false. The Kubernetes list has
+// the stored values, or responds with 403 when listRefused is true.
+func ccCompletionServer(t *testing.T, listRefused, steveIgnoresQuery bool) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, "GET "+r.URL.RequestURI())
+		mu.Unlock()
+		switch r.URL.Path {
+		case ccSteveSecrets:
+			leftOut := r.URL.Query().Get("excludeValues") == "data" && !steveIgnoresQuery
+			writeKubeJSON(w, http.StatusOK, ccSteveCredentialList(ccStoredSecret(false, "amazonec2"), leftOut))
+		case ccSteveNodeDrv:
+			writeKubeJSON(w, http.StatusOK, ccSteveNodeDriverList(false))
+		case ccSecrets:
+			if listRefused {
+				writeKubeJSON(w, http.StatusForbidden, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"secrets is forbidden: User cannot list"}`)
+				return
+			}
+			writeKubeJSON(w, http.StatusOK, `{"apiVersion":"v1","kind":"SecretList","items":[`+ccStoredSecret(false, "amazonec2")+`]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(seen)
+	}
+}
+
+// ccConfigFiles returns the content of every file under dir.
+func ccConfigFiles(dir string) string {
+	var b strings.Builder
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			raw, _ := os.ReadFile(p)
+			b.Write(raw)
+		}
+		return nil
+	})
+	return b.String()
+}
+
+// ccCompletionCheck runs the Tab completion of row against ccCompletionServer
+// and asserts the candidates, the requests, and that no form of the stored
+// value or of the stored annotation is in the candidates, the trace or the
+// files under the config directory.
+func ccCompletionCheck(t *testing.T, row ccCompletionRow, listRefused, steveIgnoresQuery bool) {
+	t.Helper()
+	srv, requests := ccCompletionServer(t, listRefused, steveIgnoresQuery)
+	configDir := completionFixture(t, srv.URL, true)
+	t.Setenv(config.EnvCompletionDebug, "1")
+	stdout, trace := runCompletionTraced(t, row.words)
+
+	want := []string{"GET " + ccSteveSecrets + "?excludeValues=data"}
+	var candidates []string
+	if !steveIgnoresQuery {
+		candidates = row.want
+		if row.nodeDrivers {
+			want = append(want, "GET "+ccSteveNodeDrv)
+		}
+	}
+	got := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
+	if stdout == "" {
+		got = nil
+	}
+	assert.ElementsMatch(t, candidates, got)
+	assert.Equal(t, want, requests(), "the Steve list with the values left out, and nothing else of the credentials")
+	files := ccConfigFiles(configDir)
+	for _, secret := range []string{ccStoredData, ccAnnotation} {
+		for _, form := range ccForms(secret) {
+			assert.NotContains(t, stdout, form, "stdout")
+			assert.NotContains(t, trace, form, "the trace")
+			assert.NotContains(t, files, form, "the files under the config directory")
+		}
+	}
 }
 
 // ccValueCheck runs argv with format and asserts its exit code, the warning of
@@ -148,7 +259,10 @@ func ccValueCheck(t *testing.T, newRoot func() *Command, opts ccOptions, listRef
 // caller whose list is refused and read through the Steve API, in text, json
 // and yaml, that no form of a value of data or of a stored annotation reaches
 // any output or the config directory, and that a Steve response that has a value
-// ends with GENERIC and the fixed refusal. It also asserts that each caller of
+// ends with GENERIC and the fixed refusal. The same holds for the Tab
+// completion of each cloud credential site, which sends one Steve request with
+// the values left out and offers nothing when the response has a value. It also
+// asserts that each caller of
 // listCredentials has rows here, and that each call of the reader that passes
 // no root client is listed with its reason. Not parallel: it sets the
 // environment.
@@ -180,6 +294,17 @@ func TestNoCloudCredentialCommandShowsAValue(t *testing.T) {
 				ccValueCheck(t, roots, ccOptions{stored: true, credentialsViaSteve: true, steveIgnoresQuery: true}, true, argv, format, "", ccValueRefusal, false)
 			})
 		}
+	}
+
+	for _, row := range ccCompletionRows {
+		for caller, listRefused := range map[string]bool{"administrator": false, "caller refused the list": true} {
+			t.Run("completion/"+row.name+"/"+caller, func(t *testing.T) {
+				ccCompletionCheck(t, row, listRefused, false)
+			})
+		}
+		t.Run("completion/"+row.name+"/a Steve response with a value", func(t *testing.T) {
+			ccCompletionCheck(t, row, true, true)
+		})
 	}
 
 	callsOf := ccReaderCalls(t)

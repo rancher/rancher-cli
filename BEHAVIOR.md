@@ -352,7 +352,7 @@ Checked by: `TestEveryCachedTokenReachesKubectlThroughTheRecheck` (test/conforma
 
 Exceptions: none.
 
-## 18. A list of cloud credentials that the Kubernetes API refuses is read through the Steve API, without values
+## 18. A list of cloud credentials is read through the Steve API, without values, after a 403 and for completion
 
 `get cloud-credential` reads the list of the Secrets in cattle-global-data through the Kubernetes API. When the
 Kubernetes API responds with 403, with a Kubernetes Status or without one, the command lists the Secrets through the
@@ -361,14 +361,19 @@ Kubernetes error is returned unchanged, with no Steve request. A Steve 403 or 40
 response with a value of `data` that is not empty ends with `GENERIC`. No output, warning or error has the value.
 `get cloud-credential` with no name warns that the list has only the credentials the caller has permission to get,
 also when it is empty. A display name then matches only among the credentials of that list. A name that is not in that
-list and whose own read responds with 403 is a missing name, as rule 10 says. The cloud credential commands and their
-completion list and get these Secrets only through the reader in `internal/engine/provisioning/cloudcredread.go`. The
-reads in the first allowlist below are the exceptions. A get of the `secret` kind is outside this rule. The second
-allowlist has the callers of the reader that do not pass the root client.
+list and whose own read responds with 403 is a missing name, as rule 10 says. The cloud credential commands list and get
+these Secrets only through the reader in `internal/engine/provisioning/cloudcredread.go`. Their completion lists them
+only through `steveCredentials` in `internal/engine/provisioning/complete/cloudcredential.go`. The reads in the first
+allowlist below are the exceptions. The completion of every cloud credential argument and flag lists these Secrets
+through the Steve API for every caller, in one request with `excludeValues=data`. It offers nothing when it receives a
+value of `data` that is not empty, a Steve API error or a response it cannot read. A get of the `secret` kind is
+outside this rule. The second allowlist has the callers of the reader that do not pass the root client.
 
 Checked by: `TestCloudCredentialListReadsSteveOnlyAfterA403`, `TestEverySteveReadOfCloudCredentialsLeavesOutTheValues`, `TestTheCredentialReaderRefusesAValue` (internal/engine/provisioning/cloudcredread_test.go)
 
 Checked by: `TestNoCloudCredentialCommandShowsAValue` (internal/cli/cloudcredvalues_test.go)
+
+Checked by: `TestCloudCredentialCompletionSendsOneSteveRequest`, `TestCloudCredentialCompletionRefusesAValue` (internal/engine/provisioning/complete/cloudcredsteve_test.go)
 
 Checked by: `TestCloudCredentialSecretsAreReadOnlyByTheReader` (test/conformance/cloudcredreads_test.go)
 

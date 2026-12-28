@@ -19,7 +19,7 @@ func newCommandSitesServer(t *testing.T) *pathCountingServer {
 	t.Helper()
 	return newPathCountingServer(t, addAppCompletionBodies(map[string]string{
 		machineConfigsPath: items(plain("cfg-b"), plain("cfg-a"), plain("bad name!")),
-		cloudCredsPath:     completiontest.CloudCredentialsBody,
+		cloudCredsPath:     completiontest.CloudCredentialsSteveBody,
 		mgmtUsersPath:      usersBody,
 		globalRolesPath:    items(`{"metadata":{"name":"user-base"},"displayName":"User-Base"}`, `{"metadata":{"name":"admin"},"displayName":"Administrator"}`),
 		mgmtClustersPath:   clustersBody,
