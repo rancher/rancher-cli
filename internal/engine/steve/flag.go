@@ -51,7 +51,7 @@ func clusters(ctx context.Context, get Getter, read func(context.Context, Getter
 func decodeCluster(path string, index int, raw json.RawMessage) (string, Cluster, error) {
 	var item clusterItem
 	if err := json.Unmarshal(raw, &item); err != nil {
-		return "", Cluster{}, protocolError(path, fmt.Sprintf("item %d is not an object: %s", index, err))
+		return "", Cluster{}, protocolError(path, itemDecodeFailure(index, raw))
 	}
 	if item.ID == "" {
 		return "", Cluster{}, protocolError(path, fmt.Sprintf("item %d has no id", index))

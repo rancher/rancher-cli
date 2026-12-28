@@ -14,7 +14,12 @@ import (
 // Request is one steve GET: Cluster "" is /v1/..., a cluster id is
 // /k8s/clusters/<id>/v1/...; Namespace and Name select a namespaced
 // collection or one object; Continue is the previous page's token.
-type Request struct{ Cluster, Type, Namespace, Name, Continue string }
+type Request struct {
+	Cluster, Type, Namespace, Name, Continue string
+	// ExcludeValues is the field of the objects whose values Steve returns as
+	// "" (the query excludeValues); "" sends no query.
+	ExcludeValues string
+}
 
 // Path is the request's server-relative path and query.
 func (r Request) Path() string {
@@ -28,8 +33,15 @@ func (r Request) Path() string {
 	if r.Name != "" {
 		p += "/" + url.PathEscape(r.Name)
 	}
+	q := url.Values{}
+	if r.ExcludeValues != "" {
+		q.Set("excludeValues", r.ExcludeValues)
+	}
 	if r.Continue != "" {
-		p += "?continue=" + url.QueryEscape(r.Continue)
+		q.Set("continue", r.Continue)
+	}
+	if len(q) > 0 {
+		p += "?" + q.Encode()
 	}
 	return p
 }

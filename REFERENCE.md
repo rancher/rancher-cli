@@ -2368,8 +2368,17 @@ also creates the creator's owner binding on the cluster.
 through Rancher's Norman API (`/v3/cloudcredentials`), the one API that runs Rancher's
 credential checks: the driver must be active, the required fields must be given and, for
 Harvester, the tokens of the kubeconfig are checked. A credential made with `create secret`
-skips those checks. The CLI sends the request once and never retries it. Reads stay on the
-Kubernetes API.
+skips those checks. The CLI sends the request once and never retries it. The commands read
+the credentials through the Kubernetes API, except as the next paragraph says.
+
+`rancher get cloud-credential` lists the credentials through the Kubernetes API.
+When the Kubernetes API responds with 403 to that list, the command lists them
+through the Steve API with your permissions. Steve returns only the credentials
+you have permission to get. Without a name, the command says so in a warning.
+The Steve request asks Rancher to leave the values of the credential's fields
+out of the response. A display name then matches only among the credentials you
+have permission to get. A credential created a moment ago can be missing from
+that list for a short time.
 
 `<driver>` is the node driver's display name as `rancher get nodedrivers` shows it
 (`amazonec2`, never `aws`), `s3` for the credential of etcd snapshot backups, or `alibaba`

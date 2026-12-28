@@ -151,7 +151,7 @@ func buildEntries() []entry {
 		{group: "access", make: func(d runDeps) runtime.Command { return access.NewExplain(d.clients, d.roots, nil) }},
 		{group: "access", make: func(d runDeps) runtime.Command { return access.NewClusters(d.clients, d.roots, nil) }},
 		{group: "access", make: func(d runDeps) runtime.Command { return access.NewProjects(d.clients, d.roots, nil) }},
-		{group: "get", make: func(d runDeps) runtime.Command { return provisioning.NewGetCloudCredential(d.clients) }},
+		{group: "get", make: func(d runDeps) runtime.Command { return provisioning.NewGetCloudCredential(d.clients, d.roots) }},
 		{group: "get", make: func(d runDeps) runtime.Command { return provisioning.NewGetKubernetesVersions(d.roots, d.clients) }},
 		{group: "app", make: func(d runDeps) runtime.Command {
 			return catalog.NewInstall(d.clients, d.roots, d.actions, d.src)

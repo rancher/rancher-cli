@@ -75,7 +75,6 @@ var resultDataAllowlist = map[string]string{
 	"internal/engine/resources/get.go:getCmd.Execute":                           "get shows the table of the objects it read; its json, yaml and template output removes what the kind's read redaction hides",
 	"internal/engine/resources/get.go:getCmd.getOne":                            "get of one name shows the table of the object it read; its json, yaml and template output removes what the kind's read redaction hides",
 	"internal/engine/resources/get.go:getCmd.getSeveral":                        "get of several names shows the table of the objects it read; its json, yaml and template output removes what the kind's read redaction hides",
-	"internal/engine/provisioning/cloudcred.go:getCloudCredCmd.Execute":         "get cloud-credential builds its rows from the Secret's metadata and the names of its data keys, never their values",
 	"internal/engine/inspect/deployment.go:deploymentCmd.Execute":               "inspect deployment is a read; the object it shows is one a caller may read",
 	"internal/engine/inspect/pod.go:podCmd.Execute":                             "inspect pod is a read; the object it shows is one a caller may read",
 	"internal/engine/inspect/user.go:userCmd.Execute":                           "inspect user is a read that copies named fields of the objects it reads",

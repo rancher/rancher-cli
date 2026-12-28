@@ -24,15 +24,17 @@ import (
 )
 
 const (
-	ccCanary   = "fake-cc-canary-secret-0001"
-	ccLineOne  = "fake-cc-first-line-0001"
-	ccLineTwo  = "fake-cc-second-line-0002"
-	ccTabLine  = "fake-cc-second\tline-0002"
-	ccKube     = "apiVersion: v1\nclusters:\n- name: c\nusers:\n- name: u\n  user:\n    token: kubeconfig-user-x:" + ccCanary + "\n"
-	ccNodeDrv  = "/k8s/clusters/local/apis/management.cattle.io/v3/nodedrivers"
-	ccSecrets  = "/k8s/clusters/local/api/v1/namespaces/cattle-global-data/secrets"
-	ccReviews  = "/k8s/clusters/local/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
-	ccSettings = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
+	ccCanary  = "fake-cc-canary-secret-0001"
+	ccLineOne = "fake-cc-first-line-0001"
+	ccLineTwo = "fake-cc-second-line-0002"
+	ccTabLine = "fake-cc-second\tline-0002"
+	ccKube    = "apiVersion: v1\nclusters:\n- name: c\nusers:\n- name: u\n  user:\n    token: kubeconfig-user-x:" + ccCanary + "\n"
+	ccNodeDrv = "/k8s/clusters/local/apis/management.cattle.io/v3/nodedrivers"
+	ccSecrets = "/k8s/clusters/local/api/v1/namespaces/cattle-global-data/secrets"
+	// ccSteveSecrets is the Steve route of the same Secrets.
+	ccSteveSecrets = "/v1/secrets/cattle-global-data"
+	ccReviews      = "/k8s/clusters/local/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"
+	ccSettings     = "/k8s/clusters/local/apis/management.cattle.io/v3/settings/kev2-operators"
 	// ccSteveSettings is the Steve route of the same setting.
 	ccSteveSettings = "/v1/management.cattle.io.settings/kev2-operators"
 	// ccSteveNodeDrv is the Steve route of the node drivers.
@@ -165,6 +167,13 @@ type ccOptions struct {
 	// of node drivers, as Rancher's proxy to the local cluster does for a
 	// caller who cannot get the local cluster, and Steve serve it.
 	nodeDriversViaSteve bool
+	// credentialsViaSteve makes the Steve list of the Secrets of
+	// cattle-global-data serve the stored credential: with every value "" when
+	// the query is excludeValues=data, with the stored values when it is not.
+	credentialsViaSteve bool
+	// steveIgnoresQuery makes that Steve list serve the stored values whatever
+	// the query.
+	steveIgnoresQuery bool
 }
 
 func (o ccOptions) storedSecret(changed bool) string {
@@ -215,6 +224,9 @@ func ccStubWith(opts ccOptions, norman ccNorman, posts *[]string, listRefused bo
 			writeKubeJSON(w, http.StatusOK, `{"apiVersion":"management.cattle.io/v3","kind":"Setting","value":"[{\"name\":\"alibaba\",\"active\":`+alibaba+`}]"}`)
 		case r.URL.Path == ccReviews:
 			writeKubeJSON(w, http.StatusCreated, `{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","status":{"allowed":`+strconv.FormatBool(!opts.reviewDenied)+`}}`)
+		case opts.credentialsViaSteve && r.URL.Path == ccSteveSecrets:
+			leftOut := r.URL.Query().Get("excludeValues") == "data" && !opts.steveIgnoresQuery
+			writeKubeJSON(w, http.StatusOK, ccSteveCredentialList(opts.storedSecret(false), leftOut))
 		case r.URL.Path == ccSecrets && listRefused:
 			writeKubeJSON(w, http.StatusForbidden, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"secrets is forbidden: User cannot list"}`)
 		case r.URL.Path == ccSecrets:
@@ -255,17 +267,25 @@ func ccStubWith(opts ccOptions, norman ccNorman, posts *[]string, listRefused bo
 // the run left in the config directory (the telemetry events included).
 func ccRun(t *testing.T, newRoot func() *Command, stub secretStub, argv []string, stdin string) (stdout, stderr string, code int, files string) {
 	t.Helper()
+	stdout, stderr, code, files, _ = ccRunIn(t, newRoot, stub, argv, stdin)
+	return stdout, stderr, code, files
+}
+
+// ccRunIn is ccRun that also returns the config directory of the run.
+func ccRunIn(t *testing.T, newRoot func() *Command, stub secretStub, argv []string, stdin string) (stdout, stderr string, code int, files, dir string) {
+	t.Helper()
 	secretServer(t, stub, secretBearer)
+	dir = os.Getenv(config.EnvConfigDir)
 	stdout, stderr, code = runWithReaderOn(t, newRoot(), argv, strings.NewReader(stdin))
 	var b strings.Builder
-	_ = filepath.WalkDir(os.Getenv(config.EnvConfigDir), func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			raw, _ := os.ReadFile(p)
 			b.Write(raw)
 		}
 		return nil
 	})
-	return stdout, stderr, code, b.String()
+	return stdout, stderr, code, b.String(), dir
 }
 
 // ccForms are the forms of a secret no output may have: as typed, JSON-escaped,

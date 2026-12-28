@@ -310,6 +310,72 @@ func credentialSecret(ns, name string) unstructured.Unstructured {
 	}}
 }
 
+// credentialSteveRoot serves the Steve list of the Secrets of
+// cattle-global-data with one credential, named name, and records the paths.
+type credentialSteveRoot struct {
+	name  string
+	mu    sync.Mutex
+	paths []string
+}
+
+func (r *credentialSteveRoot) Root() (engine.RootClient, error) { return r, nil }
+
+func (r *credentialSteveRoot) GetJSON(_ context.Context, path string) ([]byte, error) {
+	r.mu.Lock()
+	r.paths = append(r.paths, path)
+	r.mu.Unlock()
+	if path != "/v1/secrets/cattle-global-data?excludeValues=data" {
+		return nil, clierr.New(clierr.CodeGeneric, "unexpected read "+path)
+	}
+	item := map[string]any{
+		"metadata": map[string]any{"name": r.name, "namespace": "cattle-global-data", "annotations": map[string]any{"field.cattle.io/name": r.name}},
+		"data":     map[string]any{"amazonec2credentialConfig-accessKey": ""},
+	}
+	return json.Marshal(map[string]any{"type": "collection", "revision": "1", "count": 1, "data": []any{item}})
+}
+
+// TestGetCloudCredentialReportsEveryMissingNameAfterASteveList asserts that,
+// in a get cloud-credential whose list was read through the Steve API, a name
+// that is not in that list and whose read responds with 403 is a missing name:
+// the get reads every name and ends with one NOT_FOUND that has every missing
+// name, and one such name alone ends with the NOT_FOUND of the list.
+func TestGetCloudCredentialReportsEveryMissingNameAfterASteveList(t *testing.T) {
+	wr, err := buildWiredRegistry("v-test")
+	require.NoError(t, err)
+	entries := map[string]entry{}
+	for _, e := range buildEntries() {
+		entries[e.make(runDeps{}).Describe().Name] = e
+	}
+	for _, tt := range []struct {
+		name    string
+		args    []string
+		message string
+	}{
+		{name: "refused, found, missing", args: []string{"refused", scrubObjectName, "gone"},
+			message: "2 of the 3 cloud credentials you named were not found: 'refused', 'gone'"},
+		{name: "one refused name", args: []string{"refused"},
+			message: "cloud credential not found among the cloud credentials you have permission to get: refused"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &credentialSeveralFake{scrubFake: &scrubFake{}, missing: nameSet([]string{"gone"}), refused: nameSet([]string{"refused"})}
+			root := &credentialSteveRoot{name: scrubObjectName}
+			in := severalInput{args: tt.args}
+			run := runDedicatedGet(t, wr.reg, entries, "get cloud-credential", runDeps{clients: f, roots: root}, in, nil)
+			run.read, run.requests = f.requested()
+			require.NotNil(t, run.ce, "the refused name fails the command")
+			assert.Equal(t, clierr.CodeNotFound, run.ce.Code, run.ce.Message)
+			assert.Equal(t, 4, run.ce.ExitCode())
+			assert.Equal(t, tt.message, run.ce.Message)
+			assert.Equal(t, tt.args, readNames(run.read, tt.args...), "every name is read")
+			for _, p := range root.paths {
+				assert.Equal(t, "/v1/secrets/cattle-global-data?excludeValues=data", p)
+			}
+			assert.Len(t, root.paths, len(tt.args), "one Steve list for each name read")
+			requireNoObjectPrinted(t, "get cloud-credential", run)
+		})
+	}
+}
+
 // severalNamesNotChecked are the flags a rule for several names refuses that
 // a get does not declare, by command, each with the reason the variant does
 // not run there.

@@ -93,6 +93,8 @@ var byIDTogetherStatusAllowlist = map[string]byIDAllowance{
 	"internal/engine/resources/steveread.go:steveRefused": {1, "internal/engine/resources:TestGetThroughSteveReturnsTheKubernetesErrorWhenSteveRefuses",
 		"reports a Steve 403 or 404; its callers return the Kubernetes API's own 403 error (RBAC) for either; only a Steve 404 while waiting becomes NOT_FOUND"},
 	"internal/testrancher/testrancher.go:deterministic4xx": {1, "", "whether a status proves a request had no effect on the server; not a cluster or project lookup"},
+	"internal/engine/provisioning/cloudcredread.go:steveListRefused": {1, "internal/engine/provisioning:TestCloudCredentialListReadsSteveOnlyAfterA403",
+		"reports a Steve 403 or 404 for the list of cloud credentials; the reader returns the Kubernetes API's 403 error for either"},
 }
 
 // byIDReadAllowlist maps "<file>:<function>" to the gets by id it covers.

@@ -2,7 +2,9 @@
 // credential: which fields a driver takes, which of them are secret, which
 // have several lines, the label the Rancher UI uses for a driver, and the
 // white space rules for a value. The create command and its completion both
-// read it, so the completion offers only what the command accepts. It imports
+// read it, so the completion offers only what the command accepts. It also
+// decodes a credential that the Steve API returns with its values left out.
+// It accepts only empty values. It imports
 // the standard library only: it reads no server, file or environment.
 package cloudcredfields
 

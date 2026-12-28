@@ -408,8 +408,7 @@ func TestItemThatIsNotAnObjectNamesItsJSONType(t *testing.T) {
 		})
 	}
 	_, _, err := projectDecoder("")("/v1/x", index, json.RawMessage(`{"id":5}`))
-	require.ErrorContains(t, err, fmt.Sprintf("item %d has a field of the wrong type: ", index))
-	require.ErrorContains(t, err, "cannot unmarshal number")
+	require.EqualError(t, err, fmt.Sprintf("unexpected response from /v1/x: item %d has a field of the wrong type", index))
 }
 
 const (

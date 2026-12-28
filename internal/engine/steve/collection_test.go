@@ -134,8 +134,9 @@ func retryable(t *testing.T, err error) bool {
 }
 
 // TestRequestPath asserts the path of every request shape: the root and
-// per-cluster prefixes, escaped namespace and name segments, and the
-// escaped continue token.
+// per-cluster prefixes, escaped namespace and name segments, the escaped
+// continue token, and the excludeValues query alone and with a continue
+// token, in sorted order.
 func TestRequestPath(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -149,6 +150,10 @@ func TestRequestPath(t *testing.T) {
 		"escaped segments":   {Request{Cluster: "c/x", Type: "t y", Namespace: "a b", Name: "n/m"}, "/k8s/clusters/c%2Fx/v1/t%20y/a%20b/n%2Fm"},
 		"continue":           {Request{Type: "namespaces", Continue: "2 of 3"}, "/v1/namespaces?continue=2+of+3"},
 		"continue escaped":   {Request{Type: "namespaces", Namespace: "x", Continue: "a&b=c/d"}, "/v1/namespaces/x?continue=a%26b%3Dc%2Fd"},
+		"exclude values":     {Request{Type: "secrets", Namespace: "cattle-global-data", ExcludeValues: "data"}, "/v1/secrets/cattle-global-data?excludeValues=data"},
+		"exclude values and continue": {Request{Type: "secrets", Namespace: "cattle-global-data", Continue: "a&b", ExcludeValues: "data"},
+			"/v1/secrets/cattle-global-data?continue=a%26b&excludeValues=data"},
+		"neither query": {Request{Type: "secrets", Namespace: "cattle-global-data"}, "/v1/secrets/cattle-global-data"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

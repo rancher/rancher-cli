@@ -197,7 +197,7 @@ func TestResolveCloudCredentialIDWinsWithAWarning(t *testing.T) {
 	assert.Equal(t, "cc-abc12", ref.SecretName)
 	assert.Equal(t, "--cloud-credential 'cc-abc12' is the id of cloud credential 'cc-abc12' and the display name of cloud credential 'cc-zzz99'; the command uses the one with that id. To use the other one, pass --cloud-credential 'cc-zzz99'", warning)
 
-	cmd, ok := NewGetCloudCredential(factory).(runtime.ReadCommand)
+	cmd, ok := NewGetCloudCredential(factory, nil).(runtime.ReadCommand)
 	require.True(t, ok)
 	res, err := cmd.Execute(t.Context(), in{args: []string{"cc-abc12"}}, nil)
 	require.NoError(t, err)
@@ -408,8 +408,7 @@ func TestResolveCloudCredentialDriverFromDataKeyPrefix(t *testing.T) {
 // renders blank, never a placeholder.
 func TestAgeFromRendersBlankForAbsentTimestamp(t *testing.T) {
 	t.Parallel()
-	obj := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "cc-x"}}}
-	assert.Empty(t, ageFrom(obj))
+	assert.Empty(t, ageFrom(time.Time{}))
 }
 
 // TestAgeFromUsesHumanDurationFromNowSeam asserts the aligned formatter
@@ -421,13 +420,12 @@ func TestAgeFromUsesHumanDurationFromNowSeam(t *testing.T) {
 	now = func() time.Time { return time.Date(2024, 1, 1, 2, 0, 0, 0, time.UTC) }
 	defer func() { now = restore }()
 
-	obj := secretObj("cc-x", nil, nil) // creationTimestamp "2024-01-01T00:00:00Z"
-	assert.Equal(t, "120m", ageFrom(obj))
+	assert.Equal(t, "120m", ageFrom(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)))
 }
 
 func TestNewGetCloudCredentialDescribe(t *testing.T) {
 	t.Parallel()
-	d := NewGetCloudCredential(fakeFactory{}).Describe()
+	d := NewGetCloudCredential(fakeFactory{}, nil).Describe()
 	assert.Equal(t, "get cloud-credential", d.Name)
 	assert.Equal(t, runtime.ReadOnly, d.CommandType)
 }
@@ -441,7 +439,7 @@ func TestGetCloudCredentialListsOnlyCredentialShapedSecrets(t *testing.T) {
 	}}
 	client := &fakeClient{list: list}
 	factory := fakeFactory{c: client}
-	cmd, ok := NewGetCloudCredential(factory).(runtime.ReadCommand)
+	cmd, ok := NewGetCloudCredential(factory, nil).(runtime.ReadCommand)
 	require.True(t, ok)
 
 	result, err := cmd.Execute(t.Context(), in{}, nil)
@@ -456,7 +454,7 @@ func TestGetCloudCredentialByNameResolvesOne(t *testing.T) {
 	obj := secretObj("cc-abc12", map[string]string{displayNameAnnotation: "AWS Prod"}, nil)
 	client := &fakeClient{list: listOf(obj)}
 	factory := fakeFactory{c: client}
-	cmd, ok := NewGetCloudCredential(factory).(runtime.ReadCommand)
+	cmd, ok := NewGetCloudCredential(factory, nil).(runtime.ReadCommand)
 	require.True(t, ok)
 
 	result, err := cmd.Execute(t.Context(), in{args: []string{"cc-abc12"}}, nil)
@@ -474,7 +472,7 @@ func TestGetCloudCredentialRefusesTwoNamesOfOneCredential(t *testing.T) {
 	t.Parallel()
 	obj := secretObj("cc-abc12", map[string]string{displayNameAnnotation: "AWS Prod"}, nil)
 	client := &fakeClient{list: listOf(obj)}
-	cmd, ok := NewGetCloudCredential(fakeFactory{c: client}).(runtime.ReadCommand)
+	cmd, ok := NewGetCloudCredential(fakeFactory{c: client}, nil).(runtime.ReadCommand)
 	require.True(t, ok)
 
 	_, err := cmd.Execute(t.Context(), in{args: []string{"cc-abc12", "AWS Prod"}}, nil)
@@ -513,7 +511,7 @@ func TestResolveCloudCredentialNeverLeaksSecretValue(t *testing.T) {
 	assert.NotContains(t, fmt.Sprintf("%v", ref), sentinel)
 	assert.NotContains(t, fmt.Sprintf("%+v", ref), sentinel)
 
-	cmd, ok := NewGetCloudCredential(factory).(runtime.ReadCommand)
+	cmd, ok := NewGetCloudCredential(factory, nil).(runtime.ReadCommand)
 	require.True(t, ok)
 
 	listResult, err := cmd.Execute(t.Context(), in{}, nil)
@@ -565,7 +563,7 @@ func TestResolveCloudCredentialListRefusedFallsBackToOneGet(t *testing.T) {
 	assert.Equal(t, []string{"cc-own12"}, client.gets)
 
 	client = &fakeClient{listErr: listErr, objects: map[string]*unstructured.Unstructured{"cc-own12": own}}
-	cmd, ok := NewGetCloudCredential(fakeFactory{c: client}).(runtime.ReadCommand)
+	cmd, ok := NewGetCloudCredential(fakeFactory{c: client}, nil).(runtime.ReadCommand)
 	require.True(t, ok)
 	result, err := cmd.Execute(t.Context(), in{args: []string{"cc-own12"}}, nil)
 	require.NoError(t, err)
@@ -876,8 +874,8 @@ func TestACredentialLookupThatIsNotSetIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, lookup := range []credentialLookup{0, 3} {
 		for name, run := range map[string]func(clients engine.ClusterClientFactory) error{
-			"resolveCredentialObj": func(clients engine.ClusterClientFactory) error {
-				_, _, err := resolveCredentialObj(t.Context(), clients, "prod", "", lookup)
+			"resolveCredential": func(clients engine.ClusterClientFactory) error {
+				_, _, err := resolveCredential(t.Context(), clients, nil, "prod", "", lookup)
 				return err
 			},
 			"ResolveCloudCredential": func(clients engine.ClusterClientFactory) error {

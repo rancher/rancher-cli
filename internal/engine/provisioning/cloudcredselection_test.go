@@ -28,7 +28,7 @@ import (
 // credentialResolvers are the functions that select a cloud credential from a
 // value the user typed. Each takes the lookup as an explicit parameter, the
 // last argument of every call.
-var credentialResolvers = []string{"resolveCredentialObj", "ResolveCloudCredential", "readStoredCredential"}
+var credentialResolvers = []string{"resolveCredential", "ResolveCloudCredential", "readStoredCredential"}
 
 const (
 	readLookup   = "lookupForRead"
@@ -48,14 +48,14 @@ const (
 var credentialCallers = []struct {
 	file, function, callee, lookup, command string
 }{
-	{"internal/engine/provisioning/cloudcred.go", "getCloudCredCmd.Execute", "resolveCredentialObj", readLookup, "get cloud-credential"},
+	{"internal/engine/provisioning/cloudcred.go", "getCloudCredCmd.Execute", "resolveCredential", readLookup, "get cloud-credential"},
 	{"internal/engine/provisioning/createcluster.go", "createClusterCmd.Plan", "ResolveCloudCredential", changeLookup, "create cluster"},
 	{"internal/engine/provisioning/cloudcredwrite.go", "patchCloudCredentialCmd.Plan", "readStoredCredential", changeLookup, "patch cloud-credential"},
 	{"internal/engine/provisioning/cloudcredwrite.go", "deleteCloudCredentialCmd.Plan", "readStoredCredential", changeLookup, "delete cloud-credential"},
 }
 
 // readLookupCaller is the one call that may pass lookupForRead.
-const readLookupCaller = "internal/engine/provisioning/cloudcred.go getCloudCredCmd.Execute resolveCredentialObj"
+const readLookupCaller = "internal/engine/provisioning/cloudcred.go getCloudCredCmd.Execute resolveCredential"
 
 // credentialCall is one call of a function in credentialResolvers, or a use of
 // one that is not a call.
@@ -383,11 +383,11 @@ const (
 // code outside its constructor and its own methods: NewGetCloudCredential with
 // a body that is not exactly one return of &getCloudCredCmd{...}; a method of
 // getCloudCredCmd (with a named, unnamed or blank receiver) that names
-// getCloudCredCmd or NewGetCloudCredential in its parameters, results or body,
-// so no method builds another command; and a method of getCloudCredCmd that
-// uses its receiver other than as the operand of a selector named clients, so
-// no method assigns, returns, passes on, converts or takes as a method value
-// its receiver. The rule is by name and needs no types: a local name that
+// getCloudCredCmd or NewGetCloudCredential in its parameters, results or body;
+// and a method of getCloudCredCmd that uses its receiver other than as the
+// operand of a selector named clients or roots. No method builds another
+// command. No method assigns, returns, passes on, converts or takes as a method
+// value its receiver. The rule is by name and needs no types: a local name that
 // repeats the receiver's is reported too. It does not see a method of another
 // type that returns the command; findReadCommandUses reports each use of the
 // type's name outside its own places.
@@ -432,7 +432,7 @@ func findReadCommandHandOuts(path string, src any) ([]string, error) {
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				if sel, ok := n.(*ast.SelectorExpr); ok {
 					allowed[sel.Sel] = true
-					if x, ok := sel.X.(*ast.Ident); ok && sel.Sel.Name == "clients" {
+					if x, ok := sel.X.(*ast.Ident); ok && (sel.Sel.Name == "clients" || sel.Sel.Name == "roots") {
 						allowed[x] = true
 					}
 				}
@@ -440,7 +440,7 @@ func findReadCommandHandOuts(path string, src any) ([]string, error) {
 			})
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok && id.Name == receiver && !allowed[id] {
-					handOuts = append(handOuts, fmt.Sprintf("%s: %s used in %q; a method of the read command uses its receiver only as %s.clients", fset.Position(id.Pos()), receiver, function, receiver))
+					handOuts = append(handOuts, fmt.Sprintf("%s: %s used in %q; a method of the read command uses its receiver only as %s.clients or %s.roots", fset.Position(id.Pos()), receiver, function, receiver, receiver))
 				}
 				return true
 			})
@@ -480,7 +480,7 @@ const lookupDeclarationFile = "internal/engine/provisioning/cloudcred.go"
 // a message for every misuse of the names lookupForRead and lookupForChange:
 // any declaration of either name other than the package-level const block of
 // lookupDeclarationFile that declares both, and any use of lookupForRead other
-// than in the case list of the switch of resolveCredentialObj and in
+// than in the case list of the switch of resolveCredential and in
 // getCloudCredCmd.Execute, both of that file. A declaration is the name of a
 // var or const spec (at the package level or in a function), the left side of
 // a := (a type switch binding included), a parameter, result, receiver, struct
@@ -568,7 +568,7 @@ func findLookupNameMisuse(path string, src any) ([]string, error) {
 	for _, decl := range file.Decls {
 		function := enclosingFunction(decl)
 		inCaseList := map[*ast.Ident]bool{}
-		if inFile && function == "resolveCredentialObj" {
+		if inFile && function == "resolveCredential" {
 			ast.Inspect(decl, func(n ast.Node) bool {
 				if cc, ok := n.(*ast.CaseClause); ok {
 					for _, e := range cc.List {
@@ -685,7 +685,7 @@ func repositoryRoot(t *testing.T) string {
 }
 
 // TestEveryCredentialSelectionNamesItsLookup asserts that every call of
-// resolveCredentialObj, ResolveCloudCredential and readStoredCredential in a
+// resolveCredential, ResolveCloudCredential and readStoredCredential in a
 // non-test Go file of the module is a row of credentialCallers, with its
 // lookup written as a named constant (or passed on from a lookup parameter of
 // one of the three), that no function value or other use hides a call, that
@@ -757,11 +757,11 @@ func TestTheCredentialSelectionScanFindsEveryCall(t *testing.T) {
 		name, src string
 		want      []string
 	}{
-		{"a call in a function", "package p\n\nfunc f() { resolveCredentialObj(ctx, c, v, \"\", lookupForRead) }\n", []string{"f resolveCredentialObj lookupForRead"}},
+		{"a call in a function", "package p\n\nfunc f() { resolveCredential(ctx, c, v, \"\", lookupForRead) }\n", []string{"f resolveCredential lookupForRead"}},
 		{"a call in a method", "package p\n\nfunc (c *T) g() { _, _ = readStoredCredential(ctx, c, v, lookupForChange) }\n", []string{"T.g readStoredCredential lookupForChange"}},
 		{"a call through a package name", "package p\n\nfunc f() { provisioning.ResolveCloudCredential(ctx, c, v, lookupForChange) }\n", []string{"f ResolveCloudCredential lookupForChange"}},
-		{"a lookup passed on", "package p\n\nfunc resolveCredentialObj(lookup int) { other(lookup) }\n\nfunc readStoredCredential(lookup int) { resolveCredentialObj(lookup) }\n", []string{"readStoredCredential resolveCredentialObj lookup"}},
-		{"a lookup that is a literal", "package p\n\nfunc f() { resolveCredentialObj(ctx, c, v, \"\", 2) }\n", []string{"f resolveCredentialObj ?"}},
+		{"a lookup passed on", "package p\n\nfunc resolveCredential(lookup int) { other(lookup) }\n\nfunc readStoredCredential(lookup int) { resolveCredential(lookup) }\n", []string{"readStoredCredential resolveCredential lookup"}},
+		{"a lookup that is a literal", "package p\n\nfunc f() { resolveCredential(ctx, c, v, \"\", 2) }\n", []string{"f resolveCredential ?"}},
 		{"a call at the package level", "package p\n\nvar _ = ResolveCloudCredential(ctx, c, v, lookupForChange)\n", []string{" ResolveCloudCredential lookupForChange"}},
 		{"a function value", "package p\n\nfunc f() { g := ResolveCloudCredential; _ = g }\n", []string{"f ResolveCloudCredential no call"}},
 		{"a function passed as an argument", "package p\n\nfunc f() { run(readStoredCredential) }\n", []string{"f readStoredCredential no call"}},
@@ -828,7 +828,7 @@ func TestTheModuleScanReadsEveryDirectoryOfTheListing(t *testing.T) {
 // findLookupNameMisuse on small sources: every form that declares
 // lookupForRead or lookupForChange outside the one package-level const block
 // of cloudcred.go is found, so is a use of lookupForRead anywhere but the
-// switch of resolveCredentialObj and getCloudCredCmd.Execute of that file, and
+// switch of resolveCredential and getCloudCredCmd.Execute of that file, and
 // the const block, those two uses and a use of lookupForChange pass.
 func TestTheLookupNameScanFindsEveryMisuse(t *testing.T) {
 	t.Parallel()
@@ -860,11 +860,11 @@ func TestTheLookupNameScanFindsEveryMisuse(t *testing.T) {
 		{"a second const block in the declaring file", declaring, "package p\n\n" + block + "\nconst lookupForRead = 9\n", []string{`lookupForRead declared in ""`}},
 		{"a use of lookupForRead in another function", other, "package p\n\nfunc f() { g(lookupForRead) }\n", []string{`lookupForRead used in "f"`}},
 		{"a use of lookupForRead in the declaring file", declaring, "package p\n\nfunc f() { g(lookupForRead) }\n", []string{`lookupForRead used in "f"`}},
-		{"a use in resolveCredentialObj outside the switch", declaring, "package p\n\nfunc resolveCredentialObj(lookup int) { if lookup == lookupForRead {} }\n", []string{`lookupForRead used in "resolveCredentialObj"`}},
-		{"the read command's Execute in another file", other, "package p\n\nfunc (c *getCloudCredCmd) Execute() { resolveCredentialObj(ctx, c, v, \"\", lookupForRead) }\n", []string{`lookupForRead used in "getCloudCredCmd.Execute"`}},
+		{"a use in resolveCredential outside the switch", declaring, "package p\n\nfunc resolveCredential(lookup int) { if lookup == lookupForRead {} }\n", []string{`lookupForRead used in "resolveCredential"`}},
+		{"the read command's Execute in another file", other, "package p\n\nfunc (c *getCloudCredCmd) Execute() { resolveCredential(ctx, c, v, \"\", lookupForRead) }\n", []string{`lookupForRead used in "getCloudCredCmd.Execute"`}},
 		{"the const block in the declaring file", declaring, "package p\n\ntype credentialLookup int\n\n" + block, nil},
-		{"the switch of resolveCredentialObj", declaring, "package p\n\nfunc resolveCredentialObj(lookup int) { switch lookup { case lookupForRead, lookupForChange: default: return } }\n", nil},
-		{"the read command's Execute", declaring, "package p\n\nfunc (c *getCloudCredCmd) Execute() { resolveCredentialObj(ctx, c, v, \"\", lookupForRead) }\n", nil},
+		{"the switch of resolveCredential", declaring, "package p\n\nfunc resolveCredential(lookup int) { switch lookup { case lookupForRead, lookupForChange: default: return } }\n", nil},
+		{"the read command's Execute", declaring, "package p\n\nfunc (c *getCloudCredCmd) Execute() { resolveCredential(ctx, c, v, \"\", lookupForRead) }\n", nil},
 		{"a use of lookupForChange as an argument", other, "package p\n\nfunc f() { readStoredCredential(ctx, c, v, lookupForChange) }\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -948,8 +948,8 @@ func TestTheReadCommandScanFindsEveryUse(t *testing.T) {
 // TestTheReadCommandIsNeverHandedOut asserts that in every non-test file of
 // package provisioning the constructor of the read command is exactly one
 // return of &getCloudCredCmd{...}, the methods of the command use their
-// receiver only as the operand of .clients, and no method names the type or its
-// constructor.
+// receiver only as the operand of .clients or .roots, and no method names the
+// type or its constructor.
 func TestTheReadCommandIsNeverHandedOut(t *testing.T) {
 	t.Parallel()
 	root := repositoryRoot(t)
@@ -979,12 +979,12 @@ func TestTheReadCommandIsNeverHandedOut(t *testing.T) {
 // builds another command (a composite literal, new, or a call of the
 // constructor, with any receiver) or names the command in its parameters or
 // results, are found; the real constructor, a use of the receiver as the
-// operand of .clients, a method with no receiver name and a method that does
-// not use its receiver pass.
+// operand of .clients or .roots, a method with no receiver name and a method
+// that does not use its receiver pass.
 func TestTheReadCommandHandOutScanFindsEveryForm(t *testing.T) {
 	t.Parallel()
 	const notOneReturn = "NewGetCloudCredential is not exactly one return of &getCloudCredCmd{...}"
-	const constructor = "func NewGetCloudCredential(clients engine.ClusterClientFactory) runtime.Command {\n\treturn &getCloudCredCmd{clients: clients}\n}\n"
+	const constructor = "func NewGetCloudCredential(clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {\n\treturn &getCloudCredCmd{clients: clients, roots: roots}\n}\n"
 	for _, tc := range []struct {
 		name, src string
 		want      []string
@@ -995,6 +995,7 @@ func TestTheReadCommandHandOutScanFindsEveryForm(t *testing.T) {
 		{"a constructor that returns a value of another form", "func NewGetCloudCredential(clients engine.ClusterClientFactory) runtime.Command {\n\treturn getCloudCredCmd{clients: clients}\n}\n", []string{notOneReturn}},
 		{"a constructor with no body", "func NewGetCloudCredential(clients engine.ClusterClientFactory) runtime.Command\n", []string{notOneReturn}},
 		{"a use of the receiver as the operand of clients", "func (c *getCloudCredCmd) Execute() { use(c.clients) }\n", nil},
+		{"a use of the receiver as the operand of roots", "func (c *getCloudCredCmd) Execute() { use(c.roots) }\n", nil},
 		{"a method with an unnamed receiver", "func (*getCloudCredCmd) LiveSource() { use(complete.GetCloudCredentialSource()) }\n", nil},
 		{"a method with a blank receiver", "func (_ *getCloudCredCmd) Describe() { use(1) }\n", nil},
 		{"a method that does not use its receiver", "func (c *getCloudCredCmd) Describe() { use(1) }\n", nil},
@@ -1153,7 +1154,7 @@ func TestEveryMutationSelectsACredentialByID(t *testing.T) {
 	t.Run("get cloud-credential keeps the display name", func(t *testing.T) {
 		t.Parallel()
 		client := &fakeClient{list: listOf(changingCredentials()...)}
-		res, err := NewGetCloudCredential(fakeFactory{c: client}).(runtime.ReadCommand).Execute(t.Context(), in{args: []string{"prod"}}, nil)
+		res, err := NewGetCloudCredential(fakeFactory{c: client}, nil).(runtime.ReadCommand).Execute(t.Context(), in{args: []string{"prod"}}, nil)
 		require.NoError(t, err)
 		rows, ok := res.Data.(cloudCredRows)
 		require.True(t, ok)

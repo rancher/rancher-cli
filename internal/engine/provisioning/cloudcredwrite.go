@@ -1141,7 +1141,7 @@ func readAgain(ctx context.Context, clients engine.ClusterClientFactory, typed, 
 	case obj.GetResourceVersion() != resourceVersion:
 		return CloudCredRef{}, clierr.New(clierr.CodeConflict, "the cloud credential changed since the preview; try again").WithRetryable(true)
 	}
-	return refFrom(obj), nil
+	return refFrom(recordFrom(obj)), nil
 }
 
 var _ runtime.MutatingCommand = (*patchCloudCredentialCmd)(nil)

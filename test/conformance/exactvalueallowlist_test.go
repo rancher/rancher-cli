@@ -113,20 +113,20 @@ var evOriginParams = map[string]string{
 // evOriginSites are single calls guard 3a accepts between a value and the
 // builder, each with its reason.
 var evOriginSites = map[evOriginSite]string{
-	{"internal/token.legacyTokenCmd.execute", "strings.TrimSpace"}:                                             "the CLI acts on the trimmed --cluster value; the command names what it acted on",
-	{"internal/cli.boolValueRefusal", "strings.TrimSpace"}:                                                     "the CLI acts on the trimmed joined bool value, so the hint names what it read",
-	{"internal/cli.typedWord", "strings.Cut"}:                                                                  "splits a typed --flag=value word into the flag and the value the parser read",
-	{"internal/config.listIdentityRecords", "internal/config.entryOfCredentialKey"}:                            "an identity record carries its profile or plugin login name after the kind prefix of the record's key; the name without the prefix is the entry config.yaml lists and every command names",
-	{"internal/config.ErrNoServerFor", "strings.TrimLeft"}:                                                     "the entry name a login of the host gets: auth login creates it under the name without a leading dash, which would read as a flag",
-	{"internal/engine/provisioning.resolveCredentialObj", "internal/engine/provisioning.credentialSecretName"}: "the namespaced id form names the same Secret; the command names the Secret by the name the lookup used",
-	{"internal/engine/provisioning.createCloudCredentialCmd.execute", "strings.TrimPrefix"}:                    "the namespaced id Rancher responds with names the Secret; the command reads and names the Secret by the name without the namespace",
-	{"internal/engine/kubeconfig.kubeconfigCmd.Execute", "canonicalDir"}:                                       "config.CanonicalDir held in a variable: the absolute config directory the exec entry names, so kubectl's working directory never chooses another one",
-	{"internal/engine/provisioning.createMachineConfigCmd.build", "strings.Cut"}:                               "the --set key as the parser splits key=value; the refusal names that key",
-	{"internal/engine/k3k.deleteVirtualCmd.Plan", "internal/engine/k3k.importName"}:                            "the name of the import Job, ConfigMap and Secret is the prefix import- and the virtual cluster's name; a hint that refers to those objects uses it",
-	{"internal/engine/k3k.importHint", "+"}:                                                                    "--from-k3k-cluster takes namespace/name, the typed namespace and name joined with a slash",
-	{"internal/engine/k3k.createVirtualCmd.Plan", "internal/engine/k3k.readFromK3kCluster"}:                    "the namespace is the part of the typed --from-k3k-cluster value before the slash; the command acts on that namespace and gives it in a command",
-	{"internal/engine/k3k.createVirtualCmd.execute", "internal/engine/k3k.createVirtualCmd.manifestURL"}:       "the id of the Rancher cluster is status.clusterName of the provisioning cluster as the server has it; the manifest URL is never given in a command",
-	{"internal/engine/resources.getCmd.getOne", "internal/engine/resources.getCmd.sentName"}:                   "a project typed as <cluster id>:<project id>, with the id of the cluster the command acts on, is sent as the id after the colon; the command reads the project by that id",
+	{"internal/token.legacyTokenCmd.execute", "strings.TrimSpace"}:                                          "the CLI acts on the trimmed --cluster value; the command names what it acted on",
+	{"internal/cli.boolValueRefusal", "strings.TrimSpace"}:                                                  "the CLI acts on the trimmed joined bool value, so the hint names what it read",
+	{"internal/cli.typedWord", "strings.Cut"}:                                                               "splits a typed --flag=value word into the flag and the value the parser read",
+	{"internal/config.listIdentityRecords", "internal/config.entryOfCredentialKey"}:                         "an identity record carries its profile or plugin login name after the kind prefix of the record's key; the name without the prefix is the entry config.yaml lists and every command names",
+	{"internal/config.ErrNoServerFor", "strings.TrimLeft"}:                                                  "the entry name a login of the host gets: auth login creates it under the name without a leading dash, which would read as a flag",
+	{"internal/engine/provisioning.resolveCredential", "internal/engine/provisioning.credentialSecretName"}: "the namespaced id form names the same Secret; the command names the Secret by the name the lookup used",
+	{"internal/engine/provisioning.createCloudCredentialCmd.execute", "strings.TrimPrefix"}:                 "the namespaced id Rancher responds with names the Secret; the command reads and names the Secret by the name without the namespace",
+	{"internal/engine/kubeconfig.kubeconfigCmd.Execute", "canonicalDir"}:                                    "config.CanonicalDir held in a variable: the absolute config directory the exec entry names, so kubectl's working directory never chooses another one",
+	{"internal/engine/provisioning.createMachineConfigCmd.build", "strings.Cut"}:                            "the --set key as the parser splits key=value; the refusal names that key",
+	{"internal/engine/k3k.deleteVirtualCmd.Plan", "internal/engine/k3k.importName"}:                         "the name of the import Job, ConfigMap and Secret is the prefix import- and the virtual cluster's name; a hint that refers to those objects uses it",
+	{"internal/engine/k3k.importHint", "+"}:                                                                 "--from-k3k-cluster takes namespace/name, the typed namespace and name joined with a slash",
+	{"internal/engine/k3k.createVirtualCmd.Plan", "internal/engine/k3k.readFromK3kCluster"}:                 "the namespace is the part of the typed --from-k3k-cluster value before the slash; the command acts on that namespace and gives it in a command",
+	{"internal/engine/k3k.createVirtualCmd.execute", "internal/engine/k3k.createVirtualCmd.manifestURL"}:    "the id of the Rancher cluster is status.clusterName of the provisioning cluster as the server has it; the manifest URL is never given in a command",
+	{"internal/engine/resources.getCmd.getOne", "internal/engine/resources.getCmd.sentName"}:                "a project typed as <cluster id>:<project id>, with the id of the cluster the command acts on, is sent as the id after the colon; the command reads the project by that id",
 }
 
 // Keys of the whole-text filters, for the rows below.

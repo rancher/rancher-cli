@@ -73,7 +73,13 @@ func readOnce[T comparable](ctx context.Context, get Getter, r Request, decode D
 		}
 		var col page
 		if err := json.Unmarshal(body, &col); err != nil {
-			return nil, protocolError(path, "not a steve collection: "+err.Error())
+			// The text of a decode error can quote bytes of the body, a
+			// value included: the error names only what is wrong.
+			why := "not a steve collection: the body has an unexpected form"
+			if !json.Valid(body) {
+				why = "not a steve collection: the body is not valid JSON"
+			}
+			return nil, protocolError(path, why)
 		}
 		if col.Revision == "" {
 			return nil, protocolError(path, "a page has no revision")

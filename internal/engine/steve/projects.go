@@ -75,10 +75,7 @@ func projectDecoder(clusterID string) Decoder[Project] {
 	return func(path string, index int, raw json.RawMessage) (string, Project, error) {
 		var item projectItem
 		if err := json.Unmarshal(raw, &item); err != nil {
-			if class := jsonClass(raw); class != "object" {
-				return "", Project{}, protocolError(path, fmt.Sprintf("item %d is a JSON %s, not an object", index, class))
-			}
-			return "", Project{}, protocolError(path, fmt.Sprintf("item %d has a field of the wrong type: %s", index, err))
+			return "", Project{}, protocolError(path, itemDecodeFailure(index, raw))
 		}
 		cluster, name, ok := strings.Cut(item.ID, "/")
 		switch {
@@ -275,7 +272,7 @@ func ProjectNamespaceObjects(ctx context.Context, downstream engine.ClusterClien
 	rows, err := readNamespaceCollection(ctx, get, clusterID, func(path string, index int, raw json.RawMessage) (string, string, error) {
 		var item unstructured.Unstructured
 		if err := json.Unmarshal(raw, &item.Object); err != nil {
-			return "", "", protocolError(path, fmt.Sprintf("item %d is not an object: %s", index, err))
+			return "", "", protocolError(path, itemDecodeFailure(index, raw))
 		}
 		name := item.GetName()
 		if name == "" {
@@ -300,7 +297,7 @@ func ProjectNamespaceObjects(ctx context.Context, downstream engine.ClusterClien
 		}
 		var item unstructured.Unstructured
 		if err := json.Unmarshal([]byte(raw), &item.Object); err != nil {
-			return nil, false, err
+			return nil, false, protocolError(r.Path(), "an item is not a JSON object")
 		}
 		items = append(items, item)
 	}

@@ -195,8 +195,10 @@ such get: a missing name ends the get with `NOT_FOUND` (exit 4), and a refused r
 no name read after the refused one, whether a name that does not exist comes before it or after it. A `--cluster` that
 no cluster has ends the get with the error of a get of one name, and no name is read. Each get that the kind table
 does not generate and that takes a name reads every name and returns the objects in the order typed.
+`get cloud-credential` can read the list through the Steve API (rule 18). A name that is not in that list and whose
+own read responds with 403 is then a missing name.
 
-Checked by: `TestGetSeveralNamesFailsWhenANameIsMissing`, `TestGetSeveralNamesARefusalIsTheOnlyErrorShown`, `TestGetSeveralNamesAFailureOfRoutingIsTheOnlyErrorShown`, `TestDedicatedGetsReadEveryName` (internal/cli/getseveralnames_conformance_test.go)
+Checked by: `TestGetSeveralNamesFailsWhenANameIsMissing`, `TestGetSeveralNamesARefusalIsTheOnlyErrorShown`, `TestGetSeveralNamesAFailureOfRoutingIsTheOnlyErrorShown`, `TestDedicatedGetsReadEveryName`, `TestGetCloudCredentialReportsEveryMissingNameAfterASteveList` (internal/cli/getseveralnames_conformance_test.go)
 
 Exceptions: `getUnrowedCommands` (internal/cli/getscrub_conformance_test.go)
 
@@ -349,3 +351,27 @@ Checked by: `TestARefusingServerGetsOneNewToken` (internal/token/replace_test.go
 Checked by: `TestEveryCachedTokenReachesKubectlThroughTheRecheck` (test/conformance/recheck_test.go)
 
 Exceptions: none.
+
+## 18. A list of cloud credentials that the Kubernetes API refuses is read through the Steve API, without values
+
+`get cloud-credential` reads the list of the Secrets in cattle-global-data through the Kubernetes API. When the
+Kubernetes API responds with 403, with a Kubernetes Status or without one, the command lists the Secrets through the
+Steve API. It sends one request with `excludeValues=data` per page, as the caller, and reads every page. Any other
+Kubernetes error is returned unchanged, with no Steve request. A Steve 403 or 404 returns the Kubernetes error. A Steve
+response with a value of `data` that is not empty ends with `GENERIC`. No output, warning or error has the value.
+`get cloud-credential` with no name warns that the list has only the credentials the caller has permission to get,
+also when it is empty. A display name then matches only among the credentials of that list. A name that is not in that
+list and whose own read responds with 403 is a missing name, as rule 10 says. The cloud credential commands and their
+completion list and get these Secrets only through the reader in `internal/engine/provisioning/cloudcredread.go`. The
+reads in the first allowlist below are the exceptions. A get of the `secret` kind is outside this rule. The second
+allowlist has the callers of the reader that do not pass the root client.
+
+Checked by: `TestCloudCredentialListReadsSteveOnlyAfterA403`, `TestEverySteveReadOfCloudCredentialsLeavesOutTheValues`, `TestTheCredentialReaderRefusesAValue` (internal/engine/provisioning/cloudcredread_test.go)
+
+Checked by: `TestNoCloudCredentialCommandShowsAValue` (internal/cli/cloudcredvalues_test.go)
+
+Checked by: `TestCloudCredentialSecretsAreReadOnlyByTheReader` (test/conformance/cloudcredreads_test.go)
+
+Exceptions: `cloudCredentialSecretReadsAllowed` (test/conformance/cloudcredreads_test.go)
+
+Exceptions: `cloudCredentialListsWithoutSteve` (internal/cli/cloudcredvalues_test.go)

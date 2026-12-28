@@ -315,3 +315,16 @@ func jsonClass(raw []byte) string {
 	}
 	return "number"
 }
+
+// itemDecodeFailure is the reason an item that did not decode is refused. It
+// never has the text of the decode error, which can quote bytes of the item,
+// a value included.
+func itemDecodeFailure(index int, raw []byte) string {
+	switch class := jsonClass(raw); {
+	case !json.Valid(raw):
+		return fmt.Sprintf("item %d is not valid JSON", index)
+	case class != "object":
+		return fmt.Sprintf("item %d is a JSON %s, not an object", index, class)
+	}
+	return fmt.Sprintf("item %d has a field of the wrong type", index)
+}

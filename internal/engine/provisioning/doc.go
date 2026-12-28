@@ -12,4 +12,7 @@
 // readStoredCredential, which patch uses, also returns the Secret's
 // resourceVersion, uid and annotations; the annotations go only into the
 // update body and, for the name and the description, the preview's diff.
+// The reader in cloudcredread.go lists these Secrets, through the Steve API
+// with excludeValues=data only after a 403. It returns records with the names
+// of the data keys and no data value.
 package provisioning

@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
+	"github.com/rancher/rancher-cli/internal/engine/provisioning/cloudcredfields"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -70,16 +71,17 @@ const (
 // command that calls it. With lookupForRead the value is an id (with or
 // without the "cattle-global-data:" prefix) or a display name under the
 // shared match rule; with lookupForChange it is an id only (see
-// resolveCredentialObj). Reads Secret objects but retains ONLY key names +
+// resolveCredential). Reads Secret objects but retains ONLY key names +
 // metadata - never a data value. The Kubernetes authorizer's refusal of the
 // GET by id gets the hint that names get on secrets: the command reads the
 // credential before it writes the object that uses it.
 func ResolveCloudCredential(ctx context.Context, clients engine.ClusterClientFactory, nameOrID string, lookup credentialLookup) (CloudCredRef, string, error) {
-	obj, warning, err := resolveCredentialObj(ctx, clients, nameOrID, "--cloud-credential", lookup)
+	// The lookup of a write reads the Kubernetes list only.
+	rec, warning, err := resolveCredential(ctx, clients, nil, nameOrID, "--cloud-credential", lookup)
 	if err != nil {
 		return CloudCredRef{}, "", engine.WithMissingGetHint(err, "command", "cloud-credential", secretsGVR, cloudCredNamespace, credentialSecretName(nameOrID), "")
 	}
-	return refFrom(obj), warning, nil
+	return refFrom(rec), warning, nil
 }
 
 // credentialSecretName is the name of the Secret that nameOrID names. The
@@ -90,16 +92,18 @@ func credentialSecretName(nameOrID string) string {
 	return strings.TrimPrefix(nameOrID, cloudCredNamespace+":")
 }
 
-// resolveCredentialObj is ResolveCloudCredential's shared innards, returning
-// the raw Secret so the read command can also derive Age from
-// creationTimestamp without a second resolve pass; flag is "" for a
-// positional value. Every value pays one List: an id carries no type
-// signal, and the match needs every credential's display name.
+// resolveCredential is ResolveCloudCredential's shared innards, returning
+// the record so the read command can also derive Age from the creation time
+// without a second resolve pass; flag is "" for a positional value. Every
+// value pays one list (listCredentials): an id carries no type signal, and
+// the match needs every credential's display name. roots is nil for a lookup
+// that reads the Kubernetes list only.
 //
 // With lookupForRead, an id takes precedence over another credential's display
 // name and the warning names the others; two display-name matches are
 // AMBIGUOUS_SELECTION; no match is NOT_FOUND with candidates, after one GET
-// by id for a credential the List did not carry.
+// by id for a credential the list did not carry. The record has no
+// annotations: only a write sends them back.
 //
 // With lookupForChange the value selects a credential only by id and the
 // result has no warning. A value that is only a display name is NOT_FOUND,
@@ -112,80 +116,130 @@ func credentialSecretName(nameOrID string) string {
 // Any other lookup, the zero value included, is an error before any request.
 //
 // Rancher grants a credential's creator its own Secret by name only, so a
-// List refused with RBAC falls back to the GET by id when the value is a
-// Secret name: a credential is the result, with no warning (the caller has no
-// permission to list other credentials to compare with); a 404 or a Secret that
-// is not a credential is NOT_FOUND with no candidates; any other GET error is
-// returned. Never inspects `data` values - see the package doc.
-func resolveCredentialObj(ctx context.Context, clients engine.ClusterClientFactory, nameOrID string, flag clierr.CommandWord, lookup credentialLookup) (*unstructured.Unstructured, string, error) {
+// Kubernetes list refused with RBAC, which the Steve API did not list either,
+// falls back to the GET by id when the value is a Secret name: a credential is
+// the result, with no warning; a 404 or a Secret that is not a credential is
+// NOT_FOUND with no candidates; any other GET error is returned. A Steve list
+// that failed for another reason falls back to the same GET, with a warning
+// that the display names were not checked. A Steve response with a value stops
+// the lookup with no GET.
+//
+// After a Steve list, a match is read again by its id through the Kubernetes
+// API, and the record is that read's. A Secret name that is not in the Steve
+// list and whose GET responds with 403 is the NOT_FOUND of the list, as for a
+// missing name. Never inspects `data` values - see the package doc.
+func resolveCredential(ctx context.Context, clients engine.ClusterClientFactory, roots engine.RootClientFactory, nameOrID string, flag clierr.CommandWord, lookup credentialLookup) (credentialRecord, string, error) {
 	switch lookup {
 	case lookupForRead, lookupForChange:
 	default:
-		return nil, "", clierr.New(clierr.CodeGeneric, "internal error: this command did not say how to select a cloud credential")
+		return credentialRecord{}, "", clierr.New(clierr.CodeGeneric, "internal error: this command did not say how to select a cloud credential")
 	}
 	client, err := clients.Cluster(ctx, engine.LocalCluster)
 	if err != nil {
-		return nil, "", err
+		return credentialRecord{}, "", err
 	}
 	name := credentialSecretName(nameOrID)
+	secretName := len(validation.IsDNS1123Subdomain(name)) == 0
 	t := engine.MatchText{Noun: "cloud credential", Plural: "cloud credentials", Flag: flag,
 		NotFound: "cloud credential not found: " + nameOrID, NotFoundHint: clierr.NewCommand("get cloud-credential")}
-
-	list, err := client.List(ctx, secretsGVR, cloudCredNamespace, "")
-	if err != nil {
-		if ce, ok := errors.AsType[*clierr.Error](err); !ok || ce.Code != clierr.CodeRBAC || len(validation.IsDNS1123Subdomain(name)) > 0 {
-			return nil, "", err
+	// shown is the record as the caller gets it: only a write sends the
+	// annotations back.
+	shown := func(rec credentialRecord) credentialRecord {
+		if lookup != lookupForChange {
+			rec.annotations = nil
 		}
-		obj, gerr := getCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, t.NotFound))
-		return obj, "", gerr
+		return rec
 	}
-	candidates := credentialObjects(list)
+
+	records, viaSteve, err := listCredentials(ctx, client, roots)
+	switch {
+	case errors.Is(err, cloudcredfields.ErrValueNotLeftOut):
+		return credentialRecord{}, "", err
+	case err != nil && !viaSteve:
+		if ce, ok := errors.AsType[*clierr.Error](err); !ok || ce.Code != clierr.CodeRBAC || !secretName {
+			return credentialRecord{}, "", err
+		}
+		rec, gerr := getCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, t.NotFound))
+		return shown(rec), "", gerr
+	case err != nil:
+		if !secretName {
+			return credentialRecord{}, "", err
+		}
+		warning := fmt.Sprintf("the CLI did not check whether another cloud credential has the display name %s, because the list through the Steve API failed", clierr.ShellQuote(name))
+		rec, gerr := getCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, t.NotFound))
+		if gerr == nil {
+			return shown(rec), warning, nil
+		}
+		if st, ok := clierr.HTTPStatus(gerr); ok && st == http.StatusForbidden {
+			if ce, ok := errors.AsType[*clierr.Error](gerr); ok {
+				return credentialRecord{}, "", ce.WithMessage(ce.Message).WithWarnings(warning)
+			}
+		}
+		return credentialRecord{}, "", gerr
+	}
 	if lookup == lookupForChange {
-		obj, err := selectCredentialByID(ctx, client, nameOrID, name, candidates, t)
-		return obj, "", err
+		rec, err := selectCredentialByID(ctx, client, nameOrID, name, records, t)
+		return rec, "", err
+	}
+	if viaSteve {
+		t.NotFound = "cloud credential not found among the cloud credentials you have permission to get: " + nameOrID
 	}
 
-	ids := make([]string, 0, len(candidates))
-	displayByID := map[string]string{}
-	objByID := map[string]*unstructured.Unstructured{}
-	cands := make([]clierr.Candidate, 0, len(candidates))
-	for _, obj := range candidates {
-		id := obj.GetName()
-		display := displayNameOf(obj)
-		ids = append(ids, id)
-		displayByID[id] = display
-		objByID[id] = obj
-		cands = append(cands, clierr.Candidate{ID: id, Name: display})
+	ids := make([]string, 0, len(records))
+	byID := map[string]credentialRecord{}
+	cands := make([]clierr.Candidate, 0, len(records))
+	for _, rec := range records {
+		ids = append(ids, rec.name)
+		byID[rec.name] = rec
+		cands = append(cands, clierr.Candidate{ID: rec.name, Name: rec.displayName})
 	}
 
-	id, warning, err := engine.MatchOne(name, ids, func(id string) string { return displayByID[id] }, cands, t)
+	id, warning, err := engine.MatchOne(name, ids, func(id string) string { return byID[id].displayName }, cands, t)
 	if err == nil {
-		return objByID[id], warning, nil
+		if !viaSteve {
+			return shown(byID[id]), warning, nil
+		}
+		// The object a command shows comes from the Kubernetes read.
+		rec, gerr := getCredential(ctx, client, id, clierr.New(clierr.CodeNotFound, "cloud credential not found: "+nameOrID))
+		if gerr != nil {
+			return credentialRecord{}, "", gerr
+		}
+		return shown(rec), warning, nil
 	}
-	if ce, ok := errors.AsType[*clierr.Error](err); !ok || ce.Code != clierr.CodeNotFound || len(validation.IsDNS1123Subdomain(name)) > 0 {
-		return nil, "", err
+	if ce, ok := errors.AsType[*clierr.Error](err); !ok || ce.Code != clierr.CodeNotFound || !secretName {
+		return credentialRecord{}, "", err
 	}
-	// A credential the List did not carry yet: one GET by id.
-	obj, gerr := getCredential(ctx, client, name, err)
-	return obj, "", gerr
+	// A credential the list did not carry yet: one GET by id.
+	rec, gerr := getCredential(ctx, client, name, err)
+	if gerr != nil && viaSteve {
+		// The Kubernetes API responds with 403 to the GET of a name that does
+		// not exist. The refusal is then the NOT_FOUND of the list.
+		if st, ok := clierr.HTTPStatus(gerr); ok && st == http.StatusForbidden {
+			return credentialRecord{}, "", err
+		}
+	}
+	if gerr != nil {
+		return credentialRecord{}, "", gerr
+	}
+	return shown(rec), "", nil
 }
 
-// selectCredentialByID is resolveCredentialObj's lookupForChange: typed is
+// selectCredentialByID is resolveCredential's lookupForChange: typed is
 // the value as typed and name the Secret name it has after the optional
 // prefix. The credential is the Secret named name, from candidates or, when
-// the List did not carry it yet, from one GET. A value typed without the
+// the list did not carry it yet, from one GET. A value typed without the
 // prefix that is also another credential's display name (compared exactly) is
 // AMBIGUOUS_SELECTION: a credential's display name is its own Secret name
 // when it has no annotation, which is no collision.
-func selectCredentialByID(ctx context.Context, client engine.ClusterClient, typed, name string, candidates []*unstructured.Unstructured, t engine.MatchText) (*unstructured.Unstructured, error) {
-	var byID *unstructured.Unstructured
-	var sameDisplay []*unstructured.Unstructured
-	for _, obj := range candidates {
-		switch {
-		case obj.GetName() == name:
-			byID = obj
-		case displayNameOf(obj) == name:
-			sameDisplay = append(sameDisplay, obj)
+func selectCredentialByID(ctx context.Context, client engine.ClusterClient, typed, name string, candidates []credentialRecord, t engine.MatchText) (credentialRecord, error) {
+	var byID *credentialRecord
+	var sameDisplay []credentialRecord
+	for i := range candidates {
+		switch rec := &candidates[i]; {
+		case rec.name == name:
+			byID = rec
+		case rec.displayName == name:
+			sameDisplay = append(sameDisplay, *rec)
 		}
 	}
 	if byID == nil {
@@ -197,31 +251,31 @@ func selectCredentialByID(ctx context.Context, client engine.ClusterClient, type
 				WithCandidatesMatchesFirst(prefixedCandidates(sameDisplay), name).WithHintCommand(t.NotFoundHint)
 		}
 		if len(validation.IsDNS1123Subdomain(name)) > 0 {
-			return nil, notFound
+			return credentialRecord{}, notFound
 		}
-		// A credential the List did not carry yet: one GET by id.
-		obj, err := getCredential(ctx, client, name, notFound)
+		// A credential the list did not carry yet: one GET by id.
+		rec, err := getCredential(ctx, client, name, notFound)
 		if err != nil {
-			return nil, err
+			return credentialRecord{}, err
 		}
-		byID = obj
+		byID = &rec
 	}
 	if typed != name || len(sameDisplay) == 0 {
-		return byID, nil
+		return *byID, nil
 	}
-	matches := append([]*unstructured.Unstructured{byID}, sameDisplay...)
-	return nil, clierr.New(clierr.CodeAmbiguousSelection,
+	matches := append([]credentialRecord{*byID}, sameDisplay...)
+	return credentialRecord{}, clierr.New(clierr.CodeAmbiguousSelection,
 		fmt.Sprintf("%d %s match %s: one has it as its id and the others have it as their display name; to use one, give its id as %s<id>",
 			len(matches), t.Plural, clierr.ShellQuote(typed), cloudCredNamespace+":")).
 		WithCandidates(prefixedCandidates(matches))
 }
 
-// prefixedCandidates lists objs as candidates, sorted by id, each id written
+// prefixedCandidates lists records as candidates, sorted by id, each id written
 // with "cattle-global-data:" so a candidate can be passed as typed.
-func prefixedCandidates(objs []*unstructured.Unstructured) []clierr.Candidate {
-	out := make([]clierr.Candidate, 0, len(objs))
-	for _, obj := range objs {
-		out = append(out, clierr.Candidate{ID: cloudCredNamespace + ":" + obj.GetName(), Name: displayNameOf(obj)})
+func prefixedCandidates(records []credentialRecord) []clierr.Candidate {
+	out := make([]clierr.Candidate, 0, len(records))
+	for _, rec := range records {
+		out = append(out, clierr.Candidate{ID: cloudCredNamespace + ":" + rec.name, Name: rec.displayName})
 	}
 	slices.SortFunc(out, func(a, b clierr.Candidate) int { return strings.Compare(a.ID, b.ID) })
 	return out
@@ -230,17 +284,17 @@ func prefixedCandidates(objs []*unstructured.Unstructured) []clierr.Candidate {
 // getCredential reads the Secret name by id. A missing Secret, or one that
 // is not a credential, is notFound, which never names the Secret behind the
 // credential; any other GET error is returned as is.
-func getCredential(ctx context.Context, client engine.ClusterClient, name string, notFound error) (*unstructured.Unstructured, error) {
+func getCredential(ctx context.Context, client engine.ClusterClient, name string, notFound error) (credentialRecord, error) {
 	obj, err := client.Get(ctx, secretsGVR, cloudCredNamespace, name)
 	switch {
 	case clierr.IsNotFound(err):
-		return nil, notFound
+		return credentialRecord{}, notFound
 	case err != nil:
-		return nil, err
+		return credentialRecord{}, err
 	case len(credentialObjects(&unstructured.UnstructuredList{Items: []unstructured.Unstructured{*obj}})) == 0:
-		return nil, notFound
+		return credentialRecord{}, notFound
 	}
-	return obj, nil
+	return recordFrom(obj), nil
 }
 
 // storedCredential is the Secret readStoredCredential reads for patch and delete: the
@@ -260,98 +314,43 @@ type storedCredential struct {
 // warning: patch and delete select a credential by id only. verb is the verb
 // of the write, in the hint of a refused GET.
 func readStoredCredential(ctx context.Context, clients engine.ClusterClientFactory, nameOrID, verb string, lookup credentialLookup) (storedCredential, error) {
-	obj, _, err := resolveCredentialObj(ctx, clients, nameOrID, "", lookup)
+	// The lookup of a write reads the Kubernetes list only.
+	rec, _, err := resolveCredential(ctx, clients, nil, nameOrID, "", lookup)
 	if err != nil {
 		return storedCredential{}, engine.WithMissingGetHint(err, "command", "cloud-credential", secretsGVR, cloudCredNamespace, credentialSecretName(nameOrID), verb)
 	}
 	return storedCredential{
-		ref:             refFrom(obj),
-		resourceVersion: obj.GetResourceVersion(),
-		uid:             string(obj.GetUID()),
-		annotations:     obj.GetAnnotations(),
+		ref:             refFrom(rec),
+		resourceVersion: rec.resourceVersion,
+		uid:             rec.uid,
+		annotations:     rec.annotations,
 	}, nil
 }
 
-// credentialObjects filters list to credential-shaped secrets: named with the
-// cc- prefix, or whose first data key in sorted order that contains
-// credentialConfig- has a driver name in front of it (the
-// cattle.io/creator=norman label is corroborating in real Rancher data, not
-// required here).
-func credentialObjects(list *unstructured.UnstructuredList) []*unstructured.Unstructured {
-	var out []*unstructured.Unstructured
-	for i := range list.Items {
-		obj := &list.Items[i]
-		if strings.HasPrefix(obj.GetName(), cloudCredPrefix) || driverFromDataKeys(obj) != "" {
-			out = append(out, obj)
-		}
-	}
-	return out
-}
-
-// displayNameOf reads the field.cattle.io/name annotation, backfilling from
-// the object's own name when absent (rancher credentialmapper.go:15-25).
-func displayNameOf(obj *unstructured.Unstructured) string {
-	if display := obj.GetAnnotations()[displayNameAnnotation]; display != "" {
-		return display
-	}
-	return obj.GetName()
-}
-
-// refFrom builds the public CloudCredRef from a Secret object, reading ONLY
-// metadata and `data` KEY NAMES - never a `data` value.
-func refFrom(obj *unstructured.Unstructured) CloudCredRef {
-	name := obj.GetName()
+// refFrom builds the public CloudCredRef from a record, which has metadata
+// and the names of the data keys only.
+func refFrom(rec credentialRecord) CloudCredRef {
 	return CloudCredRef{
-		ID:          cloudCredNamespace + ":" + name,
-		SecretName:  name,
-		DisplayName: displayNameOf(obj),
-		Driver:      driverFromDataKeys(obj),
+		ID:          cloudCredNamespace + ":" + rec.name,
+		SecretName:  rec.name,
+		DisplayName: rec.displayName,
+		Driver:      rec.driver,
 	}
-}
-
-// driverFromDataKeys scans `data` KEY NAMES ONLY - never a value - for the
-// first key containing "credentialConfig-"; Driver is the prefix before that
-// marker (rancher credentialmapper.go:36-51). Keys are sorted first so the
-// choice is deterministic if a secret somehow carries more than one.
-func driverFromDataKeys(obj *unstructured.Unstructured) string {
-	raw, ok := obj.Object["data"]
-	if !ok {
-		return ""
-	}
-	data, ok := raw.(map[string]any)
-	if !ok {
-		return ""
-	}
-	keys := make([]string, 0, len(data))
-	for k := range data {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if before, _, ok := strings.Cut(k, credentialConfigMarker); ok {
-			return before
-		}
-	}
-	return ""
 }
 
 // now is Age's clock, overridden in tests for a deterministic duration -
 // the same seam the kind-table renderer's AGE column uses.
 var now = time.Now
 
-// ageFrom renders metadata.creationTimestamp with duration.HumanDuration -
-// the formatter kubectl's own AGE column uses (translateTimestampSince).
-// A missing/unparseable timestamp renders blank, a deliberate house
-// deviation from kubectl's own "<unknown>" placeholder: no fabricated
-// values, no placeholders. (This function previously used
-// ShortHumanDuration, which is the wrong formatter, and "<unknown>" for
-// absent - neither is kept.)
-func ageFrom(obj *unstructured.Unstructured) string {
-	ts := obj.GetCreationTimestamp()
-	if ts.IsZero() {
+// ageFrom renders the creation time with duration.HumanDuration - the
+// formatter kubectl's own AGE column uses (translateTimestampSince). A
+// zero time renders blank, a deliberate house deviation from kubectl's own
+// "<unknown>" placeholder: no fabricated values, no placeholders.
+func ageFrom(created time.Time) string {
+	if created.IsZero() {
 		return ""
 	}
-	return duration.HumanDuration(now().Sub(ts.Time))
+	return duration.HumanDuration(now().Sub(created))
 }
 
 // cloudCredRow is one `get cloud-credential` row: the resolved ref plus a
@@ -362,8 +361,8 @@ type cloudCredRow struct {
 	Age string `json:"age"`
 }
 
-func rowFrom(obj *unstructured.Unstructured) cloudCredRow {
-	return cloudCredRow{CloudCredRef: refFrom(obj), Age: ageFrom(obj)}
+func rowFrom(rec credentialRecord) cloudCredRow {
+	return cloudCredRow{CloudCredRef: refFrom(rec), Age: ageFrom(rec.created)}
 }
 
 // cloudCredRows is `get cloud-credential`'s payload; it implements
@@ -387,13 +386,15 @@ func (r cloudCredRows) Rows() [][]string {
 
 type getCloudCredCmd struct {
 	clients engine.ClusterClientFactory
+	roots   engine.RootClientFactory
 }
 
 // NewGetCloudCredential builds `get cloud-credential [name...]` (read-only
 // listing: SecretName, DisplayName, Driver, Age - secret material NEVER
-// shown); with names, the named credentials in the order typed.
-func NewGetCloudCredential(clients engine.ClusterClientFactory) runtime.Command {
-	return &getCloudCredCmd{clients: clients}
+// shown); with names, the named credentials in the order typed. roots
+// reads the list through the Steve API after the Kubernetes API refuses it.
+func NewGetCloudCredential(clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
+	return &getCloudCredCmd{clients: clients, roots: roots}
 }
 
 func (c *getCloudCredCmd) Describe() runtime.Descriptor {
@@ -415,21 +416,21 @@ func (c *getCloudCredCmd) Execute(ctx context.Context, in runtime.Input, _ runti
 		rows := make(cloudCredRows, 0, len(names))
 		read := map[string]string{}
 		for _, name := range names {
-			obj, warning, err := resolveCredentialObj(ctx, c.clients, name, "", lookupForRead)
+			rec, warning, err := resolveCredential(ctx, c.clients, c.roots, name, "", lookupForRead)
 			if stop := reads.Add(name, err); stop != nil {
 				return runtime.Result{}, stop
 			}
 			if err != nil {
 				continue
 			}
-			if first, ok := read[obj.GetName()]; ok {
+			if first, ok := read[rec.name]; ok {
 				return runtime.Result{}, resources.SameObjectError("cloud-credential", first, name)
 			}
-			read[obj.GetName()] = name
+			read[rec.name] = name
 			if warning != "" {
 				warnings = append(warnings, warning)
 			}
-			rows = append(rows, rowFrom(obj))
+			rows = append(rows, rowFrom(rec))
 		}
 		if err := reads.Err(); err != nil {
 			return runtime.Result{}, err
@@ -445,16 +446,20 @@ func (c *getCloudCredCmd) Execute(ctx context.Context, in runtime.Input, _ runti
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	list, err := client.List(ctx, secretsGVR, cloudCredNamespace, "")
+	records, viaSteve, err := listCredentials(ctx, client, c.roots)
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	objs := credentialObjects(list)
-	rows := make(cloudCredRows, 0, len(objs))
-	for _, obj := range objs {
-		rows = append(rows, rowFrom(obj))
+	rows := make(cloudCredRows, 0, len(records))
+	for _, rec := range records {
+		rec.annotations = nil // a read shows no annotation
+		rows = append(rows, rowFrom(rec))
 	}
-	return runtime.Result{Kind: "CloudCredentialList", Data: rows}, nil
+	var warnings []string
+	if viaSteve {
+		warnings = []string{"only the cloud credentials you have permission to get are listed"}
+	}
+	return runtime.Result{Kind: "CloudCredentialList", Data: rows, Warnings: warnings}, nil
 }
 
 var _ runtime.ReadCommand = (*getCloudCredCmd)(nil)
