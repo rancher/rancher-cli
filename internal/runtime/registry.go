@@ -288,7 +288,7 @@ func effectSchema() EffectSchema {
 	return EffectSchema{
 		Actions:        strs,
 		PreviewSources: []string{string(safety.PreviewServerDryRun), string(safety.PreviewServerReads)},
-		WriteVia:       []string{string(safety.WriteViaKubernetesAPI), string(safety.WriteViaRancherAction)},
+		WriteVia:       []string{string(safety.WriteViaKubernetesAPI), string(safety.WriteViaRancherAction), string(safety.WriteViaNormanAPI)},
 		Fields: []EffectField{
 			{Name: "action", Type: "string"},
 			{Name: "target", Type: "string"},

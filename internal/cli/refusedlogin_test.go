@@ -33,7 +33,7 @@ func seedStoredLogin(t *testing.T, srv *httptest.Server, entryLines string) *cli
 
 // TestRefusedStoredTokenNamesTheLoginCommandOnEveryClient asserts a 401 to
 // the token of a stored entry names the login command for that entry as its
-// hint, through the root client, the action client, the node action client and the cluster clients
+// hint, through the root client, the action client, the node action client, the Norman cluster client and the cluster clients
 // (a read, a pod log read, and a read acting as another user): a pasted token
 // names --token-stdin, a login through an auth config names --auth-provider
 // with that auth config, and the exec plugin's own login entry names none.
@@ -89,6 +89,15 @@ func TestRefusedStoredTokenNamesTheLoginCommandOnEveryClient(t *testing.T) {
 			expect("node action client write", refusedNode.Err)
 			require.NotNil(t, refusedNode.Request)
 			assert.Equal(t, tc.want, refusedNode.Request.Login.Field(), "the refused node action's request carries the login command")
+
+			normanClusters, err := f.NormanClusters()
+			require.NoError(t, err)
+			err = normanClusters.UpdateCluster(t.Context(), "c-1", engine.NormanClusterBody{Name: "c"})
+			var refusedCluster *engine.ActionRefused
+			require.ErrorAs(t, err, &refusedCluster)
+			expect("Norman cluster client write", refusedCluster.Err)
+			require.NotNil(t, refusedCluster.Request)
+			assert.Equal(t, tc.want, refusedCluster.Request.Login.Field(), "the refused Norman cluster update's request carries the login command")
 
 			cluster, err := f.Cluster(t.Context(), "local")
 			require.NoError(t, err)

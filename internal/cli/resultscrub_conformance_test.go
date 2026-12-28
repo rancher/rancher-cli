@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -392,6 +393,8 @@ type scrubFake struct {
 	existsOnCreate bool
 	// absent makes a Get of an object in it return NOT_FOUND.
 	absent func(gvr schema.GroupVersionResource, ns, name string) bool
+	// dryRun is true while the row runs with --dry-run.
+	dryRun bool
 }
 
 // scrubRequest is one request the fake received: the verb, the resource,
@@ -1249,6 +1252,12 @@ func handWrittenScrubRows() []scrubRow {
 		{command: "cluster set-upgrade-strategy", variant: "imported", kind: "managementcluster", class: classEcho,
 			input: in([]string{"node-1"}, map[string]string{"worker-concurrency": "2"}), deps: upgradeScrubDeps(true),
 			setup: func(f *scrubFake, _ *plantSet) { f.decorate = upgradeImportedScrubObject }},
+		{command: "cluster upgrade", variant: normanScrubVariant, kind: "managementcluster", class: classNames, reason: upgradeResultReason,
+			input: upgradeScrubInput("node-1"), deps: normanScrubDeps,
+			setup: func(f *scrubFake, _ *plantSet) { f.decorate = upgradeImportedScrubObject }},
+		{command: "cluster set-upgrade-strategy", variant: normanScrubVariant, kind: "managementcluster", class: classEcho,
+			input: in([]string{"node-1"}, map[string]string{"worker-concurrency": "2"}), deps: normanScrubDeps,
+			setup: func(f *scrubFake, _ *plantSet) { f.decorate = upgradeImportedScrubObject }},
 		{command: "cluster save-etcd-snapshot", kind: "provisioningcluster", class: classNames, reason: saveEtcdSnapshotResultReason,
 			input: saveScrubInput("node-1"), deps: saveScrubDeps,
 			setup: func(f *scrubFake, _ *plantSet) { f.decorate = saveScrubObject }},
@@ -1380,7 +1389,7 @@ func runScrubRow(t *testing.T, reg *runtime.Registry, entries map[string]entry, 
 	t.Helper()
 	k := scrubKindRow(t, row.kind)
 	ps := newPlantSet(k, items)
-	f := &scrubFake{kind: k, plant: ps}
+	f := &scrubFake{kind: k, plant: ps, dryRun: row.dryRun}
 	if row.setup != nil {
 		row.setup(f, ps)
 	}
@@ -1704,6 +1713,90 @@ func (upgradeScrubRoot) GetJSON(_ context.Context, path string) ([]byte, error) 
 			`"status":{"driver":"rke2","version":{"gitVersion":"v1.31.4+rke2r1"}}}`), nil
 	}
 	return nil, clierr.New(clierr.CodeNotFound, path+" not found")
+}
+
+// normanScrubVariant is the variant of the cluster upgrade and cluster
+// set-upgrade-strategy rows that write an imported cluster through Rancher's
+// Norman API.
+const normanScrubVariant = "imported, through Rancher's Norman API"
+
+// normanScrubDeps returns the deps of a row that writes an imported cluster
+// through Rancher's Norman API: a local client whose dry-run update of the
+// management Cluster Rancher's proxy refuses with an empty body and whose
+// access review allows the update, Steve reads of the row's management
+// Cluster, and a Norman cluster client that fails the test on any request
+// during --dry-run.
+func normanScrubDeps(t *testing.T, f *scrubFake, _ *plantSet) runDeps {
+	t.Helper()
+	return runDeps{
+		clients: normanScrubClients{f}, roots: normanScrubRoots{f}, serverBase: scrubBase{},
+		normanClusters: scrubNormanClusters{t: t, f: f},
+	}
+}
+
+// normanScrubClients hands the linked client of an imported cluster, whose
+// dry-run update of a management Cluster gets the refusal of Rancher's proxy.
+type normanScrubClients struct{ *scrubFake }
+
+func (n normanScrubClients) Cluster(context.Context, string) (engine.ClusterClient, error) {
+	return normanScrubClient{linkedScrubClient(n)}, nil
+}
+
+type normanScrubClient struct{ linkedScrubClient }
+
+func (c normanScrubClient) Update(ctx context.Context, gvr schema.GroupVersionResource, ns string, obj *unstructured.Unstructured, dryRun bool) (*unstructured.Unstructured, error) {
+	if gvr.Group == "management.cattle.io" && gvr.Resource == "clusters" {
+		c.record(&c.writes, "update", gvr, ns, obj.GetName())
+		return nil, clierr.FromResponse("", http.MethodPut, http.StatusForbidden, nil, &clierr.Request{
+			Verb: "update", Group: gvr.Group, Resource: gvr.Resource, Name: obj.GetName(), Cluster: engine.LocalCluster,
+		})
+	}
+	return c.linkedScrubClient.Update(ctx, gvr, ns, obj, dryRun)
+}
+
+func (c normanScrubClient) PostReview(_ context.Context, req engine.ReviewRequest) (engine.ReviewResponse, error) {
+	attrs, _, _ := unstructured.NestedMap(req.Object.Object, "spec", "resourceAttributes")
+	want := map[string]any{"group": "management.cattle.io", "resource": "clusters", "verb": "update", "name": "c-m-scrub"}
+	allowed := assert.ObjectsAreEqual(want, attrs)
+	return engine.ReviewResponse{Status: http.StatusCreated, Object: &unstructured.Unstructured{Object: map[string]any{
+		"status": map[string]any{"allowed": allowed},
+	}}}, nil
+}
+
+// normanScrubRoots serves the release lists, and the row's management Cluster
+// through Steve with the row's values planted and a display name.
+type normanScrubRoots struct{ f *scrubFake }
+
+func (n normanScrubRoots) Root() (engine.RootClient, error) { return normanScrubRoot(n), nil }
+
+type normanScrubRoot struct{ f *scrubFake }
+
+func (n normanScrubRoot) GetJSON(ctx context.Context, path string) ([]byte, error) {
+	if path != "/v1/management.cattle.io.clusters/c-m-scrub" {
+		return upgradeScrubRoot{}.GetJSON(ctx, path)
+	}
+	gvr := n.f.kind.GVR
+	obj := n.f.answer(gvr, n.f.base(gvr, "", "c-m-scrub"))
+	_ = unstructured.SetNestedField(obj.Object, "Scrub", "spec", "displayName")
+	obj.Object["id"] = "c-m-scrub"
+	obj.Object["type"] = "management.cattle.io.cluster"
+	return json.Marshal(obj.Object)
+}
+
+// scrubNormanClusters is the Norman cluster client of the result-scrub rows:
+// it accepts every update, and fails the test on one sent during --dry-run.
+type scrubNormanClusters struct {
+	t *testing.T
+	f *scrubFake
+}
+
+func (s scrubNormanClusters) NormanClusters() (engine.NormanClusterClient, error) { return s, nil }
+
+func (s scrubNormanClusters) UpdateCluster(_ context.Context, id string, _ engine.NormanClusterBody) error {
+	if s.f.dryRun {
+		s.t.Errorf("a Norman update of cluster %s during --dry-run", id)
+	}
+	return nil
 }
 
 // saveEtcdSnapshotResultReason says why the cluster save-etcd-snapshot row

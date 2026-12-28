@@ -111,11 +111,14 @@ const (
 	// WriteViaRancherAction is a write through a Rancher action, which has no
 	// dry-run and no precondition.
 	WriteViaRancherAction WriteVia = "rancherAction"
+	// WriteViaNormanAPI is an update through Rancher's Norman API, which has no
+	// dry-run and takes no resourceVersion.
+	WriteViaNormanAPI WriteVia = "normanAPI"
 )
 
-// Valid reports whether w is one of the two paths.
+// Valid reports whether w is one of the three paths.
 func (w WriteVia) Valid() bool {
-	return w == WriteViaKubernetesAPI || w == WriteViaRancherAction
+	return w == WriteViaKubernetesAPI || w == WriteViaRancherAction || w == WriteViaNormanAPI
 }
 
 // DiffEntry is a single field change in an Effect.

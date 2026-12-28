@@ -202,11 +202,15 @@ Gotchas:
   `node drain` and `node stop-drain` for a caller without access to Rancher's
   local cluster), and the cloud credential writes through Norman
   (`create cloud-credential`, `patch cloud-credential`,
-  `delete cloud-credential`), carry no precondition the server checks and say
-  so in the Effect (`previewSource: serverReads`); the patch and delete Effects
-  carry the `resourceVersion` the preview read, and `--apply` reads the
-  credential again before it writes; every other mutation sets
-  `previewSource: serverDryRun`.
+  `delete cloud-credential`), and `cluster upgrade` and
+  `cluster set-upgrade-strategy` of an imported cluster through Norman, for a
+  caller that the local cluster's proxy refuses, carry no precondition the
+  server checks and say so in the Effect (`previewSource: serverReads`); the
+  patch and delete Effects of a cloud credential and the Effects of the two
+  cluster commands carry the `resourceVersion` that the preview read, and
+  `--apply` reads the object again before it writes; every other mutation
+  sets `previewSource: serverDryRun`. The two cluster commands take the Norman
+  path only after an access review on the local cluster allows the update.
 - **A Local command writes to the server only objects the CLI created for its
   own use and can prove it created.** Anything else is a resource mutation and
   goes through the gated pipeline (`rancher delete token <name> --apply --yes`).

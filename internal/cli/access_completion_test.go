@@ -373,7 +373,7 @@ func TestTimeoutOffersTheClusterLadder(t *testing.T) {
 	}
 	assert.Empty(t, dispatchSite(accessCtx(t), site, withoutTimeout, nil, nil, []string{"x", "--timeout"}), "a cluster command with no --timeout")
 
-	upgrade := provisioning.NewUpgrade(nil, nil).(runtime.MutatingCommand).Describe()
+	upgrade := provisioning.NewUpgrade(nil, nil, nil).(runtime.MutatingCommand).Describe()
 	assert.Equal(t, ladder, dispatchSite(accessCtx(t), site, upgrade, nil, nil, []string{"prod", "--k8s-version", "v1.31.5+rke2r1", "--timeout"}), "cluster upgrade")
 	assert.Empty(t, dispatchSite(accessCtx(t), site, upgrade, nil, nil, []string{"prod", "--wait=false", "--timeout"}), "cluster upgrade after --wait=false")
 

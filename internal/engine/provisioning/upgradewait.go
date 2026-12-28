@@ -21,14 +21,17 @@ import (
 // upgradePlan is what the executor of `cluster upgrade` needs after the
 // Plan: the cluster, the target and how long to wait.
 type upgradePlan struct {
-	read    upgradeRead
-	target  string
-	wait    clusterWait
-	gvr     schema.GroupVersionResource
-	objNS   string
-	row     kinds.Kind
-	client  engine.ClusterClient
-	clients engine.ClusterClientFactory
+	read   upgradeRead
+	target string
+	wait   clusterWait
+	gvr    schema.GroupVersionResource
+	objNS  string
+	row    kinds.Kind
+	// waitClient is the client the wait reads the cluster with: the local
+	// cluster's client, or on the Norman path a client that reads the
+	// management Cluster through Steve.
+	waitClient engine.ClusterClient
+	clients    engine.ClusterClientFactory
 }
 
 // resourceKind and recovery name the cluster for a committed error: the
@@ -140,7 +143,7 @@ func (p upgradePlan) waitDone(ctx context.Context, generation int64) (upgradeEnd
 			Committed: true, ResourceKind: p.resourceKind(), ResourceName: p.objectName(), Recovery: recovery.Field(),
 		}).WithRetryable(false).WithHintCommand(recovery)
 	}
-	err := engine.WaitObject(ctx, p.client, engine.WaitParams{
+	err := engine.WaitObject(ctx, p.waitClient, engine.WaitParams{
 		GVR:         p.gvr,
 		Namespace:   p.objNS,
 		Name:        p.objectName(),

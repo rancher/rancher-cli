@@ -506,6 +506,20 @@ func TestSubstituteCapturedSkipsTheUnrecordedPrefix(t *testing.T) {
 	assert.Equal(t, "owner={downstream}-longer-than-downstream", substituteCapturedString("owner=c-m-test-longer-than-downstream", captured))
 }
 
+// TestSubstituteCapturedNeverRewritesAPlaceholder asserts a captured value
+// that is a word of another capture's placeholder leaves that placeholder as
+// it is, and is replaced everywhere else. The id is longer than the display
+// name, so its placeholder is written first.
+func TestSubstituteCapturedNeverRewritesAPlaceholder(t *testing.T) {
+	t.Parallel()
+	const id = "c-m-longer-than-the-name"
+	captured := map[string]string{"downstream": id, "clusterdisplayname": "downstream"}
+	body := map[string]any{"id": id, "name": "downstream", id: "downstream of " + id}
+	substituteCaptured(body, captured)
+	assert.Equal(t, map[string]any{"id": "{downstream}", "name": "{clusterdisplayname}", "{downstream}": "{clusterdisplayname} of {downstream}"}, body)
+	assert.Equal(t, "{downstream}", substituteCapturedString(id, captured))
+}
+
 // TestOwnerLabelKeyMatchesSafeConcatName asserts the probe's label key is
 // the key the CLI's copy of Rancher's rule computes for the two fixture
 // names and for long names that take each shortening branch.

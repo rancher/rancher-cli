@@ -90,10 +90,13 @@
   upgrade` and `extension uninstall`, and `node drain` and `node stop-drain` for
   a caller without access to Rancher's local cluster), and the cloud credential
   writes through Norman (`create cloud-credential`, `patch cloud-credential`,
-  `delete cloud-credential`): their Effects have `previewSource: serverReads`,
-  built from server reads, and `conflictDetection` false, with no
-  `resourceVersion` except in the Effects of `patch cloud-credential` and
-  `delete cloud-credential`, which carry the `resourceVersion` the preview read.
+  `delete cloud-credential`), and `cluster upgrade` and
+  `cluster set-upgrade-strategy` of an imported cluster through Norman, for a
+  caller that the local cluster's proxy refuses: their Effects have
+  `previewSource: serverReads`, built from server reads, and
+  `conflictDetection` false, with no `resourceVersion` except in the Effects of
+  `patch cloud-credential`, `delete cloud-credential` and the two cluster
+  commands, which carry the `resourceVersion` the preview read.
   A ResourceQuota, LimitRanger,
   PodSecurity or ValidatingAdmissionPolicy refusal on dry-run is `VALIDATION`:
   the server refused the object, not your access.
@@ -128,7 +131,7 @@
 
 - The dry-run's `resourceVersion`/`conflictDetection` fields describe THAT
   invocation only. An Effect with `previewSource: serverReads` has no
-  server precondition; for an action and for `patch cloud-credential` and `delete cloud-credential`, `--apply` reads
+  server precondition; for an action, for `patch cloud-credential` and `delete cloud-credential`, and for the two cluster commands on the Norman path, `--apply` reads
   the state again and refuses with `CONFLICT` when it changed (`create cloud-credential` does not
   read again), and a change after that read is not detected; without `--wait` nothing checks after the request. `--apply` re-plans from scratch - fresh read, fresh
   resourceVersion - and its conflict check spans its own plan-to-execute

@@ -607,14 +607,20 @@ func substituteCaptured(body map[string]any, captured map[string]string) {
 	maps.Copy(body, out)
 }
 
+// substituteCapturedString replaces every recorded capture's value in s with
+// its "{name}" placeholder. order holds the names, longest value first; it is
+// recordedNames of captured when not given. It reads s once: a value that is a
+// word of a placeholder (a cluster with the display name "downstream") is
+// never replaced inside a placeholder already written.
 func substituteCapturedString(s string, captured map[string]string, order ...string) string {
 	if len(order) == 0 {
 		order = recordedNames(captured)
 	}
+	pairs := make([]string, 0, 2*len(order))
 	for _, name := range order {
 		if v := captured[name]; v != "" {
-			s = strings.ReplaceAll(s, v, "{"+name+"}")
+			pairs = append(pairs, v, "{"+name+"}")
 		}
 	}
-	return s
+	return strings.NewReplacer(pairs...).Replace(s)
 }

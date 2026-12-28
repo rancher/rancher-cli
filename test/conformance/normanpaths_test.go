@@ -18,7 +18,7 @@ import (
 )
 
 // Rancher's Norman API (/v3) is outside the CLI's Kubernetes-style surface, and
-// each use of it is a reviewed exception. Three scans keep every Norman request
+// each use of it is a reviewed exception. Four scans keep every Norman request
 // in the files and functions that carry that review:
 //
 //   - A string literal, interpreted or raw, that holds "/v3/" or "/v3?" or ends
@@ -38,6 +38,10 @@ import (
 //   - A call of CloudCredentials, the factory method that hands out the cloud
 //     credential client, is allowed only in the cloud credential command file
 //     and in the factory's own file.
+//   - A call of NormanClusters, the factory method that hands out the Norman
+//     cluster client, is allowed only in
+//     internal/engine/provisioning/importednorman.go and in the factory's own
+//     file.
 //
 // The scans cover every non-test Go file outside testdata, whatever its build
 // tags, and leave out internal/testrancher: the test servers and the fidelity
@@ -64,6 +68,7 @@ var normanPathAllowlist = map[string]normanAllowance{
 		map[string]int{"cloudCredentialItemPath": 1, "cloudCredentialClient.Create": 1}},
 	"internal/client/provider/tokenmeta.go:normanTokensPath": {1, "the Norman /v3/tokens/<name> read of auth status's token probe",
 		map[string]int{"V3TokenMetadata": 1}},
+	"internal/cli/normanclusterclient.go:normanClustersPath": {1, "the one file that sends the Norman /v3/clusters update", map[string]int{"normanClusterClient.UpdateCluster": 1}},
 }
 
 // groupVersionV3 is an API group and version, <group>.io/v3, where it starts a
@@ -453,9 +458,24 @@ var normanClientCallers = []string{
 	"internal/cli/cloudcredclient.go",
 }
 
+// normanClusterClientCallers lists the files that may call NormanClusters(),
+// the factory method that hands out the Norman cluster client: the file of the
+// imported cluster update through Norman and the file that implements the
+// factory.
+var normanClusterClientCallers = []string{
+	"internal/engine/provisioning/importednorman.go",
+	"internal/cli/normanclusterclient.go",
+}
+
 // scanNormanClientCalls returns one message per call of a method named
 // CloudCredentials, with no arguments, in a file outside allowed.
 func scanNormanClientCalls(fset *token.FileSet, filePath string, f *ast.File, allowed []string) []string {
+	return scanFactoryCalls(fset, filePath, f, allowed, "CloudCredentials", "outside the cloud credential commands")
+}
+
+// scanFactoryCalls returns one message per call of a method named method, with
+// no arguments, in a file outside allowed; each message ends with where.
+func scanFactoryCalls(fset *token.FileSet, filePath string, f *ast.File, allowed []string, method, where string) []string {
 	if slices.Contains(allowed, filePath) {
 		return nil
 	}
@@ -465,12 +485,49 @@ func scanNormanClientCalls(fset *token.FileSet, filePath string, f *ast.File, al
 		if !ok || len(call.Args) != 0 {
 			return true
 		}
-		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "CloudCredentials" {
-			out = append(out, fset.Position(call.Pos()).String()+": a call of CloudCredentials() outside the cloud credential commands")
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == method {
+			out = append(out, fset.Position(call.Pos()).String()+": a call of "+method+"() "+where)
 		}
 		return true
 	})
 	return out
+}
+
+// scanNormanClusterClientCalls returns one message per call of a method named
+// NormanClusters, with no arguments, in a file outside allowed.
+func scanNormanClusterClientCalls(fset *token.FileSet, filePath string, f *ast.File, allowed []string) []string {
+	return scanFactoryCalls(fset, filePath, f, allowed, "NormanClusters", "outside the imported cluster update through Norman")
+}
+
+// TestOnlyTheImportedClusterWritesCallTheNormanClusterClient asserts no
+// production file but internal/engine/provisioning/importednorman.go and the
+// factory's own file calls NormanClusters(), the method that hands out the
+// Norman cluster client.
+func TestOnlyTheImportedClusterWritesCallTheNormanClusterClient(t *testing.T) {
+	t.Parallel()
+	tree := parseSourceTree()
+	require.NoError(t, tree.err)
+	for i, f := range tree.files {
+		if inTestrancher(tree.paths[i]) {
+			continue
+		}
+		for _, problem := range scanNormanClusterClientCalls(tree.fset, tree.paths[i], f, normanClusterClientCallers) {
+			t.Error(problem)
+		}
+	}
+}
+
+// TestNormanClusterClientCallScanReportsAForeignCall asserts the call scan of
+// the Norman cluster client reports a call from another file and none from the
+// listed files.
+func TestNormanClusterClientCallScanReportsAForeignCall(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(c interface{ NormanClusters() (int, error) }) { _, _ = c.NormanClusters() }\n"
+	fset := token.NewFileSet()
+	foreign := parseSnippetIn(t, fset, "internal/engine/provisioning/upgrade.go", src)
+	listed := parseSnippetIn(t, fset, "internal/engine/provisioning/importednorman.go", src)
+	assert.NotEmpty(t, scanNormanClusterClientCalls(fset, "internal/engine/provisioning/upgrade.go", foreign, normanClusterClientCallers))
+	assert.Empty(t, scanNormanClusterClientCalls(fset, "internal/engine/provisioning/importednorman.go", listed, normanClusterClientCallers))
 }
 
 // TestOnlyTheCloudCredentialCommandsCallTheNormanClient asserts no production

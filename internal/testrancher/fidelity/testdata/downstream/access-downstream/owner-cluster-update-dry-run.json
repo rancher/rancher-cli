@@ -1,0 +1,23 @@
+{
+  "oracleImage": "rancher/rancher-server:v2.16.0@sha256:ae86dc8a452b95e96cf4c9eddac995d81d4a744212b08740074f9622340dd628",
+  "observations": [
+    {
+      "name": "own-cluster-by-id",
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "apiVersion": "management.cattle.io/v3",
+        "id": "{downstream}",
+        "kind": "Cluster",
+        "spec": "\u003cspec\u003e",
+        "status": "\u003cstatus\u003e",
+        "type": "management.cattle.io.cluster"
+      }
+    },
+    {
+      "name": "update-own-cluster-through-local-dry-run",
+      "status": 403,
+      "contentType": ""
+    }
+  ]
+}

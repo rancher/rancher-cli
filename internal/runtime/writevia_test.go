@@ -12,25 +12,25 @@ import (
 )
 
 // TestEffectSchemaListsWriteVia asserts the manifest's effect schema has the
-// writeVia field and a closed writeVia enum that equals the two path constants
+// writeVia field and a closed writeVia enum that equals the three path constants
 // of the safety package, in the order they are declared.
 func TestEffectSchemaListsWriteVia(t *testing.T) {
 	t.Parallel()
 	es := effectSchema()
 	assert.Contains(t, es.Fields, EffectField{Name: "writeVia", Type: "string"})
-	assert.Equal(t, []string{string(safety.WriteViaKubernetesAPI), string(safety.WriteViaRancherAction)}, es.WriteVia)
-	assert.Equal(t, []string{"kubernetesAPI", "rancherAction"}, es.WriteVia)
+	assert.Equal(t, []string{string(safety.WriteViaKubernetesAPI), string(safety.WriteViaRancherAction), string(safety.WriteViaNormanAPI)}, es.WriteVia)
+	assert.Equal(t, []string{"kubernetesAPI", "rancherAction", "normanAPI"}, es.WriteVia)
 }
 
 // TestRunChecksTheWriteViaOfAPlan asserts the pipeline refuses a Plan whose
-// Effect sets a write path that is not one of the two, as an internal error
+// Effect sets a write path that is not one of the three, as an internal error
 // before any gate, and accepts an empty one and each valid one.
 func TestRunChecksTheWriteViaOfAPlan(t *testing.T) {
 	t.Parallel()
 	effect := func(via safety.WriteVia) safety.Effect {
 		return safety.Effect{PreviewSource: safety.PreviewServerDryRun, Action: safety.ActionUpdate, Target: "x", DisplayKind: "widget", DisplayName: "x", WriteVia: via}
 	}
-	for _, via := range []safety.WriteVia{"", safety.WriteViaKubernetesAPI, safety.WriteViaRancherAction} {
+	for _, via := range []safety.WriteVia{"", safety.WriteViaKubernetesAPI, safety.WriteViaRancherAction, safety.WriteViaNormanAPI} {
 		t.Run("accepts "+string(via), func(t *testing.T) {
 			t.Parallel()
 			called := 0

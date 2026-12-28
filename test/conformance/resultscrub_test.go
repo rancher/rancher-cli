@@ -66,21 +66,22 @@ const (
 )
 
 // resultDataAllowlist maps "<file>:<function>" to why that function may put
-// a server object in a result's Data. Each entry but the planners' is a
-// read: the command shows what it read as the answer to a read, with no
-// write behind it.
+// a server object in a result's Data. Each entry is the planner's, a read, or
+// a write with no planner that scrubs the object itself: a read shows what it
+// read as the answer, with no write behind it.
 var resultDataAllowlist = map[string]string{
-	"internal/engine/effect.go:PlanCreateObserved":                      "the create planner scrubs the committed object with the kind's redaction before it sets the result's Data",
-	"internal/engine/effect.go:PlanUpdateObserved":                      "the update planner scrubs the committed object with the kind's redaction before it sets the result's Data",
-	"internal/engine/resources/get.go:getCmd.Execute":                   "get shows the table of the objects it read; its json, yaml and template output removes what the kind's read redaction hides",
-	"internal/engine/resources/get.go:getCmd.getOne":                    "get of one name shows the table of the object it read; its json, yaml and template output removes what the kind's read redaction hides",
-	"internal/engine/resources/get.go:getCmd.getSeveral":                "get of several names shows the table of the objects it read; its json, yaml and template output removes what the kind's read redaction hides",
-	"internal/engine/provisioning/cloudcred.go:getCloudCredCmd.Execute": "get cloud-credential builds its rows from the Secret's metadata and the names of its data keys, never their values",
-	"internal/engine/inspect/deployment.go:deploymentCmd.Execute":       "inspect deployment is a read; the object it shows is one a caller may read",
-	"internal/engine/inspect/pod.go:podCmd.Execute":                     "inspect pod is a read; the object it shows is one a caller may read",
-	"internal/engine/inspect/user.go:userCmd.Execute":                   "inspect user is a read that copies named fields of the objects it reads",
-	"internal/engine/inspect/project.go:projectCmd.Execute":             "inspect project is a read that copies named fields of the objects it reads",
-	"internal/engine/observe/logs.go:logsCmd.Execute":                   "logs reads pods for their names; the result holds names and log lines only",
+	"internal/engine/effect.go:PlanCreateObserved":                              "the create planner scrubs the committed object with the kind's redaction before it sets the result's Data",
+	"internal/engine/effect.go:PlanUpdateObserved":                              "the update planner scrubs the committed object with the kind's redaction before it sets the result's Data",
+	"internal/engine/resources/get.go:getCmd.Execute":                           "get shows the table of the objects it read; its json, yaml and template output removes what the kind's read redaction hides",
+	"internal/engine/resources/get.go:getCmd.getOne":                            "get of one name shows the table of the object it read; its json, yaml and template output removes what the kind's read redaction hides",
+	"internal/engine/resources/get.go:getCmd.getSeveral":                        "get of several names shows the table of the objects it read; its json, yaml and template output removes what the kind's read redaction hides",
+	"internal/engine/provisioning/cloudcred.go:getCloudCredCmd.Execute":         "get cloud-credential builds its rows from the Secret's metadata and the names of its data keys, never their values",
+	"internal/engine/inspect/deployment.go:deploymentCmd.Execute":               "inspect deployment is a read; the object it shows is one a caller may read",
+	"internal/engine/inspect/pod.go:podCmd.Execute":                             "inspect pod is a read; the object it shows is one a caller may read",
+	"internal/engine/inspect/user.go:userCmd.Execute":                           "inspect user is a read that copies named fields of the objects it reads",
+	"internal/engine/inspect/project.go:projectCmd.Execute":                     "inspect project is a read that copies named fields of the objects it reads",
+	"internal/engine/observe/logs.go:logsCmd.Execute":                           "logs reads pods for their names; the result holds names and log lines only",
+	"internal/engine/provisioning/importednorman.go:normanCluster.strategyExec": "the Norman path of cluster set-upgrade-strategy has no planner: it scrubs the Steve read of the management Cluster with the kind's redaction before it sets the result's Data",
 }
 
 const resultDataRule = "a server object in the Data of a runtime.Result; let the planner scrub it with the kind's redaction (engine.PlanCreate, engine.PlanUpdate), or build Data from the fields the result needs"

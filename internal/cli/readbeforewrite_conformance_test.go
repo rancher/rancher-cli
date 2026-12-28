@@ -174,6 +174,8 @@ func servedByScrubFake(deps runDeps, f *scrubFake) bool {
 		return c == f
 	case linkedScrubClients:
 		return c.scrubFake == f
+	case normanScrubClients:
+		return c.scrubFake == f
 	}
 	return false
 }

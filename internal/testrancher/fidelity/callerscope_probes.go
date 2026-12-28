@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -172,6 +173,26 @@ func callerScopeProbes() []Probe {
 				{Name: "clusters", Request: RequestSpec{Method: http.MethodGet, Path: steve + ".clusters", Identity: IdentityClusterOwner}},
 				{Name: "own-cluster-by-id", Request: RequestSpec{Method: http.MethodGet, Path: steveCluster, Identity: IdentityClusterOwner}},
 				{Name: "own-cluster-namespaces", Request: RequestSpec{Method: http.MethodGet, Path: "/k8s/clusters/{downstream}/v1/namespaces", Identity: IdentityClusterOwner}},
+			},
+			Normalize: append([]NormalizeRule{probeFixtures("id", fixturePrefix)}, steveRules...),
+			Teardown:  clusterOwnerTeardown(),
+		},
+		// The cluster owner's dry-run update of its own management Cluster
+		// through the local cluster's proxy, with the resourceVersion and
+		// display name of its Steve read: the owner can update the cluster only
+		// through Norman while the proxy refuses this request. The update is
+		// sent with dryRun=All only.
+		{
+			Name: "access-downstream/owner-cluster-update-dry-run", Downstream: true, SubstituteCaptures: true,
+			Setup: clusterOwnerFixture(),
+			Observations: []Observation{
+				{Name: "own-cluster-by-id", Request: RequestSpec{Method: http.MethodGet, Path: steveCluster, Identity: IdentityClusterOwner},
+					Captures: map[string]Capture{"clusterrv": {Path: "metadata.resourceVersion"}, "clusterdisplayname": {Path: "spec.displayName"}}},
+				{Name: "update-own-cluster-through-local-dry-run", Request: RequestSpec{
+					Method: http.MethodPut, Path: local + "/clusters/{downstream}", Query: url.Values{"dryRun": {"All"}},
+					Body:     `{"apiVersion":"management.cattle.io/v3","kind":"Cluster","metadata":{"name":"{downstream}","resourceVersion":"{clusterrv}"},"spec":{"displayName":"{clusterdisplayname}"}}`,
+					Identity: IdentityClusterOwner,
+				}},
 			},
 			Normalize: append([]NormalizeRule{probeFixtures("id", fixturePrefix)}, steveRules...),
 			Teardown:  clusterOwnerTeardown(),
