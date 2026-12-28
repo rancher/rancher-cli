@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/engine/rbac"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 )
 
@@ -138,6 +140,9 @@ type chainWalker struct {
 	clusterID string
 	subject   chainSubject
 	question  Question
+	// roots reads role templates through the Steve API after the proxy
+	// refuses the Kubernetes read; nil never reads Steve.
+	roots engine.RootClientFactory
 
 	issues   []chainIssue
 	requests int
@@ -155,8 +160,8 @@ type chainWalker struct {
 	heldShown bool
 }
 
-func newChainWalker(ctx context.Context, cluster, mgmt engine.ClusterClient, clusterID string, subject chainSubject, q Question) *chainWalker {
-	return &chainWalker{ctx: ctx, cluster: cluster, mgmt: mgmt, clusterID: clusterID, subject: subject, question: q,
+func newChainWalker(ctx context.Context, cluster, mgmt engine.ClusterClient, clusterID string, subject chainSubject, q Question, roots engine.RootClientFactory) *chainWalker {
+	return &chainWalker{ctx: ctx, cluster: cluster, mgmt: mgmt, clusterID: clusterID, subject: subject, question: q, roots: roots,
 		seen: map[nodeKey]bool{}, active: map[nodeKey]bool{}}
 }
 
@@ -802,7 +807,11 @@ func stringSlice(v any) []string {
 	return out
 }
 
-// roleTemplateNode GETs a RoleTemplate and follows roleTemplateNames.
+// roleTemplateNode GETs a RoleTemplate and follows roleTemplateNames. After a
+// 403 from the Kubernetes API it reads the role template through the Steve API
+// as the caller, which counts as one more request. Only a Steve 403 or 404
+// gives the chain issue the Kubernetes error; any other Steve error is the
+// issue.
 func (w *chainWalker) roleTemplateNode(name string, depth int) chainNode {
 	ok, leaf := w.enter(nodeRoleTemplate, "", name, depth)
 	if !ok {
@@ -812,6 +821,10 @@ func (w *chainWalker) roleTemplateNode(name string, depth int) chainNode {
 	node := chainNode{Kind: nodeRoleTemplate, Name: name, Children: []chainNode{}}
 	k, _ := kinds.Lookup("roletemplate")
 	rt, err := w.get(w.mgmt, k.GVR, "", name)
+	if st, ok := clierr.HTTPStatus(err); ok && st == http.StatusForbidden && w.roots != nil {
+		w.requests++
+		rt, err = resources.RoleTemplateAfterForbidden(w.ctx, w.roots, name, err)
+	}
 	if err != nil {
 		w.requestIssue(stageManagementRead, objectName(nodeRoleTemplate, "", name), err)
 		return node

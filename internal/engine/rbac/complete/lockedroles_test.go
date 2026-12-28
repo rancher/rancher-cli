@@ -20,7 +20,7 @@ import (
 func lockedRoleServer(t *testing.T) *completiontest.Server {
 	t.Helper()
 	return completiontest.New(t, map[string]string{
-		"/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates": `{"items":[
+		"/v1/management.cattle.io.roletemplates": `{"data":[
 			{"metadata":{"name":"project-open"},"context":"project","displayName":"Project Open"},
 			{"metadata":{"name":"project-locked"},"context":"project","locked":true,"displayName":"Project Locked"},
 			{"metadata":{"name":"project-false"},"context":"project","locked":false,"displayName":"Project False"},
@@ -164,7 +164,7 @@ func TestGrantAndRevokeSourcesAnswerTheSubjectPositionalAlike(t *testing.T) {
 func TestGrantSourceGlobalRoleListsRoleTemplatesOnDemand(t *testing.T) {
 	t.Parallel()
 	const (
-		roleTemplates = "/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates"
+		roleTemplates = "/v1/management.cattle.io.roletemplates"
 		globalRoles   = "/k8s/clusters/local/apis/management.cattle.io/v3/globalroles"
 	)
 	namesNone := `{"items":[{"metadata":{"name":"open"},"displayName":"Open"},{"metadata":{"name":"empty"},"inheritedClusterRoles":[],"displayName":"Empty"}]}`
@@ -173,7 +173,7 @@ func TestGrantSourceGlobalRoleListsRoleTemplatesOnDemand(t *testing.T) {
 		{"metadata":{"name":"fine"},"inheritedClusterRoles":["cluster-open"],"displayName":"Fine"},
 		{"metadata":{"name":"locked"},"inheritedClusterRoles":["cluster-locked"],"displayName":"Locked"}
 	]}`
-	templates := `{"items":[{"metadata":{"name":"cluster-open"},"context":"cluster"},{"metadata":{"name":"cluster-locked"},"context":"cluster","locked":true}]}`
+	templates := `{"data":[{"metadata":{"name":"cluster-open"},"context":"cluster"},{"metadata":{"name":"cluster-locked"},"context":"cluster","locked":true}]}`
 	globalTail := []string{"grant", "jane", "--global", "--role"}
 	tests := []struct {
 		name         string
@@ -255,7 +255,7 @@ func TestGrantSourceGlobalRoleListsRoleTemplatesOnDemand(t *testing.T) {
 func TestGrantSourceGlobalRoleTemplateListingPastTheDeadlineAnswersNothing(t *testing.T) {
 	t.Parallel()
 	const (
-		roleTemplates = "/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates"
+		roleTemplates = "/v1/management.cattle.io.roletemplates"
 		globalRoles   = "/k8s/clusters/local/apis/management.cattle.io/v3/globalroles"
 	)
 	globals := `{"items":[
@@ -265,7 +265,7 @@ func TestGrantSourceGlobalRoleTemplateListingPastTheDeadlineAnswersNothing(t *te
 	s := completiontest.NewByAccept(t, func(path, _ string) (string, int) {
 		if path == roleTemplates {
 			time.Sleep(400 * time.Millisecond)
-			return `{"items":[{"metadata":{"name":"cluster-open"},"context":"cluster"}]}`, http.StatusOK
+			return `{"data":[{"metadata":{"name":"cluster-open"},"context":"cluster"}]}`, http.StatusOK
 		}
 		return globals, http.StatusOK
 	})

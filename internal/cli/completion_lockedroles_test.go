@@ -149,7 +149,7 @@ func lockedGlobalCandidates(roles []lockedFixtureGlobalRole, keep func(lockedFix
 func newLockedRoleServer(t *testing.T) *pathCountingServer {
 	t.Helper()
 	return newPathCountingServer(t, map[string]string{
-		roleTemplatesPath: items(lockedFixtureTemplates...),
+		roleTemplatesPath: steveItems(lockedFixtureTemplates...),
 		globalRolesPath:   lockedGlobalRolesBody(lockedFixtureGlobalRoles),
 	}, nil)
 }
@@ -252,14 +252,14 @@ func TestGlobalRoleCompletionReadsRoleTemplatesOnlyWhenNeeded(t *testing.T) {
 	}{
 		{
 			name:      "no global role names a role template",
-			bodies:    map[string]string{globalRolesPath: lockedGlobalRolesBody(naming), roleTemplatesPath: items(lockedFixtureTemplates...)},
+			bodies:    map[string]string{globalRolesPath: lockedGlobalRolesBody(naming), roleTemplatesPath: steveItems(lockedFixtureTemplates...)},
 			grant:     noTemplates,
 			revoke:    noTemplates,
 			grantHits: map[string]int{globalRolesPath: 1},
 		},
 		{
 			name:      "the role template collection lists none",
-			bodies:    map[string]string{globalRolesPath: lockedGlobalRolesBody(lockedFixtureGlobalRoles), roleTemplatesPath: items()},
+			bodies:    map[string]string{globalRolesPath: lockedGlobalRolesBody(lockedFixtureGlobalRoles), roleTemplatesPath: steveItems()},
 			grant:     noTemplates,
 			revoke:    lockedGlobalCandidates(lockedFixtureGlobalRoles, keepAll),
 			grantHits: map[string]int{globalRolesPath: 1, roleTemplatesPath: 1},

@@ -108,7 +108,7 @@ func buildEntries() []entry {
 		{group: "create", make: func(d runDeps) runtime.Command { return extres.NewCreateToken(d.clients) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return extres.NewCreateKubeconfig(d.clients) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return extres.NewCreatePasswordChangeRequest(d.clients, d.src) }},
-		{group: "create", make: func(d runDeps) runtime.Command { return user.NewCreate(d.clients, d.src) }},
+		{group: "create", make: func(d runDeps) runtime.Command { return user.NewCreate(d.clients, d.roots, d.src) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return oidcclient.NewCreate(d.clients, d.roots, d.serverBase) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return provisioning.NewCreateCluster(d.clients, d.roots) }},
 		{group: "create", make: func(d runDeps) runtime.Command { return provisioning.NewCreateMachineConfig(d.clients) }},
@@ -172,7 +172,7 @@ func buildEntries() []entry {
 			return catalog.NewExtensionUninstall(d.clients, d.actions)
 		}},
 		{group: "", make: func(d runDeps) runtime.Command { return catalog.NewCharts(d.clients, d.roots) }},
-		{group: "", make: func(d runDeps) runtime.Command { return rbac.NewGrant(d.clients) }},
+		{group: "", make: func(d runDeps) runtime.Command { return rbac.NewGrant(d.clients, d.roots) }},
 		{group: "", make: func(d runDeps) runtime.Command { return rbac.NewRevoke(d.clients) }},
 		// Bare entries are invoked with zero runDeps (adaptEntry never calls
 		// resolveDeps for them), so dir/store are passed explicitly zero here:

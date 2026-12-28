@@ -59,12 +59,27 @@ type userRoleKind struct {
 	// table, that refer to the kind, each with the reason it refers to it on
 	// its own.
 	files map[string]string
+	// functions are, for each file of files that is also a caller of one of the
+	// readers, the top-level functions of that file (a method as Type.Method)
+	// that refer to the kind. A file of files that no reader's callers list has
+	// none. A direct read is a Get or List call with an argument that has the
+	// kind's key as a string literal or a name assigned from one.
+	functions map[string]map[string]functionRow
 	// names are the package-level names that carry the kind, each as the
 	// directory of its package and the name.
 	names []string
 	// rowOnly is the reason the kind has no scan: it is read only through the
 	// generated get or another guard covers it. It is empty for a scanned kind.
 	rowOnly string
+}
+
+// functionRow is the entry of a function that refers to a kind in a file that
+// also calls a reader of the kind: why it refers to the kind, and how many
+// direct reads of the kind (a Get or a List with the client, not through a
+// reader) it sends.
+type functionRow struct {
+	reason      string
+	directReads int
 }
 
 // standardUserKinds are the kinds of the Management rows whose resource has an
@@ -75,7 +90,8 @@ var standardUserKinds = map[string]userRoleKind{
 	},
 	"nodedriver": {
 		readers: map[string][]string{
-			"ListNodeDrivers": {"internal/engine/provisioning/cloudcredwrite.go"},
+			"ListNodeDrivers":           {"internal/engine/provisioning/cloudcredwrite.go"},
+			"NodeDriversAfterForbidden": {"internal/engine/resources/steveread.go"},
 		},
 		files: map[string]string{
 			"internal/engine/provisioning/complete/cloudcredential.go": "the completion of create cloud-credential and patch cloud-credential lists node drivers through the Steve API only",
@@ -85,8 +101,9 @@ var standardUserKinds = map[string]userRoleKind{
 	},
 	"feature": {
 		readers: map[string][]string{
-			"ListFeatures": {"internal/engine/observe/bundle.go"},
-			"GetFeature":   {"internal/engine/provisioning/importedday2.go", "internal/cli/capability.go"},
+			"ListFeatures":           {"internal/engine/observe/bundle.go"},
+			"GetFeature":             {"internal/engine/provisioning/importedday2.go", "internal/cli/capability.go"},
+			"FeaturesAfterForbidden": {"internal/engine/resources/steveread.go"},
 		},
 		files: map[string]string{
 			"internal/engine/kubeconfig/direct.go":      "a refused read of the feature is a note that the direct entry is left out",
@@ -95,12 +112,25 @@ var standardUserKinds = map[string]userRoleKind{
 		},
 	},
 	"roletemplate": {
+		readers: map[string][]string{
+			"GetRoleTemplate":             {"internal/engine/rbac/grant.go"},
+			"RoleTemplateAfterForbidden":  {"internal/engine/access/chain.go", "internal/engine/resources/steveread.go"},
+			"ListRoleTemplates":           {"internal/engine/rbac/grant.go", "internal/engine/user/globalroles.go"},
+			"RoleTemplatesAfterForbidden": {"internal/engine/resources/steveread.go"},
+		},
 		files: map[string]string{
-			"internal/engine/rbac/grant.go":                "checkRole goes on when the read of the role fails with anything but NOT_FOUND; the lists only build candidates",
-			"internal/engine/user/globalroles.go":          "the list builds the candidates of a NOT_FOUND error",
-			"internal/engine/access/chain.go":              "the access chain reads the role template as the caller; a refused read is an issue in the answer",
-			"internal/engine/rbac/complete/roles.go":       "the completion lists role templates through the Kubernetes API only; a refused read offers no role at project or cluster scope, and at global scope it offers only the global roles that inherit no role template",
-			"internal/engine/user/complete/globalroles.go": "the completion lists role templates through the Kubernetes API only; a refused read leaves out the global roles that inherit a role template",
+			"internal/engine/rbac/grant.go":                "grant reads a role template with GetRoleTemplate and lists role templates with ListRoleTemplates; its one lookup of the kind is RoleKind, which gives the global role at global scope",
+			"internal/engine/access/chain.go":              "the walker sends the Kubernetes get of the role template itself, to count the request, and reads the Steve API with RoleTemplateAfterForbidden after a 403",
+			"internal/engine/rbac/complete/roles.go":       "the completion lists role templates through the Steve API only, at the Steve collection path",
+			"internal/engine/user/complete/globalroles.go": "the completion lists role templates through the Steve API only, at the Steve collection path",
+		},
+		functions: map[string]map[string]functionRow{
+			"internal/engine/rbac/grant.go": {
+				"checkRole": {reason: "the lookup of RoleKind gives the kind of the scope's role, a global role at global scope; a role template is read with GetRoleTemplate"},
+			},
+			"internal/engine/access/chain.go": {
+				"chainWalker.roleTemplateNode": {reason: "the one direct get is the Kubernetes get that the walker counts; the read after a 403 is RoleTemplateAfterForbidden", directReads: 1},
+			},
 		},
 	},
 	"etcdsnapshot": {
@@ -318,8 +348,11 @@ func TestStandardUserKindScanReadsTheThreeDirectories(t *testing.T) {
 // the entry's files, or the file of the readers when the entry has any; that
 // each of the entry's files has a reason and a use; that the package-level
 // names that carry a kind are the names of the entries and are used only in
-// the files of their entry; and that each reader is called from each file of
-// its callers and from no other file.
+// the files of their entry; that each reader is called from each file of its
+// callers and from no other file; and that in a file of the entry's files that
+// is also one of the callers, only the functions of the entry's functions refer
+// to the kind, each with the number of direct reads of the kind that it
+// sends.
 func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 	t.Parallel()
 	tree := parseSourceTree()
@@ -343,12 +376,36 @@ func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 		}
 		uses[key][path] = true
 	}
+	functionUses := map[string]map[string]map[string]bool{}
+	directReads := map[string]map[string]map[string]int{}
+	note := func(m map[string]map[string]map[string]bool, key, path, fn string) {
+		if m[key] == nil {
+			m[key] = map[string]map[string]bool{}
+		}
+		if m[key][path] == nil {
+			m[key][path] = map[string]bool{}
+		}
+		m[key][path][fn] = true
+	}
 	allowed := func(key, path string) bool {
 		entry := standardUserKinds[key]
 		if _, listed := entry.files[path]; listed || path == kindTableFile {
 			return true
 		}
 		return path == settingReaderFile && len(entry.readers) > 0
+	}
+	// allowedIn also asks, for a file that is in the files of the entry and
+	// calls one of its readers, that the function is one of the entry's
+	// functions for the file.
+	allowedIn := func(key, path, fn string) bool {
+		if !allowed(key, path) {
+			return false
+		}
+		if !userRoleSharedFile(standardUserKinds[key], path) {
+			return true
+		}
+		_, listed := standardUserKinds[key].functions[path][fn]
+		return listed
 	}
 	// The functions that return a key are all declared under internal/engine,
 	// so only its files are searched for them; a call of one is found in every
@@ -383,32 +440,50 @@ func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 			continue
 		}
 		dir := path[:strings.LastIndex(path, "/")]
-		ast.Inspect(file, func(n ast.Node) bool {
+		for _, decl := range file.Decls {
+			fn := userRoleFuncName(decl)
+			taint := map[string]map[string]bool{}
 			for key, k := range scanned {
-				found := false
-				switch v := n.(type) {
-				case *ast.BasicLit:
-					found = userRoleKindLiteral(k, v)
-				case *ast.CallExpr:
-					found = userRoleCallsKind(v, key) || keyFuncs[userRoleCalledName(v)] == key
-				}
-				if found {
-					use(key, path)
-					if !allowed(key, path) {
-						offenders = append(offenders, key+": "+tree.fset.Position(n.Pos()).String())
+				taint[key] = userRoleTaint(decl, k)
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				for key, k := range scanned {
+					found := false
+					switch v := n.(type) {
+					case *ast.BasicLit:
+						found = userRoleKindLiteral(k, v)
+					case *ast.CallExpr:
+						found = userRoleCallsKind(v, key) || keyFuncs[userRoleCalledName(v)] == key
+						if call := v; userRoleDirectRead(call, k, taint[key]) {
+							if directReads[key] == nil {
+								directReads[key] = map[string]map[string]int{}
+							}
+							if directReads[key][path] == nil {
+								directReads[key][path] = map[string]int{}
+							}
+							directReads[key][path][fn]++
+						}
+					}
+					if found {
+						use(key, path)
+						note(functionUses, key, path, fn)
+						if !allowedIn(key, path, fn) {
+							offenders = append(offenders, key+": "+tree.fset.Position(n.Pos()).String()+" in "+fn)
+						}
 					}
 				}
-			}
-			if id, ok := n.(*ast.Ident); ok {
-				if key, isName := nameKeys[dir+":"+id.Name]; isName {
-					use(key, path)
-					if !allowed(key, path) {
-						offenders = append(offenders, key+": "+tree.fset.Position(id.Pos()).String()+" "+id.Name)
+				if id, ok := n.(*ast.Ident); ok {
+					if key, isName := nameKeys[dir+":"+id.Name]; isName {
+						use(key, path)
+						note(functionUses, key, path, fn)
+						if !allowedIn(key, path, fn) {
+							offenders = append(offenders, key+": "+tree.fset.Position(id.Pos()).String()+" "+id.Name)
+						}
 					}
 				}
-			}
-			return true
-		})
+				return true
+			})
+		}
 		for _, decl := range file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok || (gen.Tok != token.VAR && gen.Tok != token.CONST) {
@@ -449,6 +524,17 @@ func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 		for path, reason := range entry.files {
 			assert.NotEmpty(t, reason, "%s of %s", path, key)
 			assert.True(t, uses[key][path], "the files of %s list %s, which does not refer to the kind", key, path)
+			if userRoleSharedFile(entry, path) {
+				assert.NotEmpty(t, entry.functions[path], "%s is in the files of %s and calls a reader: its functions that refer to the kind are listed", path, key)
+			}
+		}
+		for path, rows := range entry.functions {
+			assert.True(t, userRoleSharedFile(entry, path), "the functions of %s list %s, which is not a file of the entry that calls a reader", key, path)
+			for fn, row := range rows {
+				assert.NotEmpty(t, row.reason, "%s of %s", fn, path)
+				assert.True(t, functionUses[key][path][fn], "the functions of %s list %s of %s, which does not refer to the kind", key, fn, path)
+				assert.Equal(t, row.directReads, directReads[key][path][fn], "%s of %s sends this many direct reads of %s", fn, path, key)
+			}
 		}
 		for reader, callers := range entry.readers {
 			for _, path := range callers {
@@ -462,6 +548,97 @@ func TestEngineReadsOfAStandardUserKindsGoThroughTheirReaders(t *testing.T) {
 			}
 		}
 	}
+}
+
+// userRoleSharedFile reports whether path is one of the files of the entry and
+// one of the callers of a reader of the entry.
+func userRoleSharedFile(entry userRoleKind, path string) bool {
+	if _, listed := entry.files[path]; !listed {
+		return false
+	}
+	for _, callers := range entry.readers {
+		if slices.Contains(callers, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// userRoleFuncName returns the name of the top-level function that decl
+// declares, a method as Type.Method, or an empty string for another
+// declaration.
+func userRoleFuncName(decl ast.Decl) string {
+	fn, ok := decl.(*ast.FuncDecl)
+	if !ok {
+		return ""
+	}
+	if fn.Recv != nil && len(fn.Recv.List) == 1 {
+		recv := fn.Recv.List[0].Type
+		if star, ok := recv.(*ast.StarExpr); ok {
+			recv = star.X
+		}
+		if id, ok := recv.(*ast.Ident); ok {
+			return id.Name + "." + fn.Name.Name
+		}
+	}
+	return fn.Name.Name
+}
+
+// userRoleMentions reports whether n has a string literal or a lookup call for
+// the kind k, or a name of taint.
+func userRoleMentions(k kinds.Kind, taint map[string]bool, n ast.Node) bool {
+	found := false
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.BasicLit:
+			found = found || userRoleKindLiteral(k, v)
+		case *ast.CallExpr:
+			found = found || userRoleCallsKind(v, k.Key)
+		case *ast.Ident:
+			found = found || taint[v.Name]
+		}
+		return !found
+	})
+	return found
+}
+
+// userRoleTaint returns the names in decl that are assigned from an expression
+// that has a literal or a lookup for the kind k, or another such name. A key
+// that a function returns for several kinds is not a literal for this.
+func userRoleTaint(decl ast.Decl, k kinds.Kind) map[string]bool {
+	taint := map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		ast.Inspect(decl, func(n ast.Node) bool {
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for _, rhs := range assign.Rhs {
+				if !userRoleMentions(k, taint, rhs) {
+					continue
+				}
+				for _, lhs := range assign.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" && !taint[id.Name] {
+						taint[id.Name] = true
+						changed = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return taint
+}
+
+// userRoleDirectRead reports whether call is a Get or a List (or the get and
+// list of a helper) with an argument that has the kind k by a literal or by a
+// name of taint.
+func userRoleDirectRead(call *ast.CallExpr, k kinds.Kind, taint map[string]bool) bool {
+	if !slices.Contains([]string{"Get", "List", "get", "list"}, userRoleCalledName(call)) {
+		return false
+	}
+	return slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return userRoleMentions(k, taint, arg) })
 }
 
 // TestStandardUserKindKeyFunctionsAreFound asserts that a function that

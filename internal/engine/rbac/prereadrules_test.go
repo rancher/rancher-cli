@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -62,13 +63,23 @@ var readSiteRules = map[string][]readRule{
 		{policyFailBefore, []string{"grant readable user, bindings list fails", "grant readable user, everything readable"}},
 	},
 	"grant.go checkRole Get 1": {
-		{policyDegradeBefore, []string{"grant readable user, role read refused"}},
+		{policyDegradeBefore, []string{"grant at global scope, role read refused"}},
+	},
+	"grant.go checkRole GetRoleTemplate 1": {
+		{policyDegradeBefore, []string{"grant readable user, role read refused", "TestGrantGoesOnToTheDryRunWhenSteveFailsOrRefuses", "TestGrantWithNoRootClientDegradesAsBefore"}},
+		{policyFailBefore, []string{"TestGrantReturnsACancelledContextFromTheSteveReads"}},
 	},
 	"grant.go rolePoolAtScope List 1": {
-		{policyDegradeBefore, []string{"grant missing role, role templates list refused"}},
+		{policyDegradeBefore, []string{"grant at global scope, missing role, role list refused"}},
+		{policyFailBefore, []string{"TestGrantReturnsACancelledContextFromTheGlobalRoleList"}},
 	},
-	"grant.go listRoleTemplateObjects List 1": {
-		{policyDegradeBefore, []string{"TestGrantRoleErrorCandidatesListTheRoleTemplatesOnlyWhenNeeded"}},
+	"grant.go rolePoolAtScope ListRoleTemplates 1": {
+		{policyDegradeBefore, []string{"grant missing role, role templates list refused", "TestGrantListsNoCandidatesWhenTheSteveListFails"}},
+		{policyFailBefore, []string{"TestGrantReturnsACancelledContextFromTheSteveReads"}},
+	},
+	"grant.go listRoleTemplateObjects ListRoleTemplates 1": {
+		{policyDegradeBefore, []string{"TestGrantStaysQuietWhenSteveRefusesTheListToo"}},
+		{policyFailBefore, []string{"TestGrantReturnsACancelledContextFromTheSteveReads"}},
 	},
 	"revoke.go revokeCmd.Plan List 1": {
 		{policyFailBefore, []string{"revoke bare id, user read and bindings list refused", "revoke readable user"}},
@@ -97,18 +108,52 @@ var readSiteAllowlist = map[string]string{
 }
 
 // The scan covers the calls whose selector is one of readSelectors (the
-// methods of the cluster client that talk to the server) or whose name is one
-// of scopeReads (the reads of ResolveScope are those three calls).
+// methods of the cluster client that talk to the server), whose name is one
+// of scopeReads (the reads of ResolveScope are those three calls) or that
+// call a reader of package resources (resourceReaders).
 var (
 	readSelectors = []string{"Get", "List", "Delete", "ServerResources", "PostReview", "Logs"}
 	scopeReads    = []string{"ResolveDownstreamCluster", "TypedProjectOn", "BackingNamespace"}
 	scannedFiles  = []string{"resolve.go", "grant.go", "revoke.go", "scope.go"}
 )
 
+// resourceReaders lists the exported functions of package resources that take
+// a root client factory. Most of them read the Steve API as the caller after
+// the local cluster refuses the read. The list has every function that can
+// send a Steve request, with or without a local cluster client.
+func resourceReaders(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "resources", "*.go"))
+	require.NoError(t, err)
+	var names []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+		require.NoError(t, err)
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || !fn.Name.IsExported() {
+				continue
+			}
+			var params []string
+			for _, field := range fn.Type.Params.List {
+				params = append(params, types.ExprString(field.Type))
+			}
+			if slices.Contains(params, "engine.RootClientFactory") {
+				names = append(names, fn.Name.Name)
+			}
+		}
+	}
+	return names
+}
+
 // scanReadSites lists the sites of the reads in the scanned files, in source
 // order.
 func scanReadSites(t *testing.T) []string {
 	t.Helper()
+	readers := resourceReaders(t)
 	var sites []string
 	for _, file := range scannedFiles {
 		fset := token.NewFileSet()
@@ -139,6 +184,9 @@ func scanReadSites(t *testing.T) []string {
 				switch fun := call.Fun.(type) {
 				case *ast.SelectorExpr:
 					if slices.Contains(readSelectors, fun.Sel.Name) || slices.Contains(scopeReads, fun.Sel.Name) {
+						callee = fun.Sel.Name
+					}
+					if pkg, ok := fun.X.(*ast.Ident); ok && pkg.Name == "resources" && slices.Contains(readers, fun.Sel.Name) {
 						callee = fun.Sel.Name
 					}
 				case *ast.Ident:
@@ -209,11 +257,24 @@ func TestEveryPreReadOfGrantAndRevokeHasARule(t *testing.T) {
 	})
 }
 
+// TestTheScanFindsTheRoleTemplateReaders asserts that the readers of package
+// resources that the scan looks for include the four that read role templates,
+// the two that take no local cluster client among them.
+func TestTheScanFindsTheRoleTemplateReaders(t *testing.T) {
+	t.Parallel()
+	readers := resourceReaders(t)
+	for _, name := range []string{"GetRoleTemplate", "ListRoleTemplates", "RoleTemplateAfterForbidden", "RoleTemplatesAfterForbidden"} {
+		assert.Contains(t, readers, name)
+	}
+}
+
 // TestNoPreReadWithoutAReviewedRule asserts every read of the server in the
 // files that resolve the subject and the scope of grant and revoke, and every
 // delete of revoke, is a site with a reviewed rule or an allowlist reason,
 // and that no rule or allowlist entry names a call that is gone.
-// Mutation: add a client.Get call in Plan of grant.go.
+// Mutation: add a client.Get call in Plan of grant.go; read a role template
+// in grant.go with the client in place of resources.GetRoleTemplate or
+// resources.ListRoleTemplates.
 func TestNoPreReadWithoutAReviewedRule(t *testing.T) {
 	sites := scanReadSites(t)
 	for _, site := range sites {

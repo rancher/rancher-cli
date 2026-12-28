@@ -25,7 +25,7 @@ func newKindSitesServer(t *testing.T) *pathCountingServer {
 		nodeDriversPath: items(
 			`{"metadata":{"name":"digitalocean"},"spec":{"displayName":"DigitalOcean","description":"Create machines on DigitalOcean"}}`,
 			`{"metadata":{"name":"amazonec2"},"spec":{"displayName":"Amazon EC2"}}`),
-		roleTemplatesPath: items(
+		roleTemplatesPath: steveItems(
 			`{"metadata":{"name":"project-owner"},"displayName":"Project Owner","description":"full control of a project","context":"project"}`,
 			`{"metadata":{"name":"edit"},"displayName":"Kubernetes edit","hidden":true,"context":"cluster"}`,
 			`{"metadata":{"name":"retired"},"displayName":"Retired","locked":true,"context":"project"}`,

@@ -37,7 +37,7 @@ var userSubjectResolvers = map[string]userSubjectResolver{
 			listsByGVR:  map[string]*unstructured.UnstructuredList{"projectroletemplatebindings": {}},
 			allowCreate: true,
 		}
-		_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), stubInput{
+		_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), stubInput{
 			strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
 			args:    []string{value},
 		})

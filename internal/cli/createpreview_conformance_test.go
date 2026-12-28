@@ -583,7 +583,7 @@ func TestCreatePreviewHidesSecretValues(t *testing.T) {
 		{"user password", func(t *testing.T) previewResult {
 			t.Helper()
 			in := fieldCoverageInput{args: []string{"alice"}, bools: map[string]bool{"password-stdin": true}, stdin: "user-secret-15"}
-			return planPreview(t, t.Context(), user.NewCreate(&fieldRecorder{}, fieldCoverageSource{in.stdin}), in)
+			return planPreview(t, t.Context(), user.NewCreate(&fieldRecorder{}, nil, fieldCoverageSource{in.stdin}), in)
 		}, []string{"user-secret-15"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

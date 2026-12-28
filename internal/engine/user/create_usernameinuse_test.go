@@ -108,7 +108,7 @@ func TestCreateStopsWhenTheContextEndsDuringTheUserList(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	client := &fakeUserClient{userPreviewName: "u-preview1", userListErr: context.Canceled}
-	cmd := NewCreate(stubUserFactory{c: client}, fakeSrc{body: []byte("correctHorseBattery1\n")}).(runtime.MutatingCommand)
+	cmd := NewCreate(stubUserFactory{c: client}, nil, fakeSrc{body: []byte("correctHorseBattery1\n")}).(runtime.MutatingCommand)
 	_, _, err := cmd.Plan(ctx, planInput("alice"))
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Zero(t, client.userCreateCalls)

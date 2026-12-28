@@ -61,7 +61,7 @@ func TestGrantAliasConflictLeavesOutTheRevokePreviewForAnUnprintablePrincipal(t 
 				"projectroletemplatebindings": {Items: []unstructured.Unstructured{{Object: prtbObj("pm-1", "", upn, "", "project-member")}}},
 			},
 		}
-		_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), stubInput{
+		_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), stubInput{
 			strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
 			args:    []string{"u-abc"},
 		})

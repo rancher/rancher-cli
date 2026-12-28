@@ -292,7 +292,7 @@ func runRefusedRead(t *testing.T, row refusedReadRow) refusedReadResult {
 	var cmd runtime.Command
 	switch row.command {
 	case "grant":
-		cmd = NewGrant(factory)
+		cmd = NewGrant(factory, nil)
 	case "revoke":
 		cmd = NewRevoke(factory)
 	default:
@@ -482,6 +482,19 @@ func refusedReadRows() []refusedReadRow {
 			name: "grant missing role, role templates list refused", command: "grant", subject: "u-lpnxw", role: "no-such-role",
 			server:  &refusedReadServer{roleStatus: http.StatusNotFound, roleListStatus: http.StatusForbidden},
 			wantLog: lines(logProject, "GET roletemplates/no-such-role", "GET roletemplates"), wantCode: clierr.CodeNotFound,
+			wantMessage: []string{"role not found: no-such-role"},
+		},
+		{
+			name: "grant at global scope, role read refused", command: "grant", subject: "u-lpnxw", role: "admin", global: true,
+			server:       &refusedReadServer{roleStatus: http.StatusForbidden},
+			wantLog:      lines("GET globalroles/admin", "GET users/u-lpnxw", "GET globalrolebindings", "POST globalrolebindings (dry-run)", "POST globalrolebindings"),
+			wantWarnings: []string{warnUnread("u-lpnxw")},
+			wantCreate:   &wantedBinding{kind: "GlobalRoleBinding", userName: "u-lpnxw"},
+		},
+		{
+			name: "grant at global scope, missing role, role list refused", command: "grant", subject: "u-lpnxw", role: "no-such-role", global: true,
+			server:  &refusedReadServer{roleStatus: http.StatusNotFound, roleListStatus: http.StatusForbidden},
+			wantLog: lines("GET globalroles/no-such-role", "GET globalroles"), wantCode: clierr.CodeNotFound,
 			wantMessage: []string{"role not found: no-such-role"},
 		},
 		{

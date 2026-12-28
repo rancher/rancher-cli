@@ -330,9 +330,9 @@ type Kind struct {
 	// project), and the Steve API lists what the caller has permission to
 	// get. A row may also set it when Rancher's proxy to the local cluster
 	// refuses the kind to a caller who cannot get the local cluster, while
-	// Rancher's RBAC allows list and get (the management nodes, settings and
-	// features). Any other error is returned unchanged, and a refusal from
-	// Steve returns the Kubernetes API's error.
+	// Rancher's RBAC allows list and get (the management nodes, settings,
+	// features and role templates). Any other error is returned unchanged,
+	// and a refusal from Steve returns the Kubernetes API's error.
 	//
 	// A Management row reads the Steve API of the local cluster, and its name
 	// completion lists the objects through the Steve API for every caller. The
@@ -1165,8 +1165,12 @@ var table = []Kind{
 
 		NoDeleteReason: "role templates and global roles are the roles that grant gives and revoke takes away",
 		Binding:        safety.Binding{Contract: safety.ContractPublic, Stability: safety.Stable}, // Rancher Kubernetes Public API (semi-official list, 2026-07-30)
-		Columns:        []Column{{Header: "CONTEXT", Path: []string{"context"}}, {Header: "DISPLAY NAME", Path: []string{"displayName"}}, {Header: "HIDDEN", Path: []string{"hidden"}, Bool: true}},
-		GetDesc:        "HIDDEN is the hidden field of a role template: Rancher tells its UI not to display a hidden one. The grant command accepts one with a warning; the candidates in its NOT_FOUND error and its --role completion leave it out.",
+		// Rancher's proxy to the local cluster refuses the list and the get
+		// of role templates to a caller who cannot get the local cluster,
+		// while Rancher's RBAC lets the User global role get and list them.
+		SteveReadOnForbidden: true,
+		Columns:              []Column{{Header: "CONTEXT", Path: []string{"context"}}, {Header: "DISPLAY NAME", Path: []string{"displayName"}}, {Header: "HIDDEN", Path: []string{"hidden"}, Bool: true}},
+		GetDesc:              "HIDDEN is the hidden field of a role template: Rancher tells its UI not to display a hidden one. The grant command accepts one with a warning; the candidates in its NOT_FOUND error and its --role completion leave it out.",
 	},
 	{
 		Key: "globalrole", Name: "globalrole", Aliases: []string{"globalroles"},

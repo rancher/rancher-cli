@@ -76,7 +76,7 @@ func TestGrantWarnsOfAHiddenRoleTemplate(t *testing.T) {
 			}
 			in := stubInput{strings: map[string]string{"role": tt.role}, args: []string{"u-abc"}}
 			maps.Copy(in.strings, tt.scope)
-			eff, exec, err := planGrant(t, NewGrant(fakeFactory{c: client}), in)
+			eff, exec, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), in)
 			require.NoError(t, err)
 			require.NotNil(t, exec)
 			assert.Equal(t, tt.want, eff.Warnings)
@@ -97,7 +97,7 @@ func TestGrantGlobalRoleNeverWarnsOfAHiddenField(t *testing.T) {
 		allowCreate: true,
 	}
 	in := stubInput{bools: map[string]bool{"global": true}, strings: map[string]string{"role": "admin"}, args: []string{"u-abc"}}
-	eff, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), in)
+	eff, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), in)
 	require.NoError(t, err)
 	assert.Empty(t, eff.Warnings)
 }
@@ -119,7 +119,7 @@ func TestGrantHiddenRoleWarningKeepsTheOtherWarnings(t *testing.T) {
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "admin"},
 		args:    []string{"okta_user://ghost"},
 	}
-	eff, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), in)
+	eff, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), in)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		fmt.Sprintf("no user exists for principal %q; Rancher will provision user %q when the binding is created",
@@ -172,7 +172,7 @@ func TestGrantReadsAHiddenRoleTemplateOnce(t *testing.T) {
 			}
 			in := stubInput{strings: map[string]string{"role": tt.role}, args: []string{"u-abc"}}
 			maps.Copy(in.strings, tt.scope)
-			eff, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), in)
+			eff, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), in)
 			require.NoError(t, err)
 			assert.Equal(t, []string{hiddenRoleWarning(tt.role)}, eff.Warnings)
 			assert.Equal(t, map[string]int{tt.role: 1}, client.reads)
@@ -199,7 +199,7 @@ func TestGrantKeepsTheHiddenRoleWarningWhenTheServerRefusesTheCreate(t *testing.
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "admin"},
 		args:    []string{"u-abc"},
 	}
-	_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), in)
+	_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), in)
 	ce, ok := errors.AsType[*clierr.Error](err)
 	require.True(t, ok, "want a *clierr.Error, got %v", err)
 	assert.Equal(t, clierr.CodeValidation, ce.Code)

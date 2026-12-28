@@ -353,7 +353,7 @@ func TestCompletingIDsAreDescribedAsTheParagraphSays(t *testing.T) {
 		steveProjectsPath: projectsBody,
 		mgmtUsersPath:     usersBody,
 		nodeDriversPath:   items(`{"metadata":{"name":"digitalocean"},"spec":{"displayName":"DigitalOcean"}}`),
-		roleTemplatesPath: items(`{"metadata":{"name":"project-owner"},"displayName":"Project Owner"}`),
+		roleTemplatesPath: steveItems(`{"metadata":{"name":"project-owner"},"displayName":"Project Owner"}`),
 		globalRolesPath:   items(`{"metadata":{"name":"admin"},"displayName":"Administrator"}`),
 		"/k8s/clusters/local/apis/management.cattle.io/v3/authconfigs": items(`{"metadata":{"name":"okta"},"displayName":"Okta"}`),
 		nodeNodesPath: steveNodesBody,

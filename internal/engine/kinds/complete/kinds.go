@@ -200,11 +200,12 @@ func steveItems(ctx context.Context, conn *completion.Connection, p completion.P
 // (scope, namespace policy) class, or reports false when a typed project
 // scopes the kind out or the site gives it no namespace to list in. A
 // management kind that sets SteveReadOnForbidden is listed at the Steve
-// collection path of the typed --namespace, or of the row's default namespace
-// when none is typed. Only a row with a workspace namespace has such a path;
-// any other management row that sets SteveReadOnForbidden lists nothing. The
-// downstream kind that sets it has the Kubernetes path: readItems reads the
-// Steve API after a 403.
+// collection path: of the typed --namespace, or of the row's default namespace
+// when none is typed, for a row with a workspace namespace, and at the server
+// root for a row with no namespace. A management row with any other namespace
+// policy that sets SteveReadOnForbidden lists nothing. The downstream kind
+// that sets it has the Kubernetes path: readItems reads the Steve API after a
+// 403.
 func listPath(req completion.Request, k kinds.Kind) (completion.Path, bool) {
 	if k.Scope == kinds.Downstream && kinds.ProjectScopable(k) && req.Project != "" {
 		return completion.Path{}, false
@@ -212,6 +213,9 @@ func listPath(req completion.Request, k kinds.Kind) (completion.Path, bool) {
 	g, v, r := k.GVR.Group, k.GVR.Version, k.GVR.Resource
 	ns := completion.TailFlag(req.Tail, "namespace")
 	if k.SteveReadOnForbidden && k.Scope == kinds.Management {
+		if k.Policy == kinds.NSNone {
+			return built(completion.SteveCollectionPath(k.SteveType()))
+		}
 		if k.Policy != kinds.NSWorkspace {
 			return completion.Path{}, false
 		}

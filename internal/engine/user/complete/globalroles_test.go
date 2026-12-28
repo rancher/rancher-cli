@@ -71,7 +71,7 @@ func TestGlobalRoleSourceCompletes(t *testing.T) {
 func TestGlobalRoleSourceListsRoleTemplatesOnDemand(t *testing.T) {
 	t.Parallel()
 	const (
-		roleTemplates = "/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates"
+		roleTemplates = "/v1/management.cattle.io.roletemplates"
 		globalRoles   = "/k8s/clusters/local/apis/management.cattle.io/v3/globalroles"
 	)
 	namesNone := `{"items":[{"metadata":{"name":"open"},"displayName":"Open"},{"metadata":{"name":"empty"},"inheritedClusterRoles":[],"displayName":"Empty"}]}`
@@ -81,7 +81,7 @@ func TestGlobalRoleSourceListsRoleTemplatesOnDemand(t *testing.T) {
 		{"metadata":{"name":"locked"},"inheritedClusterRoles":["cluster-locked"],"displayName":"Locked"},
 		{"metadata":{"name":"missing"},"inheritedClusterRoles":["no-such-template"],"displayName":"Missing"}
 	]}`
-	templates := `{"items":[{"metadata":{"name":"cluster-open"},"context":"cluster"},{"metadata":{"name":"cluster-locked"},"context":"cluster","locked":true}]}`
+	templates := `{"data":[{"metadata":{"name":"cluster-open"},"context":"cluster"},{"metadata":{"name":"cluster-locked"},"context":"cluster","locked":true}]}`
 	tests := []struct {
 		name         string
 		server       func(t *testing.T) *completiontest.Server
@@ -156,7 +156,7 @@ func TestGlobalRoleSourceListsRoleTemplatesOnDemand(t *testing.T) {
 func TestGlobalRoleSourceTemplateListingPastTheDeadlineAnswersNothing(t *testing.T) {
 	t.Parallel()
 	const (
-		roleTemplates = "/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates"
+		roleTemplates = "/v1/management.cattle.io.roletemplates"
 		globalRoles   = "/k8s/clusters/local/apis/management.cattle.io/v3/globalroles"
 	)
 	globals := `{"items":[
@@ -166,7 +166,7 @@ func TestGlobalRoleSourceTemplateListingPastTheDeadlineAnswersNothing(t *testing
 	s := completiontest.NewByAccept(t, func(path, _ string) (string, int) {
 		if path == roleTemplates {
 			time.Sleep(400 * time.Millisecond)
-			return `{"items":[{"metadata":{"name":"cluster-open"},"context":"cluster"}]}`, http.StatusOK
+			return `{"data":[{"metadata":{"name":"cluster-open"},"context":"cluster"}]}`, http.StatusOK
 		}
 		return globals, http.StatusOK
 	})

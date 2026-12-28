@@ -208,7 +208,7 @@ func TestKindSourceDescribesTheKindsThatHaveAHandle(t *testing.T) {
 		},
 		{
 			key: "roletemplate",
-			body: `{"items":[
+			body: `{"data":[
 				{"metadata":{"name":"project-owner"},"displayName":"Project Owner","description":"full control"},
 				{"metadata":{"name":"edit"},"displayName":"Kubernetes edit","hidden":true},
 				{"metadata":{"name":"retired"},"displayName":"Retired","locked":true},
@@ -274,9 +274,8 @@ func TestKindSourceDescribesNothingWithoutAHandle(t *testing.T) {
 // Handle.Lookup and by no other field the object carries.
 func TestKindSourceDescribesWithTheLookupFieldsOnly(t *testing.T) {
 	t.Parallel()
-	body := `{"items":[
-		{"metadata":{"name":"a"},"displayName":"Top Display","description":"decoy description","spec":{"name":"decoy spec","displayName":"Spec Display","description":"decoy spec description"},"status":{"displayName":"decoy status"}}
-	]}`
+	item := `{"metadata":{"name":"a"},"displayName":"Top Display","description":"decoy description","spec":{"name":"decoy spec","displayName":"Spec Display","description":"decoy spec description"},"status":{"displayName":"decoy status"}}`
+	body := `{"items":[` + item + `],"data":[` + item + `]}`
 	for key, want := range map[string]string{"nodedriver": "Spec Display", "roletemplate": "Top Display", "globalrole": "Top Display", "authconfig": "Top Display"} {
 		ls := completiontest.NewFixed(t, body)
 		got := KindSource(key).Complete(t.Context(), ls.Conn(1), completion.Request{})
@@ -389,19 +388,31 @@ func TestListPathReadsSteveForAWorkspaceRowThatSetsSteveReadOnForbidden(t *testi
 	}
 }
 
-// TestListPathOffersNothingForARowThatSetsSteveReadOnForbiddenWithoutAWorkspaceNamespace asserts a kind that
-// sets SteveReadOnForbidden and has no workspace namespace lists nothing: the
-// generic source builds the Steve path of a workspace row only.
-func TestListPathOffersNothingForARowThatSetsSteveReadOnForbiddenWithoutAWorkspaceNamespace(t *testing.T) {
+// TestListPathOfAManagementRowThatSetsSteveReadOnForbiddenWithNoNamespaceIsTheSteveRoot
+// asserts a management kind that sets SteveReadOnForbidden and has no namespace
+// is listed at the Steve collection path at the server root, and one with a
+// plain namespace or a cluster id as its namespace lists nothing.
+func TestListPathOfAManagementRowThatSetsSteveReadOnForbiddenWithNoNamespaceIsTheSteveRoot(t *testing.T) {
 	t.Parallel()
-	k := mustKind(t, "managementcluster")
-	require.True(t, k.SteveReadOnForbidden)
-	require.Equal(t, kinds.NSNone, k.Policy)
-	_, ok := listPath(completion.Request{}, k)
-	assert.False(t, ok)
-	k.Policy = kinds.NSPlain
-	_, ok = listPath(completion.Request{Tail: []string{"--namespace", "x"}}, k)
-	assert.False(t, ok)
+	for key, typ := range map[string]string{
+		"roletemplate":      "management.cattle.io.roletemplates",
+		"managementcluster": "management.cattle.io.clusters",
+	} {
+		k := mustKind(t, key)
+		require.True(t, k.SteveReadOnForbidden, key)
+		require.Equal(t, kinds.NSNone, k.Policy, key)
+		p, ok := listPath(completion.Request{}, k)
+		require.True(t, ok, key)
+		assert.Equal(t, "/v1/"+typ, p.String(), key)
+		p, ok = listPath(completion.Request{Tail: []string{"--namespace", "x"}}, k)
+		require.True(t, ok, key)
+		assert.Equal(t, "/v1/"+typ, p.String(), "a typed namespace changes nothing: "+key)
+		for _, policy := range []kinds.NamespacePolicy{kinds.NSPlain, kinds.NSCluster} {
+			k.Policy = policy
+			_, ok = listPath(completion.Request{Tail: []string{"--namespace", "x"}}, k)
+			assert.False(t, ok, "%s with policy %v", key, policy)
+		}
+	}
 }
 
 // TestListPathOfADownstreamRowThatSetsSteveReadOnForbiddenIsTheKubernetesPath

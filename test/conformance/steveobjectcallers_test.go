@@ -72,7 +72,8 @@ func steveFirstReaderOutside(name, path string) bool {
 // only from the files of its entry, each of which calls it. Only the generated
 // get, EtcdSnapshotsAfterForbidden, ManagementClustersAfterForbidden,
 // ProvisioningClustersAfterForbidden, ProvisioningClusterAfterForbidden,
-// SettingAfterForbidden, NodeDriversAfterForbidden, FeaturesAfterForbidden and NamespacesAfterForbidden
+// SettingAfterForbidden, NodeDriversAfterForbidden, FeaturesAfterForbidden,
+// RoleTemplateAfterForbidden, RoleTemplatesAfterForbidden and NamespacesAfterForbidden
 // (steveread.go) may read a kind through Steve after the Kubernetes API refused it; the functions of steveFirstReaders
 // are the reviewed exceptions that read through Steve first.
 func TestSteveObjectReadersOnlyFromTheGetPath(t *testing.T) {

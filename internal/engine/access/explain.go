@@ -190,7 +190,7 @@ func (c *explainCmd) Execute(ctx context.Context, in runtime.Input, _ runtime.Pr
 	subject := chainSubject{Kind: plan.Subject.Kind, Name: plan.Subject.Name, ID: plan.Subject.ID, PrincipalIDs: plan.PrincipalIDs, Groups: groups}
 	// The chain is read with the caller's own client on the downstream and
 	// the management client: what the caller may read, never more.
-	walker := newChainWalker(ctx, callerClient, local, clusterID, subject, p.question)
+	walker := newChainWalker(ctx, callerClient, local, clusterID, subject, p.question, c.roots)
 	if groupsIssue != nil {
 		walker.issues = append(walker.issues, *groupsIssue)
 	}

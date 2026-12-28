@@ -87,7 +87,7 @@ func TestGrantProjectUserByID(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
@@ -136,7 +136,7 @@ func TestGrantClusterScope(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "cluster-owner"},
@@ -172,7 +172,7 @@ func TestGrantGlobalScope(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		bools:   map[string]bool{"global": true},
@@ -237,7 +237,7 @@ func TestGrantCommittedIdentityNeverCarriesPreviewWildcard(t *testing.T) {
 		allowCreate: true,
 	}
 	client := &generateNameFakeClient{fakeClient: inner, committedName: "grb-x7k"}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		bools:   map[string]bool{"global": true},
@@ -269,7 +269,7 @@ func TestGrantProvisioningWarnsAndPredictsID(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
@@ -305,7 +305,7 @@ func TestGrantGroupPassthrough(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
@@ -402,7 +402,7 @@ func TestGrantDuplicateConflict(t *testing.T) {
 				listsByGVR: tt.listsByGVR,
 				gets:       tt.gets,
 			}
-			cmd := NewGrant(fakeFactory{c: client})
+			cmd := NewGrant(fakeFactory{c: client}, nil)
 
 			_, _, err := planGrant(t, cmd, tt.input)
 			var ce *clierr.Error
@@ -433,7 +433,7 @@ func TestGrantDuplicateAliasConflict(t *testing.T) {
 			}},
 		},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
@@ -465,7 +465,7 @@ func TestGrantDuplicateForbiddenDegrades(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
@@ -495,7 +495,7 @@ func TestGrantDuplicateOtherListErrorStaysFatal(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
@@ -526,7 +526,7 @@ func TestGrantStaleHashIDOccupiedConflict(t *testing.T) {
 		},
 		listsByGVR: map[string]*unstructured.UnstructuredList{},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"project": "p-x", "cluster": "c-x", "role": "project-member"},
@@ -564,7 +564,7 @@ func TestGrantProjectRoleAtClusterScopeRejected(t *testing.T) {
 			}},
 		},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "project-member"},
@@ -611,7 +611,7 @@ func TestGrantRoleAtTheWrongScopeWholePoolIsCutAndCounted(t *testing.T) {
 		},
 		listsByGVR: map[string]*unstructured.UnstructuredList{"roletemplates": {Items: roles}},
 	}
-	_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), stubInput{
+	_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "project-member"},
 		args:    []string{"u-abc"},
 	})
@@ -658,7 +658,7 @@ func TestGrantEmptyContextRoleRejected(t *testing.T) {
 	} {
 		t.Run(tc.scope, func(t *testing.T) {
 			t.Parallel()
-			cmd := NewGrant(fakeFactory{c: newClient()})
+			cmd := NewGrant(fakeFactory{c: newClient()}, nil)
 			_, _, err := planGrant(t, cmd, stubInput{strings: tc.flags, args: []string{"u-abc"}})
 			var ce *clierr.Error
 			require.ErrorAs(t, err, &ce)
@@ -699,7 +699,7 @@ func TestGrantCheckRolePreflightOrder(t *testing.T) {
 			"roletemplates": {},
 		},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "cluster-owner"},
@@ -714,7 +714,7 @@ func TestGrantCheckRolePreflightOrder(t *testing.T) {
 func TestGrantMissingRole(t *testing.T) {
 	t.Parallel()
 	client := &fakeClient{}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x"},
@@ -741,7 +741,7 @@ func TestGrantBadRoleAtClusterScope(t *testing.T) {
 			}},
 		},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "cluster-owne"},
@@ -774,7 +774,7 @@ func TestGrantBadRoleAtGlobalScope(t *testing.T) {
 			}},
 		},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		bools:   map[string]bool{"global": true},
@@ -809,7 +809,7 @@ func TestGrantNoNearMatchRoleFallsBackToPool(t *testing.T) {
 			}},
 		},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "lx-no-such-role"},
@@ -846,7 +846,7 @@ func grantRoleNotFound(t *testing.T, n int, names func(i int) string, role strin
 		users:      []map[string]any{userObj("u-abc", "Alice", "alice", "local://u-abc")},
 		listsByGVR: map[string]*unstructured.UnstructuredList{"roletemplates": {Items: roles}},
 	}
-	_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), stubInput{
+	_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": role},
 		args:    []string{"u-abc"},
 	})
@@ -917,7 +917,7 @@ func TestGrantBadRoleTypoKeepsNarrowedCandidates(t *testing.T) {
 			}},
 		},
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	_, _, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "cluster-owne"},
@@ -951,7 +951,7 @@ func TestGrantRoleReadDegraded(t *testing.T) {
 		},
 		allowCreate: true,
 	}
-	cmd := NewGrant(fakeFactory{c: client})
+	cmd := NewGrant(fakeFactory{c: client}, nil)
 
 	eff, exec, err := planGrant(t, cmd, stubInput{
 		strings: map[string]string{"cluster": "c-x", "role": "cluster-owner"},
@@ -1005,7 +1005,7 @@ func TestGrantTypedLockedRoleGoesToTheServersCheck(t *testing.T) {
 				listsByGVR:  map[string]*unstructured.UnstructuredList{tt.binding: {}},
 				allowCreate: true,
 			}
-			_, exec, err := planGrant(t, NewGrant(fakeFactory{c: client}), tt.in)
+			_, exec, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), tt.in)
 			require.NoError(t, err)
 			require.NotNil(t, exec)
 			assert.Equal(t, []bool{true}, client.createDryRuns)

@@ -12,6 +12,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/engine/projects"
 	"github.com/rancher/rancher-cli/internal/engine/rbac/complete"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
 	"github.com/rancher/rancher-cli/internal/runtime/safety"
@@ -20,6 +21,7 @@ import (
 
 type grantCmd struct {
 	clients engine.ClusterClientFactory
+	roots   engine.RootClientFactory
 }
 
 // NewGrant builds `grant <subject> --role <r> (--project|--cluster|--global)`
@@ -27,9 +29,10 @@ type grantCmd struct {
 // rbac resolution rules; a principal with no user object
 // takes the provisioning path (userPrincipalName only + preview warning).
 // Duplicate detection is a best-effort client-side list (check/use race
-// accepted).
-func NewGrant(clients engine.ClusterClientFactory) runtime.Command {
-	return &grantCmd{clients: clients}
+// accepted). roots reads role templates through the Steve API for a caller
+// that Rancher's proxy to the local cluster refuses; nil never reads Steve.
+func NewGrant(clients engine.ClusterClientFactory, roots engine.RootClientFactory) runtime.Command {
+	return &grantCmd{clients: clients, roots: roots}
 }
 
 func (grantCmd) Describe() runtime.Descriptor {
@@ -114,7 +117,7 @@ func (c grantCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, ru
 	// deleted out-of-band while a stale binding exists surfaces as
 	// NOT_FOUND - a grant of a nonexistent role cannot proceed regardless;
 	// a CONFLICT naming a role that no longer exists misleads.
-	hiddenRole, err := checkRole(ctx, client, role, scope.Kind)
+	hiddenRole, err := checkRole(ctx, client, c.roots, role, scope.Kind)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -300,20 +303,28 @@ func roleCandidates(pool []clierr.Candidate, needle string) []clierr.Candidate {
 
 // checkRole verifies that role exists at the given scope before the mutation
 // is planned, and reports whether it is a hidden role template (project and
-// cluster scope; a GlobalRole has no hidden field). On NOT_FOUND it returns a
-// structured error with nearby candidates (the roletemplates whose context is
-// the scope's and that are neither locked nor hidden, or the globalroles
-// Rancher accepts in a binding, for global scope) and a discovery hint. On a
-// context mismatch, or a missing context, the full at-scope pool is returned
-// directly - the name exists but the template cannot bind at this scope;
-// nearness filtering would be misleading. A non-cancellation, non-NotFound Get
-// failure degrades gracefully - an RBAC-restricted granter must not be blocked
-// by an unreadable role object. Caller-context cancellation always propagates.
-func checkRole(ctx context.Context, client engine.ClusterClient, role string, scope ScopeKind) (bool, error) {
+// cluster scope; a GlobalRole has no hidden field). A role template is read
+// with resources.GetRoleTemplate, which reads the Steve API after a 403. On
+// NOT_FOUND it returns a structured error with nearby candidates (the
+// roletemplates whose context is the scope's and that are neither locked nor
+// hidden, or the globalroles Rancher accepts in a binding, for global scope)
+// and a discovery hint. On a context mismatch, or a missing context, the full
+// at-scope pool is returned directly - the name exists but the template cannot
+// bind at this scope; nearness filtering would be misleading. A
+// non-cancellation, non-NotFound Get failure degrades gracefully - an
+// RBAC-restricted granter must not be blocked by an unreadable role object.
+// Caller-context cancellation always propagates.
+func checkRole(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory, role string, scope ScopeKind) (bool, error) {
 	roleKindKey, _ := complete.RoleKind(complete.Scope(scope))
 	roleKind, _ := kinds.Lookup(roleKindKey)
 
-	obj, err := client.Get(ctx, roleKind.GVR, "", role)
+	var obj *unstructured.Unstructured
+	var err error
+	if scope == ScopeGlobal {
+		obj, err = client.Get(ctx, roleKind.GVR, "", role)
+	} else {
+		obj, err = resources.GetRoleTemplate(ctx, client, roots, role)
+	}
 	if err == nil {
 		// Context check for non-global scopes: Rancher's webhook binds a
 		// RoleTemplate only when its context is exactly the binding's
@@ -324,7 +335,7 @@ func checkRole(ctx context.Context, client engine.ClusterClient, role string, sc
 		if scope != ScopeGlobal {
 			if !kinds.RoleTemplateInContext(obj.Object, string(scope)) {
 				rtCtx, _, _ := unstructured.NestedString(obj.Object, "context")
-				pool, perr := rolePoolAtScope(ctx, client, roleKind, scope)
+				pool, perr := rolePoolAtScope(ctx, client, roots, roleKind, scope)
 				if perr != nil {
 					return false, perr
 				}
@@ -354,7 +365,7 @@ func checkRole(ctx context.Context, client engine.ClusterClient, role string, sc
 	if scope == ScopeGlobal {
 		hint = clierr.NewCommand("get globalroles")
 	}
-	pool, perr := rolePoolAtScope(ctx, client, roleKind, scope)
+	pool, perr := rolePoolAtScope(ctx, client, roots, roleKind, scope)
 	if perr != nil {
 		return false, perr
 	}
@@ -371,10 +382,20 @@ func checkRole(ctx context.Context, client engine.ClusterClient, role string, sc
 // remain), else the roletemplates kinds.RoleTemplateOffered accepts for the
 // scope: the context equals the scope (a template with another context, or
 // none, is refused by the webhook) and the template is neither locked nor
-// hidden. Cancellation propagates; any other list failure degrades to
-// (nil, nil) so an RBAC-restricted granter is not blocked.
-func rolePoolAtScope(ctx context.Context, client engine.ClusterClient, roleKind kinds.Kind, scope ScopeKind) ([]clierr.Candidate, error) {
-	list, err := client.List(ctx, roleKind.GVR, "", "")
+// hidden. Role templates are listed with resources.ListRoleTemplates, which
+// reads the Steve API after a 403. That list has only the role templates that
+// the caller may get. At global scope a global role that inherits one that is
+// not in it is left out of the candidates. Cancellation propagates; any
+// other list failure degrades to (nil, nil) so an RBAC-restricted granter is
+// not blocked.
+func rolePoolAtScope(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory, roleKind kinds.Kind, scope ScopeKind) ([]clierr.Candidate, error) {
+	var list *unstructured.UnstructuredList
+	var err error
+	if scope == ScopeGlobal {
+		list, err = client.List(ctx, roleKind.GVR, "", "")
+	} else {
+		list, err = resources.ListRoleTemplates(ctx, client, roots)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -388,7 +409,7 @@ func rolePoolAtScope(ctx context.Context, client engine.ClusterClient, roleKind 
 			roles[i] = items[i].Object
 		}
 		bindable, err := kinds.BindableGlobalRoles(roles, func() ([]map[string]any, error) {
-			return listRoleTemplateObjects(ctx, client)
+			return listRoleTemplateObjects(ctx, client, roots)
 		})
 		if err != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -412,12 +433,8 @@ func rolePoolAtScope(ctx context.Context, client engine.ClusterClient, roleKind 
 
 // listRoleTemplateObjects lists every roletemplate, whatever its context:
 // Rancher reads the roletemplates a globalrole inherits by name alone.
-func listRoleTemplateObjects(ctx context.Context, client engine.ClusterClient) ([]map[string]any, error) {
-	k, ok := kinds.Lookup("roletemplate")
-	if !ok {
-		return nil, errors.New("roletemplate kind is not registered")
-	}
-	list, err := client.List(ctx, k.GVR, "", "")
+func listRoleTemplateObjects(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory) ([]map[string]any, error) {
+	list, err := resources.ListRoleTemplates(ctx, client, roots)
 	if err != nil {
 		return nil, err
 	}

@@ -137,7 +137,8 @@ func steveReadKubernetesListPath(k kinds.Kind) *regexp.Regexp {
 // provisioning cluster, is not checked: Rancher gives a member or owner
 // permission to get it by name. It also asserts that every such kind that
 // completes through the generic source has a site that lists it through the
-// Steve API, in the row's default namespace and in a typed one. A downstream
+// Steve API, in the row's default namespace and in a typed one, or at the
+// server root for a kind with no namespace. A downstream
 // kind that sets the flag is listed through the Kubernetes API, and each site
 // that lists it that way, run again with a fixture that responds to that list
 // with 403, then requests the Steve collection of the same cluster.
@@ -228,6 +229,11 @@ func TestNoCompletionSiteListsAKindThatSetsSteveReadOnForbiddenThroughKubernetes
 		assert.True(t, reachedAllowance[wiring], "the allowed wiring %q is reached by no site that lists a kind that sets SteveReadOnForbidden through the Kubernetes API", wiring)
 	}
 	for _, k := range viaGenericSource {
+		if k.Policy == kinds.NSNone {
+			path := "/v1/" + k.SteveType()
+			assert.True(t, steveRequests[path], "no site lists %s through the Steve API at %s", k.Key, path)
+			continue
+		}
 		for _, ns := range []string{k.DefaultNamespace, steveReadTypedNamespace} {
 			path := "/v1/" + k.SteveType() + "/" + ns
 			assert.True(t, steveRequests[path], "no site lists %s through the Steve API at %s", k.Key, path)

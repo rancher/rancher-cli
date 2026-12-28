@@ -19,7 +19,7 @@ import (
 func roleServer(t *testing.T) *completiontest.Server {
 	t.Helper()
 	return completiontest.New(t, map[string]string{
-		"/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates": `{"items":[
+		"/v1/management.cattle.io.roletemplates": `{"data":[
 			{"metadata":{"name":"project-owner"},"context":"project","displayName":"Project Owner","description":"full control of a project"},
 			{"metadata":{"name":"project-member"},"context":"project","displayName":"Project Member"},
 			{"metadata":{"name":"project-member"},"context":"project","displayName":"Project Member"},
@@ -225,13 +225,14 @@ func TestRoleSourceCompleteFailsEmpty(t *testing.T) {
 // row's Handle.Lookup and no other field the object carries.
 func TestRoleSourceDescribesWithTheLookupFieldsOnly(t *testing.T) {
 	t.Parallel()
-	body := `{"items":[
+	items := `[
 		{"metadata":{"name":"r-1"},"context":"project","displayName":"Role One","description":"decoy description","spec":{"name":"decoy spec","displayName":"decoy display"}},
 		{"metadata":{"name":"r-2"},"context":"project","description":"decoy description","spec":{"displayName":"decoy display"}}
-	]}`
+	]`
+	body := `{"items":` + items + `,"data":` + items + `}`
 	s := completiontest.New(t, map[string]string{
-		"/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates": body,
-		"/k8s/clusters/local/apis/management.cattle.io/v3/globalroles":   body,
+		"/v1/management.cattle.io.roletemplates":                       body,
+		"/k8s/clusters/local/apis/management.cattle.io/v3/globalroles": body,
 	})
 	for name, tail := range map[string][]string{
 		"roletemplate": {"grant", "jane", "--project", "Default", "--role"},

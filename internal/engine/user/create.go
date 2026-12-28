@@ -48,6 +48,7 @@ func userKind() kinds.Kind {
 
 type createCmd struct {
 	clients engine.ClusterClientFactory
+	roots   engine.RootClientFactory
 	src     engine.FileSource
 }
 
@@ -57,9 +58,10 @@ type createCmd struct {
 // user through the sanctioned two-resource public-API workflow, then binds
 // its global roles, in the oidc-client-create mold - every resource's
 // server-side dry-run preview runs at Plan time, through the ONE safety
-// pipeline.
-func NewCreate(clients engine.ClusterClientFactory, src engine.FileSource) runtime.Command {
-	return &createCmd{clients: clients, src: src}
+// pipeline. roots reads role templates through the Steve API for a caller
+// that Rancher's proxy to the local cluster refuses; nil never reads Steve.
+func NewCreate(clients engine.ClusterClientFactory, roots engine.RootClientFactory, src engine.FileSource) runtime.Command {
+	return &createCmd{clients: clients, roots: roots, src: src}
 }
 
 func (createCmd) Describe() runtime.Descriptor {
@@ -143,7 +145,7 @@ func (c *createCmd) Plan(ctx context.Context, in runtime.Input) (safety.Effect, 
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
-	roles, err := resolveRoles(ctx, client, in)
+	roles, err := resolveRoles(ctx, client, c.roots, in)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}

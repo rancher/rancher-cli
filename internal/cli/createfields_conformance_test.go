@@ -255,7 +255,7 @@ var createFieldCoverageTable = map[string]createFieldCoverage{
 			"username":           byArg("username"),
 		},
 		command: func(r *fieldRecorder, in fieldCoverageInput) runtime.Command {
-			return user.NewCreate(r, fieldCoverageSource{in.stdin})
+			return user.NewCreate(r, nil, fieldCoverageSource{in.stdin})
 		},
 		runs: []fieldCoverageRun{{
 			input: fieldCoverageInput{

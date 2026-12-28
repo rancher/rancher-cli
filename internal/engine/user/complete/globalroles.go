@@ -12,7 +12,8 @@ import (
 // (metadata.name) of the GlobalRoles Rancher accepts in a new binding, each
 // described by its display name. A global role that inherits a locked
 // RoleTemplate, or one that does not exist, is left out: Rancher refuses a
-// binding to it. The RoleTemplates are listed for that in a second request,
+// binding to it. The global roles are listed through the Kubernetes API. The
+// RoleTemplates are listed for that through the Steve API in a second request,
 // made only when some global role names an inherited RoleTemplate; when that
 // listing fails, only the global roles that name none are offered, and when
 // the context ends during it nothing is offered. A role the caller may not
@@ -65,20 +66,24 @@ func completeGlobalRoles(ctx context.Context, conn *completion.Connection, _ com
 	return completion.Result{Names: completion.Dedupe(names), Descriptions: descriptions}
 }
 
-// listRoleTemplates lists every RoleTemplate, whatever its context: Rancher
-// reads the role templates a global role inherits by name alone.
+// listRoleTemplates lists every RoleTemplate through the Steve API, whatever
+// its context: Rancher reads the role templates a global role inherits by name
+// alone. The Steve collection has the objects under data, and the first page
+// is read.
 func listRoleTemplates(ctx context.Context, conn *completion.Connection) ([]map[string]any, error) {
 	k, ok := kinds.Lookup("roletemplate")
 	if !ok {
 		return nil, errors.New("roletemplate kind is not registered")
 	}
-	p, err := completion.ManagementPath(k.GVR.Group, k.GVR.Version, k.GVR.Resource)
+	p, err := completion.SteveCollectionPath(k.SteveType())
 	if err != nil {
 		return nil, err
 	}
-	var list completion.ItemList
-	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
+	var page struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := conn.GetJSON(ctx, p, "", &page); err != nil {
 		return nil, err
 	}
-	return list.Items, nil
+	return page.Data, nil
 }

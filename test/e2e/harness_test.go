@@ -129,6 +129,9 @@ var scriptOptions = map[string]func(*testrancher.Options){
 		storedLoginRequests = &requestLog{}
 		o.RequestHook = storedLoginRequests.add
 	},
+	// The role template collection of steve, which the envtest apiserver and
+	// the facade do not serve: the completion of a role reads it.
+	"completion": func(o *testrancher.Options) { o.Fallthrough = roleTemplateRoutes(o.Fallthrough) },
 	// The index link of a ClusterRepo, which the envtest apiserver does not
 	// serve.
 	"charts": func(o *testrancher.Options) { o.Fallthrough = chartIndexRoute(o.Fallthrough) },
@@ -288,6 +291,37 @@ func extensionRepoRoutes(next http.Handler, repo string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"metadata":{"name":"` + repo + `","state":{"name":"active"}},"spec":{}}],"count":1,"revision":"1"}`))
+	})
+}
+
+// roleTemplateRoutes responds to GET /v1/management.cattle.io.roletemplates
+// with the steve collection of the RoleTemplates that seedRoleObjects creates,
+// each with its context, and passes every other request on.
+func roleTemplateRoutes(next http.Handler) http.Handler {
+	rtGVR := schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "roletemplates"}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/management.cattle.io.roletemplates" || r.Method != http.MethodGet {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+testToken) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		list, err := dynCli.Resource(rtGVR).List(r.Context(), metav1.ListOptions{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data := make([]any, 0, len(list.Items))
+		for _, item := range list.Items {
+			obj := item.DeepCopy().Object
+			obj["id"] = item.GetName()
+			obj["type"] = "management.cattle.io.roletemplate"
+			data = append(data, obj)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "collection", "data": data, "count": len(data), "revision": "1"})
 	})
 }
 

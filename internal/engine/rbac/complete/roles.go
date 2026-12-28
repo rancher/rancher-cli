@@ -60,7 +60,8 @@ func ScopeOfTail(tail []string) (Scope, bool) {
 // RoleSource claims the --role value site alone (no cluster, a management
 // credential, one listing) and answers every role name of the scope typed
 // on the line, locked and hidden role templates included, each described by
-// its display name; every other site is declined.
+// its display name; every other site is declined. Role templates are listed
+// through the Steve API only, global roles through the Kubernetes API.
 func RoleSource() completion.Source {
 	return completion.Source{Claim: claimRole, Complete: completeAllRoles}
 }
@@ -77,18 +78,22 @@ func claimRole(req completion.Request) (completion.Requirements, bool) {
 }
 
 // completeRole lists the scope's role collection and keeps the names whose
-// context is the scope's. The filter is client-side: the RoleTemplate CRD
-// declares no selectable field for context, so a field selector cannot express
-// it. Unless offerAll is set, a role template whose locked or hidden field is
-// the JSON boolean true is left out at project and cluster scope
-// (kinds.RoleTemplateOffered, which grant's NOT_FOUND candidates call too), and
-// at global scope a global role is left out when Rancher refuses a binding to
-// it: it inherits a locked role template or one that does not exist. Global
-// scope then lists the role templates too, a second request made only when some
-// global role names an inherited role template; when that listing fails, only
-// the global roles that name none are kept; when the context ends during that
-// listing, nothing is answered. No scope, or a conflicting one, answers nothing
-// without a request.
+// context is the scope's. The role templates are listed at the Steve
+// collection path, with the objects under data, because Rancher's proxy to the
+// local cluster refuses the Kubernetes collection to a caller who cannot get
+// the local cluster; the global roles are listed through the Kubernetes API.
+// The filter is client-side: the RoleTemplate CRD declares no selectable field
+// for context, so a field selector cannot express it. Unless offerAll is set,
+// a role template whose locked or hidden field is the JSON boolean true is
+// left out at project and cluster scope (kinds.RoleTemplateOffered, which
+// grant's NOT_FOUND candidates call too), and at global scope a global role is
+// left out when Rancher refuses a binding to it: it inherits a locked role
+// template or one that does not exist. Global scope then lists the role
+// templates too, a second request made only when some global role names an
+// inherited role template; when that listing fails, only the global roles that
+// name none are kept; when the context ends during that listing, nothing is
+// answered. The Steve list has only the role templates that the caller may
+// get. No scope, or a conflicting one, answers nothing without a request.
 func completeRole(ctx context.Context, conn *completion.Connection, req completion.Request, offerAll bool) completion.Result {
 	scope, ok := ScopeOfTail(req.Tail)
 	if !ok {
@@ -99,15 +104,24 @@ func completeRole(ctx context.Context, conn *completion.Connection, req completi
 	if !ok {
 		return completion.Result{}
 	}
-	p, err := completion.ManagementPath(k.GVR.Group, k.GVR.Version, k.GVR.Resource)
-	if err != nil {
-		return completion.Result{}
+	var roles []map[string]any
+	if scope == ScopeGlobal {
+		p, err := completion.ManagementPath(k.GVR.Group, k.GVR.Version, k.GVR.Resource)
+		if err != nil {
+			return completion.Result{}
+		}
+		var list completion.ItemList
+		if err := conn.GetJSON(ctx, p, "", &list); err != nil {
+			return completion.Result{}
+		}
+		roles = list.Items
+	} else {
+		var err error
+		roles, err = listRoleTemplates(ctx, conn)
+		if err != nil {
+			return completion.Result{}
+		}
 	}
-	var list completion.ItemList
-	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
-		return completion.Result{}
-	}
-	roles := list.Items
 	if scope == ScopeGlobal && !offerAll {
 		var err error
 		roles, err = kinds.BindableGlobalRoles(roles, func() ([]map[string]any, error) {
@@ -142,22 +156,26 @@ func completeRole(ctx context.Context, conn *completion.Connection, req completi
 	return completion.Result{Names: completion.Dedupe(names), Descriptions: descriptions}
 }
 
-// listRoleTemplates lists every RoleTemplate, whatever its context: Rancher
-// reads the role templates a global role inherits by name alone.
+// listRoleTemplates lists every RoleTemplate through the Steve API, whatever
+// its context: Rancher reads the role templates a global role inherits by name
+// alone. The Steve collection has the objects under data, and the first page
+// is read.
 func listRoleTemplates(ctx context.Context, conn *completion.Connection) ([]map[string]any, error) {
 	k, ok := kinds.Lookup("roletemplate")
 	if !ok {
 		return nil, errors.New("roletemplate kind is not registered")
 	}
-	p, err := completion.ManagementPath(k.GVR.Group, k.GVR.Version, k.GVR.Resource)
+	p, err := completion.SteveCollectionPath(k.SteveType())
 	if err != nil {
 		return nil, err
 	}
-	var list completion.ItemList
-	if err := conn.GetJSON(ctx, p, "", &list); err != nil {
+	var page struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := conn.GetJSON(ctx, p, "", &page); err != nil {
 		return nil, err
 	}
-	return list.Items, nil
+	return page.Data, nil
 }
 
 // flagPresent reports whether --name or --name=... is on the tail.

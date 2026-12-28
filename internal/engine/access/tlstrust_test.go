@@ -84,7 +84,7 @@ func TestExplainChainIssueCarriesTLSTrust(t *testing.T) {
 	t.Parallel()
 	trust := certificateFailure(t)
 	down := &fakeClient{GetErr: trust}
-	w := newChainWalker(t.Context(), down, &fakeClient{}, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion())
+	w := newChainWalker(t.Context(), down, &fakeClient{}, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion(), nil)
 	w.explainAllowed(`RBAC: allowed by RoleBinding "rb-1/team-a" of ClusterRole "role" to User "u-1"`)
 
 	require.NotEmpty(t, w.issues)

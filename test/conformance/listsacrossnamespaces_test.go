@@ -42,7 +42,6 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/observe/bundle.go:collectCluster":                   reasonAcrossTheCluster,
 	"internal/engine/provisioning/cloudcredwrite.go:listClusters":        reasonAcrossTheCluster,
 	"internal/engine/provisioning/upgradeinfo.go:readNodes":              reasonAcrossTheCluster,
-	"internal/engine/rbac/grant.go:listRoleTemplateObjects":              reasonAcrossTheCluster,
 	"internal/engine/rbac/grant.go:rolePoolAtScope":                      reasonAcrossTheCluster,
 	"internal/engine/rbac/heldbindings.go:HeldClusterBindings":           reasonAcrossTheCluster,
 	"internal/engine/rbac/heldbindings.go:HeldGlobalBindings":            reasonAcrossTheCluster,
@@ -53,11 +52,11 @@ var listsAcrossAllNamespaces = map[string]string{
 	"internal/engine/rbac/resolve.go:ResolveSubject":                     reasonAcrossTheCluster,
 	"internal/engine/resources/steveread.go:ListFeatures":                reasonAcrossTheCluster,
 	"internal/engine/resources/steveread.go:ListNodeDrivers":             reasonAcrossTheCluster,
+	"internal/engine/resources/steveread.go:ListRoleTemplates":           reasonAcrossTheCluster,
 	"internal/engine/resources/steveread.go:NamespacesAfterForbidden":    "lists the namespaces of the cluster for usage --by project and access list --all-namespaces; after a 403 it reads the namespaces the Steve API lists for the caller",
 	"internal/engine/steve/projects.go:ProjectNamespaceObjects":          "lists the namespaces through the Kubernetes API, narrowed by the project label, and reads the Steve API after the Kubernetes API refuses",
 	"internal/engine/user/create.go:refuseUsernameInUse":                 reasonAcrossTheCluster,
 	"internal/engine/user/globalroles.go:checkGlobalRole":                reasonAcrossTheCluster,
-	"internal/engine/user/globalroles.go:listRoleTemplateObjects":        reasonAcrossTheCluster,
 	"internal/engine/user/globalroles.go:resolveRoles":                   reasonAcrossTheCluster,
 }
 

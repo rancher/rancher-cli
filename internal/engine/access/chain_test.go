@@ -72,7 +72,7 @@ func TestChainClassicRoleBindingToPRTB(t *testing.T) {
 			map[string]any{"roleTemplateNames": []any{"edit"}}),
 		"edit": chainObj("management.cattle.io/v3", "RoleTemplate", "", "edit", nil, nil, map[string]any{"external": true}),
 	}}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion())
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion(), nil)
 	root, state := w.explainAllowed(`RBAC: allowed by RoleBinding "rb-1/team-a" of ClusterRole "project-member-promoted" to User "u-1"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainComplete, state)
@@ -135,7 +135,7 @@ func TestChainAggregationSharedKeyNarrowsByProject(t *testing.T) {
 			"cluster-owner": chainObj("management.cattle.io/v3", "RoleTemplate", "", "cluster-owner", nil, nil, nil),
 		},
 	}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion())
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion(), nil)
 	root, state := w.explainAllowed(`RBAC: allowed by ClusterRoleBinding "crb-1" of ClusterRole "p-abc-namespaces-edit" to User "u-1"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainComplete, state, "%v", w.issues)
@@ -177,7 +177,7 @@ func TestChainAggregationRuleEdge(t *testing.T) {
 		Lists:   map[string]*unstructured.UnstructuredList{"clusterroletemplatebindings|c-1|": {Items: []unstructured.Unstructured{crtb}}},
 		Objects: map[string]*unstructured.Unstructured{"cluster-member": chainObj("management.cattle.io/v3", "RoleTemplate", "", "cluster-member", nil, nil, nil)},
 	}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, Question{Verb: "get", Resource: "pods"})
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, Question{Verb: "get", Resource: "pods"}, nil)
 	root, state := w.explainAllowed(`RBAC: allowed by ClusterRoleBinding "crb-1" of ClusterRole "cluster-member-aggregator" to User "u-1"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainComplete, state, "%v", w.issues)
@@ -213,7 +213,7 @@ func TestChainGlobalRoleByAnnotationsAndLabel(t *testing.T) {
 		"cluster-admin":           chainObj("rbac.authorization.k8s.io/v1", "ClusterRole", "", "cluster-admin", nil, nil, map[string]any{"rules": []any{map[string]any{"apiGroups": []any{"*"}, "resources": []any{"*"}, "verbs": []any{"*"}}}}),
 		"cattle-globalrole-admin": chainObj("rbac.authorization.k8s.io/v1", "ClusterRole", "", "cattle-globalrole-admin", map[string]string{grOwnerLabel: "admin"}, nil, map[string]any{"rules": podsRule("*")}),
 	}}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "user-a", ID: "user-a"}, explainQuestion())
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "user-a", ID: "user-a"}, explainQuestion(), nil)
 	root, state := w.explainAllowed(`RBAC: allowed by ClusterRoleBinding "globaladmin-user-a" of ClusterRole "cluster-admin" to User "user-a"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainComplete, state, "%v", w.issues)
@@ -225,7 +225,7 @@ func TestChainGlobalRoleByAnnotationsAndLabel(t *testing.T) {
 	assert.Equal(t, "inheritedClusterRoles: RoleTemplate cluster-owner", grb.Children[0].Note)
 	assert.Equal(t, 5, w.requests, "binding, role, GRB, GlobalRole, RoleTemplate")
 
-	w2 := newChainWalker(t.Context(), down, mgmt, engine.LocalCluster, chainSubject{Kind: KindUser, Name: "user-a", ID: "user-a"}, explainQuestion())
+	w2 := newChainWalker(t.Context(), down, mgmt, engine.LocalCluster, chainSubject{Kind: KindUser, Name: "user-a", ID: "user-a"}, explainQuestion(), nil)
 	root2, state2 := w2.explainAllowed(`RBAC: allowed by ClusterRoleBinding "cattle-globalrolebinding-grb-other" of ClusterRole "cattle-globalrole-admin" to User "user-a"`)
 	require.NotNil(t, root2)
 	assert.Equal(t, chainPartial, state2)
@@ -265,7 +265,7 @@ func TestChainNonAdminFallsBackToHeldBindings(t *testing.T) {
 			"project-owner":  chainObj("management.cattle.io/v3", "RoleTemplate", "", "project-owner", nil, nil, nil),
 		},
 	}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion())
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion(), nil)
 	root, state := w.explainAllowed(`RBAC: allowed by RoleBinding "rb-1/team-a" of ClusterRole "edit" to User "u-1"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainPartial, state)
@@ -307,7 +307,7 @@ func TestChainNoSourceIsFactOnly(t *testing.T) {
 	mgmt := &fakeClient{Objects: map[string]*unstructured.Unstructured{
 		"cluster-member": chainObj("management.cattle.io/v3", "RoleTemplate", "", "cluster-member", nil, nil, nil),
 	}}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, Question{Verb: "get", Resource: "pods"})
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, Question{Verb: "get", Resource: "pods"}, nil)
 	root, state := w.explainAllowed(`RBAC: allowed by ClusterRoleBinding "grb-u-1-view" of ClusterRole "cluster-member" to User "u-1"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainPartial, state)
@@ -335,7 +335,7 @@ func TestChainAggregationKeyWithoutCandidateIsUnverified(t *testing.T) {
 		"projectroletemplatebindings||":    {},
 		"clusterroletemplatebindings|c-1|": {},
 	}}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion())
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion(), nil)
 	root, state := w.explainAllowed(`RBAC: allowed by ClusterRoleBinding "crb-1" of ClusterRole "p-abc-namespaces-edit" to User "u-1"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainPartial, state)
@@ -364,7 +364,7 @@ func TestChainMalformedClassicLabelIsUnverified(t *testing.T) {
 		"projectroletemplatebindings||":    {},
 		"clusterroletemplatebindings|c-1|": {},
 	}}
-	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion())
+	w := newChainWalker(t.Context(), down, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion(), nil)
 	root, state := w.explainAllowed(`RBAC: allowed by RoleBinding "rb-1/default" of ClusterRole "edit" to User "u-1"`)
 	require.NotNil(t, root)
 	assert.Equal(t, chainPartial, state)
@@ -390,7 +390,7 @@ func TestChainBoundsCycleDiamondDepthNodes(t *testing.T) {
 	}
 	walkFrom := func(t *testing.T, mgmt *fakeClient, start string) (chainNode, *chainWalker) {
 		t.Helper()
-		w := newChainWalker(context.Background(), &fakeClient{}, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1"}, explainQuestion())
+		w := newChainWalker(context.Background(), &fakeClient{}, mgmt, "c-1", chainSubject{Kind: KindUser, Name: "u-1"}, explainQuestion(), nil)
 		return w.roleTemplateNode(start, 1), w
 	}
 	t.Run("self cycle", func(t *testing.T) {
@@ -466,7 +466,7 @@ func TestChainDeniedListsBindingsNamingSubjectOrGroups(t *testing.T) {
 			"view":            chainObj("rbac.authorization.k8s.io/v1", "ClusterRole", "", "view", nil, nil, map[string]any{"rules": podsRule("get", "list")}),
 		},
 	}
-	w := newChainWalker(t.Context(), down, &fakeClient{}, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1", Groups: []string{"okta_group://eng"}}, explainQuestion())
+	w := newChainWalker(t.Context(), down, &fakeClient{}, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1", Groups: []string{"okta_group://eng"}}, explainQuestion(), nil)
 	root, state := w.explainDenied("team-a")
 	assert.Equal(t, chainComplete, state, "plain bindings in the denied listing are facts, not issues: %v", w.issues)
 	assert.Equal(t, nodeBindings, root.Kind)
@@ -478,7 +478,7 @@ func TestChainDeniedListsBindingsNamingSubjectOrGroups(t *testing.T) {
 	assert.Equal(t, "no rule in this role covers the request as read; the server chose the binding", root.Children[1].Children[0].Note)
 
 	refused := &fakeClient{ListErr: clierr.New(clierr.CodeRBAC, "forbidden")}
-	w2 := newChainWalker(t.Context(), refused, &fakeClient{}, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion())
+	w2 := newChainWalker(t.Context(), refused, &fakeClient{}, "c-1", chainSubject{Kind: KindUser, Name: "u-1", ID: "u-1"}, explainQuestion(), nil)
 	root2, state2 := w2.explainDenied("team-a")
 	assert.Equal(t, chainPartial, state2)
 	require.Len(t, root2.Children, 1)

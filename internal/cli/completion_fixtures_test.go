@@ -16,7 +16,7 @@ const (
 	mgmtClustersPath  = "/k8s/clusters/local/apis/management.cattle.io/v3/clusters"
 	steveProjectsPath = "/v1/management.cattle.io.projects/c-aaa11"
 	mgmtUsersPath     = "/k8s/clusters/local/apis/management.cattle.io/v3/users"
-	roleTemplatesPath = "/k8s/clusters/local/apis/management.cattle.io/v3/roletemplates"
+	roleTemplatesPath = "/v1/management.cattle.io.roletemplates"
 	globalRolesPath   = "/k8s/clusters/local/apis/management.cattle.io/v3/globalroles"
 	steveClustersPath = "/v1/management.cattle.io.clusters"
 	// steveClusterNopePath is the GET by id of a --cluster value no listed

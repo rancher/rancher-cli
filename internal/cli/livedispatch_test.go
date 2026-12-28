@@ -471,7 +471,7 @@ func TestLiveSourceCandidatesPolicy(t *testing.T) {
 func TestRoleSiteThroughTheGrantProbe(t *testing.T) {
 	s := newGrantRevokeServer(t)
 	liveFixture(t, s.srv)
-	probe, ok := rbac.NewGrant(nil).(completion.Completer)
+	probe, ok := rbac.NewGrant(nil, nil).(completion.Completer)
 	require.True(t, ok, "grant must own live completion")
 	d := runtime.Descriptor{Name: "grant"}
 

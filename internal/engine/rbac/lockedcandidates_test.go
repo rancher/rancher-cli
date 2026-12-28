@@ -142,7 +142,7 @@ func TestGrantRoleErrorCandidatesLeaveOutLockedAndHiddenRoles(t *testing.T) {
 			if tt.global {
 				in.bools = map[string]bool{"global": true}
 			}
-			_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), in)
+			_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), in)
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok, "want a *clierr.Error, got %v", err)
 			assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -215,7 +215,7 @@ func TestGrantRoleErrorCandidatesListTheRoleTemplatesOnlyWhenNeeded(t *testing.T
 			if tt.global {
 				in.bools = map[string]bool{"global": true}
 			}
-			_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), in)
+			_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), in)
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok, "want a *clierr.Error, got %v", err)
 			assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -273,7 +273,7 @@ func TestGrantRoleErrorCandidatesTotalCountsWhatRemains(t *testing.T) {
 					"globalroles":   {Items: globals},
 				},
 			}
-			_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}), tt.in)
+			_, _, err := planGrant(t, NewGrant(fakeFactory{c: client}, nil), tt.in)
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok, "want a *clierr.Error, got %v", err)
 			assert.Equal(t, tt.want, candidateIDs(ce))
@@ -314,7 +314,7 @@ func TestGrantRoleErrorEndsWithTheContextErrorDuringTheSecondList(t *testing.T) 
 		cancel: cancel,
 	}
 	in := stubInput{bools: map[string]bool{"global": true}, strings: map[string]string{"role": "zzz-none"}, args: []string{"u-abc"}}
-	mc, ok := NewGrant(fakeFactory{c: client}).(runtime.MutatingCommand)
+	mc, ok := NewGrant(fakeFactory{c: client}, nil).(runtime.MutatingCommand)
 	require.True(t, ok)
 	_, _, err := mc.Plan(ctx, in)
 	require.ErrorIs(t, err, context.Canceled)

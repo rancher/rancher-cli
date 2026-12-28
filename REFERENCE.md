@@ -1164,6 +1164,30 @@ features the same way. The check before a command that requires a Rancher Prime
 feature does too. `patch feature`, `rancher kubeconfig` and the extension
 commands read features through the Kubernetes API only.
 
+`get roletemplate`, `get roletemplates`, `grant`, `create user --global-role`
+and `access explain` read Rancher role templates the same way. Rancher's RBAC
+lets the User global role get and list role templates. Rancher's proxy to the
+local cluster refuses them to a caller who cannot get the local cluster. `grant`
+reads a role template to check its context and its hidden field. `grant` lists
+role templates for the candidates of a NOT_FOUND error. `grant` at global scope
+and `create user --global-role` list them too. Their candidates leave out the
+global roles that inherit a locked role template or one that does not exist.
+`access explain` reads each role template of the chain.
+
+When the Steve API responds with 403 or 404 too, the command acts on the error
+of the Kubernetes API. Without `--wait`, a missing id of `get roletemplate <id>`
+then ends with the RBAC error of the Kubernetes API. With `--wait`, a Steve 404
+is NOT_FOUND and ends the wait. A Steve 404 is never NOT_FOUND for `grant`,
+because Steve can respond with 404 for a role template that the caller may not
+get. `grant` then skips its check of the role, and the server's dry-run decides.
+The Steve API lists only the role templates that the caller may get. The
+candidates of `grant` and `create user --global-role` leave out a global role
+that inherits a role template that is not in that list.
+
+`patch roletemplate` reads through the Kubernetes API only. Completion of
+`get roletemplate`, `patch roletemplate`, `grant --role`, `revoke --role` and
+`create user --global-role` lists role templates through the Steve API only.
+
 For a driver other than s3 and alibaba, `create cloud-credential` and `patch
 cloud-credential` list the node drivers through the local cluster's Kubernetes
 API. When that responds with 403, they list them through the Steve API as the

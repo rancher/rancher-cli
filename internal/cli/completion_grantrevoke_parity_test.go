@@ -19,7 +19,7 @@ func newGrantRevokeServer(t *testing.T) *pathCountingServer {
 		mgmtUsersPath:     usersBody,
 		mgmtClustersPath:  clustersBody,
 		steveProjectsPath: projectsBody,
-		roleTemplatesPath: items(
+		roleTemplatesPath: steveItems(
 			`{"metadata":{"name":"project-owner"},"context":"project","displayName":"Project Owner","description":"full control of a project"}`,
 			`{"metadata":{"name":"project-member"},"context":"project","displayName":"Project Member"}`,
 			`{"metadata":{"name":"project-member"},"context":"project","displayName":"Project Member"}`,

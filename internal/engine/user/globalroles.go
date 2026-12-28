@@ -9,6 +9,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -43,7 +44,7 @@ type roleSet struct {
 // resolveRoles returns the global roles to bind: the ones typed with
 // --global-role, each read once so an unknown id fails before anything is
 // previewed, or else every GlobalRole the server marks newUserDefault.
-func resolveRoles(ctx context.Context, client engine.ClusterClient, in runtime.Input) (roleSet, error) {
+func resolveRoles(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory, in runtime.Input) (roleSet, error) {
 	k := mustKind("globalrole")
 	if typed := in.Strings("global-role"); len(typed) > 0 {
 		ids := slices.Clone(typed)
@@ -56,7 +57,7 @@ func resolveRoles(ctx context.Context, client engine.ClusterClient, in runtime.I
 		ids = slices.Compact(ids)
 		rs := roleSet{ids: ids, noTokenRole: true}
 		for _, id := range ids {
-			obj, err := checkGlobalRole(ctx, client, k, id)
+			obj, err := checkGlobalRole(ctx, client, roots, k, id)
 			if err != nil {
 				return roleSet{}, err
 			}
@@ -91,13 +92,15 @@ func resolveRoles(ctx context.Context, client engine.ClusterClient, in runtime.I
 // Rancher accepts in a new binding, those that inherit no locked role
 // template and no role template that does not exist; the role templates are
 // listed for that only when some global role names an inherited one, and
-// when that list fails the candidates are the global roles that name none. A
-// role that exists is returned as it is, whatever it inherits: the server
-// refuses it at the preview. A role that cannot be read for another reason
-// returns a nil object and no error: the server enforces the binding, and an
-// unreadable role must not block an operator who may create it.
-// Cancellation always propagates, also during the role template list.
-func checkGlobalRole(ctx context.Context, client engine.ClusterClient, k kinds.Kind, id string) (*unstructured.Unstructured, error) {
+// when that list fails the candidates are the global roles that name none.
+// The role templates are listed with resources.ListRoleTemplates, which reads
+// the Steve API after a 403. A role that exists is returned as it is, whatever
+// it inherits: the server refuses it at the preview. A role that cannot be
+// read for another reason returns a nil object and no error: the server
+// enforces the binding, and an unreadable role must not block an operator who
+// may create it. Cancellation always propagates, also during the role template
+// list.
+func checkGlobalRole(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory, k kinds.Kind, id string) (*unstructured.Unstructured, error) {
 	obj, err := client.Get(ctx, k.GVR, "", id)
 	if err == nil {
 		return obj, nil
@@ -122,7 +125,7 @@ func checkGlobalRole(ctx context.Context, client engine.ClusterClient, k kinds.K
 		roles[i] = list.Items[i].Object
 	}
 	bindable, berr := kinds.BindableGlobalRoles(roles, func() ([]map[string]any, error) {
-		return listRoleTemplateObjects(ctx, client)
+		return listRoleTemplateObjects(ctx, client, roots)
 	})
 	if berr != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -145,8 +148,8 @@ func checkGlobalRole(ctx context.Context, client engine.ClusterClient, k kinds.K
 
 // listRoleTemplateObjects lists every roletemplate, whatever its context:
 // Rancher reads the roletemplates a globalrole inherits by name alone.
-func listRoleTemplateObjects(ctx context.Context, client engine.ClusterClient) ([]map[string]any, error) {
-	list, err := client.List(ctx, mustKind("roletemplate").GVR, "", "")
+func listRoleTemplateObjects(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory) ([]map[string]any, error) {
+	list, err := resources.ListRoleTemplates(ctx, client, roots)
 	if err != nil {
 		return nil, err
 	}

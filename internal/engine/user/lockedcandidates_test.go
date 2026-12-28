@@ -268,7 +268,7 @@ func TestCreateUserGlobalRoleErrorEndsWithTheContextErrorDuringTheSecondList(t *
 		fakeUserClient: &fakeUserClient{roles: lockedCandidateGlobalRoles(), roleTemplates: lockedCandidateTemplates()},
 		cancel:         cancel,
 	}
-	cmd, ok := NewCreate(stubUserFactory{c: client}, fakeSrc{body: []byte(testPassword)}).(runtime.MutatingCommand)
+	cmd, ok := NewCreate(stubUserFactory{c: client}, nil, fakeSrc{body: []byte(testPassword)}).(runtime.MutatingCommand)
 	require.True(t, ok)
 	_, _, err := cmd.Plan(ctx, typedInput("zzz-none"))
 	require.ErrorIs(t, err, context.Canceled)

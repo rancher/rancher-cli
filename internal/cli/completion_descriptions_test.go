@@ -24,7 +24,7 @@ func hostileDisplayServer(t *testing.T) *pathCountingServer {
 			{"id":"c-aaa11/p-1","metadata":{"name":"p-1"},"spec":{"clusterName":"c-aaa11","displayName":"a\nb"}},
 			{"id":"c-aaa11/p-2","metadata":{"name":"p-2"},"spec":{"clusterName":"c-aaa11","displayName":"x\u001b[31m"}}
 		]}`,
-		roleTemplatesPath: items(
+		roleTemplatesPath: steveItems(
 			`{"metadata":{"name":"role-1"},"context":"project","displayName":"a\nb"}`,
 			`{"metadata":{"name":"role-2"},"context":"project","displayName":"x\u001b[31m"}`),
 		globalRolesPath: items(

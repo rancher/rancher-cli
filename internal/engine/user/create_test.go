@@ -255,7 +255,7 @@ func planInput(username string) userInput {
 
 func plan(t *testing.T, client engine.ClusterClient, src engine.FileSource, in runtime.Input) (safety.Effect, runtime.ExecuteFunc, error) {
 	t.Helper()
-	cmd := NewCreate(stubUserFactory{c: client}, src).(runtime.MutatingCommand)
+	cmd := NewCreate(stubUserFactory{c: client}, nil, src).(runtime.MutatingCommand)
 	return cmd.Plan(t.Context(), in)
 }
 
