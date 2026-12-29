@@ -2,6 +2,7 @@ package kubeconfig
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
-	"github.com/rancher/rancher-cli/internal/engine/steve"
+	"github.com/rancher/rancher-cli/internal/engine"
 )
 
 // TestDirectEndpointsOffIsSilent asserts a cluster without the endpoint
@@ -23,7 +24,7 @@ func TestDirectEndpointsOffIsSilent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			d, err := DirectEndpoints(t.Context(), &fakeClient{}, newClusterGetter(obj).Get, "c-1")
+			d, err := DirectEndpoints(t.Context(), &fakeClient{}, newFakeRoots(obj), "c-1")
 			require.NoError(t, err)
 			assert.Empty(t, d.Endpoints)
 			assert.Empty(t, d.Omitted)
@@ -39,7 +40,7 @@ func TestDirectEndpointsFQDN(t *testing.T) {
 	t.Run("with ca", func(t *testing.T) {
 		t.Parallel()
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
-		get := newClusterGetter(mgmtCluster("c-1", true, "ace.example.test", string(pem), "")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "ace.example.test", string(pem), ""))
 		d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 		require.NoError(t, err)
 		require.Len(t, d.Endpoints, 1)
@@ -49,7 +50,7 @@ func TestDirectEndpointsFQDN(t *testing.T) {
 	t.Run("without ca", func(t *testing.T) {
 		t.Parallel()
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
-		get := newClusterGetter(mgmtCluster("c-1", true, "ace.example.test", "", "")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "ace.example.test", "", ""))
 		d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 		require.NoError(t, err)
 		require.Len(t, d.Endpoints, 1)
@@ -58,7 +59,7 @@ func TestDirectEndpointsFQDN(t *testing.T) {
 	t.Run("bad ca", func(t *testing.T) {
 		t.Parallel()
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
-		get := newClusterGetter(mgmtCluster("c-1", true, "ace.example.test", "not a pem", "")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "ace.example.test", "not a pem", ""))
 		d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 		require.NoError(t, err)
 		assert.Empty(t, d.Endpoints)
@@ -68,7 +69,7 @@ func TestDirectEndpointsFQDN(t *testing.T) {
 	t.Run("fqdn with a path", func(t *testing.T) {
 		t.Parallel()
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
-		get := newClusterGetter(mgmtCluster("c-1", true, "ace.example.test/k8s/clusters/local", "", "")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "ace.example.test/k8s/clusters/local", "", ""))
 		d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 		require.NoError(t, err)
 		assert.Empty(t, d.Endpoints)
@@ -95,7 +96,7 @@ func TestDirectEndpointsNodes(t *testing.T) {
 		Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)},
 		Lists:   map[string]*unstructured.UnstructuredList{"nodes|c-1": nodes},
 	}
-	get := newClusterGetter(mgmtCluster("c-1", true, "", "", b64(pem))).Get
+	get := newFakeRoots(mgmtCluster("c-1", true, "", "", b64(pem)))
 	d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 	require.NoError(t, err)
 	assert.Empty(t, d.Omitted)
@@ -115,7 +116,7 @@ func TestDirectEndpointsNodeDefects(t *testing.T) {
 	base := func() *fakeClient {
 		return &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
 	}
-	get := newClusterGetter(mgmtCluster("c-1", true, "", "", b64(pem))).Get
+	get := newFakeRoots(mgmtCluster("c-1", true, "", "", b64(pem)))
 	t.Run("skipped nodes", func(t *testing.T) {
 		t.Parallel()
 		c := base()
@@ -147,7 +148,7 @@ func TestDirectEndpointsNodeDefects(t *testing.T) {
 	t.Run("bad status ca", func(t *testing.T) {
 		t.Parallel()
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
-		get := newClusterGetter(mgmtCluster("c-1", true, "", "", "%%%not-base64")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "", "", "%%%not-base64"))
 		d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 		require.NoError(t, err)
 		assert.Empty(t, d.Endpoints)
@@ -198,7 +199,7 @@ func TestDirectEndpointsMalformedNodeFields(t *testing.T) {
 		Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)},
 		Lists:   map[string]*unstructured.UnstructuredList{"nodes|c-1": {Items: []unstructured.Unstructured{good, scalarAddress, badAddressField, badAnnotations, badCondition, badStatus, lateAddress, lateCondition, badMetaAnnotations}}},
 	}
-	get := newClusterGetter(mgmtCluster("c-1", true, "", "", b64(pem))).Get
+	get := newFakeRoots(mgmtCluster("c-1", true, "", "", b64(pem)))
 	d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 	require.NoError(t, err)
 	require.Len(t, d.Endpoints, 1)
@@ -228,7 +229,7 @@ func TestDirectEndpointsOrderFollowsNodeName(t *testing.T) {
 			mgmtNode("m-a", "c-1-cp1", true, true, true, "", [2]string{"InternalIP", "10.0.0.1"}),
 		}}},
 	}
-	get := newClusterGetter(mgmtCluster("c-1", true, "", "", b64(pem))).Get
+	get := newFakeRoots(mgmtCluster("c-1", true, "", "", b64(pem)))
 	d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 	require.NoError(t, err)
 	require.Len(t, d.Endpoints, 2)
@@ -246,7 +247,7 @@ func TestDirectEndpointsFeatureAndClusterReads(t *testing.T) {
 	t.Run("feature off", func(t *testing.T) {
 		t.Parallel()
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(false)}}
-		get := newClusterGetter(mgmtCluster("c-1", true, "ace.example.test", string(pem), "")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "ace.example.test", string(pem), ""))
 		d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 		require.NoError(t, err)
 		assert.Empty(t, d.Endpoints)
@@ -256,7 +257,7 @@ func TestDirectEndpointsFeatureAndClusterReads(t *testing.T) {
 	t.Run("feature unreadable", func(t *testing.T) {
 		t.Parallel()
 		c := &fakeClient{GetErrFor: map[string]error{mcmFeature: clierr.New(clierr.CodeRBAC, "features is forbidden")}}
-		get := newClusterGetter(mgmtCluster("c-1", true, "ace.example.test", string(pem), "")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "ace.example.test", string(pem), ""))
 		d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 		require.NoError(t, err)
 		require.Len(t, d.Omitted, 1)
@@ -264,16 +265,16 @@ func TestDirectEndpointsFeatureAndClusterReads(t *testing.T) {
 	})
 	t.Run("cluster get refused", func(t *testing.T) {
 		t.Parallel()
-		get := newClusterGetter()
-		get.errs = map[string]error{"c-1": clierr.New(clierr.CodeRBAC, "clusters is forbidden")}
-		d, err := DirectEndpoints(t.Context(), &fakeClient{}, get.Get, "c-1")
+		get := newFakeRoots()
+		get.errs = map[string]error{clusterPath: clierr.New(clierr.CodeRBAC, "clusters is forbidden")}
+		d, err := DirectEndpoints(t.Context(), &fakeClient{}, get, "c-1")
 		require.NoError(t, err)
 		require.Len(t, d.Omitted, 1)
 		assert.Contains(t, d.Omitted[0], "not readable")
 	})
 	t.Run("cluster not found", func(t *testing.T) {
 		t.Parallel()
-		_, err := DirectEndpoints(t.Context(), &fakeClient{}, newClusterGetter().Get, "c-1")
+		_, err := DirectEndpoints(t.Context(), &fakeClient{}, newFakeRoots(), "c-1")
 		require.Error(t, err)
 		assert.True(t, clierr.IsNotFound(err))
 	})
@@ -281,29 +282,30 @@ func TestDirectEndpointsFeatureAndClusterReads(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		get := newClusterGetter(mgmtCluster("c-1", true, "ace.example.test", "", ""))
-		get.before = func(ctx context.Context) error { return ctx.Err() }
+		get := newFakeRoots(mgmtCluster("c-1", true, "ace.example.test", "", ""))
+		get.before = func(ctx context.Context, _ string) error { return ctx.Err() }
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
-		_, err := DirectEndpoints(ctx, c, get.Get, "c-1")
+		_, err := DirectEndpoints(ctx, c, get, "c-1")
 		require.ErrorIs(t, err, context.Canceled)
 	})
 	t.Run("wrong field type", func(t *testing.T) {
 		t.Parallel()
 		obj := mgmtCluster("c-1", true, "", "", "")
 		obj.Object["spec"].(map[string]any)["localClusterAuthEndpoint"].(map[string]any)["enabled"] = "yes"
-		d, err := DirectEndpoints(t.Context(), &fakeClient{}, newClusterGetter(obj).Get, "c-1")
+		d, err := DirectEndpoints(t.Context(), &fakeClient{}, newFakeRoots(obj), "c-1")
 		require.NoError(t, err)
 		require.Len(t, d.Omitted, 1)
 		assert.Contains(t, d.Omitted[0], "enabled is not a bool")
 	})
 }
 
-// TestDirectEndpointsReadsTheClusterOnlyThroughTheGetter asserts the
-// management cluster is read once, as the steve request for that cluster,
-// through the getter, and never through the management client: the client
-// holds a decoy cluster that would change the answer, and records no Get of
-// the clusters resource on either the fqdn or the node path.
-func TestDirectEndpointsReadsTheClusterOnlyThroughTheGetter(t *testing.T) {
+// TestDirectEndpointsReadsTheClusterOnlyThroughSteve asserts the
+// management cluster is read once, as the Steve request for that cluster,
+// and never through the management client: the client holds a decoy cluster
+// that would change the result, and records no Get of the clusters resource
+// on either the fqdn or the node path. Its reads of the Feature and the
+// nodes respond with 200. The only Steve request is the cluster's.
+func TestDirectEndpointsReadsTheClusterOnlyThroughSteve(t *testing.T) {
 	t.Parallel()
 	pem := testPEM(t)
 	decoy := mgmtCluster("c-1", false, "", "", "")
@@ -322,12 +324,12 @@ func TestDirectEndpointsReadsTheClusterOnlyThroughTheGetter(t *testing.T) {
 					mgmtNode("m-a", "c-1-cp1", true, true, true, "", [2]string{"InternalIP", "10.0.0.1"}),
 				}}},
 			}
-			get := newClusterGetter(tc.cluster)
-			d, err := DirectEndpoints(t.Context(), c, get.Get, "c-1")
+			get := newFakeRoots(tc.cluster)
+			d, err := DirectEndpoints(t.Context(), c, get, "c-1")
 			require.NoError(t, err)
 			assert.Empty(t, d.Omitted)
 			assert.Equal(t, []Endpoint{tc.want}, d.Endpoints)
-			assert.Equal(t, []steve.Request{{Type: steve.ClustersType, Name: "c-1"}}, get.requests)
+			assert.Equal(t, []string{clusterPath}, get.requested())
 			assert.NotContains(t, c.Gets, "clusters")
 			assert.Equal(t, []string{"features"}, c.Gets, "the Feature is still read through the management client")
 		})
@@ -335,19 +337,16 @@ func TestDirectEndpointsReadsTheClusterOnlyThroughTheGetter(t *testing.T) {
 }
 
 // TestDirectEndpointsForbiddenClusterIsOmitted asserts a 403 from the
-// getter lands in Omitted naming the cluster and the refused request, reads
-// nothing through the management client, and returns no error: first with a
-// getter that fails with the status error clierr.ResponseError builds, then
-// through the root client getter with the error the root client builds for
-// a 403 (clierr.FromResponse, RBAC).
+// root client lands in Omitted naming the cluster and the refused request,
+// reads nothing through the management client, and returns no error: first
+// with the status error clierr.ResponseError builds, then with the error the
+// root client builds for a 403 (clierr.FromResponse, RBAC).
 func TestDirectEndpointsForbiddenClusterIsOmitted(t *testing.T) {
 	t.Parallel()
 	forbiddenRoot := clierr.FromResponse("rancher root GET /v1/management.cattle.io.clusters/c-1", http.MethodGet, http.StatusForbidden, nil, &clierr.Request{})
-	for name, get := range map[string]steve.Getter{
-		"status error": func(context.Context, steve.Request) ([]byte, error) {
-			return nil, clierr.ResponseError(http.MethodGet, 403, nil)
-		},
-		"root client": steve.RootGetter(failingRoot{err: forbiddenRoot}),
+	for name, get := range map[string]engine.RootClientFactory{
+		"status error": failingRoots{err: clierr.ResponseError(http.MethodGet, 403, nil)},
+		"root client":  failingRoots{err: forbiddenRoot},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -367,28 +366,37 @@ func TestDirectEndpointsForbiddenClusterIsOmitted(t *testing.T) {
 // TestDirectEndpointsRefusedCredentialIsAnError asserts a 401 at any of the
 // three reads (the management cluster, the Feature, the nodes) is returned
 // as AUTH with the status readable and no omission, while a 403 at the same
-// read stays an omission with no error.
+// read stays an omission with no error. The Feature and the nodes are read
+// through Steve after a Kubernetes 403. A 401 of that Steve read is an
+// error too.
 func TestDirectEndpointsRefusedCredentialIsAnError(t *testing.T) {
 	t.Parallel()
 	refusal := func(status int) error {
 		return clierr.FromResponse("refused", http.MethodGet, status, nil, &clierr.Request{})
 	}
 	// run reads the cluster that has no fqdn, so the nodes are read, with
-	// the refusal placed at one of the three reads.
+	// the refusal placed at one of the reads. The Steve reads follow a
+	// Kubernetes 403 that has no reason.
 	run := func(read string, err error) (Direct, error) {
 		c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(true)}}
-		var get steve.Getter = newClusterGetter(mgmtCluster("c-1", true, "", "", "")).Get
+		get := newFakeRoots(mgmtCluster("c-1", true, "", "", ""))
 		switch read {
 		case "cluster":
-			get = steve.RootGetter(failingRoot{err: err})
+			get.errs = map[string]error{clusterPath: err}
 		case "feature":
 			c.GetErrFor = map[string]error{mcmFeature: err}
 		case "nodes":
 			c.ListErr = err
+		case "feature through Steve":
+			c.GetErrFor = map[string]error{mcmFeature: refusal(http.StatusForbidden)}
+			get.errs = map[string]error{featuresPath: err}
+		case "nodes through Steve":
+			c.ListErr = refusal(http.StatusForbidden)
+			get.errs = map[string]error{nodesPath: err}
 		}
 		return DirectEndpoints(t.Context(), c, get, "c-1")
 	}
-	for _, read := range []string{"cluster", "feature", "nodes"} {
+	for _, read := range []string{"cluster", "feature", "nodes", "feature through Steve", "nodes through Steve"} {
 		t.Run(read+" 401", func(t *testing.T) {
 			t.Parallel()
 			d, err := run(read, refusal(http.StatusUnauthorized))
@@ -416,10 +424,245 @@ func TestDirectEndpointsRefusedCredentialIsAnError(t *testing.T) {
 func TestDirectEndpointsRootNotFoundIsAnError(t *testing.T) {
 	t.Parallel()
 	notFound := clierr.FromResponse("rancher root GET /v1/management.cattle.io.clusters/c-1", http.MethodGet, http.StatusNotFound, nil, &clierr.Request{})
-	d, err := DirectEndpoints(t.Context(), &fakeClient{}, steve.RootGetter(failingRoot{err: notFound}), "c-1")
+	d, err := DirectEndpoints(t.Context(), &fakeClient{}, failingRoots{err: notFound}, "c-1")
 	require.Error(t, err)
 	assert.True(t, clierr.IsNotFound(err))
 	assert.Empty(t, d.Omitted)
+}
+
+// proxyRefusal is the error of the Kubernetes API for a 403 with no reason, as
+// Rancher's proxy to the local cluster responds to a caller who cannot get
+// the local cluster.
+func proxyRefusal(verb, resource, name string) error {
+	return clierr.FromResponse("kubernetes request", http.MethodGet, http.StatusForbidden, nil,
+		&clierr.Request{Verb: verb, Group: "management.cattle.io", Resource: resource, Name: name, Cluster: "local"})
+}
+
+// steveFailure is the error of the root client for a Steve response with
+// status.
+func steveFailure(path string, status int) error {
+	return clierr.FromResponse("rancher root GET "+path, http.MethodGet, status, nil, &clierr.Request{})
+}
+
+// TestDirectEndpointsWithoutLocalClusterAccessReadsSteve asserts, for each
+// response of the Kubernetes API and of the Steve API to the read of the
+// multi-cluster-management Feature and of the cluster's nodes, the entries,
+// the reasons that land in Omitted, the error and the paths that the Steve API
+// receives. The Kubernetes 403 has no reason, as the proxy of the local
+// cluster responds to a caller who cannot get that cluster.
+func TestDirectEndpointsWithoutLocalClusterAccessReadsSteve(t *testing.T) {
+	t.Parallel()
+	pem := testPEM(t)
+	featureRefused := proxyRefusal("get", "features", mcmFeature)
+	nodesRefused := proxyRefusal("list", "nodes", "")
+	cp1 := mgmtNode("m-a", "c-1-cp1", true, true, true, "", [2]string{"InternalIP", "10.0.0.1"})
+	cp2 := mgmtNode("m-b", "c-1-cp2", true, false, true, "", [2]string{"InternalIP", "10.0.0.2"})
+	worker := mgmtNode("m-w", "c-1-w1", false, true, true, "", [2]string{"InternalIP", "10.0.0.9"})
+	featureItems := []map[string]any{steveFeatureItem("other", true), steveFeatureItem(mcmFeature, true)}
+	notReadable := func(err error) string { return "the " + mcmFeature + " feature is not readable: " + err.Error() }
+	nodesNotReadable := func(err error) string { return "management nodes of c-1 not readable: " + err.Error() }
+	transport := errors.New("connection reset by peer")
+	otherNamespace := steveNodeItems("c-1", cp1)
+	otherNamespace[0]["metadata"].(map[string]any)["namespace"] = "c-2"
+	status500 := steveFailure(featuresPath, http.StatusInternalServerError)
+	nodes500 := steveFailure(nodesPath, http.StatusInternalServerError)
+
+	tests := []struct {
+		name string
+		// fqdn selects the cluster: with it the nodes are not read.
+		fqdn bool
+		// featureErr and nodesErr fail the Kubernetes reads; the objects
+		// serve them otherwise.
+		featureErr error
+		featureOff bool
+		nodesErr   error
+		nodes      []unstructured.Unstructured
+		steve      func(r *fakeRoots)
+		wantNames  []string
+		wantOmit   []string
+		wantStatus int
+		wantPaths  []string
+		// wantServers are the servers of wantNames, when set.
+		wantServers []string
+	}{
+		{name: "feature 200 and fqdn", fqdn: true, wantNames: []string{"fqdn"}, wantPaths: []string{clusterPath}},
+		{name: "feature 200 off", fqdn: true, featureOff: true, wantOmit: []string{"the " + mcmFeature + " feature is off"}, wantPaths: []string{clusterPath}},
+		{name: "feature 401", fqdn: true, featureErr: steveFailure("x", 401), wantStatus: http.StatusUnauthorized, wantPaths: []string{clusterPath}},
+		{name: "feature 403 and Steve lists it", fqdn: true, featureErr: featureRefused,
+			steve:     func(r *fakeRoots) { r.collections = map[string][]map[string]any{featuresPath: featureItems} },
+			wantNames: []string{"fqdn"}, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and Steve lists it off", fqdn: true, featureErr: featureRefused,
+			steve: func(r *fakeRoots) {
+				r.collections = map[string][]map[string]any{featuresPath: {steveFeatureItem(mcmFeature, false)}}
+			},
+			wantOmit: []string{"the " + mcmFeature + " feature is off"}, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and Steve lists others", fqdn: true, featureErr: featureRefused,
+			steve: func(r *fakeRoots) {
+				r.collections = map[string][]map[string]any{featuresPath: {steveFeatureItem("other", true)}}
+			},
+			wantOmit:  []string{"the " + mcmFeature + " feature is not readable: feature not found: 'multi-cluster-management'"},
+			wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and Steve lists none", fqdn: true, featureErr: featureRefused,
+			steve:    func(r *fakeRoots) { r.collections = map[string][]map[string]any{featuresPath: {}} },
+			wantOmit: []string{notReadable(featureRefused)}, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and Steve 401", fqdn: true, featureErr: featureRefused,
+			steve:      func(r *fakeRoots) { r.errs = map[string]error{featuresPath: steveFailure(featuresPath, 401)} },
+			wantStatus: http.StatusUnauthorized, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and Steve 403", fqdn: true, featureErr: featureRefused,
+			steve:    func(r *fakeRoots) { r.errs = map[string]error{featuresPath: steveFailure(featuresPath, 403)} },
+			wantOmit: []string{notReadable(featureRefused)}, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and Steve 404", fqdn: true, featureErr: featureRefused,
+			wantOmit: []string{notReadable(featureRefused)}, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and Steve 500", fqdn: true, featureErr: featureRefused,
+			steve:    func(r *fakeRoots) { r.errs = map[string]error{featuresPath: status500} },
+			wantOmit: []string{notReadable(status500)}, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and a Steve transport error", fqdn: true, featureErr: featureRefused,
+			steve:    func(r *fakeRoots) { r.errs = map[string]error{featuresPath: transport} },
+			wantOmit: []string{notReadable(transport)}, wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 403 and a Steve body that is not JSON", fqdn: true, featureErr: featureRefused,
+			steve:     func(r *fakeRoots) { r.bodies = map[string]string{featuresPath: "<html>"} },
+			wantOmit:  []string{"the " + mcmFeature + " feature is not readable: unexpected response from " + featuresPath + ": not a steve collection: the body is not valid JSON"},
+			wantPaths: []string{clusterPath, featuresPath}},
+		{name: "feature 404", fqdn: true, featureErr: steveFailure("x", 404), wantOmit: []string{notReadable(steveFailure("x", 404))}, wantPaths: []string{clusterPath}},
+		{name: "feature 500", fqdn: true, featureErr: steveFailure("x", 500), wantOmit: []string{notReadable(steveFailure("x", 500))}, wantPaths: []string{clusterPath}},
+
+		{name: "nodes 200", nodes: []unstructured.Unstructured{cp1, cp2, worker}, wantNames: []string{"cp1", "cp2"}, wantPaths: []string{clusterPath}},
+		{name: "nodes 200 and no control-plane node", nodes: []unstructured.Unstructured{worker},
+			wantOmit: []string{"no control-plane node in the management nodes of c-1"}, wantPaths: []string{clusterPath}},
+		{name: "nodes 401", nodesErr: steveFailure("x", 401), wantStatus: http.StatusUnauthorized, wantPaths: []string{clusterPath}},
+		{name: "nodes 403 and Steve lists control-plane nodes", nodesErr: nodesRefused,
+			steve: func(r *fakeRoots) {
+				r.collections = map[string][]map[string]any{nodesPath: steveNodeItems("c-1", cp2, worker, cp1)}
+			},
+			wantNames: []string{"cp1", "cp2"}, wantServers: []string{"https://10.0.0.1:6443", "https://10.0.0.2:6443"},
+			wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and Steve lists a worker only", nodesErr: nodesRefused,
+			steve: func(r *fakeRoots) {
+				r.collections = map[string][]map[string]any{nodesPath: steveNodeItems("c-1", worker)}
+			},
+			wantOmit:  []string{"no control-plane node among the management nodes of c-1 that you have permission to get"},
+			wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and Steve lists none", nodesErr: nodesRefused,
+			steve:     func(r *fakeRoots) { r.collections = map[string][]map[string]any{nodesPath: {}} },
+			wantOmit:  []string{"no control-plane node among the management nodes of c-1 that you have permission to get"},
+			wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and Steve 401", nodesErr: nodesRefused,
+			steve:      func(r *fakeRoots) { r.errs = map[string]error{nodesPath: steveFailure(nodesPath, 401)} },
+			wantStatus: http.StatusUnauthorized, wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and Steve 403", nodesErr: nodesRefused,
+			steve:    func(r *fakeRoots) { r.errs = map[string]error{nodesPath: steveFailure(nodesPath, 403)} },
+			wantOmit: []string{nodesNotReadable(nodesRefused)}, wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and Steve 404", nodesErr: nodesRefused,
+			wantOmit: []string{nodesNotReadable(nodesRefused)}, wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and Steve 500", nodesErr: nodesRefused,
+			steve:    func(r *fakeRoots) { r.errs = map[string]error{nodesPath: nodes500} },
+			wantOmit: []string{nodesNotReadable(nodes500)}, wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and a Steve transport error", nodesErr: nodesRefused,
+			steve:    func(r *fakeRoots) { r.errs = map[string]error{nodesPath: transport} },
+			wantOmit: []string{nodesNotReadable(transport)}, wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and a Steve body that is not JSON", nodesErr: nodesRefused,
+			steve:     func(r *fakeRoots) { r.bodies = map[string]string{nodesPath: "<html>"} },
+			wantOmit:  []string{"management nodes of c-1 not readable: unexpected response from " + nodesPath + ": not a steve collection: the body is not valid JSON"},
+			wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 403 and a Steve item of another namespace", nodesErr: nodesRefused,
+			steve:     func(r *fakeRoots) { r.collections = map[string][]map[string]any{nodesPath: otherNamespace} },
+			wantOmit:  []string{"management nodes of c-1 not readable: unexpected response from " + nodesPath + ": item \"c-1/m-a\" is in namespace \"c-2\", not \"c-1\""},
+			wantPaths: []string{clusterPath, nodesPath}},
+		{name: "nodes 404", nodesErr: steveFailure("x", 404), wantOmit: []string{nodesNotReadable(steveFailure("x", 404))}, wantPaths: []string{clusterPath}},
+		{name: "nodes 500", nodesErr: steveFailure("x", 500), wantOmit: []string{nodesNotReadable(steveFailure("x", 500))}, wantPaths: []string{clusterPath}},
+		{name: "feature 403 and nodes 403 and Steve lists both", featureErr: featureRefused, nodesErr: nodesRefused,
+			steve: func(r *fakeRoots) {
+				r.collections = map[string][]map[string]any{featuresPath: featureItems, nodesPath: steveNodeItems("c-1", cp1, cp2, worker)}
+			},
+			wantNames: []string{"cp1", "cp2"}, wantServers: []string{"https://10.0.0.1:6443", "https://10.0.0.2:6443"},
+			wantPaths: []string{clusterPath, featuresPath, nodesPath}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fqdn, status := "", b64(pem)
+			if tc.fqdn {
+				fqdn, status = "ace.example.test", ""
+			}
+			roots := newFakeRoots(mgmtCluster("c-1", true, fqdn, "", status))
+			if tc.steve != nil {
+				tc.steve(roots)
+			}
+			c := &fakeClient{Objects: map[string]*unstructured.Unstructured{mcmFeature: feature(!tc.featureOff)}}
+			if tc.featureErr != nil {
+				c.GetErrFor = map[string]error{mcmFeature: tc.featureErr}
+			}
+			c.ListErr = tc.nodesErr
+			c.Lists = map[string]*unstructured.UnstructuredList{"nodes|c-1": {Items: tc.nodes}}
+			d, err := DirectEndpoints(t.Context(), c, roots, "c-1")
+			assert.Equal(t, tc.wantPaths, roots.requested())
+			if tc.wantStatus != 0 {
+				require.Error(t, err)
+				assert.Equal(t, clierr.CodeAuth, clierr.From(err).Code)
+				st, ok := clierr.HTTPStatus(err)
+				assert.True(t, ok)
+				assert.Equal(t, tc.wantStatus, st)
+				assert.Empty(t, d.Omitted)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOmit, d.Omitted)
+			names := make([]string, len(d.Endpoints))
+			servers := make([]string, len(d.Endpoints))
+			for i, ep := range d.Endpoints {
+				names[i], servers[i] = ep.Name, ep.Server
+			}
+			if len(tc.wantNames) == 0 {
+				assert.Empty(t, names)
+			} else {
+				assert.Equal(t, tc.wantNames, names)
+			}
+			if tc.wantServers != nil {
+				assert.Equal(t, tc.wantServers, servers)
+			}
+		})
+	}
+}
+
+// TestDirectEndpointsWithoutLocalClusterAccessKeepsTheCancelledContext
+// asserts a context that is cancelled during the Steve read of the Feature, or
+// of the nodes, is returned as context.Canceled and not as an omission.
+func TestDirectEndpointsWithoutLocalClusterAccessKeepsTheCancelledContext(t *testing.T) {
+	t.Parallel()
+	pem := testPEM(t)
+	for name, tc := range map[string]struct {
+		path string
+		fqdn string
+		ca   string
+	}{
+		"feature": {path: featuresPath, fqdn: "ace.example.test"},
+		"nodes":   {path: nodesPath, ca: b64(pem)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			roots := newFakeRoots(mgmtCluster("c-1", true, tc.fqdn, "", tc.ca))
+			roots.before = func(ctx context.Context, path string) error {
+				if path == tc.path {
+					cancel()
+					return ctx.Err()
+				}
+				return nil
+			}
+			c := &fakeClient{
+				Objects:   map[string]*unstructured.Unstructured{mcmFeature: feature(true)},
+				GetErrFor: map[string]error{mcmFeature: proxyRefusal("get", "features", mcmFeature)},
+			}
+			if name == "nodes" {
+				c.GetErrFor = nil
+				c.ListErr = proxyRefusal("list", "nodes", "")
+			}
+			_, err := DirectEndpoints(ctx, c, roots, "c-1")
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{clusterPath, tc.path}, roots.requested())
+		})
+	}
 }
 
 // TestValidEndpointURL asserts the accepted and rejected shapes.

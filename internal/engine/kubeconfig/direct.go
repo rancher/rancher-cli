@@ -18,11 +18,10 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
-	"github.com/rancher/rancher-cli/internal/engine/kinds"
+	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/engine/steve"
 )
 
@@ -59,18 +58,19 @@ const directPort = "6443"
 // an external address when the node reports no ExternalIP.
 const externalIPAnnotation = "rke.cattle.io/external-ip"
 
-var nodeGVR = schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "nodes"}
-
-// DirectEndpoints reads the management cluster through steve with get and,
-// when the endpoint is enabled, the multi-cluster-management Feature and
-// the cluster's nodes through mgmt.
+// DirectEndpoints reads the management cluster through the Steve API as the
+// caller, with a getter over roots, and, when the endpoint is enabled, the
+// multi-cluster-management Feature and the cluster's nodes with
+// resources.GetFeature and resources.ListManagementNodes: through mgmt first,
+// and through the Steve API as the caller after a 403. A Steve list of the
+// nodes has only the nodes that the caller may get.
 // A nil error with no Endpoints and no Omitted means the endpoint is off.
 // Errors are returned only for a cancelled or expired context, for a
 // refused credential (401) and for a management cluster that is not
 // found; every other completed refusal or failure lands in Omitted.
-func DirectEndpoints(ctx context.Context, mgmt engine.ClusterClient, get steve.Getter, clusterID string) (Direct, error) {
+func DirectEndpoints(ctx context.Context, mgmt engine.ClusterClient, roots engine.RootClientFactory, clusterID string) (Direct, error) {
 	var d Direct
-	cluster, err := steve.GetCluster(ctx, get, clusterID)
+	cluster, err := steve.GetCluster(ctx, steve.RootFactoryGetter(roots), clusterID)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Direct{}, ctx.Err()
@@ -105,8 +105,7 @@ func DirectEndpoints(ctx context.Context, mgmt engine.ClusterClient, get steve.G
 		return d, nil
 	}
 
-	featureKind, _ := kinds.Lookup("feature")
-	feature, err := mgmt.Get(ctx, featureKind.GVR, "", mcmFeature)
+	feature, err := resources.GetFeature(ctx, mgmt, roots, mcmFeature)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Direct{}, ctx.Err()
@@ -149,7 +148,7 @@ func DirectEndpoints(ctx context.Context, mgmt engine.ClusterClient, get steve.G
 		}
 		nodeCA = pem
 	}
-	nodes, err := mgmt.List(ctx, nodeGVR, clusterID, "")
+	nodes, viaSteve, err := resources.ListManagementNodes(ctx, mgmt, roots, clusterID)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Direct{}, ctx.Err()
@@ -211,7 +210,11 @@ func DirectEndpoints(ctx context.Context, mgmt engine.ClusterClient, get steve.G
 		d.Endpoints = append(d.Endpoints, Endpoint{Name: suffix, Server: server, CAData: nodeCA, Ready: ready})
 	}
 	if controlPlane == 0 {
-		d.Omitted = append(d.Omitted, "no control-plane node in the management nodes of "+clusterID)
+		if viaSteve == nil {
+			d.Omitted = append(d.Omitted, "no control-plane node in the management nodes of "+clusterID)
+		} else {
+			d.Omitted = append(d.Omitted, "no control-plane node among the management nodes of "+clusterID+" that you have permission to get")
+		}
 	}
 	return d, nil
 }

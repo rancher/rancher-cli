@@ -13,6 +13,8 @@ import (
 	"errors"
 	"math/big"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,45 +98,131 @@ func (f *fakeClient) ServerResources(context.Context) ([]engine.APIResource, err
 
 var _ engine.ClusterClient = (*fakeClient)(nil)
 
-// clusterGetter is a steve.Getter that serves management clusters by name
-// as the JSON object steve returns. A name it does not hold is a not-found
-// answer shaped like the root client's 404; a name in errs fails with its
-// error; before, when set, runs first and may fail the read. Every request
-// is recorded under mu; read requests only after the reads finished.
-type clusterGetter struct {
-	objs     map[string]*unstructured.Unstructured
-	errs     map[string]error
-	before   func(ctx context.Context) error
-	mu       sync.Mutex
-	requests []steve.Request
+// Paths of the Steve requests of the cluster c-1 that DirectEndpoints sends.
+const (
+	clusterPath  = "/v1/management.cattle.io.clusters/c-1"
+	featuresPath = "/v1/management.cattle.io.features"
+	nodesPath    = "/v1/management.cattle.io.nodes/c-1"
+)
+
+// fakeRoots is an engine.RootClientFactory and the engine.RootClient it hands
+// out. It responds to a GET by path: the management cluster, as the JSON
+// object Steve returns, from objs; a Steve collection from collections, each
+// item with an id and Steve's additions; the raw body in bodies; and the error
+// in errs. A path that it does not have is a not-found response shaped like the
+// root client's 404. before, when set, runs first and may fail the read. Every
+// path is recorded, in order, under mu; read them only after the reads
+// finished.
+type fakeRoots struct {
+	objs        map[string]*unstructured.Unstructured
+	collections map[string][]map[string]any
+	bodies      map[string]string
+	errs        map[string]error
+	before      func(ctx context.Context, path string) error
+	mu          sync.Mutex
+	paths       []string
 }
 
-func newClusterGetter(clusters ...*unstructured.Unstructured) *clusterGetter {
-	g := &clusterGetter{objs: map[string]*unstructured.Unstructured{}}
+func newFakeRoots(clusters ...*unstructured.Unstructured) *fakeRoots {
+	r := &fakeRoots{objs: map[string]*unstructured.Unstructured{}}
 	for _, c := range clusters {
-		g.objs[c.GetName()] = c
+		r.objs[c.GetName()] = c
 	}
-	return g
+	return r
 }
 
-func (g *clusterGetter) Get(ctx context.Context, r steve.Request) ([]byte, error) {
-	g.mu.Lock()
-	g.requests = append(g.requests, r)
-	g.mu.Unlock()
-	if g.before != nil {
-		if err := g.before(ctx); err != nil {
+func (r *fakeRoots) Root() (engine.RootClient, error) { return r, nil }
+
+func (r *fakeRoots) GetJSON(ctx context.Context, path string) ([]byte, error) {
+	r.mu.Lock()
+	r.paths = append(r.paths, path)
+	r.mu.Unlock()
+	if r.before != nil {
+		if err := r.before(ctx, path); err != nil {
 			return nil, err
 		}
 	}
-	if err, ok := g.errs[r.Name]; ok {
+	if err, ok := r.errs[path]; ok {
 		return nil, err
 	}
-	obj, ok := g.objs[r.Name]
-	if r.Type != steve.ClustersType || !ok {
-		return nil, clierr.New(clierr.CodeNotFound, r.Path()+" not found").WithCause(clierr.ResponseError(http.MethodGet, 404, nil))
+	if body, ok := r.bodies[path]; ok {
+		return []byte(body), nil
 	}
-	return json.Marshal(obj.Object)
+	if items, ok := r.collections[path]; ok {
+		return collectionBody(items)
+	}
+	if name, ok := strings.CutPrefix(path, "/v1/"+steve.ClustersType+"/"); ok {
+		if obj, ok := r.objs[name]; ok {
+			return json.Marshal(obj.Object)
+		}
+	}
+	return nil, clierr.New(clierr.CodeNotFound, path+" not found").WithCause(clierr.ResponseError(http.MethodGet, 404, nil))
 }
+
+// requested returns the paths read so far, in order.
+func (r *fakeRoots) requested() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.paths)
+}
+
+var (
+	_ engine.RootClientFactory = (*fakeRoots)(nil)
+	_ engine.RootClient        = (*fakeRoots)(nil)
+)
+
+// steveItem is obj as a Steve collection item of the given type: the object
+// plus the id, type, links and state that Steve adds. A namespaced object
+// gets its namespace in the metadata and in the id.
+func steveItem(typ, namespace string, obj unstructured.Unstructured) map[string]any {
+	item := obj.DeepCopy().Object
+	meta := item["metadata"].(map[string]any)
+	id := obj.GetName()
+	if namespace != "" {
+		meta["namespace"] = namespace
+		id = namespace + "/" + id
+	}
+	meta["state"] = map[string]any{"name": "active"}
+	meta["relationships"] = nil
+	item["id"] = id
+	item["type"] = typ
+	item["links"] = map[string]any{"self": "x"}
+	return item
+}
+
+// steveFeatureItem is the Feature name with value as a Steve item.
+func steveFeatureItem(name string, value any) map[string]any {
+	f := feature(value)
+	f.SetName(name)
+	return steveItem("management.cattle.io.feature", "", *f)
+}
+
+// collectionBody is the JSON body of a Steve collection of items, with the
+// revision and the count that Steve sends.
+func collectionBody(items []map[string]any) ([]byte, error) {
+	data := make([]any, len(items))
+	for i, item := range items {
+		data[i] = item
+	}
+	return json.Marshal(map[string]any{"type": "collection", "revision": "1", "count": len(items), "data": data})
+}
+
+// steveNodeItems are the management nodes of the cluster clusterID as Steve
+// items.
+func steveNodeItems(clusterID string, nodes ...unstructured.Unstructured) []map[string]any {
+	items := make([]map[string]any, len(nodes))
+	for i, n := range nodes {
+		items[i] = steveItem("management.cattle.io.node", clusterID, n)
+	}
+	return items
+}
+
+// failingRoots is a factory whose root client fails every read with err.
+type failingRoots struct{ err error }
+
+func (f failingRoots) Root() (engine.RootClient, error) { return failingRoot(f), nil }
+
+var _ engine.RootClientFactory = failingRoots{}
 
 // failingRoot is an engine.RootClient whose every read fails with err.
 type failingRoot struct{ err error }

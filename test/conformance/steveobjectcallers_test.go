@@ -73,7 +73,8 @@ func steveFirstReaderOutside(name, path string) bool {
 // get, EtcdSnapshotsAfterForbidden, ManagementClustersAfterForbidden,
 // ProvisioningClustersAfterForbidden, ProvisioningClusterAfterForbidden,
 // SettingAfterForbidden, NodeDriversAfterForbidden, FeaturesAfterForbidden,
-// RoleTemplateAfterForbidden, RoleTemplatesAfterForbidden and NamespacesAfterForbidden
+// RoleTemplateAfterForbidden, RoleTemplatesAfterForbidden, NamespacesAfterForbidden
+// and managementNodesAfterForbidden
 // (steveread.go) may read a kind through Steve after the Kubernetes API refused it; the functions of steveFirstReaders
 // are the reviewed exceptions that read through Steve first. listCredentials
 // (internal/engine/provisioning/cloudcredread.go) reads the cloud credentials

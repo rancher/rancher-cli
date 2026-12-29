@@ -1131,8 +1131,10 @@ get. A Cluster Owner with no other role lists the provisioning clusters they
 own. Management nodes are read this way for a different reason: Rancher's RBAC
 allows a Cluster Owner or Manage Nodes user to list and get them, but Rancher's
 proxy to the local cluster refuses them to a caller who cannot get the local
-cluster. Name completion of a provisioning cluster, an etcd snapshot or a
-management node lists the objects through the Steve API.
+cluster. `rancher kubeconfig` lists management nodes through the Kubernetes API
+first, and through the Steve API after a 403. Name completion of a provisioning
+cluster, an etcd snapshot or a management node lists the objects through the
+Steve API.
 
 Rancher settings are read through the local cluster's Kubernetes API and, when
 that responds with 403, through the Steve API as the caller. These commands read
@@ -1161,8 +1163,9 @@ Rancher's proxy to the local cluster refuses them to a caller who cannot get the
 local cluster. The Steve API lists only the features that the caller may get.
 The check before the create of a day-2 object of an imported cluster reads its
 features the same way. The check before a command that requires a Rancher Prime
-feature does too. `patch feature`, `rancher kubeconfig` and the extension
-commands read features through the Kubernetes API only.
+feature does too. `rancher kubeconfig` reads the multi-cluster-management
+feature the same way. `patch feature` and the extension commands read features
+through the Kubernetes API only.
 
 `get roletemplate`, `get roletemplates`, `grant`, `create user --global-role`
 and `access explain` read Rancher role templates the same way. Rancher's RBAC
@@ -2187,12 +2190,16 @@ Rancher's own kubeconfig carries: `<profile>-fqdn` when the endpoint names an fq
 (its `caCerts` as the CA), else one `<profile>-<node>` per control-plane node at
 `https://<address>:6443` with the cluster's CA; every context uses the one user
 whose `exec` block runs the plugin. The fqdn context, else the first Ready node,
-is current; with no Ready node the proxy stays current. When the Authorized
-Cluster Endpoint contexts cannot be derived (the feature off or unreadable, the
-nodes not readable, no control-plane node with an address, a malformed CA or
-address) the proxy-only file is printed and one stderr notice says why; when
-Rancher refuses the credential (401) at any of those reads, the command fails
-with `AUTH` (exit 3) and prints no file. The `exec` block then sets
+is current; with no Ready node the proxy stays current. For a caller who cannot
+get the local cluster, the command reads the feature through the Steve API when
+the Kubernetes API responds with 403. When the endpoint has no fqdn, it reads
+the nodes the same way. A control-plane node that you have no permission to get
+has no context in the file. When the Authorized Cluster Endpoint contexts cannot
+be derived (the feature off or unreadable, the nodes not readable, no
+control-plane node with an address, a malformed CA or address) the proxy-only
+file is printed and one stderr notice says why; when Rancher refuses the
+credential (401) at any of those reads, the command fails with `AUTH` (exit 3)
+and prints no file. The `exec` block then sets
 `provideClusterInfo`, which tells the plugin which endpoint kubectl is about to
 use. A cluster token the plugin has just created is accepted by the Authorized
 Cluster Endpoint only after Rancher has synced it there. The plugin therefore

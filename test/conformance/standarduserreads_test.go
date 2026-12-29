@@ -102,11 +102,10 @@ var standardUserKinds = map[string]userRoleKind{
 	"feature": {
 		readers: map[string][]string{
 			"ListFeatures":           {"internal/engine/observe/bundle.go"},
-			"GetFeature":             {"internal/engine/provisioning/importedday2.go", "internal/cli/capability.go"},
+			"GetFeature":             {"internal/engine/provisioning/importedday2.go", "internal/cli/capability.go", "internal/engine/kubeconfig/direct.go"},
 			"FeaturesAfterForbidden": {"internal/engine/resources/steveread.go"},
 		},
 		files: map[string]string{
-			"internal/engine/kubeconfig/direct.go":      "a refused read of the feature is a note that the direct entry is left out",
 			"internal/engine/catalog/extensioncheck.go": "a refused read of the feature ends the extension command with the Kubernetes error; the next read, of the namespace cattle-ui-plugin-system, is refused to a user with the User global role too",
 			"internal/cli/root.go":                      "the key of the feature row in the table of per-kind command overrides; it reads no feature",
 		},

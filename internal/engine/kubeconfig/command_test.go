@@ -17,7 +17,9 @@ import (
 	"math/big"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -56,12 +58,39 @@ type stubFactory struct {
 	// rootErrs fails the root read of the named management cluster with its
 	// error.
 	rootErrs map[string]error
+	// collections are the items of the Steve collections the root client
+	// serves, by path; rootReads, when set, records every path it is asked
+	// for.
+	collections map[string][]map[string]any
+	rootReads   *pathLog
+	// pathErrs fails the root read of a path with its error.
+	pathErrs map[string]error
+	// listErrs fails the LIST of "resource|ns" with its error.
+	listErrs map[string]error
 	// identity is the Rancher user the token read of a run with no profile
 	// answers, stubTokenUser when empty; identityErr fails that read, and
 	// identityReads, when set, counts the reads.
 	identity      string
 	identityErr   error
 	identityReads *atomic.Int32
+}
+
+// pathLog records the paths of the requests of a root client, in order.
+type pathLog struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (l *pathLog) add(path string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.paths = append(l.paths, path)
+}
+
+func (l *pathLog) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.paths)
 }
 
 // stubTokenUser is the user a stubFactory's token read answers by default.
@@ -93,13 +122,23 @@ var _ engine.RootClientFactory = stubFactory{}
 // stubRoot is the root client of a stubFactory: GetJSON answers the steve
 // read of one management cluster, /v1/management.cattle.io.clusters/<id>,
 // from objects (a cluster absent from objects is synthesized with the
-// endpoint off) and fails it with rootErrs.
+// endpoint off) and fails it with rootErrs; a Steve collection of
+// collections is served by its path, and any other path is a 404.
 type stubRoot struct{ f stubFactory }
 
 func (r stubRoot) GetJSON(_ context.Context, path string) ([]byte, error) {
+	if r.f.rootReads != nil {
+		r.f.rootReads.add(path)
+	}
+	if err, ok := r.f.pathErrs[path]; ok {
+		return nil, err
+	}
+	if items, ok := r.f.collections[path]; ok {
+		return collectionBody(items)
+	}
 	id, ok := strings.CutPrefix(path, "/v1/"+steve.ClustersType+"/")
 	if !ok {
-		return nil, errors.New("unexpected root path " + path)
+		return nil, clierr.New(clierr.CodeNotFound, path+" not found").WithCause(clierr.ResponseError(http.MethodGet, 404, nil))
 	}
 	if err, ok := r.f.rootErrs[id]; ok {
 		return nil, err
@@ -112,7 +151,7 @@ func (r stubRoot) GetJSON(_ context.Context, path string) ([]byte, error) {
 }
 
 func (f stubFactory) Cluster(context.Context, string) (engine.ClusterClient, error) {
-	return &stubClusterClient{objects: f.objects, lists: f.lists, getErrs: f.getErrs}, nil
+	return &stubClusterClient{objects: f.objects, lists: f.lists, getErrs: f.getErrs, listErrs: f.listErrs}, nil
 }
 func (f stubFactory) ResolveCluster(_ context.Context, nameOrID string) (string, error) {
 	if f.resolveErr != nil {
@@ -127,11 +166,12 @@ func (f stubFactory) ResolveCluster(_ context.Context, nameOrID string) (string,
 var _ engine.ClusterClientFactory = stubFactory{}
 
 // stubClusterClient answers GET from objects ("name" or "ns/name") and LIST
-// from lists ("resource|ns").
+// from lists ("resource|ns"), and fails a LIST with listErrs.
 type stubClusterClient struct {
-	objects map[string]*unstructured.Unstructured
-	lists   map[string]*unstructured.UnstructuredList
-	getErrs map[string]error
+	objects  map[string]*unstructured.Unstructured
+	lists    map[string]*unstructured.UnstructuredList
+	getErrs  map[string]error
+	listErrs map[string]error
 }
 
 func (c *stubClusterClient) Get(_ context.Context, _ schema.GroupVersionResource, ns, name string) (*unstructured.Unstructured, error) {
@@ -149,6 +189,9 @@ func (c *stubClusterClient) Get(_ context.Context, _ schema.GroupVersionResource
 }
 
 func (c *stubClusterClient) List(_ context.Context, gvr schema.GroupVersionResource, ns, _ string) (*unstructured.UnstructuredList, error) {
+	if err, ok := c.listErrs[gvr.Resource+"|"+ns]; ok {
+		return nil, err
+	}
 	if l, ok := c.lists[gvr.Resource+"|"+ns]; ok {
 		return l, nil
 	}
@@ -560,6 +603,115 @@ func TestKubeconfigDirectNodeContexts(t *testing.T) {
 		assert.Equal(t, "prod-c-abc", kc.CurrentContext)
 		assert.True(t, kc.AuthInfos["prod-c-abc"].Exec.ProvideClusterInfo, "a direct context exists even though the proxy stays current")
 	})
+}
+
+// TestKubeconfigDirectContextsWithoutLocalClusterAccess asserts a caller
+// whose Kubernetes reads of the Feature and the management nodes through the
+// local cluster respond with 403 and no reason gets, from the Steve API, the
+// file that an administrator gets: the proxy context, one context per
+// control-plane node in the order of the node names, the first Ready node
+// current, provideClusterInfo set and no omission notice. The administrator's
+// run sends no Steve request but the cluster's.
+func TestKubeconfigDirectContextsWithoutLocalClusterAccess(t *testing.T) {
+	t.Parallel()
+	ca := testCAPEM(t)
+	nodes := []unstructured.Unstructured{
+		controlPlaneNode("m-2", "c-abc-cp2", "10.0.0.2", true),
+		controlPlaneNode("m-1", "c-abc-cp1", "10.0.0.1", false),
+	}
+	objects, lists := aceObjects("c-abc", "", ca, nodes...)
+	clusterReads := []string{"/v1/management.cattle.io.clusters/c-abc"}
+	run := func(t *testing.T, f stubFactory) (*clientcmdapi.Config, string) {
+		t.Helper()
+		dir := writeTestConfig(t, "")
+		cmd := newTestCommand(dir, config.NewFileStore(dir), f)
+		var notices bytes.Buffer
+		res, err := cmd.(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cluster": "c-abc"}}, ui.New(&notices, nil, true, false))
+		require.NoError(t, err)
+		return loadKubeconfig(t, res), notices.String()
+	}
+
+	adminReads := &pathLog{}
+	admin, adminNotices := run(t, stubFactory{objects: objects, lists: lists, rootReads: adminReads})
+	assert.Equal(t, clusterReads, adminReads.all(), "an administrator reads only the cluster through Steve")
+	assert.NotContains(t, adminNotices, "direct endpoint contexts omitted")
+
+	callerReads := &pathLog{}
+	caller, callerNotices := run(t, stubFactory{
+		objects: objects, lists: lists, rootReads: callerReads,
+		getErrs:  map[string]error{mcmFeature: proxyRefusal("get", "features", mcmFeature)},
+		listErrs: map[string]error{"nodes|c-abc": proxyRefusal("list", "nodes", "")},
+		collections: map[string][]map[string]any{
+			"/v1/management.cattle.io.features":    {steveFeatureItem("other", false), steveFeatureItem(mcmFeature, true)},
+			"/v1/management.cattle.io.nodes/c-abc": steveNodeItems("c-abc", nodes...),
+		},
+	})
+	assert.Equal(t, append(slices.Clone(clusterReads), "/v1/management.cattle.io.features", "/v1/management.cattle.io.nodes/c-abc"), callerReads.all())
+	assert.NotContains(t, callerNotices, "direct endpoint contexts omitted")
+
+	require.Len(t, caller.Contexts, 3)
+	assert.Equal(t, "https://10.0.0.1:6443", caller.Clusters["prod-c-abc-cp1"].Server)
+	assert.Equal(t, "https://10.0.0.2:6443", caller.Clusters["prod-c-abc-cp2"].Server)
+	assert.Equal(t, ca, caller.Clusters["prod-c-abc-cp2"].CertificateAuthorityData)
+	assert.Equal(t, "prod-c-abc-cp2", caller.CurrentContext, "the first Ready node is current")
+	assert.True(t, caller.AuthInfos["prod-c-abc"].Exec.ProvideClusterInfo)
+	assert.Equal(t, admin.Clusters, caller.Clusters)
+	assert.Equal(t, admin.Contexts, caller.Contexts)
+	assert.Equal(t, admin.CurrentContext, caller.CurrentContext)
+}
+
+// TestKubeconfigDirectSteveCredentialRefusedIsAnError asserts that a 401 of
+// the Steve API after a Kubernetes 403 without a Status, at the read of the
+// feature and at the read of the nodes, ends the command with AUTH (exit 3)
+// and no file.
+func TestKubeconfigDirectSteveCredentialRefusedIsAnError(t *testing.T) {
+	t.Parallel()
+	ca := testCAPEM(t)
+	objects, lists := aceObjects("c-abc", "", ca, controlPlaneNode("m-1", "c-abc-cp1", "10.0.0.1", true))
+	const (
+		steveFeaturesPath = "/v1/management.cattle.io.features"
+		steveNodesPath    = "/v1/management.cattle.io.nodes/c-abc"
+	)
+	for name, tc := range map[string]struct {
+		factory func() stubFactory
+		want    []string
+	}{
+		"feature read": {
+			factory: func() stubFactory {
+				return stubFactory{
+					getErrs:  map[string]error{mcmFeature: proxyRefusal("get", "features", mcmFeature)},
+					pathErrs: map[string]error{steveFeaturesPath: steveFailure(steveFeaturesPath, http.StatusUnauthorized)},
+				}
+			},
+			want: []string{"/v1/management.cattle.io.clusters/c-abc", steveFeaturesPath},
+		},
+		"node read": {
+			factory: func() stubFactory {
+				return stubFactory{
+					listErrs: map[string]error{"nodes|c-abc": proxyRefusal("list", "nodes", "")},
+					pathErrs: map[string]error{steveNodesPath: steveFailure(steveNodesPath, http.StatusUnauthorized)},
+				}
+			},
+			want: []string{"/v1/management.cattle.io.clusters/c-abc", steveNodesPath},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := tc.factory()
+			f.objects, f.lists = objects, lists
+			reads := &pathLog{}
+			f.rootReads = reads
+			dir := writeTestConfig(t, "")
+			cmd := newTestCommand(dir, config.NewFileStore(dir), f)
+			res, err := cmd.(runtime.ReadCommand).Execute(t.Context(), cmdtest.Input{Str: map[string]string{"cluster": "c-abc"}}, ui.New(&bytes.Buffer{}, nil, true, false))
+			require.Error(t, err)
+			ce := clierr.From(err)
+			assert.Equal(t, clierr.CodeAuth, ce.Code)
+			assert.Equal(t, 3, ce.ExitCode())
+			assert.Empty(t, res.RawBytes, "no file is printed")
+			assert.Equal(t, tc.want, reads.all())
+		})
+	}
 }
 
 // TestKubeconfigDirectOmittedIsOneNotice asserts the proxy-only fallback:

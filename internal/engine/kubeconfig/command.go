@@ -13,7 +13,6 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/engine"
-	"github.com/rancher/rancher-cli/internal/engine/steve"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/token"
 )
@@ -241,7 +240,7 @@ func (c *kubeconfigCmd) Execute(ctx context.Context, in runtime.Input, p runtime
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	direct, err := DirectEndpoints(ctx, mgmt, steve.RootFactoryGetter(c.roots), id)
+	direct, err := DirectEndpoints(ctx, mgmt, c.roots, id)
 	if err != nil {
 		return runtime.Result{}, err
 	}

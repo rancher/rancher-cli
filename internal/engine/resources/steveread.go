@@ -497,6 +497,62 @@ func ListNodeDrivers(ctx context.Context, local engine.ClusterClient, roots engi
 	return list, k8sErr, nil
 }
 
+// ListManagementNodes lists the management nodes of the cluster clusterID
+// through the Kubernetes API with the client local and, after a 403, through
+// the Steve API as the caller, in the shape that the Kubernetes API returns
+// them and in the order of their names. Rancher's RBAC lets a Cluster Owner, a
+// Cluster Member and the View Nodes and Manage Nodes roles list the management
+// nodes of a cluster, but Rancher's proxy to the local cluster refuses them to
+// a caller who cannot get the local cluster. It reads Steve only when the
+// Kubernetes error has HTTP status 403 and roots is not nil; the body of that
+// error can be a Kubernetes Status or not, because the proxy's refusal can have
+// none. refused is the Kubernetes error of that 403 when the list came from the
+// Steve API, and nil when the Kubernetes API listed the nodes. The Steve API
+// lists only the nodes that the caller may get. A node that is not in that
+// list may exist. err is the error of the Kubernetes List, which is returned
+// unchanged for any status but 403, or of the Steve list: a Steve 403 or 404
+// returns the Kubernetes error and any other error is that of
+// steve.TypeObjects. An empty clusterID is refused before any request, because
+// the reader never lists the nodes of every cluster.
+func ListManagementNodes(ctx context.Context, local engine.ClusterClient, roots engine.RootClientFactory, clusterID string) (list *unstructured.UnstructuredList, refused error, err error) {
+	if clusterID == "" {
+		return nil, nil, clierr.New(clierr.CodeGeneric, "internal error: the management nodes are listed for one cluster at a time; report this as a defect in rancher-cli")
+	}
+	k, err := managementNodeRow()
+	if err != nil {
+		return nil, nil, err
+	}
+	list, err = local.List(ctx, k.GVR, clusterID, "")
+	if err == nil {
+		return list, nil, nil
+	}
+	k8sErr := err
+	items, err := managementNodesAfterForbidden(ctx, roots, clusterID, k8sErr)
+	if err != nil {
+		return nil, nil, err
+	}
+	slices.SortFunc(items, func(a, b unstructured.Unstructured) int {
+		return strings.Compare(a.GetName(), b.GetName())
+	})
+	return &unstructured.UnstructuredList{Items: items}, k8sErr, nil
+}
+
+// managementNodesAfterForbidden lists the management nodes of the cluster
+// clusterID through the Steve API, as the caller, after the Kubernetes List of
+// them failed with k8sErr, as ListManagementNodes describes.
+func managementNodesAfterForbidden(ctx context.Context, roots engine.RootClientFactory, clusterID string, k8sErr error) ([]unstructured.Unstructured, error) {
+	k, err := managementNodeRow()
+	if err != nil {
+		return nil, err
+	}
+	if roots == nil {
+		return nil, k8sErr
+	}
+	return steveListAfterForbidden(k, roots, k8sErr, func(get steve.Getter) ([]unstructured.Unstructured, error) {
+		return steve.TypeObjects(ctx, get, k.SteveType(), clusterID)
+	})
+}
+
 // ListFeatures lists the Rancher features through the Kubernetes API with the
 // client local and, after a 403, through the Steve API as the caller, in the
 // shape that the Kubernetes API returns them and in the order of their names.
@@ -694,6 +750,15 @@ func nodeDriverRow() (kinds.Kind, error) {
 	k, ok := kinds.ByKey("nodedriver")
 	if !ok {
 		return kinds.Kind{}, clierr.New(clierr.CodeGeneric, "internal error: the node driver kind is missing; report this as a defect in rancher-cli")
+	}
+	return k, nil
+}
+
+// managementNodeRow is the row of the Rancher management node.
+func managementNodeRow() (kinds.Kind, error) {
+	k, ok := kinds.ByKey("managementnode")
+	if !ok {
+		return kinds.Kind{}, clierr.New(clierr.CodeGeneric, "internal error: the management node kind is missing; report this as a defect in rancher-cli")
 	}
 	return k, nil
 }
