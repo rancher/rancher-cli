@@ -64,16 +64,18 @@ var _ runtime.Input = ccInput{}
 // (a trimmed create response) - post-apply verification must then skip,
 // not report a false mismatch.
 type ccRecClient struct {
-	objects             map[string]*unstructured.Unstructured
-	list                *unstructured.UnstructuredList
-	created             *unstructured.Unstructured
-	createdNS           string
-	dryRuns             []bool
-	probeErr            error
-	probeEmpty          bool
-	probeUserID         string
-	createErr           error
-	dryRunErr           error
+	objects     map[string]*unstructured.Unstructured
+	list        *unstructured.UnstructuredList
+	created     *unstructured.Unstructured
+	createdNS   string
+	dryRuns     []bool
+	probeErr    error
+	probeEmpty  bool
+	probeUserID string
+	createErr   error
+	dryRunErr   error
+	// listErr is the error of the List of the Secrets.
+	listErr             error
 	returnCreatorID     string
 	returnNoAnnotations bool
 }
@@ -86,6 +88,9 @@ func (r *ccRecClient) Get(_ context.Context, _ schema.GroupVersionResource, _ st
 }
 
 func (r *ccRecClient) List(context.Context, schema.GroupVersionResource, string, string) (*unstructured.UnstructuredList, error) {
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
 	if r.list == nil {
 		return &unstructured.UnstructuredList{}, nil
 	}

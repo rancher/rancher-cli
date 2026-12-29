@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -44,37 +45,42 @@ func ccSteveCredentialList(stored string, leftOut bool) string {
 	return string(raw)
 }
 
-// ccValueRow is one command line of TestNoCloudCredentialCommandShowsAValue.
+// ccValueRow is one command line of TestNoCloudCredentialCommandShowsAValue:
+// the whole line before "-o", what it reads from stdin, the kind of its output
+// and the Steve requests that a caller whose Kubernetes list is refused sends.
+// refusal says that the row also runs with a Steve response that has a value.
 type ccValueRow struct {
-	name string
-	args []string
-	kind string
+	name       string
+	argv       []string
+	stdin      string
+	kind       string
+	steveLists int
+	refusal    bool
 }
 
-// ccValueRows are the reads of a cloud credential that the test runs for each
-// caller and format.
+// ccValueRows are the commands that read the list of the cloud credentials,
+// each run for every caller and format. A write runs with --dry-run.
 var ccValueRows = []ccValueRow{
-	{name: "get cloud-credential", kind: "CloudCredentialList"},
-	{name: "get cloud-credential cc-abcde", args: []string{"cc-abcde"}, kind: "CloudCredential"},
-	{name: "get cloud-credential prod", args: []string{"prod"}, kind: "CloudCredential"},
-	{name: "get cloud-credential cattle-global-data:cc-abcde", args: []string{"cattle-global-data:cc-abcde"}, kind: "CloudCredential"},
+	{name: "get cloud-credential", argv: []string{"get", "cloud-credential"}, kind: "CloudCredentialList", steveLists: 1, refusal: true},
+	{name: "get cloud-credential cc-abcde", argv: []string{"get", "cloud-credential", "cc-abcde"}, kind: "CloudCredential", steveLists: 1, refusal: true},
+	{name: "get cloud-credential prod", argv: []string{"get", "cloud-credential", "prod"}, kind: "CloudCredential", steveLists: 1},
+	{name: "get cloud-credential cattle-global-data:cc-abcde", argv: []string{"get", "cloud-credential", "cattle-global-data:cc-abcde"}, kind: "CloudCredential", steveLists: 1},
+	{name: "create cloud-credential", argv: []string{"create", "cloud-credential", "amazonec2", "fresh", "--set", "accessKey=AKIAFAKEEXAMPLE", "--from-file", "secretKey=-", "--dry-run"},
+		stdin: ccCanary + "\n", kind: "Effect", steveLists: 1, refusal: true},
+	{name: "patch cloud-credential", argv: []string{"patch", "cloud-credential", "cc-abcde", "--description", "new", "--dry-run"}, kind: "Effect", steveLists: 1, refusal: true},
+	{name: "patch cloud-credential --display-name", argv: []string{"patch", "cloud-credential", "cattle-global-data:cc-abcde", "--display-name", "renamed", "--dry-run"}, kind: "Effect", steveLists: 2},
+	{name: "delete cloud-credential", argv: []string{"delete", "cloud-credential", "cc-abcde", "--dry-run"}, kind: "Effect", steveLists: 1, refusal: true},
 }
 
 // cloudCredentialReaderCallerRows maps "<file>:<function>" of each function of
 // internal/engine/provisioning outside cloudcredread.go that calls
-// listCredentials to the rows of ccValueRows that run it.
+// listCredentials or readCredential to the rows of ccValueRows that run it.
 var cloudCredentialReaderCallerRows = map[string][]string{
-	"cloudcred.go:resolveCredential":       {"get cloud-credential cc-abcde", "get cloud-credential prod", "get cloud-credential cattle-global-data:cc-abcde"},
+	"cloudcred.go:resolveCredential": {"get cloud-credential cc-abcde", "get cloud-credential prod", "get cloud-credential cattle-global-data:cc-abcde",
+		"patch cloud-credential", "patch cloud-credential --display-name", "delete cloud-credential"},
 	"cloudcred.go:getCloudCredCmd.Execute": {"get cloud-credential"},
-}
-
-// cloudCredentialListsWithoutSteve maps "<file>:<function>" of each call of
-// resolveCredential or listCredentials in internal/engine/provisioning that
-// passes nil as the root client, to the reason. The list is then never read
-// through the Steve API.
-var cloudCredentialListsWithoutSteve = map[string]string{
-	"cloudcred.go:ResolveCloudCredential": "the lookup of a write reads the Kubernetes list only",
-	"cloudcred.go:readStoredCredential":   "the lookup of a write reads the Kubernetes list only",
+	"cloudcred.go:selectCredentialByID":    {"patch cloud-credential", "patch cloud-credential --display-name", "delete cloud-credential"},
+	"cloudcredwrite.go:checkDisplayName":   {"create cloud-credential", "patch cloud-credential --display-name"},
 }
 
 // ccCompletionRow is one Tab completion line of
@@ -183,16 +189,18 @@ func ccCompletionCheck(t *testing.T, row ccCompletionRow, listRefused, steveIgno
 	}
 }
 
-// ccValueCheck runs argv with format and asserts its exit code, the warning of
-// a list read through the Steve API, and that no form of the stored value or of
-// the stored annotation is in stdout, stderr, the decoded envelope, its
-// warnings and error, or the files the run left, the telemetry events included.
-func ccValueCheck(t *testing.T, newRoot func() *Command, opts ccOptions, listRefused bool, argv []string, format, kind, errMessage string, wantWarning bool) {
+// ccValueCheck runs the line of row with format and asserts its exit code, the
+// warning of a list read through the Steve API, the Steve requests of a caller
+// whose list is refused, and that no form of the stored value or of the stored
+// annotation, or of the value on stdin, is in stdout, stderr, the decoded
+// envelope, its warnings and error, or the files the run left, the telemetry
+// events included.
+func ccValueCheck(t *testing.T, newRoot func() *Command, opts ccOptions, listRefused bool, row ccValueRow, format, errMessage string, wantWarning bool) {
 	t.Helper()
 	ccEnableRecording(t)
 	var posts []string
-	stdout, stderr, code, files, dir := ccRunIn(t, newRoot, ccStubWith(opts, ccNorman{}, &posts, listRefused), append(slices.Clone(argv), "-o", format), "")
-	require.Empty(t, posts, "a read sends no write")
+	stdout, stderr, code, files, dir := ccRunIn(t, newRoot, ccStubWith(opts, ccNorman{}, &posts, listRefused), append(slices.Clone(row.argv), "-o", format), row.stdin)
+	require.Empty(t, posts, "a read and a preview send no write")
 	if errMessage == "" {
 		require.Zero(t, code, stderr)
 	} else {
@@ -213,7 +221,7 @@ func ccValueCheck(t *testing.T, newRoot func() *Command, opts ccOptions, listRef
 	if envelope != nil {
 		decoded = ccStringLeaves(envelope)
 		if errMessage == "" {
-			assert.Equal(t, kind, envelope["kind"])
+			assert.Equal(t, row.kind, envelope["kind"])
 		} else {
 			data, _ := envelope["data"].(map[string]any)
 			errBody, _ := data["error"].(map[string]any)
@@ -234,7 +242,11 @@ func ccValueCheck(t *testing.T, newRoot func() *Command, opts ccOptions, listRef
 	} else {
 		assert.NotContains(t, warnings, "only the cloud credentials you have permission to get are listed")
 	}
-	for _, secret := range []string{ccStoredData, ccAnnotation} {
+	secrets := []string{ccStoredData, ccAnnotation}
+	if row.stdin != "" {
+		secrets = append(secrets, ccCanary)
+	}
+	for _, secret := range secrets {
 		for _, form := range ccForms(secret) {
 			assert.NotContains(t, stdout, form, "stdout")
 			assert.NotContains(t, stderr, form, "stderr")
@@ -250,22 +262,31 @@ func ccValueCheck(t *testing.T, newRoot func() *Command, opts ccOptions, listRef
 				steve = append(steve, r)
 			}
 		}
-		assert.Equal(t, []string{"GET " + ccSteveSecrets + "?excludeValues=data"}, steve, "one Steve list with the values left out")
+		want := make([]string, row.steveLists)
+		for i := range want {
+			want[i] = "GET " + ccSteveSecrets + "?excludeValues=data"
+		}
+		assert.Equal(t, want, steve, "each Steve list leaves the values out")
 	}
 }
 
-// TestNoCloudCredentialCommandShowsAValue asserts, for each read of a cloud
-// credential, as an administrator whose Kubernetes list responds without an error and as a
-// caller whose list is refused and read through the Steve API, in text, json
-// and yaml, that no form of a value of data or of a stored annotation reaches
-// any output or the config directory, and that a Steve response that has a value
-// ends with GENERIC and the fixed refusal. The same holds for the Tab
-// completion of each cloud credential site, which sends one Steve request with
-// the values left out and offers nothing when the response has a value. It also
-// asserts that each caller of
-// listCredentials has rows here, and that each call of the reader that passes
-// no root client is listed with its reason. Not parallel: it sets the
-// environment.
+// TestNoCloudCredentialCommandShowsAValue asserts, for each command that reads the
+// list of the cloud credentials (the get, and the preview of create, patch and
+// delete), as an administrator whose Kubernetes list responds without an error
+// and as a caller whose list is refused and read through the Steve API, in
+// text, json and yaml, that no form of a value of data, of a stored annotation
+// or of a value on stdin reaches any output or the config directory, that the
+// refused caller sends each Steve request with the values left out, and that a
+// Steve response that has a value ends with GENERIC and the fixed refusal. The
+// same holds for the Tab completion of each cloud credential site, which sends
+// one Steve request with the values left out and offers nothing when the
+// response has a value. It also asserts that each function that calls
+// listCredentials or readCredential has rows here, and that no call of a
+// function that takes the root client has the identifier nil as that argument.
+// create cluster has no row here: its Plan sends a request that the stub of the
+// cloud credential does not serve, and
+// TestCreateClusterListsCloudCredentialsThroughSteveAfterA403 asserts its Steve
+// request. Not parallel: it sets the environment.
 func TestNoCloudCredentialCommandShowsAValue(t *testing.T) {
 	restoreRawArgv(t)
 	roots := wiredRoots(t)
@@ -280,18 +301,20 @@ func TestNoCloudCredentialCommandShowsAValue(t *testing.T) {
 		for caller, c := range callers {
 			for _, format := range []string{"table", "json", "yaml"} {
 				t.Run(row.name+"/"+caller+"/"+format, func(t *testing.T) {
-					argv := append([]string{"get", "cloud-credential"}, row.args...)
-					wantWarning := c.listRefused && len(row.args) == 0
-					ccValueCheck(t, roots, c.opts, c.listRefused, argv, format, row.kind, "", wantWarning)
+					wantWarning := c.listRefused && slices.Equal(row.argv, []string{"get", "cloud-credential"})
+					ccValueCheck(t, roots, c.opts, c.listRefused, row, format, "", wantWarning)
 				})
 			}
 		}
 	}
-	for _, args := range [][]string{nil, {"cc-abcde"}} {
+	for _, row := range ccValueRows {
+		if !row.refusal {
+			continue
+		}
 		for _, format := range []string{"table", "json", "yaml"} {
-			t.Run("a Steve response with a value/"+strings.Join(args, " ")+"/"+format, func(t *testing.T) {
-				argv := append([]string{"get", "cloud-credential"}, args...)
-				ccValueCheck(t, roots, ccOptions{stored: true, credentialsViaSteve: true, steveIgnoresQuery: true}, true, argv, format, "", ccValueRefusal, false)
+			t.Run("a Steve response with a value/"+row.name+"/"+format, func(t *testing.T) {
+				row.steveLists = 1
+				ccValueCheck(t, roots, ccOptions{stored: true, credentialsViaSteve: true, steveIgnoresQuery: true}, true, row, format, ccValueRefusal, false)
 			})
 		}
 	}
@@ -315,46 +338,110 @@ func TestNoCloudCredentialCommandShowsAValue(t *testing.T) {
 		}
 		found := map[string]bool{}
 		for _, call := range callsOf {
-			if call.callee != "listCredentials" {
+			if !ccReaderCallees[call.callee] {
 				continue
 			}
 			found[call.function] = true
-			assert.Contains(t, cloudCredentialReaderCallerRows, call.function, "%s calls listCredentials and has no row in cloudCredentialReaderCallerRows", call.function)
+			assert.Contains(t, cloudCredentialReaderCallerRows, call.function, "%s calls %s and has no row in cloudCredentialReaderCallerRows", call.function, call.callee)
 		}
 		for function, rows := range cloudCredentialReaderCallerRows {
-			assert.True(t, found[function], "%s has rows and does not call listCredentials", function)
+			assert.True(t, found[function], "%s has rows and calls neither listCredentials nor readCredential", function)
 			for _, name := range rows {
 				assert.True(t, rowNames[name], "%s names the row %q, which is not a row of ccValueRows", function, name)
 			}
 		}
 	})
-	t.Run("every call without the root client is listed", func(t *testing.T) {
-		found := map[string]bool{}
+	// The scan sees only the identifier nil as the third argument of a call
+	// inside internal/engine/provisioning. It does not see a nil that reaches
+	// the commands through a constructor in the wiring; the rows above, which
+	// run patch, delete and create with a refused list, fail for such a nil
+	// because they assert the Steve request.
+	t.Run("no call has nil as the root client", func(t *testing.T) {
 		for _, call := range callsOf {
-			if !call.nilRoots {
-				continue
+			if ccRootCallees[call.callee] {
+				assert.False(t, call.nilRoots, "%s calls %s with nil as the root client", call.function, call.callee)
 			}
-			found[call.function] = true
-			assert.Contains(t, cloudCredentialListsWithoutSteve, call.function, "%s calls %s with nil roots and has no row in cloudCredentialListsWithoutSteve", call.function, call.callee)
-		}
-		for function := range cloudCredentialListsWithoutSteve {
-			assert.True(t, found[function], "%s is in cloudCredentialListsWithoutSteve and passes no nil root client; remove the row", function)
 		}
 	})
 }
 
-// ccReaderCall is one call of listCredentials or resolveCredential in a
+// TestCreateClusterListsCloudCredentialsThroughSteveAfterA403 asserts that
+// create cluster --cloud-credential, run through the command tree with
+// --dry-run by a caller whose Kubernetes list of the Secrets responds with 403,
+// sends one Steve list with the values left out and no write, then reads the
+// Secret once by its name, and ends with exit code 0 after the dry-run create
+// of the cluster, whose body has the id of the credential. Not parallel: it
+// sets the environment.
+func TestCreateClusterListsCloudCredentialsThroughSteveAfterA403(t *testing.T) {
+	restoreRawArgv(t)
+	roots := wiredRoots(t)
+	var posts []string
+	argv := []string{"create", "cluster", "node-1", "--machine-config", "amazonec2config/mycfg", "--cloud-credential", "cc-abcde", "--k8s-version", "v1.30.5+rke2r1", "--worker", "--dry-run"}
+	stub := ccStubWith(ccOptions{stored: true, credentialsViaSteve: true}, ccNorman{}, &posts, true)
+	var clusterBodies []string
+	serve := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/provisioning.cattle.io/v1/namespaces/fleet-default/clusters") {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			clusterBodies = append(clusterBodies, string(body))
+			writeKubeJSON(w, http.StatusCreated, string(body))
+			return true
+		}
+		return stub(w, r)
+	}
+	_, stderr, code, _, _ := ccRunIn(t, roots, serve, argv, "")
+	require.Empty(t, posts)
+	assert.Zero(t, code, stderr)
+
+	steveList := "GET " + ccSteveSecrets + "?excludeValues=data"
+	secretGet := "GET " + ccSecrets + "/cc-abcde"
+	var steve, gets, creates []int
+	for i, r := range secretSeen.all() {
+		switch {
+		case strings.Contains(r, ccSteveSecrets):
+			assert.Equal(t, steveList, r)
+			steve = append(steve, i)
+		case r == secretGet:
+			gets = append(gets, i)
+		case strings.HasPrefix(r, "POST ") && strings.Contains(r, "/provisioning.cattle.io/v1/namespaces/fleet-default/clusters"):
+			creates = append(creates, i)
+		}
+	}
+	require.Len(t, steve, 1, stderr)
+	require.Len(t, gets, 1, "the GET of the Secret is sent once")
+	require.Len(t, creates, 1, "the dry-run create of the cluster is sent once")
+	assert.Less(t, steve[0], gets[0], "the GET of the Secret follows the Steve list")
+	assert.Less(t, gets[0], creates[0], "the create follows the GET of the Secret")
+	require.Len(t, clusterBodies, 1)
+	var cluster map[string]any
+	require.NoError(t, json.Unmarshal([]byte(clusterBodies[0]), &cluster))
+	spec, _ := cluster["spec"].(map[string]any)
+	assert.Equal(t, "cattle-global-data:cc-abcde", spec["cloudCredentialSecretName"])
+}
+
+// ccReaderCallees are the functions that read the Secrets of cattle-global-data
+// for a command; each function that calls one needs rows in
+// cloudCredentialReaderCallerRows.
+var ccReaderCallees = map[string]bool{"listCredentials": true, "readCredential": true}
+
+// ccRootCallees are the functions that take the root client as their third
+// argument.
+var ccRootCallees = map[string]bool{
+	"listCredentials": true, "resolveCredential": true, "ResolveCloudCredential": true, "readStoredCredential": true, "checkDisplayName": true,
+}
+
+// ccReaderCall is one call of a function that reads the cloud credentials in a
 // production file of internal/engine/provisioning: the enclosing function as
-// "<file>:<function>", the callee, and whether the root client argument is the
-// identifier nil.
+// "<file>:<function>", the callee, and whether the third argument, the root
+// client of a callee in ccRootCallees, is the identifier nil.
 type ccReaderCall struct {
 	function, callee string
 	nilRoots         bool
 }
 
 // ccReaderCalls parses the production files of internal/engine/provisioning
-// and returns every call of listCredentials and resolveCredential outside
-// cloudcredread.go, which declares the reader.
+// and returns every call of a function of ccReaderCallees or ccRootCallees
+// outside cloudcredread.go, which declares the reader.
 func ccReaderCalls(t *testing.T) []ccReaderCall {
 	t.Helper()
 	dir := filepath.Join("..", "engine", "provisioning")
@@ -382,11 +469,15 @@ func ccReaderCalls(t *testing.T) []ccReaderCall {
 					return true
 				}
 				id, ok := call.Fun.(*ast.Ident)
-				if !ok || (id.Name != "listCredentials" && id.Name != "resolveCredential") || len(call.Args) < 3 {
+				if !ok || (!ccReaderCallees[id.Name] && !ccRootCallees[id.Name]) {
 					return true
 				}
-				roots, isIdent := call.Args[2].(*ast.Ident)
-				calls = append(calls, ccReaderCall{function: function, callee: id.Name, nilRoots: isIdent && roots.Name == "nil"})
+				found := ccReaderCall{function: function, callee: id.Name}
+				if ccRootCallees[id.Name] && len(call.Args) >= 3 {
+					roots, isIdent := call.Args[2].(*ast.Ident)
+					found.nilRoots = isIdent && roots.Name == "nil"
+				}
+				calls = append(calls, found)
 				return true
 			})
 		}

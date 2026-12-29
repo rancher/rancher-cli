@@ -14,5 +14,7 @@
 // update body and, for the name and the description, the preview's diff.
 // The reader in cloudcredread.go lists these Secrets, through the Steve API
 // with excludeValues=data only after a 403. It returns records with the names
-// of the data keys and no data value.
+// of the data keys and no data value. It also reads one credential by name
+// through the Kubernetes API, for a lookup and for the read before a patch or a
+// delete.
 package provisioning

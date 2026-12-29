@@ -100,12 +100,12 @@ Exceptions: `deletesWithoutAMissingObject` (internal/cli/objectexists_conformanc
 
 With `--dry-run`, a command whose run stops at a GET that the Kubernetes authorizer refuses (HTTP 403), and that sends
 no write, ends with `RBAC` (exit 6) and a hint for `get` on the resource of the first refused GET; the commands in
-`dedicatedReadsBeforeWrite` have the hint that is written there. A command listed there that a refused GET does not
-stop fails the test. `cluster upgrade` and `cluster set-upgrade-strategy` of an imported cluster, which read the
-management Cluster through the Steve API, end with `RBAC` when that read is refused, have a message that says which
-read was refused, give `rancher access clusters` as the hint and send no write, not even a server-side dry-run. Delete
-commands, the rows refused before the preview and the commands in `readsNotRunHere` are not run; rule 6 covers
-deletes.
+`dedicatedReadsBeforeWrite` have the hint that is written there. Rule 18 says when a command that takes a cloud
+credential ends with `NOT_FOUND` after such a GET. A command listed there that a refused GET does not stop fails the
+test. `cluster upgrade` and `cluster set-upgrade-strategy` of an imported cluster, which read the management Cluster
+through the Steve API, end with `RBAC` when that read is refused, have a message that says which read was refused, give
+`rancher access clusters` as the hint and send no write, not even a server-side dry-run. Delete commands, the rows
+refused before the preview and the commands in `readsNotRunHere` are not run; rule 6 covers deletes.
 
 Checked by: `TestEveryCommandThatReadsBeforeItWritesNamesTheMissingVerb`, `TestACommandThatReadsThroughSteveBeforeItWritesNamesTheRead` (internal/cli/readbeforewrite_conformance_test.go)
 
@@ -354,22 +354,30 @@ Exceptions: none.
 
 ## 18. A list of cloud credentials is read through the Steve API, without values, after a 403 and for completion
 
-`get cloud-credential` reads the list of the Secrets in cattle-global-data through the Kubernetes API. When the
-Kubernetes API responds with 403, with a Kubernetes Status or without one, the command lists the Secrets through the
-Steve API. It sends one request with `excludeValues=data` per page, as the caller, and reads every page. Any other
-Kubernetes error is returned unchanged, with no Steve request. A Steve 403 or 404 returns the Kubernetes error. A Steve
-response with a value of `data` that is not empty ends with `GENERIC`. No output, warning or error has the value.
-`get cloud-credential` with no name warns that the list has only the credentials the caller has permission to get,
-also when it is empty. A display name then matches only among the credentials of that list. A name that is not in that
-list and whose own read responds with 403 is a missing name, as rule 10 says. The cloud credential commands list and get
-these Secrets only through the reader in `internal/engine/provisioning/cloudcredread.go`. Their completion lists them
-only through `steveCredentials` in `internal/engine/provisioning/complete/cloudcredential.go`. The reads in the first
-allowlist below are the exceptions. The completion of every cloud credential argument and flag lists these Secrets
-through the Steve API for every caller, in one request with `excludeValues=data`. It offers nothing when it receives a
-value of `data` that is not empty, a Steve API error or a response it cannot read. A get of the `secret` kind is
-outside this rule. The second allowlist has the callers of the reader that do not pass the root client.
+The cloud credential commands and `create cluster --cloud-credential` read the list of the Secrets in cattle-global-data
+through the Kubernetes API. When the Kubernetes API responds with 403, with a Kubernetes Status or without one, the
+command lists the Secrets through the Steve API. It sends one request with `excludeValues=data` per page, as the caller,
+and reads every page. Any other Kubernetes error is returned unchanged, with no Steve request. A Steve 403 or 404
+returns the Kubernetes error. A Steve response with a value of `data` that is not empty ends with `GENERIC`. No output,
+warning or error has the value. `get cloud-credential` with no name warns that the list has only the credentials the
+caller has permission to get, also when it is empty. For `get cloud-credential`, a display name then matches only among
+the credentials of that list. A value that is not in that list and whose own read responds with 403 is a missing name
+and ends with `NOT_FOUND`. After a Steve list, a patch, a delete and `create cluster` take the credential from its
+Kubernetes read by id, never from that list. When the Steve list fails for another reason, they read the id through the
+Kubernetes API and warn that the display names were not checked. After a Steve list, the display name check of create
+and patch compares only the credentials of that list, with a warning. When the Steve API returns no list, the check is
+skipped with a warning. The cloud credential commands and `create cluster` list and get these Secrets only through the
+reader in `internal/engine/provisioning/cloudcredread.go`. Their completion lists them only through `steveCredentials` in
+`internal/engine/provisioning/complete/cloudcredential.go`. The reads in the allowlist below are the exceptions. The
+completion of every cloud credential argument and flag lists these Secrets through the Steve API for every caller, in
+one request with `excludeValues=data`. It offers nothing when it receives a value of `data` that is not empty, a Steve
+API error or a response it cannot read. A get of the `secret` kind is outside this rule. Every call of
+`listCredentials`, `resolveCredential`, `ResolveCloudCredential`, `readStoredCredential` and `checkDisplayName` passes
+the root client.
 
-Checked by: `TestCloudCredentialListReadsSteveOnlyAfterA403`, `TestEverySteveReadOfCloudCredentialsLeavesOutTheValues`, `TestTheCredentialReaderRefusesAValue` (internal/engine/provisioning/cloudcredread_test.go)
+Checked by: `TestCloudCredentialListReadsSteveOnlyAfterA403`, `TestEverySteveReadOfCloudCredentialsLeavesOutTheValues`, `TestTheCredentialReaderRefusesAValue`, `TestACloudCredentialLookupByIDSurvivesAFailedSteveList` (internal/engine/provisioning/cloudcredread_test.go)
+
+Checked by: `TestACloudCredentialWriteIsBoundByTheKubernetesRead`, `TestACloudCredentialWriteSelectsAmongTheSteveList`, `TestTheDisplayNameCheckReadsThroughSteveAfterA403` (internal/engine/provisioning/cloudcredwriteread_test.go)
 
 Checked by: `TestNoCloudCredentialCommandShowsAValue` (internal/cli/cloudcredvalues_test.go)
 
@@ -378,5 +386,3 @@ Checked by: `TestCloudCredentialCompletionSendsOneSteveRequest`, `TestCloudCrede
 Checked by: `TestCloudCredentialSecretsAreReadOnlyByTheReader` (test/conformance/cloudcredreads_test.go)
 
 Exceptions: `cloudCredentialSecretReadsAllowed` (test/conformance/cloudcredreads_test.go)
-
-Exceptions: `cloudCredentialListsWithoutSteve` (internal/cli/cloudcredvalues_test.go)

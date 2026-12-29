@@ -49,7 +49,7 @@ func TestCloudCredentialCompletionOffersWhatTheCommandResolves(t *testing.T) {
 	var want []string
 	for _, obj := range credentialObjects(list) {
 		id := obj.GetName()
-		ref, _, err := ResolveCloudCredential(t.Context(), factory, id, lookupForChange)
+		ref, _, err := ResolveCloudCredential(t.Context(), factory, nil, id, lookupForChange)
 		if err == nil {
 			assert.Equal(t, id, ref.SecretName)
 			want = append(want, id)
@@ -67,7 +67,7 @@ func TestCloudCredentialCompletionOffersWhatTheCommandResolves(t *testing.T) {
 				continue
 			}
 			assert.NotContains(t, got.Names, display, name)
-			_, _, err := ResolveCloudCredential(t.Context(), factory, display, lookupForChange)
+			_, _, err := ResolveCloudCredential(t.Context(), factory, nil, display, lookupForChange)
 			assert.True(t, clierr.IsNotFound(err), "the display name %q is not an id", display)
 		}
 	}
@@ -122,10 +122,10 @@ func TestCompletionAndTheResolverKeepTheSameSecrets(t *testing.T) {
 			for name, got := range changingSources(t, srv.Client(), srv.URL) {
 				assert.Equal(t, tc.want, slices.Contains(got.Names, tc.secret.GetName()), "%s offers the Secret", name)
 				for _, offered := range got.Names {
-					ref, _, err := ResolveCloudCredential(t.Context(), factory, offered, lookupForChange)
+					ref, _, err := ResolveCloudCredential(t.Context(), factory, nil, offered, lookupForChange)
 					require.NoError(t, err, "%s offers %q", name, offered)
 					assert.Equal(t, offered, ref.SecretName)
-					stored, err := readStoredCredential(t.Context(), factory, offered, "", lookupForChange)
+					stored, _, err := readStoredCredential(t.Context(), factory, nil, offered, "", lookupForChange)
 					require.NoError(t, err, "%s offers %q", name, offered)
 					assert.Equal(t, offered, stored.ref.SecretName)
 				}

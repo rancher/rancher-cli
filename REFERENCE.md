@@ -1989,9 +1989,11 @@ has the hint `rancher access clusters`.
 `patch cloud-credential` and `delete cloud-credential` read the credential first
 (by its id, when the list of Secrets is refused or does not have it); the hint is
 `this command reads the cloud-credential first; your role needs permission to
-get secrets as well as update` (patch) or `... as well as delete` (delete). With
-`--apply` they read it again by its id just before they write, and a refusal of
-that read has the same hint.
+get secrets as well as update` (patch) or `... as well as delete` (delete).
+After a 403 to the list, they list the credentials through the Steve API. A
+value that is not in that list and that Rancher refuses to read ends with
+`NOT_FOUND`. With `--apply` they read the credential again by its id just before
+they write, and a refusal of that read has the same hint.
 
 The hint of a command that reads another object before the one it acts on names
 only `get`. `create secret --project`, and `get`, `patch`, `delete`, `grant` and
@@ -2377,10 +2379,14 @@ through the Steve API with your permissions. Steve returns only the credentials
 you have permission to get. Without a name, the command says so in a warning.
 The Steve request asks Rancher to leave the values of the credential's fields
 out of the response. A display name then matches only among the credentials you
-have permission to get. Completion lists the credentials through the Steve API
-for every user, in one request. That request also asks Rancher to leave the
-values of the credential's fields out of the response. A credential created a
-moment ago can be missing from the Steve API list for a short time.
+have permission to get. `create cloud-credential`, `patch cloud-credential`,
+`delete cloud-credential` and `create cluster --cloud-credential` list the
+credentials in the same way. A patch, a delete and `create cluster` then read
+the credential by its id through the Kubernetes API. Completion lists the
+credentials through the Steve API for every user, in one request. That request
+also asks Rancher to leave the values of the credential's fields out of the
+response. A credential created a moment ago can be missing from the Steve API
+list for a short time.
 
 `<driver>` is the node driver's display name as `rancher get nodedrivers` shows it
 (`amazonec2`, never `aws`), `s3` for the credential of etcd snapshot backups, or `alibaba`
@@ -2435,6 +2441,9 @@ The table lists the built-in drivers. For a driver with required fields, `create
 - `--description <text>` sets the description. The display name must not match the display
   name of an existing cloud credential, because two credentials with one display name are hard to tell
   apart. Rancher allows duplicates. The CLI checks and ends with `CONFLICT` (exit 5).
+  After a 403 to the list of credentials, the CLI checks only the credentials that the
+  Steve API returns. When the Steve API returns no list, the CLI skips the check. A warning
+  says which of the two happened.
 - The preview comes from server reads (`previewSource: serverReads`): Rancher checks the
   request only when it is sent, and does not check the values against the provider. The
   Effect of a create carries no `resourceVersion`, and `conflictDetection` is false.
@@ -2460,14 +2469,18 @@ error lists the ids of the credentials with that display name. A value that is t
 id of one credential and the display name of another is refused with `AMBIGUOUS_SELECTION`
 naming every match: give the id as `cattle-global-data:<id>`. `rancher create cluster
 --cloud-credential` and `rancher delete cloud-credential <credential>` select a credential the
-same way. Give at least one of `--set`, `--from-file`, `--display-name` and
-`--description`; fields you do not give keep their values, and a stored secret is kept unless
-`--from-file` names it. A `--display-name` that another credential has ends with `VALIDATION`
-(exit 2). The command takes no patch document: `--patch`, `-p`, `--patch-file`
-and `--type` are refused. A patch that replaces a secret value needs `--apply --yes`; any
-other patch needs `--apply`. Rancher refuses a Harvester `kubeconfigContent` whose token
-another credential, or this one, already has: remove the field, or give a newly generated
-kubeconfig.
+same way. After a 403 to the list, these three commands read the list that the Steve API
+returns. It has only the credentials you have permission to get. A value that is not in that
+list and that Rancher refuses to read ends with `NOT_FOUND` (exit 4). Give at least one of
+`--set`, `--from-file`, `--display-name` and `--description`; fields you do not give keep
+their values, and a stored secret is kept unless `--from-file` names it. A `--display-name`
+that another credential has ends with `VALIDATION` (exit 2). After a 403 to the list, that
+check reads only the credentials that the Steve API returns. When the Steve API returns no
+list, the CLI skips the check. A warning says which of the two happened. The command takes no
+patch document: `--patch`, `-p`, `--patch-file` and `--type` are refused. A patch that
+replaces a secret value needs `--apply --yes`; any other patch needs `--apply`. Rancher
+refuses a Harvester `kubeconfigContent` whose token another credential, or this one, already
+has: remove the field, or give a newly generated kubeconfig.
 
 `rancher delete cloud-credential <credential>` deletes a credential with `--apply --yes` and
 waits until it is gone (`--wait=false` returns once Rancher accepts the request; `--timeout`

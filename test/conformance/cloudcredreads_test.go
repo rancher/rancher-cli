@@ -20,9 +20,6 @@ const cloudCredentialReaderFile = "internal/engine/provisioning/cloudcredread.go
 // cloudCredentialSecretReadsAllowed maps "<file>:<function>" to why that
 // function reads the Secrets of cattle-global-data outside the reader.
 var cloudCredentialSecretReadsAllowed = map[string]string{
-	"internal/engine/provisioning/cloudcred.go:getCredential":                              "the GET by id of a lookup",
-	"internal/engine/provisioning/cloudcredwrite.go:CredentialNames":                       "the display name check of create and patch",
-	"internal/engine/provisioning/cloudcredwrite.go:readAgain":                             "the read again before a patch or a delete is sent",
 	"internal/engine/provisioning/cloudcredwrite.go:createCloudCredentialCmd.waitReadable": "the wait after a create reads the new Secret only to see that it exists",
 	"internal/engine/resources/deletewait.go:WaitCloudCredentialDeleted":                   "the wait after a delete reads the Secret only to see that it is gone",
 	"internal/engine/provisioning/complete/cloudcredential.go:steveCredentials":            "the one list of the credentials for completion, through the Steve API with excludeValues=data",

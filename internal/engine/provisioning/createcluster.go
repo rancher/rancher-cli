@@ -391,8 +391,10 @@ func (c createClusterCmd) Plan(ctx context.Context, in runtime.Input) (safety.Ef
 		return safety.Effect{}, nil, err
 	}
 
+	var credentialWarning string
 	if mode == modeNodeDriver {
-		ref, _, rerr := ResolveCloudCredential(ctx, c.clients, in.String("cloud-credential"), lookupForChange)
+		ref, warning, rerr := ResolveCloudCredential(ctx, c.clients, c.roots, in.String("cloud-credential"), lookupForChange)
+		credentialWarning = warning
 		if rerr != nil {
 			return safety.Effect{}, nil, rerr
 		}
@@ -467,6 +469,9 @@ func (c createClusterCmd) Plan(ctx context.Context, in runtime.Input) (safety.Ef
 	eff.Warnings = c.versionWarnings(ctx, in.String("k8s-version"))
 	if stampWarning != "" {
 		eff.Warnings = append(eff.Warnings, stampWarning)
+	}
+	if credentialWarning != "" {
+		eff.Warnings = append(eff.Warnings, credentialWarning)
 	}
 	return eff, exec, nil
 }

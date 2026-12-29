@@ -766,7 +766,7 @@ func TestTheCredentialSelectionScanFindsEveryCall(t *testing.T) {
 		{"a function value", "package p\n\nfunc f() { g := ResolveCloudCredential; _ = g }\n", []string{"f ResolveCloudCredential no call"}},
 		{"a function passed as an argument", "package p\n\nfunc f() { run(readStoredCredential) }\n", []string{"f readStoredCredential no call"}},
 		{"a declaration only", "package p\n\nfunc readStoredCredential(lookup int) {}\n", nil},
-		{"another function", "package p\n\nfunc f() { getCredential(ctx, c, n, nf) }\n", nil},
+		{"another function", "package p\n\nfunc f() { readCredential(ctx, c, n, nf) }\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

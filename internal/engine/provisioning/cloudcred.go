@@ -14,7 +14,6 @@ import (
 	"github.com/rancher/rancher-cli/internal/engine/provisioning/cloudcredfields"
 	"github.com/rancher/rancher-cli/internal/engine/resources"
 	"github.com/rancher/rancher-cli/internal/runtime"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/duration"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -74,10 +73,12 @@ const (
 // resolveCredential). Reads Secret objects but retains ONLY key names +
 // metadata - never a data value. The Kubernetes authorizer's refusal of the
 // GET by id gets the hint that names get on secrets: the command reads the
-// credential before it writes the object that uses it.
-func ResolveCloudCredential(ctx context.Context, clients engine.ClusterClientFactory, nameOrID string, lookup credentialLookup) (CloudCredRef, string, error) {
-	// The lookup of a write reads the Kubernetes list only.
-	rec, warning, err := resolveCredential(ctx, clients, nil, nameOrID, "--cloud-credential", lookup)
+// credential before it writes the object that uses it. roots lists the
+// credentials through the Steve API after the Kubernetes API refuses the list;
+// nil reads the Kubernetes list only. The warning is the one of a Steve list
+// that failed or, with lookupForRead, the one of MatchOne.
+func ResolveCloudCredential(ctx context.Context, clients engine.ClusterClientFactory, roots engine.RootClientFactory, nameOrID string, lookup credentialLookup) (CloudCredRef, string, error) {
+	rec, warning, err := resolveCredential(ctx, clients, roots, nameOrID, "--cloud-credential", lookup)
 	if err != nil {
 		return CloudCredRef{}, "", engine.WithMissingGetHint(err, "command", "cloud-credential", secretsGVR, cloudCredNamespace, credentialSecretName(nameOrID), "")
 	}
@@ -105,13 +106,13 @@ func credentialSecretName(nameOrID string) string {
 // by id for a credential the list did not carry. The record has no
 // annotations: only a write sends them back.
 //
-// With lookupForChange the value selects a credential only by id and the
-// result has no warning. A value that is only a display name is NOT_FOUND,
-// with the credentials of that display name as candidates. A value typed
-// without "cattle-global-data:" that is the id of one credential and the
-// display name of another is AMBIGUOUS_SELECTION naming every one; the
-// prefixed form selects the Secret of that name. Candidates are written
-// with the prefix, which never resolves as ambiguous.
+// With lookupForChange the value selects a credential only by id, and the
+// result has a warning only after a failed Steve list. A value that is only a
+// display name is NOT_FOUND, with the credentials of that display name as
+// candidates. A value typed without "cattle-global-data:" that is the id of
+// one credential and the display name of another is AMBIGUOUS_SELECTION
+// naming every one; the prefixed form selects the Secret of that name.
+// Candidates are written with the prefix, which never resolves as ambiguous.
 //
 // Any other lookup, the zero value included, is an error before any request.
 //
@@ -127,7 +128,13 @@ func credentialSecretName(nameOrID string) string {
 // After a Steve list, a match is read again by its id through the Kubernetes
 // API, and the record is that read's. A Secret name that is not in the Steve
 // list and whose GET responds with 403 is the NOT_FOUND of the list, as for a
-// missing name. Never inspects `data` values - see the package doc.
+// missing name.
+//
+// After a Steve list, lookupForChange reads the selected id again through the
+// Kubernetes API (selectCredentialByID), and a value that is not an id in that
+// list and whose read responds with 403 is NOT_FOUND.
+//
+// Never inspects `data` values - see the package doc.
 func resolveCredential(ctx context.Context, clients engine.ClusterClientFactory, roots engine.RootClientFactory, nameOrID string, flag clierr.CommandWord, lookup credentialLookup) (credentialRecord, string, error) {
 	switch lookup {
 	case lookupForRead, lookupForChange:
@@ -159,14 +166,14 @@ func resolveCredential(ctx context.Context, clients engine.ClusterClientFactory,
 		if ce, ok := errors.AsType[*clierr.Error](err); !ok || ce.Code != clierr.CodeRBAC || !secretName {
 			return credentialRecord{}, "", err
 		}
-		rec, gerr := getCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, t.NotFound))
+		rec, gerr := readCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, t.NotFound))
 		return shown(rec), "", gerr
 	case err != nil:
 		if !secretName {
 			return credentialRecord{}, "", err
 		}
 		warning := fmt.Sprintf("the CLI did not check whether another cloud credential has the display name %s, because the list through the Steve API failed", clierr.ShellQuote(name))
-		rec, gerr := getCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, t.NotFound))
+		rec, gerr := readCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, t.NotFound))
 		if gerr == nil {
 			return shown(rec), warning, nil
 		}
@@ -178,11 +185,11 @@ func resolveCredential(ctx context.Context, clients engine.ClusterClientFactory,
 		return credentialRecord{}, "", gerr
 	}
 	if lookup == lookupForChange {
-		rec, err := selectCredentialByID(ctx, client, nameOrID, name, records, t)
+		rec, err := selectCredentialByID(ctx, client, nameOrID, name, records, viaSteve, t)
 		return rec, "", err
 	}
 	if viaSteve {
-		t.NotFound = "cloud credential not found among the cloud credentials you have permission to get: " + nameOrID
+		t.NotFound = notFoundAmong + nameOrID
 	}
 
 	ids := make([]string, 0, len(records))
@@ -200,7 +207,7 @@ func resolveCredential(ctx context.Context, clients engine.ClusterClientFactory,
 			return shown(byID[id]), warning, nil
 		}
 		// The object a command shows comes from the Kubernetes read.
-		rec, gerr := getCredential(ctx, client, id, clierr.New(clierr.CodeNotFound, "cloud credential not found: "+nameOrID))
+		rec, gerr := readCredential(ctx, client, id, clierr.New(clierr.CodeNotFound, "cloud credential not found: "+nameOrID))
 		if gerr != nil {
 			return credentialRecord{}, "", gerr
 		}
@@ -210,7 +217,7 @@ func resolveCredential(ctx context.Context, clients engine.ClusterClientFactory,
 		return credentialRecord{}, "", err
 	}
 	// A credential the list did not carry yet: one GET by id.
-	rec, gerr := getCredential(ctx, client, name, err)
+	rec, gerr := readCredential(ctx, client, name, err)
 	if gerr != nil && viaSteve {
 		// The Kubernetes API responds with 403 to the GET of a name that does
 		// not exist. The refusal is then the NOT_FOUND of the list.
@@ -230,8 +237,11 @@ func resolveCredential(ctx context.Context, clients engine.ClusterClientFactory,
 // the list did not carry it yet, from one GET. A value typed without the
 // prefix that is also another credential's display name (compared exactly) is
 // AMBIGUOUS_SELECTION: a credential's display name is its own Secret name
-// when it has no annotation, which is no collision.
-func selectCredentialByID(ctx context.Context, client engine.ClusterClient, typed, name string, candidates []credentialRecord, t engine.MatchText) (credentialRecord, error) {
+// when it has no annotation, which is no collision. After a Steve list
+// (viaSteve), the credential is the record of the Kubernetes GET, never the
+// Steve record, and a value that is not an id in that list and whose GET
+// responds with 403 is NOT_FOUND.
+func selectCredentialByID(ctx context.Context, client engine.ClusterClient, typed, name string, candidates []credentialRecord, viaSteve bool, t engine.MatchText) (credentialRecord, error) {
 	var byID *credentialRecord
 	var sameDisplay []credentialRecord
 	for i := range candidates {
@@ -242,9 +252,14 @@ func selectCredentialByID(ctx context.Context, client engine.ClusterClient, type
 			sameDisplay = append(sameDisplay, *rec)
 		}
 	}
+	ambiguous := typed == name && len(sameDisplay) > 0
 	if byID == nil {
 		notFound := clierr.New(clierr.CodeNotFound, t.NotFound).
 			WithCandidatesMatchesFirst(prefixedCandidates(candidates), name).WithHintCommand(t.NotFoundHint)
+		if viaSteve && len(sameDisplay) == 0 {
+			notFound = clierr.New(clierr.CodeNotFound, notFoundAmong+typed).
+				WithCandidatesMatchesFirst(prefixedCandidates(candidates), name).WithHintCommand(t.NotFoundHint)
+		}
 		if len(sameDisplay) > 0 {
 			isDisplayName := name + " is a display name"
 			notFound = clierr.New(clierr.CodeNotFound, t.NotFound+"; the command takes the credential id, and "+isDisplayName).
@@ -254,13 +269,29 @@ func selectCredentialByID(ctx context.Context, client engine.ClusterClient, type
 			return credentialRecord{}, notFound
 		}
 		// A credential the list did not carry yet: one GET by id.
-		rec, err := getCredential(ctx, client, name, notFound)
+		rec, err := readCredential(ctx, client, name, notFound)
+		if err != nil {
+			if viaSteve {
+				// The Kubernetes API responds with 403 to the GET of a name that
+				// does not exist. After a Steve list the value is then a missing
+				// name.
+				if st, ok := clierr.HTTPStatus(err); ok && st == http.StatusForbidden {
+					return credentialRecord{}, notFound
+				}
+			}
+			return credentialRecord{}, err
+		}
+		byID = &rec
+	} else if viaSteve && !ambiguous {
+		// A write takes the resourceVersion, uid and annotations of the
+		// Kubernetes read, never those of the Steve list.
+		rec, err := readCredential(ctx, client, name, clierr.New(clierr.CodeNotFound, "cloud credential not found: "+typed))
 		if err != nil {
 			return credentialRecord{}, err
 		}
 		byID = &rec
 	}
-	if typed != name || len(sameDisplay) == 0 {
+	if !ambiguous {
 		return *byID, nil
 	}
 	matches := append([]credentialRecord{*byID}, sameDisplay...)
@@ -281,22 +312,6 @@ func prefixedCandidates(records []credentialRecord) []clierr.Candidate {
 	return out
 }
 
-// getCredential reads the Secret name by id. A missing Secret, or one that
-// is not a credential, is notFound, which never names the Secret behind the
-// credential; any other GET error is returned as is.
-func getCredential(ctx context.Context, client engine.ClusterClient, name string, notFound error) (credentialRecord, error) {
-	obj, err := client.Get(ctx, secretsGVR, cloudCredNamespace, name)
-	switch {
-	case clierr.IsNotFound(err):
-		return credentialRecord{}, notFound
-	case err != nil:
-		return credentialRecord{}, err
-	case len(credentialObjects(&unstructured.UnstructuredList{Items: []unstructured.Unstructured{*obj}})) == 0:
-		return credentialRecord{}, notFound
-	}
-	return recordFrom(obj), nil
-}
-
 // storedCredential is the Secret readStoredCredential reads for patch and delete: the
 // reference and the metadata the write needs. The annotations go only into the
 // body of an update and, for the name and the description, the preview's diff;
@@ -310,21 +325,20 @@ type storedCredential struct {
 
 // readStoredCredential resolves nameOrID as ResolveCloudCredential does under
 // lookup, and returns the Secret's resourceVersion, uid and annotations with
-// the reference. It reads key names and metadata only. The result has no
-// warning: patch and delete select a credential by id only. verb is the verb
-// of the write, in the hint of a refused GET.
-func readStoredCredential(ctx context.Context, clients engine.ClusterClientFactory, nameOrID, verb string, lookup credentialLookup) (storedCredential, error) {
-	// The lookup of a write reads the Kubernetes list only.
-	rec, _, err := resolveCredential(ctx, clients, nil, nameOrID, "", lookup)
+// the reference. It reads key names and metadata only. The warning says that a
+// failed Steve list left the display names unchecked; it is empty otherwise.
+// verb is the verb of the write, in the hint of a refused GET.
+func readStoredCredential(ctx context.Context, clients engine.ClusterClientFactory, roots engine.RootClientFactory, nameOrID, verb string, lookup credentialLookup) (storedCredential, string, error) {
+	rec, warning, err := resolveCredential(ctx, clients, roots, nameOrID, "", lookup)
 	if err != nil {
-		return storedCredential{}, engine.WithMissingGetHint(err, "command", "cloud-credential", secretsGVR, cloudCredNamespace, credentialSecretName(nameOrID), verb)
+		return storedCredential{}, "", engine.WithMissingGetHint(err, "command", "cloud-credential", secretsGVR, cloudCredNamespace, credentialSecretName(nameOrID), verb)
 	}
 	return storedCredential{
 		ref:             refFrom(rec),
 		resourceVersion: rec.resourceVersion,
 		uid:             rec.uid,
 		annotations:     rec.annotations,
-	}, nil
+	}, warning, nil
 }
 
 // refFrom builds the public CloudCredRef from a record, which has metadata

@@ -115,7 +115,8 @@ type createCloudCredentialCmd struct {
 
 // NewCreateCloudCredential builds `create cloud-credential <driver>
 // <display-name>` (mutating). roots may be nil: a setting that the local
-// cluster's Kubernetes API refuses is then not read through the Steve API.
+// cluster's Kubernetes API refuses is then not read through the Steve API, and
+// the list of cloud credentials is read through the Kubernetes API only.
 func NewCreateCloudCredential(clients engine.ClusterClientFactory, roots engine.RootClientFactory, creds engine.CloudCredentialClientFactory, src engine.FileSource) runtime.Command {
 	return &createCloudCredentialCmd{clients: clients, roots: roots, creds: creds, src: src}
 }
@@ -295,7 +296,7 @@ func (c *createCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (
 		return safety.Effect{}, nil, err
 	}
 
-	nameWarning, err := checkDisplayName(ctx, client, clierr.CodeConflict, displayName, "")
+	nameWarning, err := checkDisplayName(ctx, client, c.roots, clierr.CodeConflict, displayName, "")
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -675,54 +676,42 @@ func responseFilter(values []credentialValue, extra ...string) func(string) stri
 	return engine.NewSecretFilter(secrets, extra...)
 }
 
-// CredentialName is the id and display name of one stored cloud credential.
-type CredentialName struct{ ID, DisplayName string }
-
-// CredentialNames lists the cloud credentials as id and display name pairs, from
-// the same List and the same credential rule `get cloud-credential` uses. refused
-// reports that the List was refused with RBAC, as it is for a standard user,
-// because Rancher grants a credential's creator access by name only. It keeps
-// key names and metadata only.
-func CredentialNames(ctx context.Context, client engine.ClusterClient) (names []CredentialName, refused bool, err error) {
-	list, err := client.List(ctx, secretsGVR, cloudCredNamespace, "")
-	if err != nil {
-		if ce, ok := errors.AsType[*clierr.Error](err); ok && ce.Code == clierr.CodeRBAC {
-			return nil, true, nil
-		}
-		return nil, false, err
-	}
-	for _, obj := range credentialObjects(list) {
-		names = append(names, CredentialName{ID: obj.GetName(), DisplayName: displayNameOf(obj)})
-	}
-	return names, false, nil
-}
-
 // checkDisplayName refuses a display name another credential has, with an error
-// of the given code, and returns the warning for a List that was refused.
-// exceptID is the Secret name of a credential that may keep the name, or "".
-func checkDisplayName(ctx context.Context, client engine.ClusterClient, code, displayName, exceptID string) ([]string, error) {
-	names, listRefused, err := CredentialNames(ctx, client)
-	if err != nil {
+// of the given code, and returns the warning for a list that was not checked.
+// It lists the credentials with listCredentials: after a 403 the Steve list has
+// only the credentials the caller has permission to get, and the warning says
+// so. exceptID is the Secret name of a credential that may keep the name, or "".
+func checkDisplayName(ctx context.Context, client engine.ClusterClient, roots engine.RootClientFactory, code, displayName, exceptID string) ([]string, error) {
+	records, viaSteve, err := listCredentials(ctx, client, roots)
+	switch {
+	case errors.Is(err, cloudcredfields.ErrValueNotLeftOut):
+		return nil, err
+	case err != nil && viaSteve:
+		return []string{displayNameSteveFailed}, nil
+	case err != nil:
+		if ce, ok := errors.AsType[*clierr.Error](err); ok && ce.Code == clierr.CodeRBAC {
+			return []string{displayNameListRefused}, nil
+		}
 		return nil, err
 	}
-	if listRefused {
-		return []string{"the display name was not checked against the existing cloud credentials because you cannot list them; Rancher allows two credentials with one display name"}, nil
-	}
-	names = slices.DeleteFunc(names, func(n CredentialName) bool { return exceptID != "" && n.ID == exceptID })
-	if other, ok := nameInUse(names, displayName); ok {
+	records = slices.DeleteFunc(records, func(rec credentialRecord) bool { return exceptID != "" && rec.name == exceptID })
+	if other, ok := nameInUse(records, displayName); ok {
 		return nil, clierr.New(code,
 			fmt.Sprintf("a cloud credential with the display name %s exists (%s); choose another display name, because two credentials with one display name are hard to tell apart",
 				strconv.Quote(displayName), other)).WithHintCommand(clierr.NewCommand("get cloud-credential"))
+	}
+	if viaSteve {
+		return []string{displayNameCheckedSteve}, nil
 	}
 	return nil, nil
 }
 
 // nameInUse finds a credential with this display name and returns the text that
 // names it, "id <id>".
-func nameInUse(names []CredentialName, displayName string) (string, bool) {
-	for _, n := range names {
-		if n.DisplayName == displayName {
-			return "id " + n.ID, true
+func nameInUse(records []credentialRecord, displayName string) (string, bool) {
+	for _, rec := range records {
+		if rec.displayName == displayName {
+			return "id " + rec.name, true
 		}
 	}
 	return "", false
@@ -895,7 +884,8 @@ type patchCloudCredentialCmd struct {
 }
 
 // NewPatchCloudCredential builds `patch cloud-credential <credential>`
-// (mutating). roots may be nil, as for NewCreateCloudCredential.
+// (mutating). roots may be nil, as for NewCreateCloudCredential: the list of
+// cloud credentials is then read through the Kubernetes API only.
 func NewPatchCloudCredential(clients engine.ClusterClientFactory, roots engine.RootClientFactory, creds engine.CloudCredentialClientFactory, src engine.FileSource) runtime.Command {
 	return &patchCloudCredentialCmd{clients: clients, roots: roots, creds: creds, src: src}
 }
@@ -965,7 +955,7 @@ func (c *patchCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (s
 		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, "give at least one of --set, --from-file, --display-name or --description")
 	}
 
-	stored, err := readStoredCredential(ctx, c.clients, typed, "update", lookupForChange)
+	stored, lookupWarning, err := readStoredCredential(ctx, c.clients, c.roots, typed, "update", lookupForChange)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -997,7 +987,7 @@ func (c *patchCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (s
 	if displayGiven {
 		// A patch to a display name in use ends with VALIDATION: the rule that an
 		// existing name ends with CONFLICT covers creates only.
-		nameWarning, err := checkDisplayName(ctx, client, clierr.CodeValidation, displayName, stored.ref.SecretName)
+		nameWarning, err := checkDisplayName(ctx, client, c.roots, clierr.CodeValidation, displayName, stored.ref.SecretName)
 		if err != nil {
 			return safety.Effect{}, nil, err
 		}
@@ -1030,6 +1020,9 @@ func (c *patchCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (s
 	})
 
 	warnings := []string{serverReadsWarning, "fields not given keep their values", readsAgainWarning}
+	if lookupWarning != "" {
+		warnings = append(warnings, lookupWarning)
+	}
 	warnings = append(warnings, valueWarnings...)
 	warnings = append(warnings, reviewWarnings...)
 
@@ -1056,6 +1049,19 @@ func (c *patchCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (s
 	}
 	return eff, func(ctx context.Context) (runtime.Result, error) { return c.execute(ctx, run) }, nil
 }
+
+// displayNameListRefused is the warning of a display name check that could not
+// list the credentials: the Kubernetes list is refused and the Steve list is not
+// read or is refused too.
+const displayNameListRefused = "the display name was not checked against the existing cloud credentials because you cannot list them; Rancher allows two credentials with one display name"
+
+// displayNameSteveFailed is the warning of a display name check after a Steve
+// list that failed.
+const displayNameSteveFailed = "the display name was not checked because the list of cloud credentials through the Steve API failed; Rancher allows two credentials with one display name"
+
+// displayNameCheckedSteve is the warning of a display name check that compared
+// the credentials of a Steve list.
+const displayNameCheckedSteve = "the display name was checked only against the cloud credentials you have permission to get; Rancher allows two credentials with one display name"
 
 // readsAgainWarning says what a patch or a delete checks before it writes and
 // what it cannot check.
@@ -1122,28 +1128,6 @@ func (c *patchCloudCredentialCmd) execute(ctx context.Context, run patchRun) (ru
 	return runtime.Result{Kind: "CloudCredential", Data: createdCredentialRows{ref}}, nil
 }
 
-// readAgain reads the credential's Secret by name and refuses when its
-// resourceVersion differs from the one the preview read: a patch or a delete
-// stops, and nothing is sent. typed is the credential as the user typed it. verb
-// is the verb of the write, in the hint of a refused read. It returns the
-// credential's row.
-func readAgain(ctx context.Context, clients engine.ClusterClientFactory, typed, name, verb, resourceVersion string) (CloudCredRef, error) {
-	client, err := clients.Cluster(ctx, engine.LocalCluster)
-	if err != nil {
-		return CloudCredRef{}, err
-	}
-	obj, err := client.Get(ctx, secretsGVR, cloudCredNamespace, name)
-	switch {
-	case clierr.IsNotFound(err):
-		return CloudCredRef{}, clierr.New(clierr.CodeNotFound, "cloud credential not found: "+typed).WithHintCommand(clierr.NewCommand("get cloud-credential"))
-	case err != nil:
-		return CloudCredRef{}, engine.WithMissingGetHint(err, "command", "cloud-credential", secretsGVR, cloudCredNamespace, name, verb)
-	case obj.GetResourceVersion() != resourceVersion:
-		return CloudCredRef{}, clierr.New(clierr.CodeConflict, "the cloud credential changed since the preview; try again").WithRetryable(true)
-	}
-	return refFrom(recordFrom(obj)), nil
-}
-
 var _ runtime.MutatingCommand = (*patchCloudCredentialCmd)(nil)
 
 var _ runtime.MutatingCommand = (*createCloudCredentialCmd)(nil)
@@ -1173,7 +1157,8 @@ type deleteCloudCredentialCmd struct {
 // NewDeleteCloudCredential builds `delete cloud-credential <credential>`
 // (mutating). roots may be nil: a caller who cannot list the clusters through
 // the Kubernetes API then gets the warnings for clusters that were not
-// checked.
+// checked, and the list of cloud credentials is read through the Kubernetes API
+// only.
 func NewDeleteCloudCredential(clients engine.ClusterClientFactory, roots engine.RootClientFactory, creds engine.CloudCredentialClientFactory) runtime.Command {
 	return &deleteCloudCredentialCmd{clients: clients, roots: roots, creds: creds}
 }
@@ -1220,7 +1205,7 @@ func (c *deleteCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
-	stored, err := readStoredCredential(ctx, c.clients, typed, "delete", lookupForChange)
+	stored, lookupWarning, err := readStoredCredential(ctx, c.clients, c.roots, typed, "delete", lookupForChange)
 	if err != nil {
 		return safety.Effect{}, nil, err
 	}
@@ -1272,6 +1257,9 @@ func (c *deleteCloudCredentialCmd) Plan(ctx context.Context, in runtime.Input) (
 	}
 
 	warnings := []string{deleteServerReadsWarning, readsAgainWarning}
+	if lookupWarning != "" {
+		warnings = append(warnings, lookupWarning)
+	}
 	warnings = append(warnings, hostedWarnings...)
 	warnings = append(warnings, etcdWarnings...)
 	if provisioningRefused {

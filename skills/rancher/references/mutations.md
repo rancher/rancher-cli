@@ -128,6 +128,8 @@
   the write with `--apply`). When your role cannot get the object, the command
   stops with `RBAC` (exit 6) before any write, and the hint names the missing
   verb (`patch cluster` keeps its own hint, `rancher inspect cluster <name>`).
+  When the Steve API lists your cloud credentials after a 403, a value that is
+  not among them ends with `NOT_FOUND` (exit 4) instead.
 
 - The dry-run's `resourceVersion`/`conflictDetection` fields describe THAT
   invocation only. An Effect with `previewSource: serverReads` has no

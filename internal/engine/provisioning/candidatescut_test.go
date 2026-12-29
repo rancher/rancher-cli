@@ -59,7 +59,7 @@ func TestCloudCredentialNotFoundCutsItsCandidates(t *testing.T) {
 			t.Run(name+" "+strconv.Itoa(n), func(t *testing.T) {
 				t.Parallel()
 				client := &fakeClient{list: credentialsOf(n, "")}
-				_, _, err := ResolveCloudCredential(t.Context(), fakeFactory{c: client}, "cc-missing", lookup)
+				_, _, err := ResolveCloudCredential(t.Context(), fakeFactory{c: client}, nil, "cc-missing", lookup)
 				ce, ok := errors.AsType[*clierr.Error](err)
 				require.True(t, ok)
 				assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -80,7 +80,7 @@ func TestCloudCredentialNotFoundCutsItsCandidates(t *testing.T) {
 		t.Run("display name of change "+strconv.Itoa(n), func(t *testing.T) {
 			t.Parallel()
 			client := &fakeClient{list: credentialsOf(n, "web")}
-			_, _, err := ResolveCloudCredential(t.Context(), fakeFactory{c: client}, "web", lookupForChange)
+			_, _, err := ResolveCloudCredential(t.Context(), fakeFactory{c: client}, nil, "web", lookupForChange)
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, clierr.CodeNotFound, ce.Code)
@@ -119,7 +119,7 @@ func TestCloudCredentialNotFoundListsTheMatchesFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			client := &fakeClient{list: matchCredentials()}
-			_, _, err := ResolveCloudCredential(t.Context(), fakeFactory{c: client}, "web", lookup)
+			_, _, err := ResolveCloudCredential(t.Context(), fakeFactory{c: client}, nil, "web", lookup)
 			ce, ok := errors.AsType[*clierr.Error](err)
 			require.True(t, ok)
 			var got []string

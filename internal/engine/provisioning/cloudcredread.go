@@ -136,6 +136,52 @@ func steveListRefused(err error) bool {
 	return ok && (st == http.StatusForbidden || st == http.StatusNotFound)
 }
 
+// notFoundAmong is the start of the NOT_FOUND of a value that is not in a list
+// read through the Steve API.
+const notFoundAmong = "cloud credential not found among the cloud credentials you have permission to get: "
+
+// readCredential reads one credential by its Secret name through the Kubernetes
+// API, for a lookup by id and for the record of a write. The record has the
+// resourceVersion, uid and annotations of that read. A missing Secret, or one
+// that is not a credential, is notFound, which does not contain the name of the
+// Secret behind the credential; any other error is returned as is. Rancher gives
+// the creator permission to get its own Secret by name. The read then works
+// after a refused list.
+func readCredential(ctx context.Context, client engine.ClusterClient, name string, notFound error) (credentialRecord, error) {
+	obj, err := client.Get(ctx, secretsGVR, cloudCredNamespace, name)
+	switch {
+	case clierr.IsNotFound(err):
+		return credentialRecord{}, notFound
+	case err != nil:
+		return credentialRecord{}, err
+	case len(credentialObjects(&unstructured.UnstructuredList{Items: []unstructured.Unstructured{*obj}})) == 0:
+		return credentialRecord{}, notFound
+	}
+	return recordFrom(obj), nil
+}
+
+// readAgain reads the credential's Secret by name and refuses when its
+// resourceVersion differs from the one the preview read: a patch or a delete
+// stops, and nothing is sent. typed is the credential as the user typed it. verb
+// is the verb of the write, in the hint of a refused read. It returns the
+// credential's row.
+func readAgain(ctx context.Context, clients engine.ClusterClientFactory, typed, name, verb, resourceVersion string) (CloudCredRef, error) {
+	client, err := clients.Cluster(ctx, engine.LocalCluster)
+	if err != nil {
+		return CloudCredRef{}, err
+	}
+	obj, err := client.Get(ctx, secretsGVR, cloudCredNamespace, name)
+	switch {
+	case clierr.IsNotFound(err):
+		return CloudCredRef{}, clierr.New(clierr.CodeNotFound, "cloud credential not found: "+typed).WithHintCommand(clierr.NewCommand("get cloud-credential"))
+	case err != nil:
+		return CloudCredRef{}, engine.WithMissingGetHint(err, "command", "cloud-credential", secretsGVR, cloudCredNamespace, name, verb)
+	case obj.GetResourceVersion() != resourceVersion:
+		return CloudCredRef{}, clierr.New(clierr.CodeConflict, "the cloud credential changed since the preview; try again").WithRetryable(true)
+	}
+	return refFrom(recordFrom(obj)), nil
+}
+
 // credentialObjects filters list to credential-shaped secrets: named with the
 // cc- prefix, or whose first data key in sorted order that contains
 // credentialConfig- has a driver name in front of it (the

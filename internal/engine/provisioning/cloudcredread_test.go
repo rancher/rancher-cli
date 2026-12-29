@@ -287,24 +287,58 @@ func TestCloudCredentialListReadsSteveOnlyAfterA403(t *testing.T) {
 	})
 }
 
-// ccrEntryPoints are the lines of get cloud-credential that read the Steve
-// list of the cloud credentials, each with its arguments.
-var ccrEntryPoints = map[string][]string{
-	"get with no name":                       nil,
-	"get with a display name":                {"prod"},
-	"get with an id that the list lacks":     {"cc-fresh1"},
-	"get with an id that the list has":       {"cc-abcde"},
-	"get with an id and its namespace":       {"cattle-global-data:cc-abcde"},
-	"get with a display name that is absent": {"no such name"},
+// ccrGetEntry is an entry point of get cloud-credential with its arguments.
+func ccrGetEntry(args ...string) func(t *testing.T, client *ccrClient, roots ccrRoots) {
+	return func(t *testing.T, client *ccrClient, roots ccrRoots) {
+		t.Helper()
+		cmd := NewGetCloudCredential(ccrFactory{c: client}, roots).(runtime.ReadCommand)
+		_, _ = cmd.Execute(t.Context(), in{args: args}, nil)
+	}
+}
+
+// ccrEntryPoints are the lines that read the Steve list of the cloud
+// credentials: the lines of get cloud-credential with their arguments, and the
+// lookups and the display name checks of the writes.
+var ccrEntryPoints = map[string]func(t *testing.T, client *ccrClient, roots ccrRoots){
+	"get with no name":                       ccrGetEntry(),
+	"get with a display name":                ccrGetEntry("prod"),
+	"get with an id that the list lacks":     ccrGetEntry("cc-fresh1"),
+	"get with an id that the list has":       ccrGetEntry("cc-abcde"),
+	"get with an id and its namespace":       ccrGetEntry("cattle-global-data:cc-abcde"),
+	"get with a display name that is absent": ccrGetEntry("no such name"),
+	"create cluster by id": func(t *testing.T, client *ccrClient, roots ccrRoots) {
+		t.Helper()
+		_, _, _ = ResolveCloudCredential(t.Context(), ccrFactory{c: client}, roots, "cc-abcde", lookupForChange)
+	},
+	"patch by id": func(t *testing.T, client *ccrClient, roots ccrRoots) {
+		t.Helper()
+		_, _, _ = readStoredCredential(t.Context(), ccrFactory{c: client}, roots, "cc-abcde", "update", lookupForChange)
+	},
+	"patch by display name": func(t *testing.T, client *ccrClient, roots ccrRoots) {
+		t.Helper()
+		_, _, _ = readStoredCredential(t.Context(), ccrFactory{c: client}, roots, "prod", "update", lookupForChange)
+	},
+	"delete by id": func(t *testing.T, client *ccrClient, roots ccrRoots) {
+		t.Helper()
+		_, _, _ = readStoredCredential(t.Context(), ccrFactory{c: client}, roots, "cc-abcde", "delete", lookupForChange)
+	},
+	"the display name check of create": func(t *testing.T, client *ccrClient, roots ccrRoots) {
+		t.Helper()
+		_, _ = checkDisplayName(t.Context(), client, roots, clierr.CodeConflict, "prod", "")
+	},
+	"the display name check of patch": func(t *testing.T, client *ccrClient, roots ccrRoots) {
+		t.Helper()
+		_, _ = checkDisplayName(t.Context(), client, roots, clierr.CodeValidation, "prod", "cc-abcde")
+	},
 }
 
 // TestEverySteveReadOfCloudCredentialsLeavesOutTheValues asserts that every
-// request that get cloud-credential sends for the Secrets of
+// request that the cloud credential commands send for the Secrets of
 // cattle-global-data through the Steve API has the query excludeValues=data,
 // and that each entry point sends at least one.
 func TestEverySteveReadOfCloudCredentialsLeavesOutTheValues(t *testing.T) {
 	t.Parallel()
-	for name, args := range ccrEntryPoints {
+	for name, entry := range ccrEntryPoints {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			client := ccrRefusedList(
@@ -312,8 +346,7 @@ func TestEverySteveReadOfCloudCredentialsLeavesOutTheValues(t *testing.T) {
 				secretObj("cc-fresh1", nil, map[string]any{"amazonec2credentialConfig-accessKey": "eA=="}),
 			)
 			root := &ccrRoot{serve: ccrList(ccrSteveSecret("cc-abcde", "prod", "amazonec2credentialConfig-accessKey"))}
-			cmd := NewGetCloudCredential(ccrFactory{c: client}, ccrRoots{root: root}).(runtime.ReadCommand)
-			_, _ = cmd.Execute(t.Context(), in{args: args}, nil)
+			entry(t, client, ccrRoots{root: root})
 			sent := 0
 			for _, p := range root.requested() {
 				path, query, _ := strings.Cut(p, "?")
@@ -333,7 +366,8 @@ func TestEverySteveReadOfCloudCredentialsLeavesOutTheValues(t *testing.T) {
 // TestTheCredentialReaderRefusesAValue asserts that a Steve response with a value
 // of data that is not "", on the first page or on a later one, ends the list
 // with GENERIC and the fixed text of the refusal, with no records and no part
-// of the value in the error; that a get by id stops with it and sends no GET;
+// of the value in the error; that a get by id, the lookup of a patch, a delete
+// and create cluster, and the display name check stop with it and send no GET;
 // and that a malformed "data" has a fixed text that has no part of it.
 func TestTheCredentialReaderRefusesAValue(t *testing.T) {
 	t.Parallel()
@@ -373,6 +407,33 @@ func TestTheCredentialReaderRefusesAValue(t *testing.T) {
 			_, err = cmd.Execute(t.Context(), in{args: []string{"cc-abcde"}}, nil)
 			require.ErrorIs(t, err, cloudcredfields.ErrValueNotLeftOut)
 			assert.Empty(t, client.requested(), "the refusal stops the lookup by id")
+
+			for entry, call := range map[string]func(*ccrClient, ccrRoots) error{
+				"readStoredCredential": func(client *ccrClient, roots ccrRoots) error {
+					_, _, err := readStoredCredential(t.Context(), ccrFactory{c: client}, roots, "cc-abcde", "update", lookupForChange)
+					return err
+				},
+				"ResolveCloudCredential": func(client *ccrClient, roots ccrRoots) error {
+					_, _, err := ResolveCloudCredential(t.Context(), ccrFactory{c: client}, roots, "cc-abcde", lookupForChange)
+					return err
+				},
+				"checkDisplayName": func(client *ccrClient, roots ccrRoots) error {
+					_, err := checkDisplayName(t.Context(), client, roots, clierr.CodeConflict, "prod", "")
+					return err
+				},
+			} {
+				client := ccrRefusedList(secretObj("cc-abcde", nil, map[string]any{"amazonec2credentialConfig-accessKey": "eA=="}))
+				err := call(client, ccrRoots{root: &ccrRoot{serve: serve}})
+				require.ErrorIs(t, err, cloudcredfields.ErrValueNotLeftOut, entry)
+				ce, ok := errors.AsType[*clierr.Error](err)
+				require.True(t, ok, "%s: %v", entry, err)
+				assert.Equal(t, clierr.CodeGeneric, ce.Code, entry)
+				assert.Equal(t, credentialValueRefusal, ce.Message, entry)
+				assert.Empty(t, client.requested(), "%s: the refusal stops the lookup by id", entry)
+				for _, part := range []string{"eA==", "12345", ccrValue} {
+					assert.NotContains(t, err.Error(), part, entry)
+				}
+			}
 		})
 	}
 	for name, data := range map[string]any{"a number": 12345, "a string": ccrValue} {
@@ -487,20 +548,25 @@ func ccrStrings(v any) []string {
 // the id is followed by the Kubernetes GET by name and the row of the GET, as
 // without the Steve list; that a failed Steve list adds the warning that the
 // display names were not checked, to the row and to the refusal of the GET;
-// and that a display name that is no Secret name returns Steve's error.
+// and that a display name that is no Secret name returns Steve's error. It
+// covers the lookups of patch, delete and create cluster too, and the Effect
+// of each of them, whose whole list of warnings, in order, has the warning of a
+// failed Steve list once and has none after a list that lacks the id.
 func TestACloudCredentialLookupByIDSurvivesAFailedSteveList(t *testing.T) {
 	t.Parallel()
 	const warning = "the CLI did not check whether another cloud credential has the display name 'cc-abcde', because the list through the Steve API failed"
 	transport := func(string) ([]byte, error) { return nil, errors.New("connection reset") }
-	for name, tc := range map[string]struct {
+	type failure struct {
 		serve   func(string) ([]byte, error)
 		warning bool
-	}{
+	}
+	failures := map[string]failure{
 		"a Steve 500":           {serve: ccrStatus(http.StatusInternalServerError), warning: true},
 		"a transport error":     {serve: transport, warning: true},
 		"a malformed body":      {serve: ccrPages(map[string]any{ccrStevePath: "{"}), warning: true},
 		"a list without the id": {serve: ccrList(ccrSteveSecret("cc-other", "other", "x"))},
-	} {
+	}
+	for name, tc := range failures {
 		for _, typed := range []string{"cc-abcde", "cattle-global-data:cc-abcde"} {
 			t.Run(name+"/"+typed, func(t *testing.T) {
 				t.Parallel()
@@ -519,6 +585,128 @@ func TestACloudCredentialLookupByIDSurvivesAFailedSteveList(t *testing.T) {
 					assert.Empty(t, res.Warnings)
 				}
 			})
+
+			t.Run(name+"/"+typed+"/the lookup of a write", func(t *testing.T) {
+				t.Parallel()
+				for _, run := range []struct {
+					name string
+					call func(*ccrClient, ccrRoots) (CloudCredRef, string, error)
+				}{
+					{"update", func(client *ccrClient, roots ccrRoots) (CloudCredRef, string, error) {
+						stored, warning, err := readStoredCredential(t.Context(), ccrFactory{c: client}, roots, typed, "update", lookupForChange)
+						return stored.ref, warning, err
+					}},
+					{"delete", func(client *ccrClient, roots ccrRoots) (CloudCredRef, string, error) {
+						stored, warning, err := readStoredCredential(t.Context(), ccrFactory{c: client}, roots, typed, "delete", lookupForChange)
+						return stored.ref, warning, err
+					}},
+					{"create cluster", func(client *ccrClient, roots ccrRoots) (CloudCredRef, string, error) {
+						return ResolveCloudCredential(t.Context(), ccrFactory{c: client}, roots, typed, lookupForChange)
+					}},
+				} {
+					client := ccrRefusedList(secretObj("cc-abcde", map[string]string{displayNameAnnotation: "prod"}, map[string]any{"amazonec2credentialConfig-accessKey": "eA=="}))
+					ref, got, err := run.call(client, ccrRoots{root: &ccrRoot{serve: tc.serve}})
+					require.NoError(t, err, run.name)
+					assert.Equal(t, CloudCredRef{ID: "cattle-global-data:cc-abcde", SecretName: "cc-abcde", DisplayName: "prod", Driver: "amazonec2"}, ref, run.name)
+					assert.Equal(t, []string{"cc-abcde"}, client.requested(), "%s: one GET", run.name)
+					if tc.warning {
+						assert.Equal(t, warning, got, run.name)
+					} else {
+						assert.Empty(t, got, run.name)
+					}
+				}
+			})
+		}
+	}
+
+	for _, name := range []string{"a Steve 500", "a list without the id"} {
+		tc := failures[name]
+		var lookup []string
+		if tc.warning {
+			lookup = []string{warning}
+		}
+		t.Run(name+"/the Effect of a patch", func(t *testing.T) {
+			t.Parallel()
+			r := newCCPRig(newCCWRig(nil), "amazonec2")
+			r.client.secretsErr = ccdForbidden()
+			r.patch.roots = ccrRoots{root: &ccrRoot{serve: tc.serve}}
+			in := ccpInputOf()
+			in.description = new("changed")
+			eff, _, err := r.plan(t, in)
+			require.NoError(t, err)
+			assert.Equal(t, slices.Concat([]string{serverReadsWarning, "fields not given keep their values", readsAgainWarning}, lookup), eff.Warnings)
+		})
+		t.Run(name+"/the Effect of a delete", func(t *testing.T) {
+			t.Parallel()
+			r := newCCDRig(newCCWRig(nil), "amazonec2")
+			r.client.secretsErr = ccdForbidden()
+			if tc.warning {
+				r.root.status = http.StatusInternalServerError
+			} else {
+				r.root.answers[ccrStevePath] = ccdSteveItems(ccrSteveSecret("cc-other", "other", "x"))
+			}
+			eff, _, err := r.plan(t, ccpInputOf())
+			require.NoError(t, err)
+			assert.Equal(t, slices.Concat([]string{deleteServerReadsWarning, readsAgainWarning}, lookup), eff.Warnings)
+		})
+		t.Run(name+"/the Effect of a patch that also has a value warning and a review warning", func(t *testing.T) {
+			t.Parallel()
+			r := newCCPRig(newCCWRig(map[string]string{"ca.pem": "line one\nline two\n\n"}), "s3")
+			r.client.secretsErr = ccdForbidden()
+			r.client.review = func() (engine.ReviewResponse, error) { return engine.ReviewResponse{}, assert.AnError }
+			r.patch.roots = ccrRoots{root: &ccrRoot{serve: tc.serve}}
+			in := ccpInputOf()
+			in.fromFile = []string{"defaultEndpointCA=ca.pem"}
+			eff, _, err := r.plan(t, in)
+			require.NoError(t, err)
+			assert.Equal(t, slices.Concat(
+				[]string{serverReadsWarning, "fields not given keep their values", readsAgainWarning},
+				lookup,
+				[]string{
+					"the value of defaultEndpointCA was trimmed of white space at its ends, as Rancher trims it",
+					"whether you have permission to update the cloud credential was not checked; Rancher checks it when the request is sent",
+				}), eff.Warnings)
+		})
+		t.Run(name+"/the Effect of a delete that also has warnings about the clusters that were not checked", func(t *testing.T) {
+			t.Parallel()
+			r := newCCDRig(newCCWRig(nil), "amazonec2")
+			r.client.secretsErr = ccdForbidden()
+			r.del.roots = ccrRoots{root: &ccrRoot{serve: func(path string) ([]byte, error) {
+				if path == ccrStevePath {
+					return tc.serve(path)
+				}
+				return ccrStatus(http.StatusForbidden)(path)
+			}}}
+			r.refuseClusters(ccdProvisioning, ccdForbidden())
+			r.refuseClusters(ccdManagement, ccdForbidden())
+			eff, _, err := r.plan(t, ccpInputOf())
+			require.NoError(t, err)
+			assert.Equal(t, slices.Concat([]string{deleteServerReadsWarning, readsAgainWarning}, lookup, []string{ccdProvisionedWarning, ccdManagedWarning}), eff.Warnings)
+		})
+		for _, stamped := range []bool{false, true} {
+			title := "the Effect of create cluster"
+			var before []string
+			if stamped {
+				title += " that also warns about the creatorId annotation"
+				before = []string{stampContext("probe fail")}
+			}
+			t.Run(name+"/"+title, func(t *testing.T) {
+				t.Parallel()
+				client := &ccRecClient{listErr: ccdForbidden(), objects: map[string]*unstructured.Unstructured{
+					"cc-abcde": secretObj("cc-abcde", map[string]string{displayNameAnnotation: "prod"}, map[string]any{"amazonec2credentialConfig-accessKey": "eA=="}),
+				}}
+				if stamped {
+					client.probeErr = errors.New("probe fail")
+				}
+				cmd := NewCreateCluster(fakeFactory{c: client}, ccrRoots{root: &ccrRoot{serve: tc.serve}})
+				eff, _, err := planCluster(t, cmd, ccInput{
+					a: []string{"node-1"},
+					s: map[string]string{"machine-config": "amazonec2config/mycfg", "cloud-credential": "cc-abcde", "k8s-version": "v1.30.5+rke2r1"},
+					b: map[string]bool{"worker": true},
+				})
+				require.NoError(t, err)
+				assert.Equal(t, slices.Concat(before, lookup), eff.Warnings)
+			})
 		}
 	}
 	t.Run("a refused GET after a Steve 500", func(t *testing.T) {
@@ -534,6 +722,15 @@ func TestACloudCredentialLookupByIDSurvivesAFailedSteveList(t *testing.T) {
 		assert.Equal(t, refusal.(*clierr.Error).Message, ce.Message)
 		assert.Equal(t, []string{warning}, ce.Warnings())
 		assert.Empty(t, refusal.(*clierr.Error).Warnings(), "the error of the GET is not changed")
+
+		writeClient := ccrRefusedList()
+		writeClient.refused["cc-abcde"] = refusal
+		_, _, err = readStoredCredential(t.Context(), ccrFactory{c: writeClient}, ccrRoots{root: &ccrRoot{serve: ccrStatus(http.StatusInternalServerError)}}, "cc-abcde", "update", lookupForChange)
+		ce, ok = errors.AsType[*clierr.Error](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, clierr.CodeRBAC, ce.Code)
+		assert.Equal(t, "this command reads the cloud-credential first; your role needs permission to get secrets as well as update", ce.Hint)
+		assert.Equal(t, []string{warning}, ce.Warnings())
 	})
 	t.Run("a missing id after a Steve 500", func(t *testing.T) {
 		t.Parallel()
@@ -545,6 +742,14 @@ func TestACloudCredentialLookupByIDSurvivesAFailedSteveList(t *testing.T) {
 		assert.Equal(t, clierr.CodeNotFound, ce.Code)
 		assert.Equal(t, "cloud credential not found: cc-abcde", ce.Message)
 		assert.Empty(t, ce.Candidates)
+
+		_, _, err = readStoredCredential(t.Context(), ccrFactory{c: ccrRefusedList()}, ccrRoots{root: &ccrRoot{serve: ccrStatus(http.StatusInternalServerError)}}, "cc-abcde", "update", lookupForChange)
+		ce, ok = errors.AsType[*clierr.Error](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, clierr.CodeNotFound, ce.Code)
+		assert.Equal(t, "cloud credential not found: cc-abcde", ce.Message)
+		assert.Empty(t, ce.Candidates)
+		assert.Empty(t, ce.Warnings())
 	})
 	t.Run("a display name after a Steve 500", func(t *testing.T) {
 		t.Parallel()
@@ -686,7 +891,7 @@ func TestOnlyAWriteKeepsTheAnnotationsOfACredential(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, rec.annotations, "the GET by name")
 
-	s, err := readStoredCredential(t.Context(), fakeFactory{c: &fakeClient{list: listOf(stored)}}, "cc-abcde", "update", lookupForChange)
+	s, _, err := readStoredCredential(t.Context(), fakeFactory{c: &fakeClient{list: listOf(stored)}}, nil, "cc-abcde", "update", lookupForChange)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{displayNameAnnotation: "prod", "e2e/keep": ccrValue}, s.annotations)
 }
