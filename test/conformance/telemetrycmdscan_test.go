@@ -3,6 +3,7 @@ package conformance
 import (
 	"go/ast"
 	"go/types"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ func configUseFindings(t *testing.T, pattern string) []string {
 	var out []string
 	pos := func(n ast.Node) string {
 		position := p.Fset.Position(n.Pos())
-		return position.Filename[strings.LastIndex(position.Filename, "/")+1:] + ":" + strconv.Itoa(position.Line)
+		return filepath.Base(position.Filename) + ":" + strconv.Itoa(position.Line)
 	}
 	for _, f := range p.Syntax {
 		for _, imp := range f.Imports {

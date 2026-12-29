@@ -12,7 +12,7 @@ import (
 // directory the fake credential helper was built in.
 func TestMain(m *testing.M) {
 	for _, v := range []string{
-		EnvURL, EnvToken, EnvCACert, EnvCredentialStore,
+		EnvURL, EnvToken, EnvCACert, EnvCredentialStore, EnvProfile,
 	} {
 		_ = os.Unsetenv(v)
 	}

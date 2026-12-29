@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,11 +69,14 @@ func (s sequenceStep) removes() bool {
 
 func (s sequenceStep) json() bool { return len(s.argv) > 1 && s.argv[0] == "-o" && s.argv[1] == "json" }
 
-// decodedStrings returns every key and string value of a decoded JSON document.
+// decodedStrings returns every key, string and number of a decoded JSON
+// document, a number in decimal digits.
 func decodedStrings(v any) []string {
 	switch v := v.(type) {
 	case string:
 		return []string{v}
+	case float64:
+		return []string{strconv.FormatFloat(v, 'f', -1, 64)}
 	case []any:
 		var out []string
 		for _, e := range v {
@@ -168,14 +172,14 @@ func TestEntryWithAnAtSignAfterTheHostNamesNoHostInAnySequence(t *testing.T) {
 			unusable := 0
 			for i, step := range tc.steps {
 				stdout, stderr, _ := runWithStdin(t, fillAll(fill, step.argv), step.stdin)
-				text := withoutRunDirectory(stdout + "\n" + stderr)
-				text = strings.ReplaceAll(text, dir, "")
 				where := fmt.Sprintf("step %d: %s", i+1, strings.Join(step.argv, " "))
-				assert.NotRegexp(t, misreadPattern, text, where)
-				// The record of an entry that held an @ after the host gives that
-				// reason, not the one of an identity that is no URL.
-				for _, other := range []string{"it must be absolute (scheme://host)", "it is not a valid URL"} {
-					assert.NotContains(t, text, other, where)
+				for _, text := range outputTexts(t, withoutRunPath, stdout, stderr) {
+					assert.NotRegexp(t, misreadPattern, text, where)
+					// The record of an entry that held an @ after the host gives
+					// that reason, not the one of an identity that is no URL.
+					for _, other := range []string{"it must be absolute (scheme://host)", "it is not a valid URL"} {
+						assert.NotContains(t, text, other, where)
+					}
 				}
 				assertNoCanary(t, urlCanary, map[string]string{where + " stdout": stdout, where + " stderr": stderr})
 				if step.listing && !step.json() && step.listed > 0 {
@@ -187,10 +191,6 @@ func TestEntryWithAnAtSignAfterTheHostNamesNoHostInAnySequence(t *testing.T) {
 				if step.json() {
 					var doc any
 					require.NoError(t, json.Unmarshal([]byte(stdout), &doc), "%s: %s", where, stdout)
-					for _, s := range decodedStrings(doc) {
-						s = strings.ReplaceAll(s, dir, "")
-						assert.NotRegexp(t, misreadPattern, s, where)
-					}
 					if i == 0 && step.removes() {
 						data, _ := doc.(map[string]any)["data"].(map[string]any)
 						assert.Equal(t, []any{shownKey}, data["deletedCache"], "%s: the key of the deleted cache record shows the server as unusable", where)

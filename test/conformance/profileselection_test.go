@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,10 @@ var profileVariableFiles = map[string]string{
 	"internal/commands/auth/login.go":             "the text of the --default and no-default lines names the variable",
 	"internal/clierr/clierr.go":                   "the description of NO_DEFAULT_PROFILE names the variable",
 }
+
+// profileVariableClearer is the function that clears the variable for the tests
+// of a package. It names the constant as the argument of os.Unsetenv only.
+const profileVariableClearer = "internal/commands/cmdtest/env.go UnsetResolutionEnv"
 
 // zeroSelectionCallers are the functions that call the forms of the resolver
 // that take no selection, each as "path function", with the reason. Every
@@ -61,7 +66,8 @@ var argumentSelectionBuilders = map[string]string{
 
 // TestOnlyTheSelectionFileReadsTheProfileVariable asserts that, in every
 // non-test Go file, RANCHER_CLI_PROFILE and EnvProfile appear only in the files
-// of profileVariableFiles; that no file of internal/token calls the selection
+// of profileVariableFiles and, to clear the variable, in
+// profileVariableClearer; that no file of internal/token calls the selection
 // constructor or the selection-taking resolver forms (the exec plugin never
 // reads the selection); that config.NewSelection is called outside
 // internal/config only from the functions of selectionBuilders, and
@@ -97,10 +103,24 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 		})
 		for _, decl := range file.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
+			if !ok {
+				// A package-level value reads the variable when the program
+				// starts.
+				ast.Inspect(decl, func(n ast.Node) bool {
+					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "EnvProfile" {
+						if _, ok := profileVariableFiles[path]; !ok {
+							variable = append(variable, fset.Position(sel.Pos()).String())
+						}
+					}
+					return true
+				})
+				continue
+			}
+			if fd.Body == nil {
 				continue
 			}
 			key := path + " " + selectionFuncName(fd)
+			cleared := map[ast.Expr]bool{}
 			var guards []ast.Expr
 			var walk func(n ast.Node) bool
 			walk = func(n ast.Node) bool {
@@ -118,6 +138,9 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 					}
 					return false
 				case *ast.CallExpr:
+					if key == profileVariableClearer && types.ExprString(v.Fun) == "os.Unsetenv" && len(v.Args) == 1 {
+						cleared[v.Args[0]] = true
+					}
 					if id, ok := v.Fun.(*ast.Ident); ok && id.Name == "buildProfileRun" {
 						if !slices.ContainsFunc(guards, callsProfileClassOf) {
 							unguarded = append(unguarded, fset.Position(v.Pos()).String())
@@ -125,7 +148,7 @@ func TestOnlyTheSelectionFileReadsTheProfileVariable(t *testing.T) {
 					}
 				case *ast.SelectorExpr:
 					if v.Sel.Name == "EnvProfile" {
-						if _, ok := profileVariableFiles[path]; !ok {
+						if _, ok := profileVariableFiles[path]; !ok && !cleared[v] {
 							variable = append(variable, fset.Position(v.Pos()).String())
 						}
 					}

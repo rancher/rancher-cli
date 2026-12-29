@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/secret"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1489,6 +1491,148 @@ func TestSecretInputErrorsNeverQuoteTheValue(t *testing.T) {
 // read the text as it was written.
 func withoutRunDirectory(text string) string {
 	return strings.ReplaceAll(text, "--config "+clierr.ShellQuote(remedyDirFor(os.Getenv(config.EnvConfigDir)))+" ", "")
+}
+
+// withoutRunPath is withoutRunDirectory without the path of the run's directory
+// anywhere else either, such as the path that config status prints. A check
+// that a word is not in the output uses it: the path of a temporary directory
+// can hold the word, as the name of the user.
+func withoutRunPath(text string) string {
+	return strings.ReplaceAll(withoutRunDirectory(text), os.Getenv(config.EnvConfigDir), "")
+}
+
+// decodeObject decodes output when it is one JSON object and reports whether it
+// is. An object that has a key twice fails the test: a decoder keeps the last
+// value, and no check would see the first.
+func decodeObject(t *testing.T, output string) (object map[string]any, ok bool) {
+	t.Helper()
+	if json.Unmarshal([]byte(output), &object) != nil || object == nil {
+		return nil, false
+	}
+	require.NoError(t, repeatedKey(json.NewDecoder(strings.NewReader(output))), "output: %s", output)
+	return object, true
+}
+
+// repeatedKey reads the next value of dec, which is valid JSON, and returns an
+// error that names a key an object in it has twice.
+func repeatedKey(dec *json.Decoder) error {
+	start, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := start.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := map[json.Token]bool{}
+	for dec.More() {
+		if delim == '{' {
+			key, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if seen[key] {
+				return fmt.Errorf("the key %q is there twice", key)
+			}
+			seen[key] = true
+		}
+		if err := repeatedKey(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
+}
+
+// changeStrings returns v, a decoded JSON value, with change applied to each
+// string in it that is not a key.
+func changeStrings(v any, change func(string) string) any {
+	switch v := v.(type) {
+	case string:
+		return change(v)
+	case []any:
+		out := make([]any, len(v))
+		for i := range v {
+			out[i] = changeStrings(v[i], change)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k := range v {
+			out[k] = changeStrings(v[k], change)
+		}
+		return out
+	}
+	return v
+}
+
+// outputTexts returns the texts of the outputs of a command, each with change
+// applied: of a JSON object every key, string and number, decoded, and other
+// output as it was written. In JSON text a Windows path has its backslashes
+// escaped, so change would not find it there; and a remedy whose own text has
+// them doubled names another path, which change must not find.
+func outputTexts(t *testing.T, change func(string) string, outputs ...string) []string {
+	t.Helper()
+	var texts []string
+	for _, output := range outputs {
+		object, ok := decodeObject(t, output)
+		if !ok {
+			texts = append(texts, change(output))
+			continue
+		}
+		for _, text := range decodedStrings(object) {
+			texts = append(texts, change(text))
+		}
+	}
+	return texts
+}
+
+// TestOutputTextsRemoveTheRunDirectoryOnly asserts that the words of a remedy
+// that name the run's directory are removed from text and from the decoded
+// strings of a JSON object, that a directory spelled with doubled backslashes
+// stays, that the path itself is removed on request, and that output that is no
+// JSON object is read as it was written.
+func TestOutputTextsRemoveTheRunDirectoryOnly(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a") + `\b`
+	if testfs.OnWindows() {
+		dir = filepath.Join(t.TempDir(), "a", "b")
+	}
+	t.Setenv(config.EnvConfigDir, dir)
+	right := "rancher --config " + clierr.ShellQuote(dir) + " auth login <name>"
+	wrong := strings.ReplaceAll(right, `\`, `\\`)
+	require.NotEqual(t, right, wrong)
+	path := filepath.Join(dir, "config.yaml")
+	encoded, err := json.Marshal(map[string]any{"data": map[string]any{"list": []any{right, wrong}, "path": path, "port": 1234}, "warnings": []string{right}})
+	require.NoError(t, err)
+
+	const plain = "rancher auth login <name>"
+	assert.Equal(t, []string{plain, wrong}, outputTexts(t, withoutRunDirectory, right, wrong))
+	assert.ElementsMatch(t, []string{"data", "list", plain, wrong, "path", path, "port", "1234", "warnings", plain}, outputTexts(t, withoutRunDirectory, string(encoded)))
+	short := string(filepath.Separator) + "config.yaml"
+	assert.ElementsMatch(t, []string{"data", "list", plain, wrong, "path", short, "port", "1234", "warnings", plain}, outputTexts(t, withoutRunPath, string(encoded)))
+	assert.Equal(t, []string{"path: " + short}, outputTexts(t, withoutRunPath, "path: "+path))
+	assert.Equal(t, map[string]any{"list": []any{plain, wrong}, "path": path, "port": 1234.0}, dataOf(t, string(encoded)))
+	assert.Equal(t, []string{plain}, envelopeWarnings(t, string(encoded)))
+	for _, output := range []string{`{"a":1}}`, `["a"]`, "null", ""} {
+		assert.Equal(t, []string{output}, outputTexts(t, withoutRunDirectory, output), "output that is no JSON object")
+	}
+}
+
+// TestRepeatedKeyFindsAKeyThatIsThereTwice asserts it at each depth, and that
+// one key in two objects is no repetition.
+func TestRepeatedKeyFindsAKeyThatIsThereTwice(t *testing.T) {
+	for source, want := range map[string]string{
+		`{"message":"admin","message":"safe"}`:    `the key "message" is there twice`,
+		`{"a":[{"b":1},{"c":{"d":1,"d":2}}]}`:     `the key "d" is there twice`,
+		`{"a":{"b":1},"c":{"b":1},"d":["b","b"]}`: "",
+	} {
+		err := repeatedKey(json.NewDecoder(strings.NewReader(source)))
+		if want == "" {
+			require.NoError(t, err, source)
+			continue
+		}
+		require.EqualError(t, err, want, source)
+	}
 }
 
 // runSecretRow runs the command line of row in a fresh stub server and

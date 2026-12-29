@@ -147,7 +147,9 @@ func TestThePluginSendsNothingForAnEntryThatCannotBeUsed(t *testing.T) {
 			assert.NotContains(t, ce.Message, "pwzq7")
 			assert.NotContains(t, ce.Message, "pq@x")
 			if tc.misread {
-				assert.NotRegexp(t, misreadPattern, withoutRunDirectory(stdout+stderr))
+				for _, text := range outputTexts(t, withoutRunPath, stdout, stderr) {
+					assert.NotRegexp(t, misreadPattern, text)
+				}
 				assert.Contains(t, ce.Message, "runs for <unusable URL>")
 			}
 			if tc.cached {

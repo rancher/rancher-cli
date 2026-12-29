@@ -18,6 +18,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/client/httpx"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/telemetry"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testtransport"
 )
 
@@ -600,14 +601,10 @@ func TestAFactsWriteThatFailsChangesNothingTheRunPrints(t *testing.T) {
 		assert.Empty(t, serverFiles(t, dir))
 	})
 	t.Run("a servers directory that cannot be written", func(t *testing.T) {
-		if os.Getuid() == 0 || os.PathSeparator == '\\' {
-			t.Skip("directory permissions do not stop this user")
-		}
 		dir, srv := factsEnv(t)
 		servers := filepath.Join(dir, "telemetry", "servers")
 		require.NoError(t, os.MkdirAll(servers, 0o700))
-		require.NoError(t, os.Chmod(servers, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(servers, 0o700) })
+		testfs.DenyWrites(t, servers)
 		runOffThenOn(t, "access", "clusters")
 		version, install := srv.factsHits()
 		assert.Equal(t, 1, version, "the requests went out; only the write failed")

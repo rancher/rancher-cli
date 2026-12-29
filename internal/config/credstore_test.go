@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -638,20 +639,33 @@ func TestKeyringDeleteTokenLeavesTheFileStore(t *testing.T) {
 	assert.Equal(t, "in-file", tok)
 }
 
+// TestListCachedCredsWriteBackFailureIsBestEffort asserts that a list whose
+// removal of an expired entry cannot be written still returns the live entry
+// and no error, that the removal tried to write the cache file, and that the
+// expired entry is still in it. Not parallel: it replaces a package variable.
 func TestListCachedCredsWriteBackFailureIsBestEffort(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	s := NewFileStore(dir)
 	require.NoError(t, s.SetCachedCred("live", "tok1", time.Now().Add(time.Hour), "", "", "", testCacheBinding(dir)))
 	require.NoError(t, s.SetCachedCred("expired", "tok2", time.Now().Add(-time.Minute), "", "", "", testCacheBinding(dir)))
 
-	require.NoError(t, os.Chmod(dir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	orig := createTempHook
+	t.Cleanup(func() { createTempHook = orig })
+	var tried []string
+	createTempHook = func(_ *os.Root, pattern string, _ os.FileMode) (*os.File, error) {
+		tried = append(tried, pattern)
+		return nil, fs.ErrPermission
+	}
 
 	list, err := s.ListCachedCreds()
 	require.NoError(t, err, "list must succeed even when prune write-back fails")
 	require.Len(t, list, 1)
 	assert.Equal(t, "live", list[0].Name, "live entry must be returned")
+	assert.Equal(t, []string{"." + TokenCacheFile + "-*"}, tried, "the list tried to write the cache without the expired entry")
+	stored, err := loadCacheMap(filepath.Join(dir, TokenCacheFile))
+	require.NoError(t, err)
+	assert.Len(t, stored, 2)
+	assert.Equal(t, "tok2", stored["expired"].Token, "the expired entry stays in the file")
 }
 
 // TestKeyringUnreachableGetFailsWithThePinHint asserts that a directory

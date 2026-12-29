@@ -100,6 +100,9 @@ func runStdinPipe(t *testing.T, sh pasteShell, dir, script string, env []string)
 	cmd.Env = append(sh.environment(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), stdinHelperEnv+"=1")
 	cmd.Env = append(cmd.Env, env...)
 	cmd.WaitDelay = 5 * time.Second
+	// A script that sets the code page of its console sets it for no other
+	// process.
+	testfs.OwnConsole(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	run := stdinRun{err: cmd.Run(), stderr: strings.TrimSpace(stderr.String())}
@@ -282,8 +285,9 @@ Write-Output "info: maskinput $((Get-Command Read-Host).Parameters.ContainsKey('
 )
 
 // powerShellCase is one script: setup runs before the info lines, body after.
-// pwsh is the check of the stdin bytes under PowerShell 7 and ps51 the check
-// under Windows PowerShell 5.1; a case with no check only logs them. example
+// pwsh is the check of the stdin bytes under PowerShell 7; a case with no
+// check only logs them. ps51 is the stdin text under Windows PowerShell 5.1,
+// without the byte order mark that its console can add in front. example
 // marks the case that also asserts the arguments of the example and, under
 // PowerShell 7, that Read-Host has the MaskInput parameter. reads is what the
 // reader of the command the case pipes into returns for the bytes the shell
@@ -292,7 +296,8 @@ Write-Output "info: maskinput $((Get-Command Read-Host).Parameters.ContainsKey('
 // the same as reads.
 type powerShellCase struct {
 	name, setup, body string
-	pwsh, ps51        func(t *testing.T, stdin string)
+	pwsh              func(t *testing.T, stdin string)
+	ps51              string
 	reads, reads51    []string
 	example           bool
 }
@@ -318,41 +323,33 @@ func stdinEquals(want string) func(*testing.T, string) {
 	}
 }
 
-// stdinStartsWithByteOrderMark asserts the stdin bytes start with a UTF-8 byte
-// order mark.
-func stdinStartsWithByteOrderMark(t *testing.T, stdin string) {
-	t.Helper()
-	assert.True(t, strings.HasPrefix(stdin, bom), "stdin starts with a byte order mark: %q", stdin)
-}
-
 // powerShellCases are the cases that run before the example. Each logs what a
 // pipe sends; a case with a check also asserts it.
 var powerShellCases = []powerShellCase{
 	{
 		name: "nonAsciiDefault", setup: "$v = 'b' + [char]0xE9\n", body: "$v | " + powerShellTarget,
 		// A character outside ASCII reaches rancher as UTF-8 under PowerShell 7
-		// and as ? under the default $OutputEncoding of Windows PowerShell 5.1,
-		// which also sends a byte order mark before the text.
+		// and as ? under the default $OutputEncoding of Windows PowerShell 5.1.
 		pwsh:  stdinEquals(nonAscii + newline),
-		ps51:  stdinEquals(bom + "b?" + newline),
+		ps51:  "b?" + newline,
 		reads: []string{nonAscii}, reads51: []string{"b?"},
 	},
 	{
 		name: "nonAsciiUtf8NoBom", setup: "$OutputEncoding = [System.Text.UTF8Encoding]::new()\n$v = 'b' + [char]0xE9\n", body: "$v | " + powerShellTarget,
-		ps51: stdinStartsWithByteOrderMark, reads: []string{nonAscii},
+		ps51: nonAscii + newline, reads: []string{nonAscii},
 	},
 	{
 		name: "nonAsciiEncodingUtf8", setup: "$OutputEncoding = [System.Text.Encoding]::UTF8\n$v = 'b' + [char]0xE9\n", body: "$v | " + powerShellTarget,
-		ps51: stdinStartsWithByteOrderMark, reads: []string{nonAscii},
+		// This $OutputEncoding sends a mark of its own.
+		ps51: bom + nonAscii + newline, reads: []string{nonAscii},
 	},
 	{
-		// A SecureString arrives as the name of its type, never as the password;
-		// Windows PowerShell 5.1 sends a byte order mark before it.
+		// A SecureString arrives as the name of its type, never as the password.
 		name:  "secureString",
 		setup: "$s = New-Object System.Security.SecureString\nforeach ($c in '" + powerShellSecret + "'.ToCharArray()) { $s.AppendChar($c) }\n",
 		body:  "$s | " + powerShellTarget,
 		pwsh:  stdinEquals(secureStringText + newline),
-		ps51:  stdinEquals(bom + secureStringText + newline),
+		ps51:  secureStringText + newline,
 		reads: []string{secureStringText},
 	},
 }
@@ -364,10 +361,9 @@ var powerShellExampleCase = powerShellCase{
 	setup:   "$current = '" + powerShellCurrent + "'\n$new = '" + powerShellNew + "'\n",
 	body:    powerShellPipelineHalf,
 	example: true,
-	// The current password, a newline, the new password and a newline; Windows
-	// PowerShell 5.1 sends a byte order mark before the current password.
+	// The current password, a newline, the new password and a newline.
 	pwsh:  stdinEquals(powerShellCurrent + newline + powerShellNew + newline),
-	ps51:  stdinEquals(bom + powerShellCurrent + newline + powerShellNew + newline),
+	ps51:  powerShellCurrent + newline + powerShellNew + newline,
 	reads: []string{powerShellCurrent, powerShellNew},
 }
 
@@ -396,9 +392,10 @@ func assertPasswordRead(t *testing.T, example bool, stdin []byte, want []string)
 }
 
 // testPowerShellStdin runs the cases and then the example under the shell,
-// with the check of the case for that shell. A subtest that fails does not
-// hide the log lines of the others.
-func testPowerShellStdin(t *testing.T, sh pasteShell, version51 bool) {
+// with the check of the case for that shell. Under Windows PowerShell 5.1
+// (version51) mark is what its console adds before the text. A subtest that
+// fails does not hide the log lines of the others.
+func testPowerShellStdin(t *testing.T, sh pasteShell, version51 bool, mark string) {
 	t.Helper()
 	dir := newPasteDir(t)
 	for _, c := range append(slices.Clone(powerShellCases), powerShellExampleCase) {
@@ -406,12 +403,11 @@ func testPowerShellStdin(t *testing.T, sh pasteShell, version51 bool) {
 			run := runStdinPipe(t, sh, dir, c.setup+powerShellInfo+c.body, nil)
 			logStdinRun(t, run)
 			require.NoError(t, run.err, run.stderr)
-			check := c.pwsh
-			if version51 {
-				check = c.ps51
-			}
-			if check != nil {
-				check(t, string(run.stdin))
+			switch {
+			case version51:
+				assert.Equal(t, mark+c.ps51, string(run.stdin))
+			case c.pwsh != nil:
+				c.pwsh(t, string(run.stdin))
 			}
 			want := c.reads
 			if version51 && c.reads51 != nil {
@@ -469,25 +465,34 @@ func TestPowerShellExampleIsInTheSkill(t *testing.T) {
 func TestStdinPipePwsh(t *testing.T) {
 	t.Parallel()
 	program, err := exec.LookPath("pwsh")
-	testPowerShellStdin(t, powerShell(t, pasteShellOrSkip(t, "pwsh", program, err), ""), false)
+	testPowerShellStdin(t, powerShell(t, pasteShellOrSkip(t, "pwsh", program, err), ""), false, "")
 }
 
 // TestStdinPipePowerShell51 asserts under Windows PowerShell 5.1 that it sends
-// a byte order mark before piped text, that a character outside ASCII arrives
-// as ? under the default $OutputEncoding, and that a SecureString arrives as
-// the name of its type. For each case it asserts the value the password reader
-// of the command returns for the bytes the shell sent: the one byte order mark
-// it sends by default and the two it sends when $OutputEncoding is
-// [System.Text.Encoding]::UTF8 are dropped; an ASCII or non-ASCII password is
-// the value the case piped, and the default $OutputEncoding still gives ? for a
-// non-ASCII character. It runs on Windows only.
+// a byte order mark before piped text when the input code page of its console
+// is 65001 (UTF-8) and none when it is 437, that a character outside ASCII
+// arrives as ? under the default $OutputEncoding, and that a SecureString
+// arrives as the name of its type. Each run sets the code page: the one a
+// console starts with differs between machines. For each case it asserts the
+// value the password reader of the command returns for the bytes the shell
+// sent: no mark, the one the console adds, the one an $OutputEncoding of
+// [System.Text.Encoding]::UTF8 adds and the two of both together are dropped;
+// an ASCII or non-ASCII password is the value the case piped, and the default
+// $OutputEncoding still gives ? for a non-ASCII character. It runs on Windows
+// only.
 func TestStdinPipePowerShell51(t *testing.T) {
 	t.Parallel()
 	if !testfs.OnWindows() {
 		t.Skip("Windows PowerShell 5.1 runs on Windows only")
 	}
 	program, err := exec.LookPath("powershell.exe")
-	testPowerShellStdin(t, powerShell(t, pasteShellOrSkip(t, "powershell.exe", program, err), ""), true)
+	shell := pasteShellOrSkip(t, "powershell.exe", program, err)
+	for _, console := range []struct{ codePage, mark string }{{"437", ""}, {"65001", bom}} {
+		t.Run("codePage"+console.codePage, func(t *testing.T) {
+			header := "[Console]::InputEncoding = [System.Text.Encoding]::GetEncoding(" + console.codePage + ")\n"
+			testPowerShellStdin(t, powerShell(t, shell, header), true, console.mark)
+		})
+	}
 }
 
 // pipeSpan is a code span or fenced line of a Markdown file that pipes into

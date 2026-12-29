@@ -3,7 +3,10 @@ package conformance
 import (
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -104,9 +107,15 @@ var fileWriterRows = []fileWriterRow{
 	{"internal/skillinstall/ops.go", "probeWritable", "os.Remove", "the agent skill files, in the skill directory the user names or the agent's own skill directory"},
 	{"internal/skillinstall/ops.go", "removeEmptyParent", "os.Remove", "the agent skill files, in the skill directory the user names or the agent's own skill directory"},
 	{"internal/testfs/execwrite.go", "writeExecutableFile", "os.OpenFile", testSupportWrites},
+	{"internal/testfs/readreason.go", "NotEmptyReason", "os.Mkdir", testSupportWrites},
+	{"internal/testfs/readreason.go", "NotEmptyReason", "os.Remove", testSupportWrites},
 	{"internal/testfs/testfs.go", "", "os.Symlink", testSupportWrites},
 	{"internal/testfs/testfs.go", "DirectoryInPlaceOfFile", "os.MkdirAll", testSupportWrites},
 	{"internal/testfs/testfs.go", "RestrictAccess", "os.Chmod", testSupportWrites},
+	{"internal/testfs/testfs.go", "requireDenied", "os.CreateTemp", testSupportWrites},
+	{"internal/testfs/testfs.go", "requireDenied", "os.MkdirTemp", testSupportWrites},
+	{"internal/testfs/testfs.go", "requireDenied", "os.Remove", testSupportWrites},
+	{"internal/testfs/testfs_other.go", "denyWriteBits", "os.Chmod", testSupportWrites},
 	{"internal/testrancher/fidelity/drift.go", "WriteReport", "os.CreateTemp", "test tooling: the fidelity goldens under the repository's testdata and the drift report at the path the run names"},
 	{"internal/testrancher/fidelity/drift.go", "WriteReport", "os.Remove", "test tooling: the fidelity goldens under the repository's testdata and the drift report at the path the run names"},
 	{"internal/testrancher/fidelity/drift.go", "WriteReport", "os.Rename", "test tooling: the fidelity goldens under the repository's testdata and the drift report at the path the run names"},
@@ -225,4 +234,381 @@ func TestOnlyTheConfigPackagesWriteTheConfigDirectory(t *testing.T) {
 	for _, r := range fileWriterRows {
 		assert.NotEmpty(t, r.writes, "%s:%s has the place it writes", r.file, r.function)
 	}
+}
+
+// permissionChange is a function of internal/testfs that changes what a
+// directory or file allows: count references to call, each a call with args
+// arguments whose argument arg is the parameter param, unchanged.
+type permissionChange struct {
+	file, function, call string
+	count, args, arg     int
+	param                string
+}
+
+// permissionChanges are the functions behind testfs.DenyWrites on each system,
+// each change with its restore, and the other helpers that change permissions.
+var permissionChanges = []permissionChange{
+	{"denywrites_darwin.go", "accessEntries", "os/exec.Command", 1, 3, 2, "dir"},
+	{"denywrites_darwin.go", "addDenial", "os/exec.Command", 1, 5, 4, "dir"},
+	{"denywrites_darwin.go", "removeDenial", "os/exec.Command", 1, 4, 3, "dir"},
+	{"denywrites_darwin.go", "denyWrites", "addDenial", 1, 1, 0, "dir"},
+	{"denywrites_darwin.go", "denyWrites", "removeDenial", 1, 1, 0, "dir"},
+	{"denywrites_darwin.go", "denyWrites", "denyWriteBits", 1, 2, 1, "dir"},
+	{"denywrites_other.go", "denyWrites", "denyWriteBits", 1, 2, 1, "dir"},
+	{"testfs.go", "DenyWrites", "deny", 1, 2, 1, "dir"},
+	{"testfs.go", "RestrictAccess", "os.Chmod", 2, 2, 0, "path"},
+	{"testfs_other.go", "denyWriteBits", "os.Chmod", 2, 2, 0, "dir"},
+	{"testfs_windows.go", "denyWrites", "golang.org/x/sys/windows.SetNamedSecurityInfo", 2, 7, 0, "dir"},
+	{"testfs_windows.go", "GrantEveryoneRead", "golang.org/x/sys/windows.SetNamedSecurityInfo", 1, 7, 0, "dir"},
+}
+
+// permissionReferencesElsewhere are the other references, one each, with the
+// reason that they change no permission.
+var permissionReferencesElsewhere = map[string]string{
+	"testfs.go  denyWrites":                    "the value of deny, which a test of the package replaces",
+	"testfs.go makeJunction os/exec.Command":   "creates a junction with mklink",
+	"testfs_other.go OwnConsole os/exec.Cmd":   "the type of its parameter, a program of the caller; does nothing with it",
+	"testfs_windows.go OwnConsole os/exec.Cmd": "the type of its parameter, a program of the caller; gives it a console",
+}
+
+// permissionWriters are the functions that change permissions, start a program
+// that can or load a library that can, and the type and the fields that make a
+// program without a function, per package.
+var permissionWriters = map[string]func(name string) bool{
+	"os": func(name string) bool {
+		return slices.Contains([]string{"Chmod", "Chown", "Lchown", "StartProcess"}, name)
+	},
+	"os/exec": func(name string) bool {
+		return strings.HasPrefix(name, "Command") || slices.Contains([]string{"Cmd", "Args", "Path"}, name)
+	},
+	"syscall":                  isPermissionCall,
+	"golang.org/x/sys/unix":    isPermissionCall,
+	"golang.org/x/sys/windows": isPermissionCall,
+	modulePrefix + "internal/testfs": func(name string) bool {
+		return slices.Contains([]string{"denyWrites", "denyWriteBits", "addDenial", "removeDenial", "deny",
+			"DenyWrites", "RestrictAccess", "GrantEveryoneRead"}, name)
+	},
+}
+
+// permissionCallNames are parts of the names of the system calls that change
+// permissions or start a program, and of the functions that load a library.
+var permissionCallNames = []string{"chmod", "Chmod", "chown", "Chown", "StartProcess", "ForkExec", "CreateProcess", "ShellExecute", "LoadDLL", "LazyDLL",
+	"LazySystemDLL", "LoadLibrary", "Syscall"}
+
+func isPermissionCall(name string) bool {
+	return strings.HasPrefix(name, "Set") || name == "Exec" ||
+		slices.ContainsFunc(permissionCallNames, func(part string) bool { return strings.Contains(name, part) })
+}
+
+// permissionWriter names obj when it is one of permissionWriters, or returns
+// "". A function or variable of internal/testfs has its bare name.
+func permissionWriter(obj types.Object) string {
+	if obj == nil || obj.Pkg() == nil {
+		return ""
+	}
+	fn, isFunc := obj.(*types.Func)
+	field, isVar := obj.(*types.Var)
+	isField := isVar && field.IsField()
+	if !isFunc && !isField && obj.Parent() != obj.Pkg().Scope() {
+		return ""
+	}
+	writes, ok := permissionWriters[obj.Pkg().Path()]
+	if !ok || !writes(obj.Name()) {
+		return ""
+	}
+	if obj.Pkg().Path() == modulePrefix+"internal/testfs" {
+		return obj.Name()
+	}
+	if isFunc && fn.Signature().Recv() != nil {
+		return types.TypeString(fn.Signature().Recv().Type(), nil) + "." + obj.Name()
+	}
+	return obj.Pkg().Path() + "." + obj.Name()
+}
+
+// permissionReferences returns, for each reference that writer names in the
+// files of one type-checked package, its place as "file function writer" and
+// what is wrong with it for the change of that place: that it is no direct
+// call, has other arguments, or is not on the unchanged parameter.
+func permissionReferences(fset *token.FileSet, files []*ast.File, info *types.Info, writer func(types.Object) string, changes []permissionChange) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, f := range files {
+		file := filepath.Base(fset.Position(f.Pos()).Filename)
+		for _, decl := range f.Decls {
+			fd, _ := decl.(*ast.FuncDecl)
+			function := ""
+			if fd != nil {
+				function = funcName(fd)
+			}
+			var stack []ast.Node
+			ast.Inspect(decl, func(n ast.Node) bool {
+				if n == nil {
+					stack = stack[:len(stack)-1]
+					return true
+				}
+				stack = append(stack, n)
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				name := writer(info.Uses[id])
+				if name == "" {
+					return true
+				}
+				place := file + " " + function + " " + name
+				if out[place] == nil {
+					out[place] = map[string]string{}
+				}
+				problem := ""
+				if i := slices.IndexFunc(changes, func(c permissionChange) bool { return c.file+" "+c.function+" "+c.call == place }); i >= 0 {
+					problem = permissionCallProblem(info, fd, stack, changes[i])
+				}
+				out[place][fset.Position(id.Pos()).String()] = problem
+				return true
+			})
+		}
+	}
+	return out
+}
+
+// permissionCallProblem says what is wrong with the reference at the top of
+// stack, inside fd, for the change c, or returns "".
+func permissionCallProblem(info *types.Info, fd *ast.FuncDecl, stack []ast.Node, c permissionChange) string {
+	expr := stack[len(stack)-1].(ast.Expr)
+	i := len(stack) - 2
+	if sel, ok := stack[i].(*ast.SelectorExpr); ok && ast.Expr(sel.Sel) == expr {
+		expr = sel
+		i--
+	}
+	for ; i >= 0; i-- {
+		paren, ok := stack[i].(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren
+	}
+	var call *ast.CallExpr
+	if i >= 0 {
+		call, _ = stack[i].(*ast.CallExpr)
+	}
+	if call == nil || call.Fun != expr {
+		return "it is not called here"
+	}
+	var param types.Object
+	for _, field := range fd.Type.Params.List {
+		for _, name := range field.Names {
+			if name.Name == c.param {
+				param = info.Defs[name]
+			}
+		}
+	}
+	if param == nil {
+		return c.function + " has no parameter " + c.param
+	}
+	is := func(e ast.Expr) bool {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && info.Uses[id] == param
+	}
+	if len(call.Args) != c.args || call.Ellipsis.IsValid() || !is(call.Args[c.arg]) {
+		return "it is not called on the parameter " + c.param + " alone"
+	}
+	changed := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			changed = changed || slices.ContainsFunc(n.Lhs, is)
+		case *ast.RangeStmt:
+			changed = changed || (n.Key != nil && is(n.Key)) || (n.Value != nil && is(n.Value))
+		case *ast.UnaryExpr:
+			changed = changed || (n.Op == token.AND && is(n.X))
+		}
+		return true
+	})
+	if changed {
+		return "the parameter " + c.param + " is changed"
+	}
+	return ""
+}
+
+// permissionChangeProblems compares the references found with the changes and the
+// other places that are allowed.
+func permissionChangeProblems(found map[string]map[string]string, changes []permissionChange, elsewhere map[string]string) []string {
+	want := map[string]int{}
+	for _, c := range changes {
+		want[c.file+" "+c.function+" "+c.call] = c.count
+	}
+	for place := range elsewhere {
+		want[place] = 1
+	}
+	var problems []string
+	for place, references := range found {
+		if _, ok := want[place]; !ok {
+			problems = append(problems, place+": this place is not listed")
+		}
+		for at, problem := range references {
+			if problem != "" {
+				problems = append(problems, at+": "+place+": "+problem)
+			}
+		}
+	}
+	for place, count := range want {
+		if got := len(found[place]); got != count {
+			problems = append(problems, fmt.Sprintf("%s: %d references, want %d", place, got, count))
+		}
+	}
+	slices.Sort(problems)
+	return problems
+}
+
+// TestTestfsChangesPermissionsOnlyWhereListed asserts that every reference in
+// internal/testfs, on every system, to a function that changes permissions or
+// starts a program is a call listed in permissionChanges, on the path the
+// caller gave and on nothing else, or is listed with the reason that it changes
+// none. References are resolved by type: a renamed import, a function kept in a
+// variable and a parameter hidden by another name count as what they are. It
+// does not follow a path that is given to another package.
+func TestTestfsChangesPermissionsOnlyWhereListed(t *testing.T) {
+	t.Parallel()
+	found := map[string]map[string]string{}
+	for _, load := range scanLoads(t) {
+		for _, pkg := range load {
+			if pkg.PkgPath != modulePrefix+"internal/testfs" {
+				continue
+			}
+			for place, references := range permissionReferences(pkg.Fset, pkg.Syntax, pkg.TypesInfo, permissionWriter, permissionChanges) {
+				if found[place] == nil {
+					found[place] = map[string]string{}
+				}
+				maps.Copy(found[place], references)
+			}
+		}
+	}
+	assert.Empty(t, permissionChangeProblems(found, permissionChanges, permissionReferencesElsewhere))
+	for place, reason := range permissionReferencesElsewhere {
+		assert.NotEmpty(t, reason, place)
+	}
+}
+
+// TestPermissionChangeProblemsRules asserts what the check accepts and reports, on
+// sources where the function change stands for one that changes permissions.
+func TestPermissionChangeProblemsRules(t *testing.T) {
+	t.Parallel()
+	changes := []permissionChange{{"x.go", "deny", "change", 2, 2, 0, "dir"}}
+	const alone, count = "it is not called on the parameter dir alone", "references, want 2"
+	for name, tc := range map[string]struct {
+		src  string
+		want []string
+	}{
+		"the change and its restore": {`func deny(dir string) func() { change(dir, 1); return func() { (change)(dir, 2) } }`, nil},
+		"a third call":               {`func deny(dir string) { change(dir, 1); change(dir, 2); change(dir, 3) }`, []string{"3 " + count}},
+		"another directory":          {`func deny(dir string) { change(dir, 1); change(dir+"/..", 2) }`, []string{alone}},
+		"one more argument":          {`func deny(dir string) { change(dir, 1); change(dir, 2, 3) }`, []string{alone}},
+		"kept in a variable":         {`func deny(dir string) { f := change; f(dir+"/..", 1); change(dir, 1); change(dir, 2) }`, []string{"3 " + count, "it is not called here"}},
+		"given to a function":        {`func deny(dir string) { change(dir, 1); run(change) }; func run(func(string, ...int)) {}`, []string{"it is not called here"}},
+		"kept outside":               {`var f = change; func deny(dir string) { change(dir, 1); change(dir, 2) }`, []string{"this place is not listed"}},
+		"another function":           {`func deny(dir string) { change(dir, 1); change(dir, 2) }; func other(dir string) { change(dir, 1) }`, []string{"this place is not listed"}},
+		"a hidden parameter":         {`func deny(dir string) { change(dir, 1); for _, dir := range []string{"/"} { change(dir, 2) } }`, []string{alone}},
+		"a parameter assigned":       {`func deny(dir string) { change(dir, 1); dir = "/"; change(dir, 2) }`, []string{"dir is changed", "dir is changed"}},
+		"a parameter by address":     {`func deny(dir string) { p := &dir; *p = "/"; change(dir, 1); change(dir, 2) }`, []string{"dir is changed", "dir is changed"}},
+		"no such parameter":          {`func deny(d string) { change(d, 1); change(d, 2) }`, []string{"deny has no parameter dir", "deny has no parameter dir"}},
+		"no such function":           {``, []string{"0 " + count}},
+		"a list of arguments":        {`func deny(dir string) { change(dir, 1); change(dir, []int{2}...) }`, []string{alone}},
+		"a parameter of a range":     {`func deny(dir string) { change(dir, 1); for _, dir = range []string{"/"} { change(dir, 2) } }`, []string{"dir is changed", "dir is changed"}},
+		"a method":                   {`type w struct{}; func (w) change(string, int) {}; func deny(dir string) { w{}.change(dir, 1); w{}.change(dir, 2) }`, nil},
+		"a method value":             {`type w struct{}; func (w) change(string, int) {}; func deny(dir string) { f := w{}.change; f(dir, 1); change(dir, 2) }`, []string{"it is not called here"}},
+		"a place that is allowed":    {`func deny(dir string) { change(dir, 1); change(dir, 2) }; var allowed = change`, nil},
+		"a place that is gone":       {`func deny(dir string) { change(dir, 1); change(dir, 2) }`, nil},
+	} {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "x.go", "package p\nfunc change(string, ...int) {}\n"+tc.src, parser.SkipObjectResolution)
+		require.NoError(t, err, name)
+		info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
+		_, err = (&types.Config{}).Check("p", fset, []*ast.File{f}, info)
+		require.NoError(t, err, name)
+		writer := func(obj types.Object) string {
+			if obj != nil && obj.Name() == "change" {
+				return "change"
+			}
+			return ""
+		}
+		var elsewhere map[string]string
+		if strings.HasPrefix(name, "a place that is") {
+			elsewhere = map[string]string{"x.go  change": "a reason"}
+		}
+		if name == "a place that is gone" {
+			tc.want = []string{"0 references, want 1"}
+		}
+		got := permissionChangeProblems(permissionReferences(fset, []*ast.File{f}, info, writer, changes), changes, elsewhere)
+		require.Len(t, got, len(tc.want), "%s: %v", name, got)
+		for i, want := range tc.want {
+			assert.Contains(t, got[i], want, name)
+		}
+	}
+}
+
+// TestPermissionWriterNames asserts which functions, methods, types and fields
+// count as one that changes permissions or starts a program, and their names.
+func TestPermissionWriterNames(t *testing.T) {
+	t.Parallel()
+	const testfsPath, windowsPath, unixPath = modulePrefix + "internal/testfs", "golang.org/x/sys/windows", "golang.org/x/sys/unix"
+	signature := func(recv *types.Var) *types.Signature { return types.NewSignatureType(recv, nil, nil, nil, nil, false) }
+	for _, tc := range []struct{ path, kind, name, want string }{
+		{"os", "func", "Chmod", "os.Chmod"},
+		{"os", "func", "Chown", "os.Chown"},
+		{"os", "func", "Lchown", "os.Lchown"},
+		{"os", "func", "StartProcess", "os.StartProcess"},
+		{"os", "method", "Chmod", "*os.T.Chmod"},
+		{"os", "func", "ReadFile", ""},
+		{"os/exec", "func", "Command", "os/exec.Command"},
+		{"os/exec", "func", "CommandContext", "os/exec.CommandContext"},
+		{"os/exec", "type", "Cmd", "os/exec.Cmd"},
+		{"os/exec", "field", "Args", "os/exec.Args"},
+		{"os/exec", "field", "Path", "os/exec.Path"},
+		{"os/exec", "field", "Env", ""},
+		{"syscall", "func", "Chmod", "syscall.Chmod"},
+		{"syscall", "func", "Fchmodat", "syscall.Fchmodat"},
+		{"syscall", "func", "ForkExec", "syscall.ForkExec"},
+		{"syscall", "func", "Exec", "syscall.Exec"},
+		{"syscall", "func", "StartProcess", "syscall.StartProcess"},
+		{"syscall", "func", "Syscall6", "syscall.Syscall6"},
+		{"syscall", "func", "LoadLibrary", "syscall.LoadLibrary"},
+		{"syscall", "func", "LoadDLL", "syscall.LoadDLL"},
+		{"syscall", "func", "NewLazyDLL", "syscall.NewLazyDLL"},
+		{"syscall", "func", "Stat", ""},
+		{unixPath, "func", "Fchown", unixPath + ".Fchown"},
+		{windowsPath, "func", "SetNamedSecurityInfo", windowsPath + ".SetNamedSecurityInfo"},
+		{windowsPath, "func", "SetFileAttributes", windowsPath + ".SetFileAttributes"},
+		{windowsPath, "func", "ShellExecute", windowsPath + ".ShellExecute"},
+		{windowsPath, "func", "NewLazySystemDLL", windowsPath + ".NewLazySystemDLL"},
+		{windowsPath, "func", "CreateProcessAsUser", windowsPath + ".CreateProcessAsUser"},
+		{windowsPath, "func", "GetNamedSecurityInfo", ""},
+		{testfsPath, "func", "RestrictAccess", "RestrictAccess"},
+		{testfsPath, "func", "GrantEveryoneRead", "GrantEveryoneRead"},
+		{testfsPath, "func", "DenyWrites", "DenyWrites"},
+		{testfsPath, "var", "deny", "deny"},
+		{testfsPath, "local", "deny", ""},
+		{testfsPath, "func", "Tree", ""},
+		{"other", "func", "Chmod", ""},
+	} {
+		pkg := types.NewPackage(tc.path, "p")
+		var obj types.Object
+		switch tc.kind {
+		case "func":
+			obj = types.NewFunc(token.NoPos, pkg, tc.name, signature(nil))
+		case "method":
+			named := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "T", nil), types.NewStruct(nil, nil), nil)
+			obj = types.NewFunc(token.NoPos, pkg, tc.name, signature(types.NewVar(token.NoPos, pkg, "", types.NewPointer(named))))
+		case "type":
+			obj = types.NewTypeName(token.NoPos, pkg, tc.name, nil)
+			pkg.Scope().Insert(obj)
+		case "field":
+			obj = types.NewField(token.NoPos, pkg, tc.name, types.Typ[types.String], false)
+		case "var":
+			obj = types.NewVar(token.NoPos, pkg, tc.name, types.Typ[types.String])
+			pkg.Scope().Insert(obj)
+		case "local":
+			obj = types.NewVar(token.NoPos, pkg, tc.name, types.Typ[types.String])
+		}
+		assert.Equal(t, tc.want, permissionWriter(obj), "%s %s.%s", tc.kind, tc.path, tc.name)
+	}
+	assert.Empty(t, permissionWriter(nil))
 }

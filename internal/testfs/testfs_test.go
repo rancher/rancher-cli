@@ -3,6 +3,8 @@ package testfs
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -294,6 +296,128 @@ func TestRestrictAccessFailsOnAMissingPath(t *testing.T) {
 	assert.False(t, r.skipped)
 	assert.Empty(t, r.cleanups)
 	r.finish()
+}
+
+// TestDenyWritesRefusesNewEntriesUntilItIsLifted asserts that a directory
+// under DenyWrites takes no new file, no new directory and no rename into it,
+// through its path and through an os.Root, while its files can be read; that
+// it takes them again after allow and after the end of a test that did not
+// call allow; and that allow can run twice.
+func TestDenyWritesRefusesNewEntriesUntilItIsLifted(t *testing.T) {
+	SkipAsRoot(t)
+	base := t.TempDir()
+	dir := filepath.Join(base, "d")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	old := filepath.Join(dir, "old")
+	require.NoError(t, os.WriteFile(old, []byte("x"), 0o600))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+
+	refused := func() {
+		t.Helper()
+		require.ErrorIs(t, os.WriteFile(filepath.Join(dir, "new"), nil, 0o600), fs.ErrPermission)
+		require.ErrorIs(t, os.Mkdir(filepath.Join(dir, "sub"), 0o700), fs.ErrPermission)
+		require.ErrorIs(t, root.WriteFile("new", nil, 0o600), fs.ErrPermission)
+		outside := filepath.Join(base, "outside")
+		require.NoError(t, os.WriteFile(outside, nil, 0o600))
+		require.ErrorIs(t, os.Rename(outside, old), fs.ErrPermission)
+		data, err := os.ReadFile(old)
+		require.NoError(t, err)
+		assert.Equal(t, "x", string(data))
+		assert.Equal(t, []string{"old"}, Tree(t, dir))
+	}
+	accepted := func(name string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+		require.NoError(t, os.Remove(filepath.Join(dir, name)))
+	}
+
+	var allow func()
+	r := start(t, func(tb testing.TB) { tb.Helper(); allow = DenyWrites(tb, dir) })
+	require.False(t, r.failed, r.text())
+	require.False(t, r.skipped)
+	refused()
+	allow()
+	accepted("after-allow")
+	allow()
+	r.finish()
+	require.False(t, r.failed, r.text())
+
+	r = start(t, func(tb testing.TB) { tb.Helper(); DenyWrites(tb, dir) })
+	refused()
+	r.finish()
+	require.False(t, r.failed, r.text())
+	accepted("after-the-test")
+}
+
+// TestDenyWritesSkipsAsRootAndFailsOnAMissingPath asserts the test is skipped
+// as root on Linux, and fails on every OS for a directory that does not exist.
+func TestDenyWritesSkipsAsRootAndFailsOnAMissingPath(t *testing.T) {
+	t.Run("root", func(t *testing.T) {
+		setGOOS(t, "linux")
+		setGeteuid(t, 0)
+		r := run(t, func(tb testing.TB) { tb.Helper(); DenyWrites(tb, t.TempDir()) })
+		assert.True(t, r.skipped)
+		assert.Contains(t, r.text(), "root")
+	})
+	t.Run("missing", func(t *testing.T) {
+		setGeteuid(t, 1000)
+		r := run(t, func(tb testing.TB) { tb.Helper(); DenyWrites(tb, filepath.Join(t.TempDir(), "gone")) })
+		assert.True(t, r.failed)
+		assert.False(t, r.skipped)
+	})
+}
+
+// TestDenyWritesFailsWhenTheDirectoryStillTakesAnEntry asserts that a denial
+// that denies nothing fails the test, that the entries it made are removed
+// after the denial is lifted, and that the entries of the test stay as they
+// were.
+func TestDenyWritesFailsWhenTheDirectoryStillTakesAnEntry(t *testing.T) {
+	setGeteuid(t, 1000)
+	old := deny
+	t.Cleanup(func() { deny = old })
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".testfs-probe"), []byte("x"), 0o600))
+	before := Snapshot(t, dir)
+	var atLift []string
+	deny = func(testing.TB, string) func() { return func() { atLift = Tree(t, dir) } }
+	r := run(t, func(tb testing.TB) { tb.Helper(); DenyWrites(tb, dir) })
+	assert.True(t, r.failed)
+	assert.Contains(t, r.text(), "still takes a new entry")
+	assert.Len(t, atLift, 3, "both probes are there until the denial is lifted")
+	assert.Equal(t, []string{".testfs-probe"}, Tree(t, dir))
+	assert.Equal(t, before[1:], Snapshot(t, dir)[1:], "the entry of the test is not changed")
+}
+
+// TestSkipAsRootSkipsOnlyAsRootAndNotOnWindows asserts the three cases.
+func TestSkipAsRootSkipsOnlyAsRootAndNotOnWindows(t *testing.T) {
+	for _, c := range []struct {
+		goos    string
+		euid    int
+		skipped bool
+	}{{"linux", 0, true}, {"linux", 1000, false}, {"windows", 0, false}} {
+		setGOOS(t, c.goos)
+		setGeteuid(t, c.euid)
+		r := run(t, func(tb testing.TB) { tb.Helper(); SkipAsRoot(tb) })
+		assert.Equal(t, c.skipped, r.skipped, "%+v", c)
+		assert.False(t, r.failed, "%+v", c)
+	}
+}
+
+// TestConnectionRefusedIsTheErrorOfTheOperatingSystem asserts that a connect
+// to a port on which nothing listens any more fails with it.
+func TestConnectionRefusedIsTheErrorOfTheOperatingSystem(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	address := l.Addr().String()
+	require.NoError(t, l.Close())
+	conn, err := net.Dial("tcp", address)
+	if err == nil {
+		_ = conn.Close()
+	}
+	require.ErrorIs(t, err, ConnectionRefused())
+	require.ErrorContains(t, err, ConnectionRefused().Error())
 }
 
 // TestDirectoryInPlaceOfFileMakesAReadFail asserts reading the path as a file

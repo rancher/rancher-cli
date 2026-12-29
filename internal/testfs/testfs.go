@@ -1,7 +1,8 @@
 // Package testfs is test support for the places where Windows differs from
 // Unix: symlinks need a privilege, mode bits do not deny access, a
-// directory's modification time updates late, and an access list can record
-// one grant as two entries. A test calls these helpers instead of
+// directory's modification time updates late, an access list can record
+// one grant as two entries, and an error of the operating system has another
+// number and another text. A test calls these helpers instead of
 // runtime.GOOS, os.Symlink, os.Chmod, os.Geteuid, a modification time read
 // or the raw access list calls. Each difference is then handled in one place.
 // It also writes a file a test then runs, because Linux refuses to run a file
@@ -22,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -35,6 +37,7 @@ var (
 	geteuid = os.Geteuid
 	symlink = os.Symlink
 	mklink  = makeJunction
+	deny    = denyWrites
 )
 
 // errPrivilegeNotHeld is ERROR_PRIVILEGE_NOT_HELD, the error a Windows
@@ -112,6 +115,93 @@ func RestrictAccess(tb testing.TB, path string, mode fs.FileMode) {
 	previous := info.Mode().Perm()
 	tb.Cleanup(func() { _ = os.Chmod(path, previous) })
 	require.NoError(tb, os.Chmod(path, mode))
+}
+
+// SkipAsRoot skips the test as root, which ignores mode bits. It never skips
+// on Windows.
+func SkipAsRoot(tb testing.TB) {
+	tb.Helper()
+	if !OnWindows() && geteuid() == 0 {
+		tb.Skip("root ignores mode bits")
+	}
+}
+
+// DenyWrites makes every create of a file or directory in dir fail, and with
+// it every write that renames a new file into place, until allow runs or the
+// test ends. Reads still work. Linux uses the mode bits of dir. Windows, where
+// they deny nothing, uses an entry of its access list. macOS uses both: an
+// access list that grants the creation of entries wins over the mode bits
+// there. The test fails when dir still takes a file or a directory. An
+// existing file can still be deleted on Windows, whose delete asks the file
+// and not the directory: a test that needs a delete to fail uses
+// RestrictAccess. The test is skipped as root, which ignores mode bits. A
+// skip takes effect on the test's own goroutine only: a test that calls
+// DenyWrites on another one, such as a server's handler, calls SkipAsRoot
+// first.
+func DenyWrites(tb testing.TB, dir string) (allow func()) {
+	tb.Helper()
+	SkipAsRoot(tb)
+	allow = sync.OnceFunc(deny(tb, dir))
+	tb.Cleanup(allow)
+	requireDenied(tb, dir, allow)
+	return allow
+}
+
+// requireDenied fails the test unless dir refuses a new file and a new
+// directory. Both get a name that dir does not hold, so no entry of the test is
+// touched. What dir took is removed after allow, because a directory that
+// denies one kind of entry can also refuse the removal.
+func requireDenied(tb testing.TB, dir string, allow func()) {
+	tb.Helper()
+	var made []string
+	file, fileErr := os.CreateTemp(dir, ".testfs-probe-*")
+	if fileErr == nil {
+		made = append(made, file.Name())
+		_ = file.Close()
+	}
+	sub, subErr := os.MkdirTemp(dir, ".testfs-probe-*") //nolint:usetesting // the directory has to be in dir, which tb.TempDir does not take
+	if subErr == nil {
+		made = append(made, sub)
+	}
+	if errors.Is(fileErr, fs.ErrPermission) && errors.Is(subErr, fs.ErrPermission) {
+		return
+	}
+	allow()
+	for _, path := range made {
+		if err := os.Remove(path); err != nil {
+			tb.Errorf("remove the probe: %v", err)
+		}
+	}
+	tb.Fatalf("%s still takes a new entry: a file gave %v, a directory gave %v", dir, fileErr, subErr)
+}
+
+// wsaConnRefused is WSAECONNREFUSED, the error of a Windows connect that the
+// other side refuses. syscall.ECONNREFUSED exists on Windows too, with a
+// number no system call returns, so errors.Is never matches it there.
+const wsaConnRefused syscall.Errno = 10061
+
+// ConnectionRefused is the error the operating system gives a connect to a
+// port on which nothing listens. A test compares with it, or takes the text
+// it expects from it, and never writes the text out.
+func ConnectionRefused() error {
+	if OnWindows() {
+		return wsaConnRefused
+	}
+	return syscall.ECONNREFUSED
+}
+
+// errorDirNotEmpty is ERROR_DIR_NOT_EMPTY, the error of a Windows removal of a
+// directory that holds an entry. syscall.ENOTEMPTY has another number on
+// Windows, which no system call returns.
+const errorDirNotEmpty syscall.Errno = 145
+
+// directoryNotEmpty is the error the operating system gives for removing a
+// directory that holds an entry.
+func directoryNotEmpty() error {
+	if OnWindows() {
+		return errorDirNotEmpty
+	}
+	return syscall.ENOTEMPTY
 }
 
 // DirectoryInPlaceOfFile creates a directory at path, with its parents. A

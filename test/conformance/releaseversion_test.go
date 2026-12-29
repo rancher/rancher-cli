@@ -3,7 +3,6 @@ package conformance
 import (
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -145,9 +144,7 @@ func scriptsRunBy(t *testing.T, commands []string) []string {
 // rehearsal and the tag run build with the same commands.
 func TestReleaseBuildsSetVersionFromTag(t *testing.T) {
 	t.Parallel()
-	paths, err := filepath.Glob(".github/workflows/*.y*ml")
-	require.NoError(t, err)
-	require.NotEmpty(t, paths)
+	paths := globSlash(t, ".github/workflows/*.y*ml")
 	sawRelease := false
 	for _, p := range paths {
 		wf := readGateWorkflow(t, p)

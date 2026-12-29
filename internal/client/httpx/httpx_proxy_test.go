@@ -38,15 +38,11 @@ type connectProxy struct {
 	targets []string
 }
 
-// newConnectProxy starts the fixture. A nil resolve tunnels to the address
-// the client actually asked for; tests that route to a hostname-shaped
-// (not loopback-literal) target pass a resolve func that redirects that
-// hostname to the loopback address it is really listening on.
+// newConnectProxy starts the fixture. A client's target is not a loopback
+// address, which Go's proxy rules never send through a proxy: resolve leads
+// that target to the loopback address its server really listens on.
 func newConnectProxy(t *testing.T, resolve func(hostport string) string) *connectProxy {
 	t.Helper()
-	if resolve == nil {
-		resolve = func(hostport string) string { return hostport }
-	}
 	p := &connectProxy{resolve: resolve}
 	p.srv = httptest.NewServer(http.HandlerFunc(p.handleConnect))
 	t.Cleanup(p.srv.Close)
@@ -156,22 +152,6 @@ func newLoopbackTLSTarget(t *testing.T, host string) (certPEM string, srv *httpt
 	return certPEM, srv
 }
 
-// nonLoopbackIPv4 returns the machine's first non-loopback IPv4 address, or
-// "" if none is usable - sandboxed CI sometimes exposes loopback only.
-func nonLoopbackIPv4(t *testing.T) string {
-	t.Helper()
-	addrs, err := net.InterfaceAddrs()
-	require.NoError(t, err)
-	for _, a := range addrs {
-		ipnet, ok := a.(*net.IPNet)
-		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.To4() == nil {
-			continue
-		}
-		return ipnet.IP.String()
-	}
-	return ""
-}
-
 func TestNewRoutesThroughConnectProxyWithPinnedCA(t *testing.T) {
 	t.Parallel()
 	const targetHost = "proxy-target.internal.test"
@@ -276,13 +256,13 @@ func TestProxyFuncNeverProxiesLoopbackTarget(t *testing.T) {
 // The regression guard for httpx.New's own Proxy field assignment is
 // internal/client/provider's TestRancherVersionTraversesConnectProxyWithPinnedCA,
 // which calls production code without touching that field.
-// Skips when the host exposes no non-loopback interface, since the target
-// must not be a loopback literal (see TestProxyFuncNeverProxiesLoopbackTarget).
+// The target's address must not be a loopback literal (see
+// TestProxyFuncNeverProxiesLoopbackTarget): it is one reserved for
+// documentation (RFC 5737), and the proxy leads it to a server on the loopback
+// address. The client can dial the proxy only. No listener is open to the
+// network, for which Windows would ask the user.
 func TestNewHTTPSProxyEnvVarRoutesThroughFixture(t *testing.T) {
-	ip := nonLoopbackIPv4(t)
-	if ip == "" {
-		t.Skip("no non-loopback IPv4 interface available in this environment")
-	}
+	const ip = "192.0.2.1"
 
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -302,14 +282,15 @@ func TestNewHTTPSProxyEnvVarRoutesThroughFixture(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	}))
-	l, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
-	require.NoError(t, err)
-	target.Listener = l
 	target.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	target.StartTLS()
 	t.Cleanup(target.Close)
 
-	proxy := newConnectProxy(t, nil)
+	targetAddr := target.Listener.Addr().String()
+	_, targetPort, err := net.SplitHostPort(targetAddr)
+	require.NoError(t, err)
+	host := net.JoinHostPort(ip, targetPort)
+	proxy := newConnectProxy(t, loopbackResolver(ip, targetAddr))
 
 	// The uppercase value is written LAST: Windows environment names are
 	// case-insensitive, so writing https_proxy="" after HTTPS_PROXY would
@@ -327,18 +308,25 @@ func TestNewHTTPSProxyEnvVarRoutesThroughFixture(t *testing.T) {
 	tr := baseTransport(t, client)
 	tr.DisableKeepAlives = true
 	tr.Proxy = asTransportProxy(httpproxy.FromEnvironment().ProxyFunc())
+	// A network can have a route to the target's address, so a request that
+	// goes past the proxy fails before it is sent.
+	proxyAddr, dial := proxy.srv.Listener.Addr().String(), tr.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != proxyAddr {
+			return nil, fmt.Errorf("the client dials %s and not the proxy", addr)
+		}
+		return dial(ctx, network, addr)
+	}
 
-	// Bounded so a sandboxed runner that reports a non-loopback IPv4 address
-	// but firewalls self-connects to it fails fast instead of hanging on a
-	// silently dropped SYN.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+host+"/", nil)
 	require.NoError(t, err)
 	resp, body, err := Do(client, req)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "ok", string(body))
 
-	assert.Equal(t, []string{target.Listener.Addr().String()}, proxy.tunneledTargets())
+	assert.Equal(t, []string{host}, proxy.tunneledTargets())
 }

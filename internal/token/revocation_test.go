@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -504,7 +504,7 @@ func TestAFailedFirstWriteDeletesNothing(t *testing.T) {
 	login := x.login("prod", "alice")
 	x.cache("ct", x.token("alice"), x.own("prod"), true)
 	req := x.req(DeleteForLogout, "prod")
-	req.Cache = failingWriteStore{CredStore: x.store, dir: x.dir}
+	req.Cache = failingWriteStore{CredStore: x.store, t: t, dir: x.dir}
 	d, err := x.localDelete(req)
 	require.Error(t, err)
 	assert.Nil(t, d)
@@ -515,19 +515,17 @@ func TestAFailedFirstWriteDeletesNothing(t *testing.T) {
 	assert.Equal(t, login.Ref, x.load().Entry("prod").TokenRef)
 }
 
-// failingWriteStore makes the config directory read-only inside the first
+// failingWriteStore denies writes in the config directory inside the first
 // hold, so the first write fails.
 type failingWriteStore struct {
 	config.CredStore
+	t   *testing.T
 	dir string
 }
 
 func (s failingWriteStore) HoldCachedCreds(fn func([]config.CachedRecord, []*config.CacheReadError) error) error {
 	return s.CredStore.HoldCachedCreds(func(recs []config.CachedRecord, unread []*config.CacheReadError) error {
-		if err := os.Chmod(s.dir, 0o500); err != nil {
-			return err
-		}
-		defer func() { _ = os.Chmod(s.dir, 0o700) }()
+		defer testfs.DenyWrites(s.t, s.dir)()
 		return fn(recs, unread)
 	})
 }

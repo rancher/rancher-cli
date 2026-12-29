@@ -4,8 +4,11 @@ package testfs
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -137,6 +140,59 @@ func TestGrantEveryoneReadGivesNewFilesAnEntryForEveryone(t *testing.T) {
 	everyone, err := windows.CreateWellKnownSid(windows.WinWorldSid)
 	require.NoError(t, err)
 	assert.True(t, slices.ContainsFunc(got.Allowed, everyone.Equals))
+}
+
+// TestDenyWritesPutsTheAccessListBack asserts that the access list after
+// DenyWrites is the one before it, for a list that inherits and for a
+// protected one, and that the entry it adds does not pass to a file in the
+// directory.
+func TestDenyWritesPutsTheAccessListBack(t *testing.T) {
+	for _, protected := range []bool{false, true} {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "f")
+		if protected {
+			GrantEveryoneRead(t, dir)
+		}
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		// The entries alone: a list that was set once can carry a flag that
+		// the list of a new directory does not.
+		text := func(path string) string {
+			sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+			require.NoError(t, err)
+			_, entries, found := strings.Cut(sd.String(), "(")
+			require.True(t, found, "%s has no entry", path)
+			return entries
+		}
+		dirBefore, fileBefore := text(dir), text(file)
+		allow := DenyWrites(t, dir)
+		assert.NotEqual(t, dirBefore, text(dir))
+		assert.Equal(t, fileBefore, text(file))
+		allow()
+		assert.Equal(t, dirBefore, text(dir), "protected: %v", protected)
+		assert.Equal(t, protected, ReadACL(t, dir).Protected)
+	}
+}
+
+// TestOwnConsoleKeepsTheCodePageOfTheTest asserts that a process that sets the
+// input code page of a console of its own leaves the console of the test as it
+// was, and that attributes set before stay set.
+func TestOwnConsoleKeepsTheCodePageOfTheTest(t *testing.T) {
+	before, beforeErr := windows.GetConsoleCP()
+	other := "437"
+	if before == 437 {
+		other = "65001"
+	}
+	cmd := exec.Command("cmd", "/c", "chcp "+other)
+	cmd.Env = EnvWithoutGit()
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
+	OwnConsole(cmd)
+	assert.Equal(t, uint32(windows.CREATE_NEW_PROCESS_GROUP|windows.CREATE_NO_WINDOW), cmd.SysProcAttr.CreationFlags)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	assert.Contains(t, string(out), other)
+	after, afterErr := windows.GetConsoleCP()
+	assert.Equal(t, before, after)
+	assert.Equal(t, beforeErr, afterErr)
 }
 
 // TestHasEntryForAnotherUser asserts the check is false for entries of the

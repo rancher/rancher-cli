@@ -925,7 +925,9 @@ func (r *ruleRun) checkRules() {
 	if row.world.x == canaryURLMisread {
 		// The host read from the URL is not named, and no request goes to it.
 		for _, out := range []string{r.act, r.la, r.status, r.lt} {
-			assert.NotRegexp(t, rulesMisreadHost, withoutRunDirectory(strings.ReplaceAll(out, cacheListOwner, "owner")))
+			for _, text := range outputTexts(t, withoutRunPath, strings.ReplaceAll(out, cacheListOwner, "owner")) {
+				assert.NotRegexp(t, rulesMisreadHost, text)
+			}
 		}
 	}
 }

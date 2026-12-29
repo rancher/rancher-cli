@@ -2,8 +2,6 @@ package auth
 
 import (
 	"errors"
-	"os"
-	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +12,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
 // TestDeleteProfileRunsFromConfigRecoveryCommandAndNamesAnUnwritableDir
@@ -21,9 +20,6 @@ import (
 // command removes the profile the rollback left behind, and against an
 // unwritable config directory it fails naming a path in that directory.
 func TestDeleteProfileRunsFromConfigRecoveryCommandAndNamesAnUnwritableDir(t *testing.T) {
-	if goruntime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("directory permissions do not deny writes here")
-	}
 	dir, store := cmdtest.FilePolicyDir(t)
 	restore := config.SetPersistWriteHookForTest(func(step string) error {
 		if step == "rollback" {
@@ -51,8 +47,7 @@ func TestDeleteProfileRunsFromConfigRecoveryCommandAndNamesAnUnwritableDir(t *te
 
 	cmdtest.SetEntry(cfg, "r-ex", config.Server{URL: "https://r.ex"})
 	require.NoError(t, cfg.Write())
-	require.NoError(t, os.Chmod(dir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	testfs.DenyWrites(t, dir)
 	_, err = runDeleteProfile(t, dir, "r-ex")
 	require.ErrorContains(t, err, dir, "the failure names the directory it could not write")
 }

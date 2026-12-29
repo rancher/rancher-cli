@@ -25,6 +25,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 )
 
@@ -597,11 +598,16 @@ func TestEveryClusterCommandResolvesAsTheCaller(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(creds, 0o600) })
 				r := h.run(t, strings.Fields("get pod --cluster prod --project p-1 -o json"))
 				require.Nil(t, r.err, r.stderr)
-				assert.Equal(t, []string{
+				want := []string{
 					"--project 'p-1' is the id of project 'p-1' and the display name of project 'p-2'; the command uses the one with that id. To use the other one, pass --project 'p-2'",
 					callerClusterWarning,
-					creds + " is group/world-readable (644); run: chmod 600 " + creds,
-				}, r.warnings, "the project's warning, then the cluster's, then the store's")
+				}
+				// On Windows the access list guards the file, not the mode
+				// bits, and the store gives no notice about them.
+				if !testfs.OnWindows() {
+					want = append(want, creds+" is group/world-readable (644); run: chmod 600 "+creds)
+				}
+				assert.Equal(t, want, r.warnings, "the project's warning, then the cluster's, then the store's")
 			})
 			t.Run("positional-warnings", func(t *testing.T) {
 				for _, args := range []string{

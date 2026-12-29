@@ -15,6 +15,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
 // PreludeDir is the directory every credential command's prelude rows
@@ -216,7 +217,7 @@ func RunPreludeRows(t *testing.T, run func(t *testing.T, dir string) ([]string, 
 				assert.Empty(t, config.PausedEntries(dir, cfg), "no step is left to hold a pause")
 			}},
 		{name: "a record the prelude cannot remove after its step stops the command",
-			fails: "directory not empty", notice: "credential store re-pinned: keychain",
+			fails: testfs.NotEmptyReason(t), notice: "credential store re-pinned: keychain",
 			setup: func(t *testing.T, dir string) {
 				t.Helper()
 				require.NoError(t, config.WritePin(dir, "keychain"))

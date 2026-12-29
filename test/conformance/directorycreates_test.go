@@ -49,6 +49,7 @@ var directoryCreateAllowlist = map[string]requestAllowance{
 	"internal/skillinstall/ops.go:install:MkdirAll":                {2, "staging and destination folders of a coding agent's skills, not the config directory"},
 	"internal/commands/cmdtest/prelude.go:RunPreludeRows:MkdirAll": {2, "test helper that puts a directory where a file belongs"},
 	"internal/testfs/testfs.go:DirectoryInPlaceOfFile:MkdirAll":    {1, "test helper that puts a directory where a file belongs"},
+	"internal/testfs/readreason.go:NotEmptyReason:Mkdir":           {1, "an entry in a temporary directory of the test, which the test then fails to remove"},
 	"internal/testrancher/fidelity/golden.go:SaveGolden:MkdirAll":  {1, "the folder of a golden file of the fidelity tests"},
 }
 

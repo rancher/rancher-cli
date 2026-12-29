@@ -3,7 +3,10 @@
 package testfs
 
 import (
+	"os/exec"
+	"runtime"
 	"slices"
+	"syscall"
 	"testing"
 	"unsafe"
 
@@ -88,6 +91,58 @@ func (a ACL) RequireOnlyCurrentUser(tb testing.TB, what string) {
 func requireOwnerOnlyACL(tb testing.TB, path string) {
 	tb.Helper()
 	ReadACL(tb, path).RequireOnlyCurrentUser(tb, path)
+}
+
+// denyWrites adds an entry to the access list of dir that denies the current
+// user the creation of files and directories in it, and returns the function
+// that puts the previous list back. The entry does not pass to what dir holds.
+func denyWrites(tb testing.TB, dir string) (allow func()) {
+	tb.Helper()
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	require.NoError(tb, err)
+	previous, _, err := sd.DACL()
+	require.NoError(tb, err)
+	control, _, err := sd.Control()
+	require.NoError(tb, err)
+	what := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION)
+	if control&windows.SE_DACL_PROTECTED != 0 {
+		what |= windows.PROTECTED_DACL_SECURITY_INFORMATION
+	}
+	// An entry holds the address of the SID and not a reference to it.
+	user := CurrentUser(tb)
+	denied, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		// The two rights are FILE_ADD_FILE and FILE_ADD_SUBDIRECTORY on a
+		// directory.
+		AccessPermissions: windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA,
+		AccessMode:        windows.DENY_ACCESS,
+		Inheritance:       windows.NO_INHERITANCE,
+		Trustee: windows.TRUSTEE{
+			TrusteeForm:  windows.TRUSTEE_IS_SID,
+			TrusteeType:  windows.TRUSTEE_IS_UNKNOWN,
+			TrusteeValue: windows.TrusteeValueFromSID(user),
+		},
+	}}, previous)
+	runtime.KeepAlive(user)
+	require.NoError(tb, err)
+	require.NoError(tb, windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, what, nil, nil, denied, nil))
+	return func() {
+		tb.Helper()
+		// previous points into sd.
+		defer runtime.KeepAlive(sd)
+		if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, what, nil, nil, previous, nil); err != nil {
+			tb.Errorf("put the access list of %s back: %v", dir, err)
+		}
+	}
+}
+
+// OwnConsole gives the process cmd starts a console of its own, with no
+// window. A process that sets the code page of its console then changes it for
+// no other process: without this it shares the console of the test.
+func OwnConsole(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
 }
 
 // GrantEveryoneRead replaces the access list of the directory dir with a

@@ -573,6 +573,32 @@ func (sp systemPackages) references(scan outputScan) []fieldReference {
 	return out
 }
 
+// withTypes is sp with the packages of loads, each type-checked for one
+// system, beside the host's. A file that one of them builds is then read with
+// types: without types the Err of another type counts as a reference, and a
+// list that allows it also allows a real one in its place. The files that no
+// load builds, those of another architecture, stay without types.
+func (sp systemPackages) withTypes(loads [][]*packages.Package) systemPackages {
+	out := systemPackages{platforms: sp.platforms, typed: slices.Clone(sp.typed), extras: map[string][]extraFile{}}
+	typedFiles := map[string]bool{}
+	for _, load := range loads {
+		out.typed = append(out.typed, load...)
+		for _, pkg := range load {
+			for _, name := range pkg.GoFiles {
+				typedFiles[name] = true
+			}
+		}
+	}
+	for platform, files := range sp.extras {
+		for _, e := range files {
+			if !typedFiles[e.fset.Position(e.file.Pos()).Filename] {
+				out.extras[platform] = append(out.extras[platform], e)
+			}
+		}
+	}
+	return out
+}
+
 // extraReferences is what scan finds in the files only one platform builds.
 func (sp systemPackages) extraReferences(platform string, scan outputScan) []fieldReference {
 	var out []fieldReference
@@ -842,8 +868,8 @@ func TestEveryReferenceToTheRootWriterIsListed(t *testing.T) {
 // a selector (read or written, also one promoted through an embedded
 // struct) and a key of a composite literal of the type, resolves the callee
 // through go/types, and reads every file whatever its build constraint on the
-// system or the architecture (the files only another release platform builds
-// without types: the callee is "untyped" and the call's function as written).
+// system or the architecture (a file only another architecture builds without
+// types: the callee is "untyped" and the call's function as written).
 // It does not follow a write through a value that holds a copy of the writer
 // (the reference where the copy is made is counted as "no call"), os.NewFile,
 // the print built-ins or a file behind another build tag.
@@ -851,7 +877,7 @@ func TestEveryReferenceToIOErrIsListed(t *testing.T) {
 	t.Parallel()
 	sets, err := outputWritePackages()
 	require.NoError(t, err)
-	got := referencesByCallee(sets.references(fieldScan(runtimePath, "IO", "Err")))
+	got := referencesByCallee(sets.withTypes(scanLoads(t)).references(fieldScan(runtimePath, "IO", "Err")))
 	assertReferencesListed(t, "the field Err of runtime.IO", ioErrReferences, got)
 }
 
@@ -1178,8 +1204,8 @@ var outputWriteFixtureNames = []string{"clean", "errwriter", "ioerr", "ioout", "
 // function value; the receiver of a method call; a literal key; no call for
 // an assignment, a return, a comparison, a method value, and a reference
 // inside a function literal or a composite literal that is an argument; a
-// conversion; a built-in; and, in a file only windows builds, an untyped
-// call and no call), the err of a Prompter, the ErrWriter of the Command of
+// conversion; a built-in; and, in a file only windows builds, a call and no
+// call, untyped except on a Windows host), the err of a Prompter, the ErrWriter of the Command of
 // internal/cli and the writes of the fields RawBytes and Raw of runtime.Result, each with a
 // field of another type left out. The host type-checks the fixtures and the
 // other platforms the release builds contribute only the files they alone
@@ -1253,6 +1279,14 @@ func TestOutputWriteScanFixtures(t *testing.T) {
 			consume = outputWritesDir + "/ioerr.consume"
 			write   = "receiver of io.Writer.Write"
 		)
+		// A Windows host type-checks the file only windows builds; every other
+		// host reads it without types.
+		inWindowsFile := func(callee string) string {
+			if testfs.OnWindows() {
+				return callee
+			}
+			return "untyped " + callee
+		}
 		assert.Equal(t, map[string]int{
 			key("ioerr", "passedToFunction") + " -> " + consume:                             1,
 			key("ioerr", "passedToFmt") + " -> fmt.Fprint":                                  1,
@@ -1270,9 +1304,29 @@ func TestOutputWriteScanFixtures(t *testing.T) {
 			key("ioerr", "converted") + " -> conversion io.Writer":                          1,
 			key("ioerr", "appended") + " -> builtin append":                                 1,
 			key("ioerr", "methodValueArgument") + " -> no call":                             1,
-			key("ioerr", "windowsWrite") + " -> untyped fmt.Fprint":                         1,
-			key("ioerr", "windowsAssigned") + " -> untyped no call":                         1,
+			key("ioerr", "windowsWrite") + " -> " + inWindowsFile("fmt.Fprint"):             1,
+			key("ioerr", "windowsAssigned") + " -> " + inWindowsFile(noCall):                1,
 		}, referencesByCallee(both.references(fieldScan(runtimePath, "IO", "Err"))))
+	})
+
+	t.Run("IO.Err with types for other systems", func(t *testing.T) {
+		t.Parallel()
+		var loads [][]*packages.Package
+		for _, goos := range []string{"linux", "windows"} {
+			load, err := loadPackages("./"+outputWritesDir+"/...", goos)
+			require.NoError(t, err)
+			loads = append(loads, load)
+		}
+		typed := sets.withTypes(loads)
+		got := referencesByCallee(typed.only("ioerr").references(fieldScan(runtimePath, "IO", "Err")))
+		assert.Equal(t, 1, got[key("ioerr", "windowsWrite")+" -> fmt.Fprint"], "a file only windows builds has types on every host")
+		assert.Equal(t, 1, got[key("ioerr", "windowsAssigned")+" -> no call"])
+		for reference, n := range got {
+			assert.NotContains(t, reference, "untyped")
+			assert.Equal(t, 1, n, "%s is counted once", reference)
+		}
+		out := allReferencesByFunction(typed.only("ioout").references(fieldScan(runtimePath, "IO", "Out")))
+		assert.Equal(t, 1, out[key("ioout", "s390xWrite")], "a file only another architecture builds is still read")
 	})
 
 	t.Run("Prompter.err", func(t *testing.T) {

@@ -82,8 +82,8 @@ type cacheStep struct {
 
 // runCacheSteps runs the steps in a fresh stub, config directory and seed and
 // asserts none of the output holds a part of the hosts read from the URLs: in
-// the text with the run directory removed, and in every key and string of the
-// decoded JSON.
+// text output and in every key, string and number of decoded JSON, with the run
+// directory removed.
 func runCacheSteps(t *testing.T, pattern *regexp.Regexp, entries map[string]string, recs []cacheRecordSeed, steps []cacheStep) {
 	t.Helper()
 	srv := secretServer(t, nil, secretBearer)
@@ -95,11 +95,12 @@ func runCacheSteps(t *testing.T, pattern *regexp.Regexp, entries map[string]stri
 	for i, step := range steps {
 		stdout, stderr, code := runWithStdin(t, fillAll(fill, step.argv), "")
 		where := fmt.Sprintf("step %d: %s", i+1, strings.Join(step.argv, " "))
-		text := strings.ReplaceAll(withoutRunDirectory(stdout+"\n"+stderr), dir, "")
-		if !step.own {
-			assert.NotRegexp(t, pattern, text, where)
+		for _, text := range outputTexts(t, withoutRunPath, stdout, stderr) {
+			if !step.own {
+				assert.NotRegexp(t, pattern, text, where)
+			}
+			assert.NotRegexp(t, loginToHostPattern, text, where)
 		}
-		assert.NotRegexp(t, loginToHostPattern, text, where)
 		if step.code != "" {
 			require.NotZero(t, code, where)
 			assert.Equal(t, step.code, renderedError(t, "json", stderr).Code, where)
@@ -110,11 +111,6 @@ func runCacheSteps(t *testing.T, pattern *regexp.Regexp, entries map[string]stri
 		}
 		var doc any
 		require.NoError(t, json.Unmarshal([]byte(stdout), &doc), "%s: %s", where, stdout)
-		for _, s := range decodedStrings(doc) {
-			if !step.own {
-				assert.NotRegexp(t, pattern, strings.ReplaceAll(s, dir, ""), where)
-			}
-		}
 		for _, server := range recordServers(doc, false) {
 			assert.Equal(t, "<unusable URL>", server, "%s: the server of a record", where)
 		}

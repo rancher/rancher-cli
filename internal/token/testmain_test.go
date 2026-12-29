@@ -23,7 +23,7 @@ import (
 // fails the package.
 func TestMain(m *testing.M) {
 	for _, v := range []string{
-		config.EnvURL, config.EnvToken, config.EnvCACert, config.EnvCredentialStore,
+		config.EnvURL, config.EnvToken, config.EnvCACert, config.EnvCredentialStore, config.EnvProfile,
 	} {
 		_ = os.Unsetenv(v)
 	}

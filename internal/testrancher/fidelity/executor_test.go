@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testtransport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -794,7 +795,7 @@ func TestWaitForStatusStopsOnATransportError(t *testing.T) {
 	ct := &countingTransport{next: &http.Transport{}}
 	tgt := &fakeTarget{srv: srv, bearers: map[Identity]string{IdentityAdmin: "a"}, client: &http.Client{Transport: ct}}
 	_, err := runProbe(t.Context(), tgt, waitProbe(401), 5*time.Second)
-	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+	require.ErrorIs(t, err, testfs.ConnectionRefused())
 	assert.Equal(t, int32(1), ct.n.Load(), "a GET that got no answer is sent once")
 }
 

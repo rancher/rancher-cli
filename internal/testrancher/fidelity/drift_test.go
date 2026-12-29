@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
 func jsonObservation(name string, status int, body map[string]any) ObservationResult {
@@ -990,6 +992,10 @@ func TestWriteReport(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
 		before, err := os.Stat(path)
 		require.NoError(t, err)
+		// On Windows a FileInfo reads the identity of its file at the first
+		// comparison, by path: compared only after the rename, before would
+		// take the identity of the new file.
+		require.True(t, os.SameFile(before, before))
 
 		require.NoError(t, WriteReport(path, r))
 
@@ -1058,7 +1064,7 @@ func TestFetchRancherVersion(t *testing.T) {
 		"no version":  {serve(t, 200, `{"GitCommit":"abcdef0"}`), "the answer has no Version or no GitCommit"},
 		"not json":    {serve(t, 200, `nope`), "decoding the answer: "},
 		"status 500":  {serve(t, 500, `{"Version":"v","GitCommit":"c"}`), "answered status 500"},
-		"unreachable": {&fakeTarget{srv: closedServer(t)}, "connection refused"},
+		"unreachable": {&fakeTarget{srv: closedServer(t)}, testfs.ConnectionRefused().Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := FetchRancherVersion(t.Context(), c.tgt)

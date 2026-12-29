@@ -15,6 +15,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 )
 
 // TestKubeconfigRecordsTheDirectoryTheCommandOpened asserts, through the
@@ -52,6 +53,16 @@ func TestKubeconfigRecordsTheDirectoryTheCommandOpened(t *testing.T) {
 	envDir := filepath.Join(t.TempDir(), "fromenv")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	// The platform default is below HOME on Linux and macOS and is
+	// %APPDATA% on Windows: both lead to the temporary home, so no case
+	// opens the directory of the user who runs the test.
+	appData := filepath.Join(home, "AppData", "Roaming")
+	t.Setenv("APPDATA", appData)
+	platformDefault := filepath.Join(home, ".config", "rancher")
+	if testfs.OnWindows() {
+		platformDefault = filepath.Join(appData, "rancher")
+	}
+	t.Setenv(config.EnvProfile, "")
 	t.Setenv(config.EnvURL, srv.URL)
 	t.Setenv(config.EnvToken, "tok")
 	t.Setenv(config.EnvCACert, caPEM)
@@ -63,16 +74,22 @@ func TestKubeconfigRecordsTheDirectoryTheCommandOpened(t *testing.T) {
 		{name: "a relative --config", flag: "acct", want: filepath.Join(realWD, "acct")},
 		{name: "RANCHER_CLI_CONFIG_DIR", env: envDir, want: envDir},
 		{name: "XDG_CONFIG_HOME", xdg: xdg, want: filepath.Join(xdg, "rancher")},
-		{name: "the platform default"},
+		{name: "the platform default", want: platformDefault},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(config.EnvConfigDir, tc.env)
 			t.Setenv("XDG_CONFIG_HOME", tc.xdg)
-			if tc.name == "the platform default" {
-				want, err := config.ResolveDir("")
-				require.NoError(t, err)
-				tc.want = want
-			}
+			// Checked before the command runs, for both functions that
+			// resolve it: a wrong directory can be the one of the user, which
+			// no test opens.
+			dir, err := config.ResolveDir(tc.flag)
+			require.NoError(t, err)
+			dir, err = filepath.Abs(dir)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, dir)
+			dir, _, err = config.ResolveDirWithSource(tc.flag)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, dir)
 			root, err := BuildRoot("v-test")
 			require.NoError(t, err)
 			var out, errOut bytes.Buffer

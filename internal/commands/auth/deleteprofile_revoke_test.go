@@ -24,6 +24,7 @@ import (
 	"github.com/rancher/rancher-cli/internal/commands/cmdtest"
 	"github.com/rancher/rancher-cli/internal/config"
 	"github.com/rancher/rancher-cli/internal/runtime"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/rancher/rancher-cli/internal/token"
 	"github.com/rancher/rancher-cli/internal/ui"
@@ -439,12 +440,11 @@ func TestDeleteProfileReportsEntryAndRetryOnEachPath(t *testing.T) {
 		{name: "the removal not written", code: clierr.CodeGeneric,
 			setup: func(t *testing.T, r *deleteProfileDir, _ *deleteProfileCmd, _ context.CancelFunc) {
 				t.Helper()
-				if goruntime.GOOS == "windows" {
-					t.Skip("a read-only directory mode does not stop a write on Windows")
-				}
+				// The server's handler runs DenyWrites, where a skip does not
+				// end the test.
+				testfs.SkipAsRoot(t)
 				r.f.SetDeleteMode(r.cache.Ref.Name, "fail")
-				t.Cleanup(func() { _ = os.Chmod(r.dir, 0o700) })
-				r.during(func() { require.NoError(t, os.Chmod(r.dir, 0o500)) })
+				r.during(func() { testfs.DenyWrites(t, r.dir) })
 			},
 			token: func(r *deleteProfileDir) string { return r.cache.Ref.Name }, wantEntry: "prod", wantRetry: "nextLogin", wantReason: "failed"},
 		{name: "a login in between", code: clierr.CodeConflict,

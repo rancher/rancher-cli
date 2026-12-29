@@ -11,6 +11,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/config"
+	"github.com/rancher/rancher-cli/internal/testfs"
 	"github.com/rancher/rancher-cli/internal/testrancher"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -211,12 +212,13 @@ func TestAFailedRestoreAndTheRerun(t *testing.T) {
 	x := newRevFixture(t, testrancher.Options{})
 	login := x.login("prod", "alice")
 	failing := x.req(DeleteForLogout, "prod")
+	allowWrites := func() {}
 	failing.DeleteLogin = func(context.Context, config.ServerRef) ([]string, []string, error) {
-		require.NoError(t, os.Chmod(x.dir, 0o500))
+		allowWrites = testfs.DenyWrites(t, x.dir)
 		return nil, nil, errors.New("the helper refused")
 	}
 	d, err := x.localDelete(failing)
-	require.NoError(t, os.Chmod(x.dir, 0o700))
+	allowWrites()
 	require.Error(t, err)
 	d.RevokeTokens(t.Context())
 	rep := d.Report()

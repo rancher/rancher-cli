@@ -2,9 +2,9 @@ package cli
 
 import (
 	"cmp"
-	"encoding/json"
 	"io/fs"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -456,21 +456,21 @@ type secretOKRow struct {
 // dataOf decodes the envelope of stdout and returns its data.
 func dataOf(t *testing.T, stdout string) any {
 	t.Helper()
-	var env struct {
-		Data any `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(stdout), &env), "stdout: %s", stdout)
-	return env.Data
+	object, ok := decodeObject(t, stdout)
+	require.True(t, ok, "stdout: %s", stdout)
+	return changeStrings(object["data"], withoutRunDirectory)
 }
 
-// noAuthLoginCommand asserts text holds no recovery login: a command that
+// noAuthLoginCommand asserts the outputs hold no recovery login: a command that
 // names the server URL the entry holds. The repair of an unusable URL ends in
 // a login that names the placeholder <url>, never the URL, so that one login
 // is left out of the check.
-func noAuthLoginCommand(t *testing.T, text string) {
+func noAuthLoginCommand(t *testing.T, outputs ...string) {
 	t.Helper()
-	assert.NotContains(t, strings.ReplaceAll(text, "rancher auth login 'x' --url <url>", ""), "rancher auth login")
-	assert.NotContains(t, text, "--url '")
+	for _, text := range outputTexts(t, withoutRunDirectory, outputs...) {
+		assert.NotContains(t, strings.ReplaceAll(text, "rancher auth login 'x' --url <url>", ""), "rancher auth login")
+		assert.NotContains(t, text, "--url '")
+	}
 }
 
 func secretOKRows() []secretOKRow {
@@ -527,7 +527,9 @@ func secretOKRows() []secretOKRow {
 					for _, n := range notRevoked {
 						assert.Equal(t, unusableEntry+"; the token was not sent", n.(map[string]any)["error"])
 					}
-					assert.NotContains(t, stdout, "--url '")
+					for _, text := range outputTexts(t, withoutRunDirectory, stdout) {
+						assert.NotContains(t, text, "--url '")
+					}
 				}},
 			secretOKRow{name: "auth delete-profile x, " + form.name, argv: []string{"-o", "json", "auth", "delete-profile", "x"}, stored: st},
 			secretOKRow{name: "auth delete-profile x, a recorded token, " + form.name, argv: []string{"-o", "json", "auth", "delete-profile", "x"}, stored: secretStored{url: form.url, token: true, stubCA: true},
@@ -556,7 +558,7 @@ func secretOKRows() []secretOKRow {
 					assert.Empty(t, seen)
 					assert.NotContains(t, stdout+stderr, "move the profile to it with", "the profile is gone: no repair command can run")
 					if form.badPort {
-						noAuthLoginCommand(t, stdout+stderr)
+						noAuthLoginCommand(t, stdout, stderr)
 						assert.Contains(t, stderr, "the server recorded for token 'token-abc12' cannot be used: "+form.reason+
 							"; the token stays on the server that issued it; read it there as user 'u-abc12' while signed in to that server: rancher get token 'token-abc12' -o yaml; then preview its delete with: rancher delete token 'token-abc12' --dry-run")
 					}
@@ -660,9 +662,19 @@ func secretRecordRows() []secretOKRow {
 				t.Helper()
 				assert.Contains(t, stdout+stderr, "the server recorded for token 'token-rawr1' cannot be used: "+rawAtReason+"; ")
 				// The entry's own login keeps its sequence, so only the host and
-				// the path of the record are asserted absent.
-				for _, part := range []string{"admin", "1234", "@x"} {
-					assert.NotContains(t, stdout+stderr, part)
+				// the path of the record are asserted absent, in the output
+				// without the port of the entry's URL: a port the system picked
+				// can hold the digits of the record's.
+				cfg, err := config.Load(config.FilePath(os.Getenv(config.EnvConfigDir)))
+				require.NoError(t, err)
+				entry, err := url.Parse(cfg.Entry("x").URL)
+				require.NoError(t, err)
+				require.NotEmpty(t, entry.Port())
+				for _, text := range outputTexts(t, withoutRunPath, stdout, stderr) {
+					text = strings.ReplaceAll(text, entry.Port(), "<port>")
+					for _, part := range []string{"admin", "1234", "@x"} {
+						assert.NotContains(t, text, part)
+					}
 				}
 			}},
 	}
@@ -910,16 +922,14 @@ func secretCanonicalRecordRows() []secretOKRow {
 				assert.NotEqual(t, "otherServer", state)
 				want := clierr.RecoverySequence(secretServerURL, sameServerRecord.Ref).Lines()
 				require.Len(t, recovery, len(want))
-				// Each entry, with the run's --config words removed, is the plain
-				// sequence. The words are removed from the decoded string, where a
-				// Windows path holds one byte for each backslash; check already gets
-				// stdout without them, so the row does not assert that they were there
-				// (the recovery tests of the configcmd package do).
-				runWords := "--config " + clierr.ShellQuote(remedyDirFor(os.Getenv(config.EnvConfigDir))) + " "
+				// Each entry, without the run's --config words, is the plain
+				// sequence. recordJSON gives it without them, so the row does not
+				// assert that they were there (the recovery tests of the configcmd
+				// package do).
 				for i, c := range want {
 					entry, ok := recovery[i].(string)
 					require.True(t, ok, "recovery entry %d is a string: %v", i, recovery[i])
-					assert.Equal(t, clierr.ExpandRemedies(c, ""), strings.ReplaceAll(entry, runWords, ""))
+					assert.Equal(t, clierr.ExpandRemedies(c, ""), entry)
 				}
 			}},
 		{name: "auth logout x, a usable entry and a record at its URL with user information", argv: []string{"auth", "logout", "x"}, stored: same,
@@ -968,14 +978,21 @@ func notRevokedOf(t *testing.T, stdout string) []map[string]any {
 	return out
 }
 
-// envelopeWarnings decodes the warnings of a JSON result.
+// envelopeWarnings decodes the warnings of a JSON result, without the run's
+// directory in their remedies.
 func envelopeWarnings(t *testing.T, stdout string) []string {
 	t.Helper()
-	var env struct {
-		Warnings []string `json:"warnings"`
+	object, ok := decodeObject(t, stdout)
+	require.True(t, ok, "stdout: %s", stdout)
+	list, ok := object["warnings"].([]any)
+	require.True(t, ok || object["warnings"] == nil, "warnings is a list: %s", stdout)
+	var warnings []string
+	for _, w := range list {
+		text, ok := w.(string)
+		require.True(t, ok, "a warning is a string: %v", w)
+		warnings = append(warnings, withoutRunDirectory(text))
 	}
-	require.NoError(t, json.Unmarshal([]byte(stdout), &env), "stdout: %s", stdout)
-	return env.Warnings
+	return warnings
 }
 
 // assertRecoveryIs asserts the recovery of the not-revoked token named name is
@@ -993,11 +1010,10 @@ func assertRecoveryIs(t *testing.T, stdout, name, server string, rec config.Supe
 		}
 		want := clierr.RecoverySequence(server, rec.Ref).Lines()
 		require.Len(t, recovery, len(want))
-		runWords := "--config " + clierr.ShellQuote(remedyDirFor(os.Getenv(config.EnvConfigDir))) + " "
 		for i, c := range want {
 			entry, ok := recovery[i].(string)
 			require.True(t, ok, "recovery entry %d is a string: %v", i, recovery[i])
-			assert.Equal(t, clierr.ExpandRemedies(c, ""), strings.ReplaceAll(entry, runWords, ""))
+			assert.Equal(t, clierr.ExpandRemedies(c, ""), entry)
 		}
 		return
 	}
@@ -1034,7 +1050,7 @@ func secretRemovedEntryRows() []secretOKRow {
 				t.Helper()
 				assert.Empty(t, seen, "no request reaches the host read from the URL")
 				assert.Contains(t, stdout+stderr, "the server recorded for token 'token-abc12' cannot be used: "+rawAtReason+"; ")
-				assertNoMisreadURL(t, stdout+stderr)
+				assertNoMisreadURL(t, stdout, stderr)
 			}},
 		secretOKRow{name: "auth delete-profile x, json, the entry holds a raw @ in the path and a login", argv: []string{"-o", "json", "auth", "delete-profile", "x"}, stored: misread,
 			check: func(t *testing.T, stdout, stderr string, seen []string) {
@@ -1048,7 +1064,7 @@ func secretRemovedEntryRows() []secretOKRow {
 					assert.NotContains(t, n, "loginAs")
 				}
 				assert.Contains(t, strings.Join(envelopeWarnings(t, stdout), "\n"), "the server recorded for token 'token-abc12' cannot be used: "+rawAtReason+"; ")
-				assertNoMisreadURL(t, stdout+stderr)
+				assertNoMisreadURL(t, stdout, stderr)
 			}},
 		secretOKRow{name: "auth logout x, json, the entry holds a raw @ in the path and a login", argv: []string{"-o", "json", "auth", "logout", "x"}, stored: misread,
 			check: func(t *testing.T, stdout, stderr string, seen []string) {
@@ -1060,7 +1076,7 @@ func secretRemovedEntryRows() []secretOKRow {
 					assert.Equal(t, "<unusable URL>", n["server"])
 					assert.Empty(t, n["recovery"])
 				}
-				assertNoMisreadURL(t, stdout+stderr)
+				assertNoMisreadURL(t, stdout, stderr)
 			}},
 	)
 	rawRecord := config.SupersededToken{
@@ -1221,10 +1237,12 @@ const rawAtReason = "it holds an @ after the host, which usually means a passwor
 // assertNoMisreadURL asserts text holds no part of canaryURLMisread: not the
 // host read from it (the user name and the start of the password), not the
 // path after it, and not a login built for it.
-func assertNoMisreadURL(t *testing.T, text string) {
+func assertNoMisreadURL(t *testing.T, outputs ...string) {
 	t.Helper()
-	for _, part := range []string{"admin", "1234", "recover-", "@x"} {
-		assert.NotContains(t, text, part)
+	for _, text := range outputTexts(t, withoutRunPath, outputs...) {
+		for _, part := range []string{"admin", "1234", "recover-", "@x"} {
+			assert.NotContains(t, text, part)
+		}
 	}
 }
 

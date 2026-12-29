@@ -817,6 +817,20 @@ func TestFreshTimeoutFitsEveryJobThatRunsIt(t *testing.T) {
 	}
 }
 
+// globSlash returns the paths that match pattern, at least one, with slashes
+// on every system: filepath.Glob gives them with backslashes on Windows, where
+// they equal no path written in a test or an allowlist.
+func globSlash(t *testing.T, pattern string) []string {
+	t.Helper()
+	paths, err := filepath.Glob(pattern)
+	require.NoError(t, err)
+	require.NotEmpty(t, paths, pattern)
+	for i, path := range paths {
+		paths[i] = filepath.ToSlash(path)
+	}
+	return paths
+}
+
 // TestRaceTimeoutFitsEveryJobThatRunsIt asserts, over every workflow file
 // that runs scripts/test, that the CI race timeout (race_timeout), which
 // scripts/test gives each go test call of the race pass when CI is set, is
@@ -837,9 +851,7 @@ func TestRaceTimeoutFitsEveryJobThatRunsIt(t *testing.T) {
 	script, err := os.ReadFile(noRaceScriptPath)
 	require.NoError(t, err)
 	minutes := raceTimeoutOf(t, string(script))
-	paths, err := filepath.Glob(".github/workflows/*.y*ml")
-	require.NoError(t, err)
-	require.NotEmpty(t, paths)
+	paths := globSlash(t, ".github/workflows/*.y*ml")
 	for _, path := range paths {
 		assert.Empty(t, raceTimeoutProblems(minutes, readWorkflow(t, path), racePassJobCounts[filepath.Base(path)]), path)
 	}
@@ -874,9 +886,7 @@ func actionRacePassProblems(path string, steps []workflowStep) []string {
 // action under .github/actions can run the race pass of scripts/test.
 func TestRaceTimeoutActionsRunNoRacePass(t *testing.T) {
 	t.Parallel()
-	paths, err := filepath.Glob(".github/actions/*/action.y*ml")
-	require.NoError(t, err)
-	require.NotEmpty(t, paths)
+	paths := globSlash(t, ".github/actions/*/action.y*ml")
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
@@ -1061,9 +1071,7 @@ func ciClearedProblems(path string, wf workflowFile, allowed map[string]string) 
 // would leave its job out of the check.
 func TestNoWorkflowClearsCIForTheRacePass(t *testing.T) {
 	t.Parallel()
-	paths, err := filepath.Glob(".github/workflows/*.y*ml")
-	require.NoError(t, err)
-	require.NotEmpty(t, paths)
+	paths := globSlash(t, ".github/workflows/*.y*ml")
 	for _, path := range paths {
 		wf := readWorkflow(t, path)
 		assert.Empty(t, ciClearedProblems(path, wf, ciClearedAllowlist), path)
