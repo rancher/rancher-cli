@@ -926,7 +926,7 @@ func (r *ruleRun) checkRules() {
 		// The host read from the URL is not named, and no request goes to it.
 		for _, out := range []string{r.act, r.la, r.status, r.lt} {
 			for _, text := range outputTexts(t, withoutRunPath, strings.ReplaceAll(out, cacheListOwner, "owner")) {
-				assert.NotRegexp(t, rulesMisreadHost, text)
+				assert.NotRegexp(t, rulesMisreadHost, withoutPorts(text))
 			}
 		}
 	}

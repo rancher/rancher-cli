@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"io/fs"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -665,15 +664,9 @@ func secretRecordRows() []secretOKRow {
 				// the path of the record are asserted absent, in the output
 				// without the port of the entry's URL: a port the system picked
 				// can hold the digits of the record's.
-				cfg, err := config.Load(config.FilePath(os.Getenv(config.EnvConfigDir)))
-				require.NoError(t, err)
-				entry, err := url.Parse(cfg.Entry("x").URL)
-				require.NoError(t, err)
-				require.NotEmpty(t, entry.Port())
 				for _, text := range outputTexts(t, withoutRunPath, stdout, stderr) {
-					text = strings.ReplaceAll(text, entry.Port(), "<port>")
 					for _, part := range []string{"admin", "1234", "@x"} {
-						assert.NotContains(t, text, part)
+						assert.NotContains(t, withoutPorts(text), part)
 					}
 				}
 			}},
@@ -1236,12 +1229,13 @@ const rawAtReason = "it holds an @ after the host, which usually means a passwor
 
 // assertNoMisreadURL asserts text holds no part of canaryURLMisread: not the
 // host read from it (the user name and the start of the password), not the
-// path after it, and not a login built for it.
+// path after it, and not a login built for it. The text is read without the
+// port of a server address: a port the system picked can hold the digits.
 func assertNoMisreadURL(t *testing.T, outputs ...string) {
 	t.Helper()
 	for _, text := range outputTexts(t, withoutRunPath, outputs...) {
 		for _, part := range []string{"admin", "1234", "recover-", "@x"} {
-			assert.NotContains(t, text, part)
+			assert.NotContains(t, withoutPorts(text), part)
 		}
 	}
 }

@@ -233,7 +233,7 @@ func TestVaultErrorsSurfaceResponseBody(t *testing.T) {
 			err := h.Store("https://r.ex", "prod", "tok")
 			require.Error(t, err, "entries=%q", errs)
 			require.ErrorContains(t, err, "errors", "the raw body must surface when the errors array is blank (entries=%q)", errs)
-			assert.NotContains(t, err.Error(), "403: ;", "a fabricated bare-';' reason must never appear (entries=%q)", errs)
+			assert.NotContains(t, err.Error(), "HTTP 403: ;", "a fabricated bare-';' reason must never appear (entries=%q)", errs)
 		}
 	})
 

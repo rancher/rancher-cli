@@ -697,7 +697,12 @@ func TestAResponseOutsideTheFixedListIsNeverShown(t *testing.T) {
 	require.True(t, marked)
 	_, err = e.served()
 	require.ErrorContains(t, err, "the server refused the cached token for 'prod' at ")
-	assert.NotContains(t, err.Error(), "418")
+	assert.NotContains(t, err.Error(), "HTTP 418")
+	// A leak of only the number, such as "(418)", has no "HTTP" before it, so
+	// the message before the remedy is checked for the bare number too. It
+	// holds the entry and a time, which cannot hold the number as a word.
+	message, _, _ := strings.Cut(err.Error(), "; to remove it, run: ")
+	assert.NotRegexp(t, `\b418\b`, message)
 	assert.NotContains(t, err.Error(), "\x1b")
 	assert.False(t, e.detail().RefusedAt.IsZero())
 }

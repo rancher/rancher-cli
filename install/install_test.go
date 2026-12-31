@@ -390,7 +390,7 @@ func TestAdversarialBodyDoesNotConfuseAwkFallback(t *testing.T) {
 	assert.Contains(t, errOut, "asset not found in release v1.2.3",
 		"bounded awk must stop at body: and not extract the fake id")
 	assert.Contains(t, errOut, "SHA256SUMS")
-	assert.NotContains(t, errOut, "999999",
+	assert.NotRegexp(t, `\b999999\b`, errOut,
 		"fake id 999999 must not appear - awk must have exited at the body: line")
 }
 

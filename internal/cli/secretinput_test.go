@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1499,6 +1500,56 @@ func withoutRunDirectory(text string) string {
 // can hold the word, as the name of the user.
 func withoutRunPath(text string) string {
 	return strings.ReplaceAll(withoutRunDirectory(text), os.Getenv(config.EnvConfigDir), "")
+}
+
+// serverPortPattern finds the port of the address of a server on this machine:
+// the digits after an IPv4 address, a bracketed IPv6 address (an IPv4 address
+// in it too) or localhost, when no letter, digit, dot, underscore or hyphen of
+// a longer host name comes before it, and the brackets hold an IP address. A
+// port after another host name stays:
+// the canary URLs hold a user name with digits after it, which reads as a host
+// and a port.
+var serverPortPattern = regexp.MustCompile(`(^|[^A-Za-z0-9._-])([0-9]{1,3}(?:\.[0-9]{1,3}){3}|\[[0-9A-Fa-f:.]+\]|localhost):[0-9]{1,5}\b`)
+
+// withoutPorts replaces the port of every server address on this machine in
+// text with <port>. A check that digits are not in the output uses it: the
+// port a test server listens on is picked by the system and can hold them.
+func withoutPorts(text string) string {
+	return serverPortPattern.ReplaceAllStringFunc(text, func(match string) string {
+		m := serverPortPattern.FindStringSubmatch(match)
+		if host := m[2]; strings.HasPrefix(host, "[") && net.ParseIP(host[1:len(host)-1]) == nil {
+			return match
+		}
+		return m[1] + m[2] + ":<port>"
+	})
+}
+
+// TestWithoutPortsRemovesTheServerPortOnly asserts that the port of an address
+// on this machine is replaced, whatever its digits, and that other digits stay:
+// the port after another host name, a number that is no port and a port with
+// more than 5 digits.
+func TestWithoutPortsRemovesTheServerPortOnly(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"http://127.0.0.1:41865/x":               "http://127.0.0.1:<port>/x",
+		"dial tcp 127.0.0.1:1234: refused":       "dial tcp 127.0.0.1:<port>: refused",
+		"https://[::1]:50418":                    "https://[::1]:<port>",
+		"https://localhost:8443/path":            "https://localhost:<port>/path",
+		"u:pw@127.0.0.1:1":                       "u:pw@127.0.0.1:<port>",
+		"two 127.0.0.1:41865 and 127.0.0.1:1234": "two 127.0.0.1:<port> and 127.0.0.1:<port>",
+		"https://admin:1234/path@x":              "https://admin:1234/path@x",
+		"https://rancher.example.com:1234":       "https://rancher.example.com:1234",
+		"port 41865 and 127.0.0.1 and 1234":      "port 41865 and 127.0.0.1 and 1234",
+		"127.0.0.1:123456":                       "127.0.0.1:123456",
+		"nothing here":                           "nothing here",
+		"dial [::ffff:127.0.0.1]:41865: refused": "dial [::ffff:127.0.0.1]:<port>: refused",
+		"https://not-localhost:1234":             "https://not-localhost:1234",
+		"xlocalhost:1234 and 1.2.3.4.5:80":       "xlocalhost:1234 and 1.2.3.4.5:80",
+		"localhost:1,127.0.0.1:2":                "localhost:<port>,127.0.0.1:<port>",
+		"https://[abc]:1234 and [1234]:80":       "https://[abc]:1234 and [1234]:80",
+	} {
+		assert.Equal(t, want, withoutPorts(in), in)
+	}
 }
 
 // decodeObject decodes output when it is one JSON object and reports whether it
