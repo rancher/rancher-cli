@@ -60,6 +60,7 @@ func (c patchCmd) Describe() runtime.Descriptor {
 		// in every leaf's usage made `patch -h` read like a stutter, and
 		// "patch" appeared twice per line.
 		Usage:       "Patch the " + c.k.Name,
+		Desc:        c.k.PatchDesc,
 		CommandType: runtime.Mutating,
 		Args:        []runtime.ArgSpec{argSpec(c.k, true)},
 		Flags:       patchFlags(c.k),

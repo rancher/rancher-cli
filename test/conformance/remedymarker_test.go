@@ -164,11 +164,11 @@ var (
 
 // remedyHelpKeys are the keys whose string value is a command's own help
 // text or examples.
-var remedyHelpKeys = map[string]bool{"Examples": true, "Desc": true, "Usage": true, "ArgDesc": true}
+var remedyHelpKeys = map[string]bool{"Examples": true, "Desc": true, "PatchDesc": true, "Usage": true, "ArgDesc": true}
 
 // remedyProseKeys are the keys whose string value the prose check reads,
 // besides the help keys other than Examples.
-var remedyProseKeys = map[string]bool{"Desc": true, "Usage": true, "ArgDesc": true, "NoDeleteReason": true, "Why": true}
+var remedyProseKeys = map[string]bool{"Desc": true, "PatchDesc": true, "Usage": true, "ArgDesc": true, "NoDeleteReason": true, "Why": true}
 
 // remedyHelpTables are the package-level variables that hold help text by
 // name: group titles and descriptions.

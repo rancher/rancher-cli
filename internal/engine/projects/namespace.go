@@ -21,7 +21,7 @@ type createNamespaceCmd struct {
 // via `create resource -f`. With --project, the namespace is born a member
 // (label + annotation set from birth) rather than needing a follow-up
 // add-namespace. When --project is typed, it refuses the name of a Fleet
-// namespace (isFleetNamespace).
+// namespace (kinds.IsFleetNamespace).
 func NewCreateNamespace(clients engine.ClusterClientFactory) runtime.Command {
 	return &createNamespaceCmd{clients: clients}
 }
@@ -66,7 +66,7 @@ func (c createNamespaceCmd) Plan(ctx context.Context, in runtime.Input) (safety.
 		return safety.Effect{}, nil, err
 	}
 	if scoped {
-		if isFleetNamespace(obj) {
+		if kinds.IsFleetNamespace(obj) {
 			return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("%s is a Fleet namespace; create namespace --project does not add it to a project", name))
 		}
 		SetMembership(obj, cluster, p.ID)

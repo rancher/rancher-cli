@@ -1284,6 +1284,17 @@ the namespace is in another project or already in the target project. `create
 namespace --project` refuses the names `fleet-local`, `fleet-default` and
 `cattle-fleet-clusters-system`. Both refuse with `VALIDATION` before any request
 that writes. `create namespace` without `--project` has no such check.
+`patch namespace` and `create resource -f` submit the
+`field.cattle.io/projectId` label and annotation as given. They do not refuse a
+Fleet namespace, as `project add-namespace` and `project move-namespace` do.
+`patch namespace` can move a namespace from one project to another, which
+`project add-namespace` refuses. `patch namespace` and `create resource -f` show
+a warning in the preview and in the result. The warning appears when the write
+changes the `field.cattle.io/projectId` label or annotation of a Fleet
+namespace. For `patch namespace`, the command decides whether the namespace is a
+Fleet namespace from the namespace as the patch would leave it. For `create
+resource -f`, the command decides whether the namespace is a Fleet namespace
+from the manifest.
 
 The preview of `project add-namespace` warns of the ResourceQuota and
 LimitRange under the same conditions as the preview of a move, and warns of
@@ -1879,7 +1890,10 @@ create an object of the kind: the dedicated commands that create one, when
 there are any, then the `create resource -f` command for a manifest, with the
 flags the kind needs. For a kind whose objects Rancher, Fleet, Kubernetes or
 Cluster API create, the note starts with what creates them; for a kind whose
-`create resource` preview carries a warning, the note ends with the warning.
+`create resource` preview always carries the same warning, the note ends with
+the warning. The Project warning about the creatorId annotation is not in the
+note. It appears only when the command cannot set the annotation and the
+manifest does not opt out.
 An `available` `create` verb does not mean that a `create <kind>` command
 exists (there is no `create deployment`). When it is `refused`, `create
 resource` refuses a manifest of the kind and the note says what to use

@@ -1294,6 +1294,33 @@ func TestValidateRejectsDeleteNeedsGetOnARowWithoutTheGeneratedDelete(t *testing
 	require.ErrorContains(t, err, "DeleteNeedsGet")
 }
 
+// TestValidateRejectsPatchDescOnARefusedPatch asserts a row that sets
+// PatchDesc cannot set NoPatchReason: the text describes the generated
+// patch, which a row with NoPatchReason refuses.
+func TestValidateRejectsPatchDescOnARefusedPatch(t *testing.T) {
+	t.Parallel()
+	row := func(reason string) []Kind {
+		return []Kind{{Key: "foo", Name: "foo", K8sKind: "Foo", Aliases: []string{"foos"}, PatchDesc: "more about this patch", NoPatchReason: reason}}
+	}
+	require.NoError(t, validateKinds(row("")))
+	err := validateKinds(row("a reason"))
+	require.Error(t, err)
+	require.ErrorContains(t, err, "PatchDesc")
+}
+
+// TestPatchDescRowsAreTheNamespace asserts which rows add text to their
+// generated patch's description.
+func TestPatchDescRowsAreTheNamespace(t *testing.T) {
+	t.Parallel()
+	var got []string
+	for _, k := range All() {
+		if k.PatchDesc != "" {
+			got = append(got, k.Key)
+		}
+	}
+	assert.Equal(t, []string{"namespace"}, got)
+}
+
 // TestDeleteDescRowsAreTheProjectManagementTokenAndVirtualClusterPolicy asserts which rows add
 // text to their generated delete's description.
 func TestDeleteDescRowsAreTheProjectManagementTokenAndVirtualClusterPolicy(t *testing.T) {

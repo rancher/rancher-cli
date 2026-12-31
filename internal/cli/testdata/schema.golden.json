@@ -2575,7 +2575,7 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
-      "desc": "A Project manifest gets the field.cattle.io/creatorId annotation set to your user ID, as `rancher create project` does. A manifest that sets it to your own user ID keeps it; one that sets another user's ID is refused. When the command cannot get your user ID, a manifest that sets field.cattle.io/creatorId is refused. A manifest that sets field.cattle.io/no-creator-rbac gets nothing added. A manifest of a kind where Rancher acts on the object as soon as it exists (ManagedChart) gets a warning in the preview that says what Rancher does.",
+      "desc": "A Project manifest gets the field.cattle.io/creatorId annotation set to your user ID, as `rancher create project` does. A manifest that sets it to your own user ID keeps it; one that sets another user's ID is refused. When the command cannot get your user ID, a manifest that sets field.cattle.io/creatorId is refused. A manifest that sets field.cattle.io/no-creator-rbac gets nothing added. A manifest of a kind where Rancher acts on the object as soon as it exists (ManagedChart) gets a warning in the preview that says what Rancher does. The command submits the field.cattle.io/projectId label and annotation of a Namespace manifest as given. It does not refuse a Fleet namespace, as `rancher project add-namespace` and `rancher project move-namespace` do. The preview and the result show a warning when the manifest of a Fleet namespace sets the field.cattle.io/projectId label or annotation. The command decides whether the namespace is a Fleet namespace from the manifest. A Fleet namespace is fleet-local, fleet-default, cattle-fleet-clusters-system, or a namespace with the label fleet.cattle.io/managed set to \"true\".",
       "destructive": "dependsOnInput",
       "examples": [
         "rancher create resource -f deploy.yaml --cluster prod --dry-run",
@@ -13283,6 +13283,7 @@
       "auth": true,
       "commandType": "mutating",
       "contract": "internal",
+      "desc": "The command submits the field.cattle.io/projectId label and annotation as given. It does not refuse a Fleet namespace, as `rancher project add-namespace` and `rancher project move-namespace` do. It can move a namespace from one project to another, which `rancher project add-namespace` refuses. The preview and the result show a warning when the patch changes the field.cattle.io/projectId label or annotation of a Fleet namespace. The command decides whether the namespace is a Fleet namespace from the namespace as your patch would leave it. A Fleet namespace is fleet-local, fleet-default, cattle-fleet-clusters-system, or a namespace with the label fleet.cattle.io/managed set to \"true\".",
       "destructive": "false",
       "flags": [
         {

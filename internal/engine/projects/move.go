@@ -6,6 +6,7 @@ import (
 
 	"github.com/rancher/rancher-cli/internal/clierr"
 	"github.com/rancher/rancher-cli/internal/engine"
+	"github.com/rancher/rancher-cli/internal/engine/kinds"
 	"github.com/rancher/rancher-cli/internal/output"
 	"github.com/rancher/rancher-cli/internal/runtime"
 	"github.com/rancher/rancher-cli/internal/runtime/completion"
@@ -83,7 +84,7 @@ func (c moveNamespaceCmd) Plan(ctx context.Context, in runtime.Input) (safety.Ef
 		return safety.Effect{}, nil, err
 	}
 
-	if isFleetNamespace(before) {
+	if kinds.IsFleetNamespace(before) {
 		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("%s is a Fleet namespace; project move-namespace does not move it", nsName))
 	}
 
@@ -130,16 +131,4 @@ func moveWarnings(ns *unstructured.Unstructured, nsName, old string, target runt
 		warnings = append(warnings, w)
 	}
 	return warnings
-}
-
-// isFleetNamespace is the test Rancher's IsFleetNamespace applies
-// (pkg/controllers/managementuser/rbac): the namespace is fleet-local,
-// fleet-default or cattle-fleet-clusters-system, or carries the label
-// fleet.cattle.io/managed with the value "true".
-func isFleetNamespace(ns *unstructured.Unstructured) bool {
-	switch ns.GetName() {
-	case "fleet-local", "fleet-default", "cattle-fleet-clusters-system":
-		return true
-	}
-	return ns.GetLabels()["fleet.cattle.io/managed"] == "true"
 }

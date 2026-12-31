@@ -57,6 +57,15 @@
   `create namespace --project` refuses the names `fleet-local`, `fleet-default`
   and `cattle-fleet-clusters-system`.
 
+- `patch namespace` and `create resource -f` submit the
+  `field.cattle.io/projectId` label and annotation as given. They do not refuse
+  a Fleet namespace, as `project add-namespace` and `project move-namespace` do.
+  `patch namespace` can move a namespace from one project to another, which
+  `project add-namespace` refuses. When the write changes either field of a
+  Fleet namespace, the preview shows a warning. For a patch, the command decides
+  from the namespace as the patch would leave it. For `create resource -f`, it
+  decides from the manifest. Tell the user about that warning before you apply.
+
 - `project add-namespace` gives the same ResourceQuota and LimitRange preview
   warning as `project move-namespace`, and `create namespace --project` a
   shorter one about what Rancher creates, when the target project sets a

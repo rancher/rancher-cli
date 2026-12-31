@@ -226,6 +226,10 @@ type Kind struct {
 	// know about this kind's delete that the generic text does not say.
 	// Only a Deletable row may set it.
 	DeleteDesc string
+	// PatchDesc, when non-empty, is the description of the generated patch in
+	// the schema: what a reader needs to know about this kind's patch that
+	// the generic text does not say. A row with NoPatchReason may not set it.
+	PatchDesc string
 	// DeleteNeedsGet, when non-empty, is why the generated delete of this
 	// kind needs get on the object: when the authorizer refuses the GET, the
 	// delete returns that refusal with the hint that names get and sends no
@@ -704,6 +708,13 @@ var table = []Kind{
 		// namespaces of their projects by name, and none to list the namespaces
 		// of the cluster.
 		SteveReadOnForbidden: true,
+		ObjectChecks:         &ObjectChecks{Create: namespaceCreateCheck, Patch: namespacePatchCheck},
+		PatchDesc: "The command submits the field.cattle.io/projectId label and annotation as given." + " " +
+			"It does not refuse a Fleet namespace, as `rancher project add-namespace` and `rancher project move-namespace` do." + " " +
+			"It can move a namespace from one project to another, which `rancher project add-namespace` refuses." + " " +
+			"The preview and the result show a warning when the patch changes the field.cattle.io/projectId label or annotation of a Fleet namespace." + " " +
+			"The command decides whether the namespace is a Fleet namespace from the namespace as your patch would leave it." + " " +
+			"A Fleet namespace is fleet-local, fleet-default, cattle-fleet-clusters-system, or a namespace with the label fleet.cattle.io/managed set to \"true\".",
 	},
 	{
 		Key: "pod", Name: "pod", Aliases: []string{"pods", "po"},
@@ -1815,6 +1826,9 @@ func validateKinds(ts []Kind) error {
 		}
 		if k.DeleteDesc != "" && !k.Deletable {
 			return fmt.Errorf("kind %q sets DeleteDesc but has no generated delete (Deletable is false)", k.Key)
+		}
+		if k.PatchDesc != "" && k.NoPatchReason != "" {
+			return fmt.Errorf("kind %q sets PatchDesc but its generated patch is refused (NoPatchReason is set)", k.Key)
 		}
 		if k.DeleteNeedsGet != "" && !k.Deletable {
 			return fmt.Errorf("kind %q sets DeleteNeedsGet but has no generated delete (Deletable is false)", k.Key)

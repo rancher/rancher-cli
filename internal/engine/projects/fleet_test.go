@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// fleetNamespaceNames are the names isFleetNamespace matches.
+// fleetNamespaceNames are the names kinds.IsFleetNamespace matches.
 var fleetNamespaceNames = []string{"fleet-local", "fleet-default", "cattle-fleet-clusters-system"}
 
 // fleetRefusals is, for each function of the package that calls
@@ -201,7 +201,7 @@ func TestAddNamespaceRefusesAFleetNamespace(t *testing.T) {
 }
 
 // TestCreateNamespaceWithProjectRefusesAFleetName asserts create namespace
-// --project refuses each name isFleetNamespace matches with a VALIDATION
+// --project refuses each name kinds.IsFleetNamespace matches with a VALIDATION
 // error before any request to the namespaces, and that the same name
 // without --project, or a similar name with it, is planned as any other.
 func TestCreateNamespaceWithProjectRefusesAFleetName(t *testing.T) {

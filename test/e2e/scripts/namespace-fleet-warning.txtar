@@ -1,0 +1,48 @@
+env RANCHER_CLI_URL=$TEST_RANCHER_URL
+env RANCHER_CLI_TOKEN=$TEST_RANCHER_TOKEN
+
+# A Namespace manifest of a Fleet namespace that sets the project
+# annotation gets a warning in the preview.
+exec rancher create resource -f nfw-managed.yaml --cluster testcluster --dry-run -o json
+jsonquery stdout data.action create
+jsonquery stdout 'warnings.#(%"nfw-managed is a Fleet namespace.*")#|#' 1
+
+# A Fleet namespace without the project fields gets no warning.
+exec rancher create resource -f nfw-plain.yaml --cluster testcluster --dry-run -o json
+jsonquery stdout 'warnings.#(%"*is a Fleet namespace.*")' ''
+
+# A namespace that exists is refused by the dry-run, without the warning.
+! exec rancher create resource -f fleet-default.yaml --cluster testcluster --dry-run -o json
+jsonquery stderr data.error.code CONFLICT
+jsonquery stderr 'warnings.#(%"*is a Fleet namespace.*")' ''
+
+# A patch of the project annotation of a Fleet namespace warns once;
+# a patch of another label does not.
+exec rancher patch namespace fleet-default --cluster testcluster --type merge -p '{"metadata":{"annotations":{"field.cattle.io/projectId":"c-test:p-nfw"}}}' --dry-run -o json
+jsonquery stdout 'warnings.#(%"fleet-default is a Fleet namespace.*")#|#' 1
+exec rancher patch namespace fleet-default --cluster testcluster --type merge -p '{"metadata":{"labels":{"nfw-check":"x"}}}' --dry-run -o json
+jsonquery stdout 'warnings.#(%"*is a Fleet namespace.*")' ''
+
+-- nfw-managed.yaml --
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nfw-managed
+  labels:
+    fleet.cattle.io/managed: "true"
+  annotations:
+    field.cattle.io/projectId: c-test:p-nfw
+-- nfw-plain.yaml --
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nfw-plain
+  labels:
+    fleet.cattle.io/managed: "true"
+-- fleet-default.yaml --
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fleet-default
+  annotations:
+    field.cattle.io/projectId: c-test:p-nfw

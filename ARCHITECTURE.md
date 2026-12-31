@@ -800,7 +800,7 @@ with an error when the object reports one `True`, unless the caller waits for th
 condition), `GetDesc` (the
 description of the generated `get`; a row with a `SystemFilter` gets the filter's sentence
 first and `GetDesc` after it), `DeleteDesc` (text appended to the description of the
-generated `delete`; only a `Deletable` row sets it), `Binding` (contract/stability for the generated generic
+generated `delete`; only a `Deletable` row sets it), `PatchDesc` (the description of the generated `patch`; a row with `NoPatchReason` cannot set it), `Binding` (contract/stability for the generated generic
 ops), and the table: `Columns` for a kind with its own, or `ServerTable` for a
 built-in Kubernetes kind whose text table the cluster's API server serves (kubectl's
 columns and cells; such a row has no `Columns`, `SystemFilter`, `RedactPaths` or

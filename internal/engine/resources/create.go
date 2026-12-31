@@ -76,7 +76,12 @@ func (*createCmd) Describe() runtime.Descriptor {
 			"user's ID is refused. When the command cannot get your user ID, a manifest that sets " +
 			"field.cattle.io/creatorId is refused. A manifest that sets field.cattle.io/no-creator-rbac gets nothing added. " +
 			"A manifest of a kind where Rancher acts on the object as soon as it exists (ManagedChart) gets a " +
-			"warning in the preview that says what Rancher does.",
+			"warning in the preview that says what Rancher does. " +
+			"The command submits the field.cattle.io/projectId label and annotation of a Namespace manifest as given." + " " +
+			"It does not refuse a Fleet namespace, as `rancher project add-namespace` and `rancher project move-namespace` do." + " " +
+			"The preview and the result show a warning when the manifest of a Fleet namespace sets the field.cattle.io/projectId label or annotation." + " " +
+			"The command decides whether the namespace is a Fleet namespace from the manifest." + " " +
+			"A Fleet namespace is fleet-local, fleet-default, cattle-fleet-clusters-system, or a namespace with the label fleet.cattle.io/managed set to \"true\".",
 		CommandType: runtime.Mutating,
 		Flags: []runtime.ArgSpec{
 			{Name: flagFilename, Type: "string", Required: true, Aliases: []string{"f"}, Desc: "manifest `file`, or - for stdin"},

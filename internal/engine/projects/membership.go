@@ -19,7 +19,7 @@ type addNamespaceCmd struct {
 
 // NewAddNamespace builds `project add-namespace <namespace> --project <p>
 // --cluster <c>` (mutating): sets the membership label and annotation on an
-// existing namespace. It refuses a Fleet namespace (isFleetNamespace) after it
+// existing namespace. It refuses a Fleet namespace (kinds.IsFleetNamespace) after it
 // reads the namespace and before it checks whether the namespace is in another
 // project.
 func NewAddNamespace(clients engine.ClusterClientFactory) runtime.Command {
@@ -65,7 +65,7 @@ func (c addNamespaceCmd) Plan(ctx context.Context, in runtime.Input) (safety.Eff
 		return safety.Effect{}, nil, err
 	}
 
-	if isFleetNamespace(before) {
+	if kinds.IsFleetNamespace(before) {
 		return safety.Effect{}, nil, clierr.New(clierr.CodeValidation, fmt.Sprintf("%s is a Fleet namespace; project add-namespace does not add it", nsName))
 	}
 
